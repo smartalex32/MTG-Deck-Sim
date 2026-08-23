@@ -15,6 +15,10 @@ export function parseForgeOutput(stdout: string, exitCode: number | null): Parse
   const text = stdout.replace(/\r\n/g, "\n");
   const turns = findTurns(text);
 
+  if (/\b(?:could not load deck|no deck found)\b/i.test(text)) {
+    return { status: "failed", winner: null, turns, failureReason: "invalid or unreadable deck" };
+  }
+
   if (/^(?:the game is a draw|the match is a draw|game result: game \d+ ended in a draw!|stopping slow match as draw)$/im.test(text)) {
     return { status: "draw", winner: null, turns, failureReason: null };
   }

@@ -31,9 +31,21 @@ Three isolated one-game Standard runs completed successfully with no timeouts or
 
 The wall-time figure includes JVM/Forge startup and card-data loading. It is an initial Windows baseline, not a throughput claim for a Linux deployment.
 
+Forge's native `-n 3` batch mode completed the same fixture pairing in 27.1 seconds, compared with approximately 50.6 seconds for three isolated processes. It is therefore a useful future throughput optimization, but it sacrifices per-game process isolation and needs a separate result splitter before it can replace the current executor.
+
+## Engine Coverage Warnings
+
+The native batch run emitted card-script warnings for `We Say Thee Nay!` (`SVar 'Any'`) and `Mightform Harmonizer` (`SVar 'Double'`). Forge still completed the games, but these warnings mean this fixture pairing is suitable for control-path testing only until the affected interactions are manually verified or replaced with supported fixtures. Treat such warnings as structured engine-compatibility findings, not as silently acceptable output.
+
+## Failure-Path Checks
+
+- A non-deck text file copied as `primary.dck` produced Forge's deck-load error and is classified as `failed` with reason `invalid or unreadable deck`.
+- A one-second host timeout terminated the Java child process and is classified as `timed_out` with reason `host timeout`.
+- Neither case prevented report generation or affected later runs.
+
 ## Open Questions
 
-- Measure native Forge `-n` batch mode against the isolated-process runner.
+- Implement or rule out a result splitter for native Forge `-n` batch mode.
 - Verify replay beyond terminal result, including full event ordering.
 - Define and test the minimum telemetry parser or JSONL hook needed for Phase 1.
 - Exercise engine timeout, host timeout, invalid deck, and interrupted-process handling.

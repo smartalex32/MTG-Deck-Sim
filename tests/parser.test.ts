@@ -43,3 +43,9 @@ test("reports a nonzero exit without a result as a failure", () => {
     status: "failed", winner: null, turns: null, failureReason: "forge exited with code 1",
   });
 });
+
+test("classifies Forge deck-load failures", () => {
+  assert.deepEqual(parseForgeOutput("Could not load deck - primary.dck, match cannot start", 0), {
+    status: "failed", winner: null, turns: null, failureReason: "invalid or unreadable deck",
+  });
+});
