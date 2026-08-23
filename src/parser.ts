@@ -1,0 +1,42 @@
+import type { GameStatus } from "./types.ts";
+
+export interface ParsedForgeOutput {
+  readonly status: GameStatus;
+  readonly winner: "primary" | "opponent" | null;
+  readonly turns: number | null;
+  readonly failureReason: string | null;
+}
+
+/**
+ * Parses only stable, documented result shapes. Unrecognized output remains a
+ * failure so that Phase 0 records a parser gap instead of inventing outcomes.
+ */
+export function parseForgeOutput(stdout: string, exitCode: number | null): ParsedForgeOutput {
+  const text = stdout.replace(/\r\n/g, "\n");
+  const turns = findTurns(text);
+
+  if (/\b(draw|game is a draw|match is a draw)\b/i.test(text)) {
+    return { status: "draw", winner: null, turns, failureReason: null };
+  }
+
+  const playerWinner = /\bplayer\s+([12])\s+(?:wins|won|has won)\b/i.exec(text);
+  if (playerWinner) {
+    return {
+      status: "completed",
+      winner: playerWinner[1] === "1" ? "primary" : "opponent",
+      turns,
+      failureReason: null,
+    };
+  }
+
+  if (exitCode !== 0) {
+    return { status: "failed", winner: null, turns, failureReason: `forge exited with code ${exitCode}` };
+  }
+
+  return { status: "failed", winner: null, turns, failureReason: "winner not found in Forge output" };
+}
+
+function findTurns(text: string): number | null {
+  const match = /\b(?:turns?|turn count)\s*[:=]?\s*(\d+)\b/i.exec(text);
+  return match ? Number(match[1]) : null;
+}

@@ -1,0 +1,107 @@
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { join, resolve } from "node:path";
+import { parseForgeOutput } from "./parser.ts";
+import type { GameResult } from "./types.ts";
+
+export interface RunGameInput {
+  readonly gameNumber: number;
+  readonly primaryDeck: string;
+  readonly opponentDeck: string;
+  readonly forgeJar: string;
+  readonly outputDirectory: string;
+  readonly engineClockSeconds: number;
+  readonly hostTimeoutSeconds: number;
+}
+
+export async function runGame(input: RunGameInput): Promise<GameResult> {
+  const gameDirectory = join(input.outputDirectory, "games", String(input.gameNumber).padStart(4, "0"));
+  const deckDirectory = join(gameDirectory, "decks");
+  await mkdir(deckDirectory, { recursive: true });
+
+  const primaryPath = join(deckDirectory, "primary.dck");
+  const opponentPath = join(deckDirectory, "opponent.dck");
+  await Promise.all([copyFile(resolve(input.primaryDeck), primaryPath), copyFile(resolve(input.opponentDeck), opponentPath)]);
+
+  const command = "java";
+  const args = [
+    "-jar", resolve(input.forgeJar), "sim",
+    "-d", "primary.dck", "opponent.dck",
+    "-D", deckDirectory,
+    "-n", "1",
+    "-q",
+    "-c", String(input.engineClockSeconds),
+  ];
+  const executed = await execute(command, args, gameDirectory, input.hostTimeoutSeconds * 1000);
+  const stdoutPath = join(gameDirectory, "stdout.log");
+  const stderrPath = join(gameDirectory, "stderr.log");
+  await Promise.all([writeFile(stdoutPath, executed.stdout), writeFile(stderrPath, executed.stderr)]);
+
+  if (executed.timedOut) {
+    return result(input.gameNumber, "timed_out", null, null, executed, "host timeout", stdoutPath, stderrPath);
+  }
+  if (executed.spawnError) {
+    return result(input.gameNumber, "failed", null, null, executed, executed.spawnError, stdoutPath, stderrPath);
+  }
+
+  const parsed = parseForgeOutput(executed.stdout, executed.exitCode);
+  return result(input.gameNumber, parsed.status, parsed.winner, parsed.turns, executed, parsed.failureReason, stdoutPath, stderrPath);
+}
+
+function result(
+  gameNumber: number,
+  status: GameResult["status"],
+  winner: GameResult["winner"],
+  turns: number | null,
+  executed: Executed,
+  failureReason: string | null,
+  stdoutPath: string,
+  stderrPath: string,
+): GameResult {
+  return { gameNumber, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath };
+}
+
+interface Executed {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number | null;
+  readonly elapsedMs: number;
+  readonly peakRssKb: number | null;
+  readonly timedOut: boolean;
+  readonly spawnError: string | null;
+}
+
+async function execute(command: string, args: readonly string[], cwd: string, timeoutMs: number): Promise<Executed> {
+  return new Promise((complete) => {
+    const startedAt = performance.now();
+    const child = spawn(command, args, { cwd, shell: false, windowsHide: true });
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    let spawnError: string | null = null;
+    let peakRssKb: number | null = null;
+    const memoryTimer = setInterval(async () => {
+      if (!child.pid || process.platform !== "linux") return;
+      try {
+        const status = await readFile(`/proc/${child.pid}/status`, "utf8");
+        const matched = /^VmRSS:\s+(\d+)\s+kB$/m.exec(status);
+        if (matched) peakRssKb = Math.max(peakRssKb ?? 0, Number(matched[1]));
+      } catch { /* Process exited between samples. */ }
+    }, 250);
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => { stdout += chunk; });
+    child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+    child.on("error", (error) => { spawnError = error.message; });
+    child.on("close", (exitCode) => {
+      clearTimeout(timeout);
+      clearInterval(memoryTimer);
+      complete({ stdout, stderr, exitCode, elapsedMs: Math.round(performance.now() - startedAt), peakRssKb, timedOut, spawnError });
+    });
+  });
+}

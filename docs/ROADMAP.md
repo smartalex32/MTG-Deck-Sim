@@ -4,6 +4,12 @@
 
 Build a containerized TypeScript CLI prototype—not the web app—that runs repeated 1v1 Standard AI-vs-AI games through a pinned Forge release. This spike determines whether Forge can serve as a process-isolated dependency for Phase 1.
 
+### Progress
+
+- **Implemented:** Docker-first TypeScript CLI foundation, one-process-per-game isolation, per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, and JSON reporting.
+- **Validated locally:** parser unit tests and CLI help output.
+- **Pending Linux validation:** Java/Forge execution, Docker build, pinned deck fixtures, telemetry/reproducibility investigation, failure drills, benchmarking, licensing assessment, and the final go/no-go report.
+
 ### Implementation
 
 - Create a Linux/Docker-first CLI such as `simulate --primary deck-a.dck --opponent deck-b.dck --games 100`, run with Java 17 and a pinned Forge release or commit. The container must run offline after its image and assets are prepared.

@@ -1,0 +1,11 @@
+services:
+  simulator:
+    build: .
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - ${FORGE_HOME:?Set FORGE_HOME to the directory containing forge.jar}:/forge:ro
+      - ./:/workspace:rw
+    working_dir: /workspace
