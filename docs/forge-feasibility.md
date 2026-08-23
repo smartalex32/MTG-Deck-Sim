@@ -17,6 +17,7 @@ Status: in progress. This records observed behavior for the pinned Phase 0 engin
 - Forge supports `-s <seed>` and sets its shared `MyRandom` provider to `new Random(seed)`. Two separate runs with seed `424242` produced the same opponent winner and terminal turn 7.
 - Quiet mode emits terminal game outcomes. Full-log mode emits useful textual telemetry including turn starts, casts, land plays, combat, damage, life changes, mulligans, and zone changes.
 - The source has typed `GameEvent` records and an `IGameEventVisitor` pipeline, including `GameEventGameOutcome`, `GameEventLandPlayed`, `GameEventSpellAbilityCast`, combat, damage, life, mulligan, and zone-change events. A future telemetry patch can subscribe there and emit application-owned JSONL; no such Forge modification has been made in Phase 0.
+- A conservative Node telemetry prototype normalized one captured full log into 79 application-owned events: 2 mulligans, 14 turns, 12 land plays, 11 casts, 7 activations, 17 combat-damage events, 11 life changes, and 5 graveyard moves. It recognizes only stable log prefixes and preserves raw logs for all other information.
 
 ## Initial Measurements
 
