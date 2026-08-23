@@ -10,27 +10,31 @@ The current repository content is:
 
 - [`AGENTS.md`](AGENTS.md): collaboration and delegation guidance.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the approved Phase 0 Forge feasibility-spike plan.
-- A Docker-first TypeScript CLI foundation for one-process-per-game Forge simulations.
+- A Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
 - Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, and Linux peak RSS.
+- A completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
 
 ## Current Scope
 
-The next implementation work is to obtain pinned Standard fixtures and a pinned Forge release, then run the CLI on the Linux deployment environment. That validation will establish telemetry access, reproducibility, performance, fault isolation, and GPL-3.0 distribution considerations before any production web-app architecture is adopted. The deployment target is a Linux machine.
+The next implementation work is to obtain pinned Standard fixtures and a pinned Forge release, then run the CLI locally on Windows. That validation will establish telemetry access, reproducibility, performance, fault isolation, and GPL-3.0 distribution considerations before any production web-app architecture is adopted. The deployment target remains a Linux machine; Docker portability validation is deferred until the local spike is proven.
 
-## Running the Phase 0 CLI
+## Running the Phase 0 CLI on Windows
 
-The target environment needs Docker Compose and a directory containing the pinned Forge `forge.jar`. Set `FORGE_HOME` to that directory, then pass absolute-in-container deck paths:
+The local environment needs Node 22, Java 17, and a directory containing the pinned Forge `forge.jar`. Run:
 
-```sh
-FORGE_HOME=/srv/forge docker compose run --rm simulator \
-  --primary /workspace/decks/primary.dck \
-  --opponent /workspace/decks/opponent.dck \
-  --forge-jar /forge/forge.jar \
-  --games 10 \
-  --output /workspace/runs/first-run
+```powershell
+node --experimental-strip-types .\src\cli.ts `
+  --primary .\decks\primary.dck `
+  --opponent .\decks\opponent.dck `
+  --java .\.tools\temurin-17-jre\jdk-17.0.20+8-jre\bin\java.exe `
+  --forge-jar .\.tools\forge-2.0.14\forge-gui-desktop-2.0.14-jar-with-dependencies.jar `
+  --games 10 `
+  --output .\runs\first-run
 ```
 
 Each game is executed in an isolated Java process. The command writes `report.json` plus per-game stdout/stderr logs below the output directory. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
+
+Docker artifacts remain in the repository for later Linux portability work, but Docker is not required for the current Windows testing path.
 
 ## Documentation
 

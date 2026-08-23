@@ -6,13 +6,14 @@ Build a containerized TypeScript CLI prototype—not the web app—that runs rep
 
 ### Progress
 
-- **Implemented:** Docker-first TypeScript CLI foundation, one-process-per-game isolation, per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, and JSON reporting.
-- **Validated locally:** parser unit tests and CLI help output.
-- **Pending Linux validation:** Java/Forge execution, Docker build, pinned deck fixtures, telemetry/reproducibility investigation, failure drills, benchmarking, licensing assessment, and the final go/no-go report.
+- **Implemented:** Windows/Node-first TypeScript CLI foundation, one-process-per-game isolation, per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, and JSON reporting.
+- **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, and a completed bundled-deck smoke game.
+- **Pending Windows validation:** Java/Forge execution, pinned deck fixtures, telemetry/reproducibility investigation, failure drills, benchmarking, licensing assessment, and the final go/no-go report.
+- **Deferred portability work:** Docker build and Linux validation, after the local spike is proven.
 
 ### Implementation
 
-- Create a Linux/Docker-first CLI such as `simulate --primary deck-a.dck --opponent deck-b.dck --games 100`, run with Java 17 and a pinned Forge release or commit. The container must run offline after its image and assets are prepared.
+- Create a Windows/Node-first CLI such as `simulate --primary deck-a.dck --opponent deck-b.dck --games 100`, run with Java 17 and a pinned Forge release or commit. Port the proven CLI to a Linux/Docker container afterward.
 - Use structured process invocation (no shell interpolation), an isolated writable run directory per game, read-only Forge assets, a Forge clock of 60 seconds, and a host timeout of 75 seconds. Classify timeout, nonzero exit, malformed output, and missing winner as distinct failed-game reasons.
 - Start with two pinned public Standard decklists from distinct archetypes, recording deck source URL, exact list, legality date, Forge version, and card-data hash. Repeat the final benchmark using one user-supplied decklist.
 - Execute each game in its own Forge process for failure isolation; also benchmark Forge's native `-n` batch mode to quantify startup overhead versus recovery cost.
@@ -45,7 +46,7 @@ Build a containerized TypeScript CLI prototype—not the web app—that runs rep
 ### Assumptions
 
 - Phase 0 uses current Standard 60-card, best-of-one, no-sideboard fixtures.
-- Docker on Linux is the authoritative execution environment; Windows is an optional developer convenience.
-- The production deployment target is a Linux machine. Docker Compose will be used to provide repeatable setup and operation, with user-facing commands documented as implementation begins.
+- Windows is the authoritative Phase 0 development environment. Docker on Linux is deferred until local Forge behavior is proven.
+- The production deployment target is a Linux machine. Docker Compose will be used to provide repeatable setup and operation after the local spike is validated.
 - GPL-compatible distribution is acceptable in principle, subject to documented obligations and legal review.
 - Forge remains a replaceable external process; no product code directly imports Forge internals.

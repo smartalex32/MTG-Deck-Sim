@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseForgeOutput } from "./parser.ts";
 import type { GameResult } from "./types.ts";
 
@@ -9,6 +9,7 @@ export interface RunGameInput {
   readonly primaryDeck: string;
   readonly opponentDeck: string;
   readonly forgeJar: string;
+  readonly javaExecutable: string;
   readonly outputDirectory: string;
   readonly engineClockSeconds: number;
   readonly hostTimeoutSeconds: number;
@@ -16,23 +17,29 @@ export interface RunGameInput {
 
 export async function runGame(input: RunGameInput): Promise<GameResult> {
   const gameDirectory = join(input.outputDirectory, "games", String(input.gameNumber).padStart(4, "0"));
-  const deckDirectory = join(gameDirectory, "decks");
+  const forgeAppDataDirectory = join(gameDirectory, "forge-appdata");
+  const deckDirectory = join(forgeAppDataDirectory, "Forge", "decks", "constructed");
   await mkdir(deckDirectory, { recursive: true });
 
   const primaryPath = join(deckDirectory, "primary.dck");
   const opponentPath = join(deckDirectory, "opponent.dck");
   await Promise.all([copyFile(resolve(input.primaryDeck), primaryPath), copyFile(resolve(input.opponentDeck), opponentPath)]);
 
-  const command = "java";
   const args = [
     "-jar", resolve(input.forgeJar), "sim",
     "-d", "primary.dck", "opponent.dck",
-    "-D", deckDirectory,
     "-n", "1",
     "-q",
     "-c", String(input.engineClockSeconds),
   ];
-  const executed = await execute(command, args, gameDirectory, input.hostTimeoutSeconds * 1000);
+  const javaExecutable = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
+  const executed = await execute(
+    javaExecutable,
+    args,
+    dirname(resolve(input.forgeJar)),
+    input.hostTimeoutSeconds * 1000,
+    { APPDATA: forgeAppDataDirectory },
+  );
   const stdoutPath = join(gameDirectory, "stdout.log");
   const stderrPath = join(gameDirectory, "stderr.log");
   await Promise.all([writeFile(stdoutPath, executed.stdout), writeFile(stderrPath, executed.stderr)]);
@@ -71,10 +78,16 @@ interface Executed {
   readonly spawnError: string | null;
 }
 
-async function execute(command: string, args: readonly string[], cwd: string, timeoutMs: number): Promise<Executed> {
+async function execute(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+  timeoutMs: number,
+  environment: NodeJS.ProcessEnv,
+): Promise<Executed> {
   return new Promise((complete) => {
     const startedAt = performance.now();
-    const child = spawn(command, args, { cwd, shell: false, windowsHide: true });
+    const child = spawn(command, args, { cwd, shell: false, windowsHide: true, env: { ...process.env, ...environment } });
     let stdout = "";
     let stderr = "";
     let timedOut = false;

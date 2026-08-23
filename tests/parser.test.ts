@@ -14,6 +14,12 @@ test("parses an opponent win", () => {
   });
 });
 
+test("parses Forge's AI result format", () => {
+  assert.deepEqual(parseForgeOutput("Game Result: Ai(2)-Chandra has won!\nGame Outcome: Turn 9", 0), {
+    status: "completed", winner: "opponent", turns: 9, failureReason: null,
+  });
+});
+
 test("preserves draws without inventing a winner", () => {
   assert.deepEqual(parseForgeOutput("The game is a draw\nTurn count: 12", 0), {
     status: "draw", winner: null, turns: 12, failureReason: null,

@@ -29,6 +29,16 @@ export function parseForgeOutput(stdout: string, exitCode: number | null): Parse
     };
   }
 
+  const aiWinner = /\bai\(([12])\).*?\bhas won\b/i.exec(text);
+  if (aiWinner) {
+    return {
+      status: "completed",
+      winner: aiWinner[1] === "1" ? "primary" : "opponent",
+      turns,
+      failureReason: null,
+    };
+  }
+
   if (exitCode !== 0) {
     return { status: "failed", winner: null, turns, failureReason: `forge exited with code ${exitCode}` };
   }

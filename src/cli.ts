@@ -5,25 +5,31 @@ import type { SimulationReport } from "./types.ts";
 
 const values = parseArguments(process.argv.slice(2));
 if (values.help) {
-  console.log("Usage: npm run simulate -- --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--output runs/latest]");
+  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--java <java>] [--output runs/latest]");
   process.exit(0);
 }
 
 const primaryDeck = required(values, "primary");
 const opponentDeck = required(values, "opponent");
 const forgeJar = required(values, "forge-jar");
+const javaExecutable = values.java ?? "java";
 const games = positiveInteger(required(values, "games"), "games");
 const engineClockSeconds = positiveInteger(values["engine-clock-seconds"] ?? "60", "engine-clock-seconds");
 const hostTimeoutSeconds = positiveInteger(values["host-timeout-seconds"] ?? "75", "host-timeout-seconds");
 const outputDirectory = resolve(values.output ?? `runs/${new Date().toISOString().replace(/[:.]/g, "-")}`);
 
-await Promise.all([assertReadable(primaryDeck), assertReadable(opponentDeck), assertReadable(forgeJar)]);
+await Promise.all([
+  assertReadable(primaryDeck),
+  assertReadable(opponentDeck),
+  assertReadable(forgeJar),
+  javaExecutable === "java" ? Promise.resolve() : assertReadable(javaExecutable),
+]);
 await mkdir(outputDirectory, { recursive: true });
 
 const startedAt = new Date().toISOString();
 const results = [];
 for (let gameNumber = 1; gameNumber <= games; gameNumber += 1) {
-  const game = await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, outputDirectory, engineClockSeconds, hostTimeoutSeconds });
+  const game = await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds });
   results.push(game);
   console.log(`Game ${gameNumber}/${games}: ${game.status}${game.winner ? ` (${game.winner})` : ""}`);
 }
