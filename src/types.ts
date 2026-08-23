@@ -2,6 +2,7 @@ export type GameStatus = "completed" | "draw" | "timed_out" | "failed";
 
 export interface GameResult {
   readonly gameNumber: number;
+  readonly seed: number | null;
   readonly status: GameStatus;
   readonly winner: "primary" | "opponent" | null;
   readonly turns: number | null;
@@ -22,5 +23,6 @@ export interface SimulationReport {
   readonly forgeJar: string;
   readonly engineClockSeconds: number;
   readonly hostTimeoutSeconds: number;
+  readonly baseSeed: number | null;
   readonly games: readonly GameResult[];
 }

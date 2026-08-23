@@ -13,6 +13,8 @@ export interface RunGameInput {
   readonly outputDirectory: string;
   readonly engineClockSeconds: number;
   readonly hostTimeoutSeconds: number;
+  readonly seed: number | null;
+  readonly includeGameLog: boolean;
 }
 
 export async function runGame(input: RunGameInput): Promise<GameResult> {
@@ -29,9 +31,10 @@ export async function runGame(input: RunGameInput): Promise<GameResult> {
     "-jar", resolve(input.forgeJar), "sim",
     "-d", "primary.dck", "opponent.dck",
     "-n", "1",
-    "-q",
     "-c", String(input.engineClockSeconds),
   ];
+  if (input.seed !== null) args.push("-s", String(input.seed));
+  if (!input.includeGameLog) args.push("-q");
   const javaExecutable = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
   const executed = await execute(
     javaExecutable,
@@ -45,18 +48,19 @@ export async function runGame(input: RunGameInput): Promise<GameResult> {
   await Promise.all([writeFile(stdoutPath, executed.stdout), writeFile(stderrPath, executed.stderr)]);
 
   if (executed.timedOut) {
-    return result(input.gameNumber, "timed_out", null, null, executed, "host timeout", stdoutPath, stderrPath);
+    return result(input.gameNumber, input.seed, "timed_out", null, null, executed, "host timeout", stdoutPath, stderrPath);
   }
   if (executed.spawnError) {
-    return result(input.gameNumber, "failed", null, null, executed, executed.spawnError, stdoutPath, stderrPath);
+    return result(input.gameNumber, input.seed, "failed", null, null, executed, executed.spawnError, stdoutPath, stderrPath);
   }
 
   const parsed = parseForgeOutput(executed.stdout, executed.exitCode);
-  return result(input.gameNumber, parsed.status, parsed.winner, parsed.turns, executed, parsed.failureReason, stdoutPath, stderrPath);
+  return result(input.gameNumber, input.seed, parsed.status, parsed.winner, parsed.turns, executed, parsed.failureReason, stdoutPath, stderrPath);
 }
 
 function result(
   gameNumber: number,
+  seed: number | null,
   status: GameResult["status"],
   winner: GameResult["winner"],
   turns: number | null,
@@ -65,7 +69,7 @@ function result(
   stdoutPath: string,
   stderrPath: string,
 ): GameResult {
-  return { gameNumber, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath };
+  return { gameNumber, seed, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath };
 }
 
 interface Executed {

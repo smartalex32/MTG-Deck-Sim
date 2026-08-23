@@ -5,7 +5,7 @@ import type { SimulationReport } from "./types.ts";
 
 const values = parseArguments(process.argv.slice(2));
 if (values.help) {
-  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--java <java>] [--output runs/latest]");
+  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--java <java>] [--seed <integer>] [--full-log] [--output runs/latest]");
   process.exit(0);
 }
 
@@ -14,6 +14,8 @@ const opponentDeck = required(values, "opponent");
 const forgeJar = required(values, "forge-jar");
 const javaExecutable = values.java ?? "java";
 const games = positiveInteger(required(values, "games"), "games");
+const baseSeed = values.seed === undefined ? null : safeInteger(values.seed, "seed");
+const includeGameLog = values["full-log"] === "true";
 const engineClockSeconds = positiveInteger(values["engine-clock-seconds"] ?? "60", "engine-clock-seconds");
 const hostTimeoutSeconds = positiveInteger(values["host-timeout-seconds"] ?? "75", "host-timeout-seconds");
 const outputDirectory = resolve(values.output ?? `runs/${new Date().toISOString().replace(/[:.]/g, "-")}`);
@@ -29,11 +31,13 @@ await mkdir(outputDirectory, { recursive: true });
 const startedAt = new Date().toISOString();
 const results = [];
 for (let gameNumber = 1; gameNumber <= games; gameNumber += 1) {
-  const game = await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds });
+  const seed = baseSeed === null ? null : baseSeed + gameNumber - 1;
+  if (seed !== null && !Number.isSafeInteger(seed)) throw new Error("seed sequence exceeds JavaScript safe integer range");
+  const game = await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog });
   results.push(game);
   console.log(`Game ${gameNumber}/${games}: ${game.status}${game.winner ? ` (${game.winner})` : ""}`);
 }
-const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, games: results };
+const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, baseSeed, games: results };
 await writeFile(resolve(outputDirectory, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(`Report written to ${resolve(outputDirectory, "report.json")}`);
 
@@ -43,7 +47,7 @@ function parseArguments(args: readonly string[]): Record<string, string | undefi
     const argument = args[index];
     if (!argument.startsWith("--")) throw new Error(`Unexpected argument: ${argument}`);
     const name = argument.slice(2);
-    if (name === "help") { parsed.help = "true"; continue; }
+    if (name === "help" || name === "full-log") { parsed[name] = "true"; continue; }
     const value = args[index + 1];
     if (!value || value.startsWith("--")) throw new Error(`Missing value for --${name}`);
     parsed[name] = value;
@@ -61,6 +65,12 @@ function required(values: Record<string, string | undefined>, name: string): str
 function positiveInteger(value: string, name: string): number {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`--${name} must be a positive integer`);
+  return number;
+}
+
+function safeInteger(value: string, name: string): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) throw new Error(`--${name} must be a safe integer`);
   return number;
 }
 

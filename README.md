@@ -24,21 +24,25 @@ The local environment needs Node 22, Java 17, and a directory containing the pin
 
 ```powershell
 node --experimental-strip-types .\src\cli.ts `
-  --primary .\decks\primary.dck `
-  --opponent .\decks\opponent.dck `
+  --primary .\fixtures\mono-green-landfall.dck `
+  --opponent .\fixtures\dimir-midrange.dck `
   --java .\.tools\temurin-17-jre\jdk-17.0.20+8-jre\bin\java.exe `
   --forge-jar .\.tools\forge-2.0.14\forge-gui-desktop-2.0.14-jar-with-dependencies.jar `
   --games 10 `
+  --seed 20260823 `
   --output .\runs\first-run
 ```
 
 Each game is executed in an isolated Java process. The command writes `report.json` plus per-game stdout/stderr logs below the output directory. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
+
+Use `--seed <integer>` to make the run reproducible; each successive game uses the next integer seed. Add `--full-log` when investigating Forge's detailed turn, cast, combat, life, and zone-change log entries.
 
 Docker artifacts remain in the repository for later Linux portability work, but Docker is not required for the current Windows testing path.
 
 ## Documentation
 
 - [Roadmap](docs/ROADMAP.md)
+- [Forge feasibility findings](docs/forge-feasibility.md)
 - [Agent guidance](AGENTS.md)
 
 ## Keeping Documentation Current

@@ -15,7 +15,7 @@ export function parseForgeOutput(stdout: string, exitCode: number | null): Parse
   const text = stdout.replace(/\r\n/g, "\n");
   const turns = findTurns(text);
 
-  if (/\b(draw|game is a draw|match is a draw)\b/i.test(text)) {
+  if (/^(?:the game is a draw|the match is a draw|game result: game \d+ ended in a draw!|stopping slow match as draw)$/im.test(text)) {
     return { status: "draw", winner: null, turns, failureReason: null };
   }
 
@@ -47,6 +47,9 @@ export function parseForgeOutput(stdout: string, exitCode: number | null): Parse
 }
 
 function findTurns(text: string): number | null {
-  const match = /\b(?:turns?|turn count)\s*[:=]?\s*(\d+)\b/i.exec(text);
-  return match ? Number(match[1]) : null;
+  const outcomeTurns = [...text.matchAll(/\bgame outcome:\s*turn\s+(\d+)\b/gi)];
+  if (outcomeTurns.length > 0) return Number(outcomeTurns.at(-1)![1]);
+
+  const turns = [...text.matchAll(/\b(?:turns?|turn count)\s*[:=]?\s*(\d+)\b/gi)];
+  return turns.length > 0 ? Number(turns.at(-1)![1]) : null;
 }
