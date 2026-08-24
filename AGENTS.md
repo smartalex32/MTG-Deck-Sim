@@ -40,4 +40,5 @@ Before delegating:
 - Complete the scoped work, including applicable tests and documentation updates, before opening a pull request.
 - Push the branch and create a pull request when the feature or milestone is complete.
 - Do not merge a pull request unless explicitly requested.
+- Check whether the Codex GitHub connector can access the repository and use that connection when available.
 - If no usable remote repository or pull-request host is configured, report that blocker after completing the local branch work and commit.
