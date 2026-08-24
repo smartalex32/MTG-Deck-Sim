@@ -33,7 +33,7 @@ Three isolated one-game Standard runs completed successfully with no timeouts or
 
 The wall-time figure includes JVM/Forge startup and card-data loading. It is an initial Windows baseline, not a throughput claim for a Linux deployment.
 
-Forge's native `-n 3` batch mode completed the same fixture pairing in 27.1 seconds, compared with approximately 50.6 seconds for three isolated processes. It is therefore a useful future throughput optimization, but it sacrifices per-game process isolation and needs a separate result splitter before it can replace the current executor.
+Forge's native `-n 3` batch mode completed the same fixture pairing in 27.1 seconds, compared with approximately 50.6 seconds for three isolated processes. A later measured `-n 25` batch completed in 101.3 seconds (14.8 games/minute; mean engine-reported game time 3.4 seconds, p95 11.2 seconds), compared with the isolated 10-game warm-up at roughly 1.8 games/minute. This is an approximately 8.3× Windows throughput improvement from reusing one JVM. Batch mode is therefore the recommended normal execution path, but it sacrifices per-game process isolation and needs a separate result splitter and retry strategy before it can replace the current executor.
 
 ## Engine Coverage Warnings
 

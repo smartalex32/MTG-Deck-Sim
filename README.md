@@ -39,6 +39,10 @@ Use `--seed <integer>` to make the run reproducible; each successive game uses t
 
 Docker artifacts remain in the repository for later Linux portability work, but Docker is not required for the current Windows testing path.
 
+## Batch-Mode Finding
+
+Forge's native `sim -n <count>` mode reuses one JVM and is substantially faster than the current isolated runner: the pinned fixtures completed 25 batch games at 14.8 games/minute on the Phase 0 Windows machine, versus roughly 1.8 games/minute with one JVM per game. The CLI remains isolated until a batch result splitter and retry strategy are implemented; use native batching for exploratory/manual throughput checks only.
+
 ## Documentation
 
 - [Roadmap](docs/ROADMAP.md)
