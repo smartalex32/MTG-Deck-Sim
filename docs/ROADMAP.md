@@ -51,3 +51,20 @@ Build a containerized TypeScript CLI prototype—not the web app—that runs rep
 - The production deployment target is a Linux machine. Docker Compose will be used to provide repeatable setup and operation after the local spike is validated.
 - GPL-compatible distribution is acceptable in principle, subject to documented obligations and legal review.
 - Forge remains a replaceable external process; no product code directly imports Forge internals.
+
+## Phase 1 — Application Foundation
+
+Turn the validated simulation spike into the first usable deck-analysis workspace while retaining Forge as an external, replaceable process.
+
+### Progress
+
+- **Completed:** A responsive React/Vite DeckLab dashboard based on the approved visual direction. It includes an active-deck workspace, performance summary, matchup cards and filter control, evidence-based insight panel, engine-status treatment, and simulation activity state.
+- **Current limitation:** UI values are representative local data. The run button and queue state are visual-only; no API, database, authentication, job queue, or live Forge execution is wired to the interface yet.
+
+### Next Work
+
+- Define a small application API around immutable deck inputs and the existing CLI report format.
+- Add a local job queue that runs native Forge batches and retains logs/artifacts safely.
+- Persist decks, run metadata, results, and normalized telemetry, then replace dashboard mock data with real reports.
+- Add run-detail views that support the product's main questions: actions taken, matchup performance, and underperforming cards or game states.
+- Validate the end-to-end workflow locally before packaging it for Linux with Docker.

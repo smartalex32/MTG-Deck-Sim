@@ -4,7 +4,7 @@ A self-hostable automated playtesting and deck-analysis platform for Magic: The 
 
 ## Current Status
 
-**Phase 0 — Forge feasibility is complete.** The decision is to proceed with Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The web application, database, queue, and frontend have not been implemented.
+**Phase 0 — Forge feasibility is complete. Phase 1 UI foundation is implemented.** The decision is to proceed with Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The new DeckLab dashboard is a responsive React/Vite prototype that presents the intended deck-analysis workspace; it currently uses representative local data and is not yet connected to the CLI, persistent storage, or a job queue.
 
 The current repository content is:
 
@@ -13,10 +13,22 @@ The current repository content is:
 - A Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
 - Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, deck content hashes/provenance, outcome rates, duration/turn percentiles, telemetry-event coverage, and known Forge card-script warnings.
 - A completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
+- A responsive DeckLab dashboard with deck summary, performance metrics, matchup drill-down, evidence-based insights, simulation activity, and UI-only controls for queuing a batch or filtering matchups.
 
 ## Current Scope
 
-The next implementation work is to obtain pinned Standard fixtures and a pinned Forge release, then run the CLI locally on Windows. That validation will establish telemetry access, reproducibility, performance, fault isolation, and GPL-3.0 distribution considerations before any production web-app architecture is adopted. The deployment target remains a Linux machine; Docker portability validation is deferred until the local spike is proven.
+The next implementation work is to connect the dashboard to a minimal application API and simulation queue, replacing the representative UI data with persisted run reports. The deployment target remains a Linux machine; Docker portability validation is deferred until the local application workflow is proven.
+
+## Running the Dashboard
+
+Install dependencies once, then start the local development server:
+
+```powershell
+npm install
+npm run dev
+```
+
+Open the local URL printed by Vite (normally `http://localhost:5173`). Use `npm run build` for a production build. The existing Forge CLI remains available through `npm run simulate -- <arguments>`.
 
 ## Running the Phase 0 CLI on Windows
 
