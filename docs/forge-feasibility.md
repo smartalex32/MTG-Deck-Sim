@@ -14,7 +14,7 @@ Status: in progress. This records observed behavior for the pinned Phase 0 engin
 - Headless `sim` mode runs AI-versus-AI constructed games from a Node-managed child process.
 - Forge 2.0.14 loads `.dck` files only from its user-data constructed-deck directory. Its `-D` option is implemented for tournament deck-directory loading, not ordinary two-deck simulations.
 - The runner creates a separate Forge `APPDATA` root for every game, copies each fixture to its constructed-deck directory, and uses only fixed command arguments.
-- Forge supports `-s <seed>` and sets its shared `MyRandom` provider to `new Random(seed)`. Two separate runs with seed `424242` produced the same opponent winner and terminal turn 7.
+- Forge supports `-s <seed>` and sets its shared `MyRandom` provider to `new Random(seed)`. Two separate isolated full-log runs with seed `424242` produced the same opponent winner and terminal turn 7; their normalized 79-event telemetry files were byte-for-byte identical (SHA-256 `d0cbcd4019a5d0bd6e16a047853c928e25b69aea2413bdcc1362993263941326`). This establishes replay for the currently normalized event subset, not for raw Forge logs or every engine state.
 - Quiet mode emits terminal game outcomes. Full-log mode emits useful textual telemetry including turn starts, casts, land plays, combat, damage, life changes, mulligans, and zone changes.
 - The source has typed `GameEvent` records and an `IGameEventVisitor` pipeline, including `GameEventGameOutcome`, `GameEventLandPlayed`, `GameEventSpellAbilityCast`, combat, damage, life, mulligan, and zone-change events. A future telemetry patch can subscribe there and emit application-owned JSONL; no such Forge modification has been made in Phase 0.
 - A conservative Node telemetry prototype normalized one captured full log into 79 application-owned events: 2 mulligans, 14 turns, 12 land plays, 11 casts, 7 activations, 17 combat-damage events, 11 life changes, and 5 graveyard moves. It recognizes only stable log prefixes and preserves raw logs for all other information.
@@ -48,7 +48,7 @@ The native batch run emitted card-script warnings for `We Say Thee Nay!` (`SVar 
 ## Open Questions
 
 - Implement or rule out a result splitter for native Forge `-n` batch mode.
-- Verify replay beyond terminal result, including full event ordering.
+- Decide whether raw-log and complete engine-state replay are needed beyond the verified normalized event subset.
 - Define and test the minimum telemetry parser or JSONL hook needed for Phase 1.
 - Exercise engine timeout, host timeout, invalid deck, and interrupted-process handling.
 - Benchmark on the eventual Linux deployment target and complete the GPL-3.0 distribution assessment.
