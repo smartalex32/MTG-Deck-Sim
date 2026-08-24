@@ -42,8 +42,9 @@ The native batch run emitted card-script warnings for `We Say Thee Nay!` (`SVar 
 ## Failure-Path Checks
 
 - A non-deck text file copied as `primary.dck` produced Forge's deck-load error and is classified as `failed` with reason `invalid or unreadable deck`.
-- A one-second host timeout terminated the Java child process and is classified as `timed_out` with reason `host timeout`.
-- Neither case prevented report generation or affected later runs.
+- A two-game invalid-deck drill classified both isolated children as `failed` with reason `invalid or unreadable deck` and still produced the aggregate report.
+- A two-game run with a one-second host timeout terminated both Java children and classified each as `timed_out` with reason `host timeout`.
+- Neither failure type prevented the next scheduled game from running or prevented aggregate report generation.
 
 ## Open Questions
 
