@@ -39,6 +39,7 @@ export interface GameResult {
   readonly telemetryEventCount: number;
   readonly telemetryEventCounts: Partial<Record<TelemetryEventType, number>>;
   readonly diagnostics: readonly ForgeDiagnostic[];
+  readonly batchNumber: number | null;
 }
 
 export interface MetricDistribution {
@@ -82,6 +83,8 @@ export interface SimulationReport {
   readonly forgeJar: string;
   readonly engineClockSeconds: number;
   readonly hostTimeoutSeconds: number;
+  readonly executionMode: "isolated" | "batch";
+  readonly batchSize: number;
   readonly baseSeed: number | null;
   readonly games: readonly GameResult[];
   readonly summary: SimulationSummary;

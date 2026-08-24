@@ -8,7 +8,7 @@ function game(overrides: Partial<GameResult>): GameResult {
     gameNumber: 1, seed: 1, status: "completed", winner: "primary", turns: 5, elapsedMs: 1000,
     peakRssKb: null, exitCode: 0, failureReason: null, stdoutPath: "stdout.log", stderrPath: "stderr.log",
     telemetryPath: "telemetry.json", telemetryEventCount: 2, telemetryEventCounts: { SPELL_CAST: 2 },
-    diagnostics: [],
+    diagnostics: [], batchNumber: null,
     ...overrides,
   };
 }

@@ -38,7 +38,7 @@ export async function runGame(input: RunGameInput): Promise<GameResult> {
   if (input.seed !== null) args.push("-s", String(input.seed));
   if (!input.includeGameLog) args.push("-q");
   const javaExecutable = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
-  const executed = await execute(
+  const executed = await executeForge(
     javaExecutable,
     args,
     dirname(resolve(input.forgeJar)),
@@ -80,7 +80,7 @@ function result(
   telemetryEventCounts: GameResult["telemetryEventCounts"],
   diagnostics: GameResult["diagnostics"],
 ): GameResult {
-  return { gameNumber, seed, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath, telemetryPath, telemetryEventCount, telemetryEventCounts, diagnostics };
+  return { gameNumber, seed, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath, telemetryPath, telemetryEventCount, telemetryEventCounts, diagnostics, batchNumber: null };
 }
 
 function countTelemetryEvents(events: ReturnType<typeof normalizeForgeLog>): GameResult["telemetryEventCounts"] {
@@ -89,7 +89,7 @@ function countTelemetryEvents(events: ReturnType<typeof normalizeForgeLog>): Gam
   return counts;
 }
 
-interface Executed {
+export interface Executed {
   readonly stdout: string;
   readonly stderr: string;
   readonly exitCode: number | null;
@@ -99,7 +99,7 @@ interface Executed {
   readonly spawnError: string | null;
 }
 
-async function execute(
+export async function executeForge(
   command: string,
   args: readonly string[],
   cwd: string,

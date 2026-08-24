@@ -29,11 +29,12 @@ node --experimental-strip-types .\src\cli.ts `
   --java .\.tools\temurin-17-jre\jdk-17.0.20+8-jre\bin\java.exe `
   --forge-jar .\.tools\forge-2.0.14\forge-gui-desktop-2.0.14-jar-with-dependencies.jar `
   --games 10 `
+  --batch-size 10 `
   --seed 20260823 `
   --output .\runs\first-run
 ```
 
-Each game is executed in an isolated Java process. The command writes `report.json`, including immutable SHA-256 deck pins and fixture provenance when available, plus a deterministic `summary` section and per-game stdout/stderr logs below the output directory. With `--full-log`, it also writes a conservative `telemetry.json` event stream per game and reports event coverage by type. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
+By default each game is executed in an isolated Java process. Set `--batch-size <count>` to run that many games in one Forge JVM; the runner retains the batch's raw logs and splits Forge's terminal records into individual game results. The command writes `report.json`, including immutable SHA-256 deck pins and fixture provenance when available, plus a deterministic `summary` section and per-game stdout/stderr logs below the output directory. With `--full-log`, it also writes a conservative `telemetry.json` event stream per game and reports event coverage by type. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
 
 Use `--seed <integer>` to make the run reproducible; each successive game uses the next integer seed. Add `--full-log` when investigating Forge's detailed turn, cast, combat, life, and zone-change log entries.
 
@@ -41,7 +42,7 @@ Docker artifacts remain in the repository for later Linux portability work, but 
 
 ## Batch-Mode Finding
 
-Forge's native `sim -n <count>` mode reuses one JVM and is substantially faster than the current isolated runner: the pinned fixtures completed 25 batch games at 14.8 games/minute on the Phase 0 Windows machine, versus roughly 1.8 games/minute with one JVM per game. The CLI remains isolated until a batch result splitter and retry strategy are implemented; use native batching for exploratory/manual throughput checks only.
+Forge's native `sim -n <count>` mode reuses one JVM and is substantially faster than the isolated runner: the pinned fixtures completed 25 batch games at 14.8 games/minute on the Phase 0 Windows machine, versus roughly 1.8 games/minute with one JVM per game. The CLI supports this through `--batch-size`; it retains raw batch logs and creates game-level results and telemetry artifacts. Use isolated runs (`--batch-size 1`) for retry, debugging, and targeted full-log investigation.
 
 ## Documentation
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseForgeOutput } from "../src/parser.ts";
+import { parseForgeOutput, splitForgeBatchOutput } from "../src/parser.ts";
 
 test("parses a primary-player win and turn count", () => {
   assert.deepEqual(parseForgeOutput("Player 1 has won\nTurns: 8\n", 0), {
@@ -48,4 +48,18 @@ test("classifies Forge deck-load failures", () => {
   assert.deepEqual(parseForgeOutput("Could not load deck - primary.dck, match cannot start", 0), {
     status: "failed", winner: null, turns: null, failureReason: "invalid or unreadable deck",
   });
+});
+
+test("splits native Forge batch output into game-scoped results", () => {
+  const games = splitForgeBatchOutput([
+    "startup text",
+    "Game Outcome: Turn 6",
+    "Game Result: Game 1 ended in 3012 ms. Ai(1)-Primary has won!",
+    "Game Outcome: Turn 9",
+    "Game Result: Game 2 ended in 4877 ms. Ai(2)-Opponent has won!",
+  ].join("\n"));
+  assert.deepEqual(games.map((game) => ({ number: game.gameNumber, elapsedMs: game.elapsedMs, winner: game.parsed.winner, turns: game.parsed.turns })), [
+    { number: 1, elapsedMs: 3012, winner: "primary", turns: 6 },
+    { number: 2, elapsedMs: 4877, winner: "opponent", turns: 9 },
+  ]);
 });

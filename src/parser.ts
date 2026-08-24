@@ -7,6 +7,33 @@ export interface ParsedForgeOutput {
   readonly failureReason: string | null;
 }
 
+export interface ParsedBatchGame {
+  readonly gameNumber: number;
+  readonly output: string;
+  readonly elapsedMs: number;
+  readonly parsed: ParsedForgeOutput;
+}
+
+/** Splits Forge's stable native-batch terminal records into game-scoped output. */
+export function splitForgeBatchOutput(stdout: string): readonly ParsedBatchGame[] {
+  const text = stdout.replace(/\r\n/g, "\n");
+  const marker = /^Game Result: Game (\d+) ended in (\d+) ms\..*$/gm;
+  const games: ParsedBatchGame[] = [];
+  let start = 0;
+  for (const match of text.matchAll(marker)) {
+    const end = match.index! + match[0].length;
+    const output = text.slice(start, end);
+    games.push({
+      gameNumber: Number(match[1]),
+      output,
+      elapsedMs: Number(match[2]),
+      parsed: parseForgeOutput(output, 0),
+    });
+    start = end;
+  }
+  return games;
+}
+
 /**
  * Parses only stable, documented result shapes. Unrecognized output remains a
  * failure so that Phase 0 records a parser gap instead of inventing outcomes.

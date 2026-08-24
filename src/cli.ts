@@ -1,13 +1,14 @@
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runGame } from "./runner.ts";
+import { runBatch } from "./batch-runner.ts";
 import { summarizeGames } from "./metrics.ts";
 import { describeDeck } from "./fixtures.ts";
 import type { SimulationReport } from "./types.ts";
 
 const values = parseArguments(process.argv.slice(2));
 if (values.help) {
-  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--java <java>] [--seed <integer>] [--full-log] [--output runs/latest]");
+  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--batch-size <count>] [--java <java>] [--seed <integer>] [--full-log] [--output runs/latest]");
   process.exit(0);
 }
 
@@ -16,6 +17,7 @@ const opponentDeck = required(values, "opponent");
 const forgeJar = required(values, "forge-jar");
 const javaExecutable = values.java ?? "java";
 const games = positiveInteger(required(values, "games"), "games");
+const batchSize = positiveInteger(values["batch-size"] ?? "1", "batch-size");
 const baseSeed = values.seed === undefined ? null : safeInteger(values.seed, "seed");
 const includeGameLog = values["full-log"] === "true";
 const engineClockSeconds = positiveInteger(values["engine-clock-seconds"] ?? "60", "engine-clock-seconds");
@@ -33,14 +35,18 @@ await mkdir(outputDirectory, { recursive: true });
 
 const startedAt = new Date().toISOString();
 const results = [];
-for (let gameNumber = 1; gameNumber <= games; gameNumber += 1) {
+for (let gameNumber = 1, batchNumber = 1; gameNumber <= games; batchNumber += 1) {
   const seed = baseSeed === null ? null : baseSeed + gameNumber - 1;
   if (seed !== null && !Number.isSafeInteger(seed)) throw new Error("seed sequence exceeds JavaScript safe integer range");
-  const game = await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog });
-  results.push(game);
-  console.log(`Game ${gameNumber}/${games}: ${game.status}${game.winner ? ` (${game.winner})` : ""}`);
+  const count = Math.min(batchSize, games - gameNumber + 1);
+  const batchResults = batchSize === 1
+    ? [await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog })]
+    : await runBatch({ batchNumber, firstGameNumber: gameNumber, gameCount: count, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog });
+  results.push(...batchResults);
+  for (const game of batchResults) console.log(`Game ${game.gameNumber}/${games}: ${game.status}${game.winner ? ` (${game.winner})` : ""}`);
+  gameNumber += count;
 }
-const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), primaryDeckPin, opponentDeckPin, forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, baseSeed, games: results, summary: summarizeGames(results) };
+const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), primaryDeckPin, opponentDeckPin, forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, executionMode: batchSize === 1 ? "isolated" : "batch", batchSize, baseSeed, games: results, summary: summarizeGames(results) };
 await writeFile(resolve(outputDirectory, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(`Report written to ${resolve(outputDirectory, "report.json")}`);
 
