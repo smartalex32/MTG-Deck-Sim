@@ -33,7 +33,7 @@ node --experimental-strip-types .\src\cli.ts `
   --output .\runs\first-run
 ```
 
-Each game is executed in an isolated Java process. The command writes `report.json` plus per-game stdout/stderr logs below the output directory. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
+Each game is executed in an isolated Java process. The command writes `report.json` plus per-game stdout/stderr logs below the output directory. With `--full-log`, it also writes a conservative `telemetry.json` event stream per game. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
 
 Use `--seed <integer>` to make the run reproducible; each successive game uses the next integer seed. Add `--full-log` when investigating Forge's detailed turn, cast, combat, life, and zone-change log entries.
 

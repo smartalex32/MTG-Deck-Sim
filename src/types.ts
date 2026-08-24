@@ -12,6 +12,8 @@ export interface GameResult {
   readonly failureReason: string | null;
   readonly stdoutPath: string;
   readonly stderrPath: string;
+  readonly telemetryPath: string | null;
+  readonly telemetryEventCount: number;
 }
 
 export interface SimulationReport {
