@@ -6,10 +6,10 @@ Build a containerized TypeScript CLI prototype—not the web app—that runs rep
 
 ### Progress
 
-- **Implemented:** Windows/Node-first TypeScript CLI foundation, process-isolated and native-batch execution modes, raw batch and per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
-- **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, completed bundled-deck and Standard-fixture smoke games, same-seed replay (matching winner, turn count, and byte-identical normalized telemetry across independent processes), and two-game invalid-deck/host-timeout continuation drills.
-- **Evidence:** [Forge feasibility findings](forge-feasibility.md) records the pinned engine, source-level integration facts, initial Windows measurements, batch-mode comparison, and observed card-coverage warnings.
-- **Pending Windows validation:** final go/no-go report. Java/Forge execution, pinned deck fixtures, telemetry/reproducibility investigation, failure drills, a GPL-3.0 technical licensing note, and native-batch throughput validation are complete.
+- **Completed:** Windows/Node-first TypeScript CLI foundation, process-isolated and native-batch execution modes, raw batch and per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
+- **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, completed bundled-deck and Standard-fixture smoke games, same-seed replay (matching winner, turn count, and byte-identical normalized telemetry across independent processes), two-game invalid-deck/host-timeout continuation drills, and a 25-game native-batch CLI run with 25/25 completed games.
+- **Decision:** [Proceed with limitations](phase-0-decision.md). Forge is the external rules engine; batch runs provide normal throughput, while isolated full-log reruns support investigations. Current evidence applies only to the pinned 1v1 fixtures and Windows.
+- **Deferred to Phase 1+:** Linux/Docker validation, user-supplied deck benchmarking, Commander/multiplayer behavior, an authoritative Forge event hook, and any production web-app architecture.
 - **Deferred portability work:** Docker build and Linux validation, after the local spike is proven.
 
 ### Implementation

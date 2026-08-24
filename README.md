@@ -4,7 +4,7 @@ A self-hostable automated playtesting and deck-analysis platform for Magic: The 
 
 ## Current Status
 
-The project is in **Phase 0 — Forge feasibility**. The web application, database, queue, and frontend have not been implemented.
+**Phase 0 — Forge feasibility is complete.** The decision is to proceed with Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The web application, database, queue, and frontend have not been implemented.
 
 The current repository content is:
 
@@ -52,6 +52,7 @@ Forge's native `sim -n <count>` mode reuses one JVM and is substantially faster 
 - [Forge feasibility findings](docs/forge-feasibility.md)
 - [Forge licensing note](docs/licensing.md)
 - [Forge integration decision](docs/decisions/0001-forge-process-integration.md)
+- [Phase 0 decision](docs/phase-0-decision.md)
 - [Agent guidance](AGENTS.md)
 
 ## Keeping Documentation Current
