@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { parseForgeOutput } from "./parser.ts";
+import { parseForgeDiagnostics } from "./diagnostics.ts";
 import { normalizeForgeLog } from "./telemetry.ts";
 import type { GameResult } from "./types.ts";
 
@@ -47,20 +48,21 @@ export async function runGame(input: RunGameInput): Promise<GameResult> {
   const stdoutPath = join(gameDirectory, "stdout.log");
   const stderrPath = join(gameDirectory, "stderr.log");
   await Promise.all([writeFile(stdoutPath, executed.stdout), writeFile(stderrPath, executed.stderr)]);
+  const diagnostics = parseForgeDiagnostics(`${executed.stdout}\n${executed.stderr}`);
   const telemetry = input.includeGameLog ? normalizeForgeLog(executed.stdout) : null;
   const telemetryEventCounts = telemetry === null ? {} : countTelemetryEvents(telemetry);
   const telemetryPath = telemetry === null ? null : join(gameDirectory, "telemetry.json");
   if (telemetryPath !== null) await writeFile(telemetryPath, `${JSON.stringify(telemetry, null, 2)}\n`);
 
   if (executed.timedOut) {
-    return result(input.gameNumber, input.seed, "timed_out", null, null, executed, "host timeout", stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts);
+    return result(input.gameNumber, input.seed, "timed_out", null, null, executed, "host timeout", stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts, diagnostics);
   }
   if (executed.spawnError) {
-    return result(input.gameNumber, input.seed, "failed", null, null, executed, executed.spawnError, stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts);
+    return result(input.gameNumber, input.seed, "failed", null, null, executed, executed.spawnError, stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts, diagnostics);
   }
 
   const parsed = parseForgeOutput(executed.stdout, executed.exitCode);
-  return result(input.gameNumber, input.seed, parsed.status, parsed.winner, parsed.turns, executed, parsed.failureReason, stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts);
+  return result(input.gameNumber, input.seed, parsed.status, parsed.winner, parsed.turns, executed, parsed.failureReason, stdoutPath, stderrPath, telemetryPath, telemetry?.length ?? 0, telemetryEventCounts, diagnostics);
 }
 
 function result(
@@ -76,8 +78,9 @@ function result(
   telemetryPath: string | null,
   telemetryEventCount: number,
   telemetryEventCounts: GameResult["telemetryEventCounts"],
+  diagnostics: GameResult["diagnostics"],
 ): GameResult {
-  return { gameNumber, seed, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath, telemetryPath, telemetryEventCount, telemetryEventCounts };
+  return { gameNumber, seed, status, winner, turns, elapsedMs: executed.elapsedMs, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode, failureReason, stdoutPath, stderrPath, telemetryPath, telemetryEventCount, telemetryEventCounts, diagnostics };
 }
 
 function countTelemetryEvents(events: ReturnType<typeof normalizeForgeLog>): GameResult["telemetryEventCounts"] {

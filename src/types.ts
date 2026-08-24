@@ -1,5 +1,12 @@
 export type GameStatus = "completed" | "draw" | "timed_out" | "failed";
 
+export interface ForgeDiagnostic {
+  readonly code: "CARD_SCRIPT_MISSING_SVAR";
+  readonly severity: "warning";
+  readonly card: string | null;
+  readonly message: string;
+}
+
 export interface GameResult {
   readonly gameNumber: number;
   readonly seed: number | null;
@@ -15,6 +22,7 @@ export interface GameResult {
   readonly telemetryPath: string | null;
   readonly telemetryEventCount: number;
   readonly telemetryEventCounts: Partial<Record<TelemetryEventType, number>>;
+  readonly diagnostics: readonly ForgeDiagnostic[];
 }
 
 export interface MetricDistribution {
@@ -39,6 +47,11 @@ export interface SimulationSummary {
     readonly gamesWithTelemetry: number;
     readonly eventCount: number;
     readonly byType: Record<TelemetryEventType, number>;
+  };
+  readonly diagnostics: {
+    readonly count: number;
+    readonly cardScriptWarningCount: number;
+    readonly affectedCards: readonly string[];
   };
 }
 

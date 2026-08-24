@@ -37,7 +37,7 @@ Forge's native `-n 3` batch mode completed the same fixture pairing in 27.1 seco
 
 ## Engine Coverage Warnings
 
-The native batch run emitted card-script warnings for `We Say Thee Nay!` (`SVar 'Any'`) and `Mightform Harmonizer` (`SVar 'Double'`). Forge still completed the games, but these warnings mean this fixture pairing is suitable for control-path testing only until the affected interactions are manually verified or replaced with supported fixtures. Treat such warnings as structured engine-compatibility findings, not as silently acceptable output.
+The native batch run emitted card-script warnings for `We Say Thee Nay!` (`SVar 'Any'`) and `Mightform Harmonizer` (`SVar 'Double'`). The runner now extracts the observed stable `SVar` warning forms from stdout/stderr into each game's `diagnostics` array and exposes totals plus affected cards in the report summary. Forge still completed the games, but these warnings mean this fixture pairing is suitable for control-path testing only until the affected interactions are manually verified or replaced with supported fixtures. Treat such warnings as structured engine-compatibility findings, not as silently acceptable output.
 
 ## Failure-Path Checks
 

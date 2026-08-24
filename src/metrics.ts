@@ -18,6 +18,7 @@ export function summarizeGames(games: readonly GameResult[]): SimulationSummary 
   const primaryWins = completed.filter((game) => game.winner === "primary").length;
   const opponentWins = completed.filter((game) => game.winner === "opponent").length;
   const decisiveGames = primaryWins + opponentWins;
+  const diagnostics = games.flatMap((game) => game.diagnostics);
   return {
     requestedGames: games.length,
     completedGames: completed.length,
@@ -34,6 +35,11 @@ export function summarizeGames(games: readonly GameResult[]): SimulationSummary 
       gamesWithTelemetry: games.filter((game) => game.telemetryPath !== null).length,
       eventCount: games.reduce((sum, game) => sum + game.telemetryEventCount, 0),
       byType: telemetryByType,
+    },
+    diagnostics: {
+      count: diagnostics.length,
+      cardScriptWarningCount: diagnostics.filter((diagnostic) => diagnostic.code === "CARD_SCRIPT_MISSING_SVAR").length,
+      affectedCards: [...new Set(diagnostics.flatMap((diagnostic) => diagnostic.card === null ? [] : [diagnostic.card]))].sort(),
     },
   };
 }

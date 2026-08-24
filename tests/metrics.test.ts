@@ -8,6 +8,7 @@ function game(overrides: Partial<GameResult>): GameResult {
     gameNumber: 1, seed: 1, status: "completed", winner: "primary", turns: 5, elapsedMs: 1000,
     peakRssKb: null, exitCode: 0, failureReason: null, stdoutPath: "stdout.log", stderrPath: "stderr.log",
     telemetryPath: "telemetry.json", telemetryEventCount: 2, telemetryEventCounts: { SPELL_CAST: 2 },
+    diagnostics: [],
     ...overrides,
   };
 }
@@ -27,5 +28,6 @@ test("summarizes outcomes, distributions, and telemetry coverage", () => {
       gamesWithTelemetry: 2, eventCount: 4,
       byType: { TURN_STARTED: 0, MULLIGAN: 0, LAND_PLAYED: 4, SPELL_CAST: 2, ABILITY_ACTIVATED: 0, COMBAT_DAMAGE: 0, LIFE_CHANGED: 0, CARD_TO_GRAVEYARD: 0 },
     },
+    diagnostics: { count: 0, cardScriptWarningCount: 0, affectedCards: [] },
   });
 });

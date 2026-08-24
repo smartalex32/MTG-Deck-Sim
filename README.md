@@ -11,7 +11,7 @@ The current repository content is:
 - [`AGENTS.md`](AGENTS.md): collaboration and delegation guidance.
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the approved Phase 0 Forge feasibility-spike plan.
 - A Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
-- Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, outcome rates, duration/turn percentiles, and telemetry-event coverage.
+- Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, outcome rates, duration/turn percentiles, telemetry-event coverage, and known Forge card-script warnings.
 - A completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
 
 ## Current Scope
