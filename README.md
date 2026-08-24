@@ -43,6 +43,7 @@ Docker artifacts remain in the repository for later Linux portability work, but 
 
 - [Roadmap](docs/ROADMAP.md)
 - [Forge feasibility findings](docs/forge-feasibility.md)
+- [Forge licensing note](docs/licensing.md)
 - [Agent guidance](AGENTS.md)
 
 ## Keeping Documentation Current
