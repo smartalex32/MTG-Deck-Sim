@@ -35,7 +35,8 @@ export async function runBatch(input: RunBatchInput): Promise<readonly GameResul
   if (input.seed !== null) args.push("-s", String(input.seed));
   if (!input.includeGameLog) args.push("-q");
   const java = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
-  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * 1000, { APPDATA: appData });
+  // The configured host timeout is a per-game budget; a batch has one JVM but many games.
+  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * input.gameCount * 1000, { APPDATA: appData });
   await Promise.all([writeFile(join(batchDirectory, "stdout.log"), executed.stdout), writeFile(join(batchDirectory, "stderr.log"), executed.stderr)]);
   const parsedGames = splitForgeBatchOutput(executed.stdout);
   const results: GameResult[] = [];
