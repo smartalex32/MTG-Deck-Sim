@@ -6,7 +6,7 @@ Build a containerized TypeScript CLI prototype—not the web app—that runs rep
 
 ### Progress
 
-- **Implemented:** Windows/Node-first TypeScript CLI foundation, one-process-per-game isolation, per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
+- **Implemented:** Windows/Node-first TypeScript CLI foundation, one-process-per-game isolation, per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
 - **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, completed bundled-deck and Standard-fixture smoke games, and same-seed replay (matching winner and turn count across independent processes).
 - **Evidence:** [Forge feasibility findings](forge-feasibility.md) records the pinned engine, source-level integration facts, initial Windows measurements, batch-mode comparison, and observed card-coverage warnings.
 - **Pending Windows validation:** Java/Forge execution, pinned deck fixtures, telemetry/reproducibility investigation, failure drills, benchmarking, licensing assessment, and the final go/no-go report.

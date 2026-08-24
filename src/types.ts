@@ -7,6 +7,22 @@ export interface ForgeDiagnostic {
   readonly message: string;
 }
 
+export interface FixtureMetadata {
+  readonly fileName: string;
+  readonly archetype: string;
+  readonly format: string;
+  readonly sourceUrl: string;
+  readonly event: string;
+  readonly eventDate: string;
+  readonly retrievedAt: string;
+}
+
+export interface DeckPin {
+  readonly path: string;
+  readonly sha256: string;
+  readonly fixture: FixtureMetadata | null;
+}
+
 export interface GameResult {
   readonly gameNumber: number;
   readonly seed: number | null;
@@ -61,6 +77,8 @@ export interface SimulationReport {
   readonly completedAt: string;
   readonly primaryDeck: string;
   readonly opponentDeck: string;
+  readonly primaryDeckPin: DeckPin;
+  readonly opponentDeckPin: DeckPin;
   readonly forgeJar: string;
   readonly engineClockSeconds: number;
   readonly hostTimeoutSeconds: number;
