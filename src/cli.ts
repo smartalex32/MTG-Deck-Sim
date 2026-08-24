@@ -1,6 +1,7 @@
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { runGame } from "./runner.ts";
+import { summarizeGames } from "./metrics.ts";
 import type { SimulationReport } from "./types.ts";
 
 const values = parseArguments(process.argv.slice(2));
@@ -37,7 +38,7 @@ for (let gameNumber = 1; gameNumber <= games; gameNumber += 1) {
   results.push(game);
   console.log(`Game ${gameNumber}/${games}: ${game.status}${game.winner ? ` (${game.winner})` : ""}`);
 }
-const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, baseSeed, games: results };
+const report: SimulationReport = { schemaVersion: 1, startedAt, completedAt: new Date().toISOString(), primaryDeck: resolve(primaryDeck), opponentDeck: resolve(opponentDeck), forgeJar: resolve(forgeJar), engineClockSeconds, hostTimeoutSeconds, baseSeed, games: results, summary: summarizeGames(results) };
 await writeFile(resolve(outputDirectory, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(`Report written to ${resolve(outputDirectory, "report.json")}`);
 

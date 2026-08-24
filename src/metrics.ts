@@ -1,0 +1,57 @@
+import type { GameResult, SimulationSummary, TelemetryEventType } from "./types.ts";
+
+const telemetryEventTypes: readonly TelemetryEventType[] = [
+  "TURN_STARTED", "MULLIGAN", "LAND_PLAYED", "SPELL_CAST", "ABILITY_ACTIVATED", "COMBAT_DAMAGE", "LIFE_CHANGED", "CARD_TO_GRAVEYARD",
+];
+
+/** Produces stable, presentation-independent metrics from one isolated-game run. */
+export function summarizeGames(games: readonly GameResult[]): SimulationSummary {
+  const completed = games.filter((game) => game.status === "completed");
+  const durations = games.map((game) => game.elapsedMs);
+  const turns = completed.flatMap((game) => game.turns === null ? [] : [game.turns]);
+  const telemetryByType = Object.fromEntries(telemetryEventTypes.map((type) => [type, 0])) as Record<TelemetryEventType, number>;
+  for (const game of games) {
+    for (const [type, count] of Object.entries(game.telemetryEventCounts)) {
+      telemetryByType[type as TelemetryEventType] += count;
+    }
+  }
+  const primaryWins = completed.filter((game) => game.winner === "primary").length;
+  const opponentWins = completed.filter((game) => game.winner === "opponent").length;
+  const decisiveGames = primaryWins + opponentWins;
+  return {
+    requestedGames: games.length,
+    completedGames: completed.length,
+    drawnGames: games.filter((game) => game.status === "draw").length,
+    timedOutGames: games.filter((game) => game.status === "timed_out").length,
+    failedGames: games.filter((game) => game.status === "failed").length,
+    primaryWins,
+    opponentWins,
+    completionRate: rate(completed.length, games.length),
+    primaryWinRate: rate(primaryWins, decisiveGames),
+    elapsedMs: distribution(durations),
+    turns: distribution(turns),
+    telemetry: {
+      gamesWithTelemetry: games.filter((game) => game.telemetryPath !== null).length,
+      eventCount: games.reduce((sum, game) => sum + game.telemetryEventCount, 0),
+      byType: telemetryByType,
+    },
+  };
+}
+
+function distribution(values: readonly number[]): SimulationSummary["elapsedMs"] {
+  if (values.length === 0) return { average: null, p50: null, p95: null };
+  const sorted = [...values].sort((left, right) => left - right);
+  return {
+    average: Math.round(values.reduce((sum, value) => sum + value, 0) / values.length),
+    p50: percentile(sorted, 0.5),
+    p95: percentile(sorted, 0.95),
+  };
+}
+
+function percentile(sorted: readonly number[], percentileValue: number): number {
+  return sorted[Math.ceil(percentileValue * sorted.length) - 1];
+}
+
+function rate(numerator: number, denominator: number): number | null {
+  return denominator === 0 ? null : Number((numerator / denominator).toFixed(4));
+}

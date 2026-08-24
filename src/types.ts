@@ -14,6 +14,32 @@ export interface GameResult {
   readonly stderrPath: string;
   readonly telemetryPath: string | null;
   readonly telemetryEventCount: number;
+  readonly telemetryEventCounts: Partial<Record<TelemetryEventType, number>>;
+}
+
+export interface MetricDistribution {
+  readonly average: number | null;
+  readonly p50: number | null;
+  readonly p95: number | null;
+}
+
+export interface SimulationSummary {
+  readonly requestedGames: number;
+  readonly completedGames: number;
+  readonly drawnGames: number;
+  readonly timedOutGames: number;
+  readonly failedGames: number;
+  readonly primaryWins: number;
+  readonly opponentWins: number;
+  readonly completionRate: number | null;
+  readonly primaryWinRate: number | null;
+  readonly elapsedMs: MetricDistribution;
+  readonly turns: MetricDistribution;
+  readonly telemetry: {
+    readonly gamesWithTelemetry: number;
+    readonly eventCount: number;
+    readonly byType: Record<TelemetryEventType, number>;
+  };
 }
 
 export interface SimulationReport {
@@ -27,4 +53,5 @@ export interface SimulationReport {
   readonly hostTimeoutSeconds: number;
   readonly baseSeed: number | null;
   readonly games: readonly GameResult[];
+  readonly summary: SimulationSummary;
 }
