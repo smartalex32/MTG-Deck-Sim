@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {
+      "fileName": "mono-green-landfall.dck",
+      "archetype": "Mono-Green Landfall",
+      "format": "Standard",
+      "sourceUrl": "https://www.mtggoldfish.com/deck/7917387",
+      "event": "Standard Challenge 32",
+      "eventDate": "2026-08-18",
+      "retrievedAt": "2026-08-23"
+    },
+    {
+      "fileName": "dimir-midrange.dck",
+      "archetype": "Dimir Midrange",
+      "format": "Standard",
+      "sourceUrl": "https://www.mtggoldfish.com/deck/7915408",
+      "event": "Standard Challenge 32",
+      "eventDate": "2026-08-16",
+      "retrievedAt": "2026-08-23"
+    }
+  ]
+}

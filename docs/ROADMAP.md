@@ -1,0 +1,53 @@
+# Roadmap
+
+## Phase 0 — Forge Feasibility Spike
+
+Build a containerized TypeScript CLI prototype—not the web app—that runs repeated 1v1 Standard AI-vs-AI games through a pinned Forge release. This spike determines whether Forge can serve as a process-isolated dependency for Phase 1.
+
+### Progress
+
+- **Completed:** Windows/Node-first TypeScript CLI foundation, process-isolated and native-batch execution modes, raw batch and per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
+- **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, completed bundled-deck and Standard-fixture smoke games, same-seed replay (matching winner, turn count, and byte-identical normalized telemetry across independent processes), two-game invalid-deck/host-timeout continuation drills, and a 25-game native-batch CLI run with 25/25 completed games.
+- **Decision:** [Proceed with limitations](phase-0-decision.md). Forge is the external rules engine; batch runs provide normal throughput, while isolated full-log reruns support investigations. Current evidence applies only to the pinned 1v1 fixtures and Windows.
+- **Deferred to Phase 1+:** Linux/Docker validation, user-supplied deck benchmarking, Commander/multiplayer behavior, an authoritative Forge event hook, and any production web-app architecture.
+- **Deferred portability work:** Docker build and Linux validation, after the local spike is proven.
+
+### Implementation
+
+- Create a Windows/Node-first CLI such as `simulate --primary deck-a.dck --opponent deck-b.dck --games 100`, run with Java 17 and a pinned Forge release or commit. Port the proven CLI to a Linux/Docker container afterward.
+- Use structured process invocation (no shell interpolation), an isolated writable run directory per game, read-only Forge assets, a Forge clock of 60 seconds, and a host timeout of 75 seconds. Classify timeout, nonzero exit, malformed output, and missing winner as distinct failed-game reasons.
+- Start with two pinned public Standard decklists from distinct archetypes, recording deck source URL, exact list, legality date, Forge version, and card-data hash. Repeat the final benchmark using one user-supplied decklist.
+- Execute each game in its own Forge process for failure isolation; also benchmark Forge's native `-n` batch mode to quantify startup overhead versus recovery cost. The local validation supports batch mode as the normal high-throughput path, with isolated reruns for retries and diagnostics. Batch reports split Forge's stable terminal records into individual game results and, with full logs enabled, game-level telemetry files.
+- Implement only application-owned result parsing for primary/opponent winner, turns, draw/timeout status, elapsed time, exit status, and raw stdout/stderr artifact locations. Do not create a database, API, queue, UI, or production telemetry schema.
+- Investigate telemetry in escalating order: CLI logs; existing Forge observers, event listeners, and logging hooks; then the smallest GPL-compatible Forge instrumentation patch that emits newline-delimited JSON at game end and for selected game events, only if necessary.
+- Investigate reproducibility by locating Forge's RNG initialization and running same-input repeat trials. Report exact reproducibility only if equal seeds demonstrably reproduce the relevant outcome or event trace.
+- Benchmark 10 warm-up games plus three 100-game runs for each fixture pairing. Capture completed/failed games, games per minute, p50/p95 duration, timeout rate, Forge process RSS peak, CPU use, startup overhead, and disk footprint.
+- Add fixtures that deliberately exercise invalid deck input, unsupported or poorly handled cards, timeout handling, parser failure, and worker/process crash recovery.
+
+### Decision Gate and Deliverables
+
+- Produce a feasibility report covering headless execution, deck loading, output/telemetry availability, seed findings, benchmark results, failure behavior, AI suitability limits, and known unsupported interactions.
+- Produce a licensing note: Forge is GPL-3.0; document local/private-use and distribution implications, required notices/source obligations for the chosen distribution, and the need for legal review before making non-GPL-compatible distribution claims.
+- Recommend one outcome for Phase 1:
+  - **Proceed:** headless games are reliable for the fixtures, outcomes and turns parse reliably, timeout isolation works, and telemetry is accessible or has a contained instrumentation path.
+  - **Proceed with limitations:** retain Forge for aggregate results while telemetry or seed reproducibility remains unavailable; Phase 1 must reflect those limits.
+  - **Stop/evaluate alternatives:** unacceptable failure/timeout rate, no viable telemetry hook, or licensing/distribution incompatibility.
+- Deliver run instructions, pinned fixtures, benchmark commands and output format, raw-run retention policy for the spike, and an architecture decision record. Do not commit to Phase 1 production architecture until this gate is completed.
+
+### Test Plan
+
+- Run the CLI successfully for 1, 10, and 100 games with both curated fixtures.
+- Verify every terminal game is classified exactly once as completed, draw, timed out, or failed.
+- Verify deck source and pinning metadata is emitted with every run.
+- Verify malformed decks cannot alter process arguments or access paths outside the run directory.
+- Kill a Forge process and confirm later games continue and the aggregate report remains internally consistent.
+- Repeat same-input runs to establish or reject deterministic replay.
+- Run the final benchmark with one user-provided Standard deck.
+
+### Assumptions
+
+- Phase 0 uses current Standard 60-card, best-of-one, no-sideboard fixtures.
+- Windows is the authoritative Phase 0 development environment. Docker on Linux is deferred until local Forge behavior is proven.
+- The production deployment target is a Linux machine. Docker Compose will be used to provide repeatable setup and operation after the local spike is validated.
+- GPL-compatible distribution is acceptable in principle, subject to documented obligations and legal review.
+- Forge remains a replaceable external process; no product code directly imports Forge internals.
