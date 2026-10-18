@@ -76,7 +76,7 @@ body[data-variant="A"] .team-surface .command-spine{min-height:0;overflow:auto;p
 body[data-variant="A"] .team-surface .command-spine .vcard{width:56px!important}
 body[data-variant="A"] .team-surface .zone-spine{min-height:0;overflow:auto}
 body[data-variant="A"] .battle-lane{min-height:136px;padding-bottom:7px}
-body[data-variant="A"] .home-hand{height:225px;min-height:225px;flex:none;padding:8px 10px 38px}
+body[data-variant="A"] .home-hand{height:280px;min-height:280px;flex:none;padding:8px 10px 38px}
 body[data-variant="A"] .hand-label{margin-bottom:10px}
 body[data-variant="A"] .home-hand .hand-fan{min-height:0}
 body[data-variant="A"] .home-hand .hand-fan,body[data-variant="B"] .home-hand .hand-fan{max-width:1100px;margin:auto;padding-left:45px;padding-right:65px}
@@ -91,7 +91,7 @@ body[data-variant="A"] .player-hud{flex:none;padding-top:15px;padding-bottom:8px
  body[data-variant="A"] .command-spine .vcard{width:72px!important}
  body[data-variant="A"] .permanents{min-height:110px;gap:11px}
  body[data-variant="A"] .home-hand .vcard{width:118px!important}
- body[data-variant="A"] .home-hand{height:210px;min-height:210px}
+ body[data-variant="A"] .home-hand{height:230px;min-height:230px}
  body[data-variant="A"] .away-hand .hand-slot .vcard{width:42px!important}
  body[data-variant="A"] .away-hand .hand-fan{min-height:63px}
  body[data-variant="A"] .away-hand .hand-label{margin-bottom:6px}
@@ -106,3 +106,4 @@ body[data-variant="A"] .player-hud{flex:none;padding-top:15px;padding-bottom:8px
  body[data-variant="A"] .table-event{font-size:8px}
 }
 @media(max-width:700px){body[data-variant="A"] .board-stage{height:auto;min-height:0}body[data-variant="A"] .battle-surface{min-height:350px}body[data-variant="A"] .battle-lanes{overflow:visible;grid-template-rows:1fr 1fr}body[data-variant="A"] .home-hand{height:200px;min-height:200px}}
+@media(min-width:1650px) and (min-height:901px){body[data-variant="A"] .home-hand{height:310px;min-height:310px}}
