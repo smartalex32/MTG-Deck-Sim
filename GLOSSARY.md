@@ -11,6 +11,23 @@ _Avoid_: Collection, which could imply ownership of physical cards.
 **Guest**:
 A player who joins a private game by invitation without an account, brings a pasted decklist, and plays with default card art.
 
+**Organizer**:
+The participant responsible for managing admission to a private game and applying logged public-state corrections or fallback elimination cleanup when necessary. This role can pass to another participant and grants no special access to hidden cards or another player's seat.
+
+**Game invitation**:
+A shareable invitation to join a private game's lobby and claim an available seat before play begins. It does not recover or transfer an occupied seat.
+_Avoid_: Rejoin link, which recovers an existing participant's seat.
+
+**Seat recovery link**:
+A private rejoin link that lets a guest recover their existing seat, including on another device.
+_Avoid_: Game invitation, which is shared with people joining the lobby.
+
+**Spectator**:
+An invited observer or eliminated player who has completed elimination cleanup and can watch public game information without ordinary game-editing controls. Spectators have no special access to hands or unrevealed cards.
+
+**Delegated control**:
+Explicit permission for another player to act on a player's behalf. This does not change the game's card ownership or controller relationships.
+
 **Game**:
 A private shared tabletop session for a group of players using an agreed variant.
 _Avoid_: Simulation, which refers to automated play rather than this session.
@@ -27,6 +44,9 @@ _Avoid_: Shared control, which changes who can use a card rather than how the te
 
 **Individual elimination**:
 A player leaving the game without necessarily defeating their Giant team. The player's remaining teammates can continue after an individual loss such as decking, a card effect, or concession.
+
+**Elimination cleanup**:
+The immediate removal of an eliminated player's owned cards from the active game, initiated by that player through a remove-all action. The organizer can perform the cleanup as a logged fallback when the player is unavailable, without gaining access to hidden cards.
 
 **Pinnacle**:
 The owner's five-player variant in which each player's two non-neighbor opponents are fixed by the original seating, even after eliminations. A player still in the game qualifies to win when both opponents have been eliminated regardless of cause; the game ends in that player's victory or a draw if multiple players qualify simultaneously.
