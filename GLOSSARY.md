@@ -8,6 +8,22 @@ Terms for creating decks and playing private Magic games with friends.
 A signed-in player's saved decks, available for editing and choosing for a game.
 _Avoid_: Collection, which could imply ownership of physical cards.
 
+**Deck draft**:
+An editable work-in-progress deck that may contain unresolved import entries or construction warnings.
+
+**Deck revision**:
+A restorable historical version of a saved deck.
+
+**Game deck copy**:
+The fixed starting list, commanders, quantities and printing choices captured when a player becomes ready for a game. Later deck-library edits do not alter it; actions during play change game state rather than the saved starting list.
+_Avoid_: Live deck link, which would imply that library edits change an existing game.
+
+**Card printing**:
+A particular published edition and presentation of a card, including its artwork. Different copies of the same card in a deck may use different printings without becoming different cards for deck construction.
+
+**House-rule deck**:
+A deck that departs from the default Commander construction rules for private play.
+
 **Guest**:
 A player who joins a private game by invitation without an account, brings a pasted decklist, and plays with default card art.
 
