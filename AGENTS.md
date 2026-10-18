@@ -42,3 +42,17 @@ Before delegating:
 - Do not merge a pull request unless explicitly requested.
 - Check whether the Codex GitHub connector can access the repository and use that connection when available.
 - If no usable remote repository or pull-request host is configured, report that blocker after completing the local branch work and commit.
+
+## Agent skills
+
+### Issue tracker
+
+Track issues and specs in GitHub Issues. Before tracker work, read `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five canonical triage labels. Before triaging, read `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Use a single-context glossary and ADR layout. Before exploring the codebase, read `docs/agents/domain.md`.
