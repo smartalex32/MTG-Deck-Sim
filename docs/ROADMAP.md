@@ -1,12 +1,22 @@
 # Roadmap
 
+**All current features are In development.** Existing experiments and local validation remain useful evidence; they do not mark a capability as released.
+
+## Commander-first planning direction — In development
+
+The immediate planning priority is deck import and creation with card art, followed by private online manual play for 2–6 friends. The original simulation and analysis direction remains future work.
+
+The canonical decision map is [Map the Commander deck workspace and private multiplayer tabletop](https://github.com/smartalex32/MTG-Deck-Sim/issues/4). It records the confirmed requirements, open child decisions, research evidence, and dependencies for an implementation-ready specification. It includes Commander, team variants, and the owner's five-player Pinnacle rules, account/guest boundaries, and resumable games.
+
+The phases below retain the original simulation-track plan and historical findings. Their CLI, dashboard, metrics, insights, and queue capabilities are all In development; production integration and the visible in-app status treatment remain planned work.
+
 ## Phase 0 — Forge Feasibility Spike
 
 Build a containerized TypeScript CLI prototype—not the web app—that runs repeated 1v1 Standard AI-vs-AI games through a pinned Forge release. This spike determines whether Forge can serve as a process-isolated dependency for Phase 1.
 
 ### Progress
 
-- **Completed:** Windows/Node-first TypeScript CLI foundation, process-isolated and native-batch execution modes, raw batch and per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
+- **In development — prototype foundation:** Windows/Node-first TypeScript CLI foundation, process-isolated and native-batch execution modes, raw batch and per-game output retention, host timeout handling, Linux RSS sampling, conservative result parsing, seeded replay controls, opt-in full Forge logs, normalized telemetry prototype, immutable deck pinning/provenance, and JSON reporting with aggregate outcome, performance, turn, telemetry-coverage, and known card-script-warning metrics.
 - **Validated locally:** parser unit tests, CLI help output, portable Java 17, Forge 2.0.14 startup, isolated Forge user-data directories, completed bundled-deck and Standard-fixture smoke games, same-seed replay (matching winner, turn count, and byte-identical normalized telemetry across independent processes), two-game invalid-deck/host-timeout continuation drills, and a 25-game native-batch CLI run with 25/25 completed games.
 - **Decision:** [Proceed with limitations](phase-0-decision.md). Forge is the external rules engine; batch runs provide normal throughput, while isolated full-log reruns support investigations. Current evidence applies only to the pinned 1v1 fixtures and Windows.
 - **Deferred to Phase 1+:** Linux/Docker validation, user-supplied deck benchmarking, Commander/multiplayer behavior, an authoritative Forge event hook, and any production web-app architecture.
@@ -58,10 +68,10 @@ Turn the validated simulation spike into the first usable deck-analysis workspac
 
 ### Progress
 
-- **Completed:** A responsive React/Vite DeckLab dashboard based on the approved visual direction. It includes an active-deck workspace, performance summary, matchup cards and filter control, evidence-based insight panel, engine-status treatment, and simulation activity state.
+- **In development — UI prototype:** A responsive React/Vite DeckLab dashboard based on the approved visual direction. It includes an active-deck workspace, performance summary, matchup cards and filter control, evidence-based insight panel, engine-status treatment, and simulation activity state.
 - **Current limitation:** UI values are representative local data. The run button and queue state are visual-only; no API, database, authentication, job queue, or live Forge execution is wired to the interface yet.
 
-### Next Work
+### Original simulation track — future work
 
 - Define a small application API around immutable deck inputs and the existing CLI report format.
 - Add a local job queue that runs native Forge batches and retains logs/artifacts safely.
