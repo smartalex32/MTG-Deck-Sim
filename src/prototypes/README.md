@@ -22,25 +22,44 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
 
 ## Try it
 
-- Start at your battlefield with your hand, lands, other permanents, command zone,
-  library, graveyard and exile visible.
+- Start at your personal battlefield with your hand, command zone, and card-sized
+  library, graveyard and exile spots. A compact header includes board navigation.
+  Your hand overlaps a reserved strip of the board, with your name/life to its
+  left and common actions to its right. Life buttons have larger click targets.
 - Use **A / D** or **left / right** to scout seats, click the minimap/player list,
   and use **Space** or **Home** to return to your board. Keyboard navigation is
   suspended while typing or choosing a select option. Browsing leaves your seat
   and its information permissions unchanged.
-- Opponent hands show individual card backs; active Giant teammates retain the
-  agreed hand visibility. Your own hand remains available while scouting.
-- Hover a visible card to zoom. Click for manual actions. Try a counter, a tap,
+- Opponent hands use the same card size as your hand, inverted at the top; active
+  Giant teammates retain the agreed hand visibility. Your own hand remains
+  available while scouting. Short viewports crop the far edge of the opponent's
+  fan to leave more battlefield room.
+- Hover a visible card for a right-side preview, 440 pixels wide when space
+  permits (twice the earlier preview width). Click for manual actions. Try a counter, a tap,
   a zone move, a draw, and a life adjustment. Drag controlled cards onto labeled
-  zones. Cross-player control changes still use the confirmation tools.
+  zones. Drag battlefield cards into **Frontline**, **Support**, or **Lands** to
+  organize them. These areas do not change card types, ownership or control.
+  Moving a card from a hand or another game zone is still a logged zone move;
+  organizing a card already in play stays within the battlefield and supports
+  Undo. Cross-player control changes still use the confirmation tools.
+- Lands with the same name and controller form layered stacks, including mixed
+  printings. Use the stack's count button to expand/collapse it and select, tap,
+  inspect or drag each copy separately. Tapped counts remain visible in the
+  stack summary; grouping never combines underlying game-card objects.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
   includes the ten original scenarios. Escape dismisses a drawer or card view.
 - The gear menu changes sample presets or explicitly simulates another player's
-  seat. Giant battlefields combine permanents and label each controller; the
-  personal-zone selector chooses whose piles to inspect. Dense lanes scroll.
-- Compare the three layouts with the bottom switcher or **Shift + arrows**:
+  seat. Giant minimaps show opposing sides. Outside combat, each player has a
+  personal board, including when scouting teammates. **Enter combat** or advancing
+  the phase marker to Combat brings both teams' boards together, with individual
+  controller labels. **Leave combat** advances to Second main and restores the
+  personal view. This only changes presentation/phase markers; rules resolution
+  remains manual. A team combat board's personal-zone selector chooses whose
+  piles to inspect. Dense lanes scroll.
+- Compare the three layouts from the gear menu or **Shift + arrows**:
   **A / Focus** is the intended single-board scouting view; **B / Duel** keeps
-  both sides visible; **C / Atlas** shows a table overview with a vertical hand.
+  both sides visible; **C / Atlas** shows a table overview. Giant Combat uses the
+  combined team view in all studies.
   The `?variant=A`, `?variant=B`, and `?variant=C` URLs preserve layout choice on
   reload. The default Vite production build excludes this prototype route.
 

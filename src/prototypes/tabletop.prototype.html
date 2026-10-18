@@ -110,7 +110,7 @@ const Tabletop = (() => {
   if(a.type==='search'){s.looks=[...new Set([...s.looks,actor])];log(s,who.name+' searched their library.');return ok('Only your viewing seat can inspect your library.');}
   if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>c.zone='library');Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>c.zone='hand');log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
   if(a.type==='token'){s.cards.push({id:'token-'+s.next++,name:a.name||'Creature token',owner:actor,controller:actor,zone:'battlefield',commander:false,kind:'creature',print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true});log(s,who.name+' created a token.');return ok('Token created as a distinct owned object.');}
-  if(a.type==='phase-marker'){s.phase=(s.phase+1)%7;log(s,who.name+' advanced the phase marker. Perform turn actions manually.');return ok('Phase marker advanced; no automatic untapping, draw or cleanup.');}
+  if(a.type==='phase-marker'){s.phase=Number.isInteger(a.phase)&&a.phase>=0&&a.phase<7?a.phase:(s.phase+1)%7;log(s,who.name+' advanced the phase marker. Perform turn actions manually.');return ok('Phase marker advanced; no automatic untapping, draw or cleanup.');}
   if(a.type==='next-turn'){const ids=presets[s.preset].teamSize?Object.keys(s.teams).filter(t=>s.players.some(p=>p.team===t&&p.status==='active')):s.players.filter(p=>p.status==='active').map(p=>p.id);s.turn=ids[(ids.indexOf(s.turn)+1)%ids.length];s.phase=0;log(s,who.name+' moved the turn marker to '+s.turn+'.');return ok('Turn marker advanced; no automatic rules actions.');}
   if(a.type==='roll'||a.type==='coin'){s.rng=(s.rng*1664525+1013904223)>>>0;const n=a.type==='roll'?Math.floor(s.rng/4294967296*20)+1:(s.rng%2?'Heads':'Tails');log(s,who.name+' recorded a demo '+(a.type==='roll'?'d20 roll: ':'coin flip: ')+n+'.');return ok('Demo result: '+n+' · sample generator, not a real game service.');}
   if(a.type==='mana'){who.mana=Math.max(0,who.mana+a.amount);log(s,who.name+' updated their own mana to '+who.mana+'.');return ok('Mana remains individual, even in Giant games.');}
@@ -119,7 +119,13 @@ const Tabletop = (() => {
   if(a.type==='resolve'){s.stack=s.stack.filter(x=>x.id!==Number(a.entry));log(s,who.name+' marked a stack entry resolved. Apply its effects manually.');return ok('Entry removed; the table applies the effect with manual controls.');}
   if(a.type==='result'){if(s.preset!=='pinnacle')return fail('Use the Pinnacle walkthrough for qualification.');const x=candidates(s);if(!x.length)return fail('No active player currently qualifies.');s.result=x.length>1?'Draw':player(s,x[0]).name+' wins';log(s,'The table confirmed: '+s.result+'.');return ok('Agreed result recorded.');}
   if(!c||!allowed(s,actor,c))return fail('Only the current controller or an explicitly delegated player can change this card.');
-  if(a.type==='move'){c.zone=a.zone;if(a.zone!=='battlefield'){c.tapped=false;c.attack=null;c.block=null;}log(s,who.name+' moved a card to '+a.zone+'.');}
+  if(a.type==='arrange'){
+   if(c.zone!=='battlefield')return fail('Organization applies to cards already on the battlefield.');
+   if(!['frontline','support','lands'].includes(a.lane))return fail('Choose a battlefield area.');
+   c.layoutLane=a.lane;c.layoutOrder=1+Math.max(0,...s.cards.map(x=>x.layoutOrder||0));
+   log(s,who.name+' arranged a card in the '+a.lane+' area.');return ok('Battlefield arrangement updated; ownership, control and card types are unchanged.');
+  }
+  if(a.type==='move'){c.zone=a.zone;if(a.zone==='battlefield'&&['frontline','support','lands'].includes(a.lane)){c.layoutLane=a.lane;c.layoutOrder=1+Math.max(0,...s.cards.map(x=>x.layoutOrder||0));}if(a.zone!=='battlefield'){c.tapped=false;c.attack=null;c.block=null;delete c.layoutLane;delete c.layoutOrder;}log(s,who.name+' moved a card to '+a.zone+'.');}
   if(a.type==='top'||a.type==='bottom'){c.zone='library';s.cards=s.cards.filter(x=>x.id!==c.id);if(a.type==='top')s.cards.unshift(c);else s.cards.push(c);}
   if(a.type==='tap')c.tapped=!c.tapped;
   if(a.type==='down')c.down=!c.down;
