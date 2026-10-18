@@ -10,6 +10,7 @@
     "simulate": "node --experimental-strip-types src/cli.ts",
     "test": "node --experimental-strip-types --test tests/**/*.test.ts",
     "dev": "vite",
+    "prototype:tabletop": "vite --open /src/prototypes/tabletop.prototype.html",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
