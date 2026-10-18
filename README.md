@@ -1,23 +1,27 @@
 # MTG Automated Playtesting Platform
 
-A self-hostable automated playtesting and deck-analysis platform for Magic: The Gathering.
+A Magic: The Gathering deck workspace and private online tabletop in development, with automated playtesting and deck analysis retained as future capabilities.
 
 ## Current Status
 
-**Phase 0 — Forge feasibility is complete. Phase 1 UI foundation is implemented.** The decision is to proceed with Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The new DeckLab dashboard is a responsive React/Vite prototype that presents the intended deck-analysis workspace; it currently uses representative local data and is not yet connected to the CLI, persistent storage, or a job queue.
+**All current features are In development.** This includes the Forge CLI, result parsing/reporting, dashboard, deck controls, metrics, matchups, insights, and simulation queue controls. Prior feasibility results describe prototype evidence, not released product capabilities.
+
+The Forge feasibility work supports retaining Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The DeckLab dashboard is a responsive React/Vite prototype with representative local data; it is not yet connected to the CLI, persistent storage, or a job queue.
 
 The current repository content is:
 
 - [`AGENTS.md`](AGENTS.md): collaboration and delegation guidance.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md): the approved Phase 0 Forge feasibility-spike plan.
-- A Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
-- Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, deck content hashes/provenance, outcome rates, duration/turn percentiles, telemetry-event coverage, and known Forge card-script warnings.
-- A completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
-- A responsive DeckLab dashboard with deck summary, performance metrics, matchup drill-down, evidence-based insights, simulation activity, and UI-only controls for queuing a batch or filtering matchups.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md): the Commander-first planning direction and original simulation track.
+- **In development:** a Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
+- **In development:** result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, deck content hashes/provenance, outcome rates, duration/turn percentiles, telemetry-event coverage, and known Forge card-script warnings.
+- Historical prototype evidence: a completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
+- **In development:** a responsive DeckLab dashboard with deck summary, performance metrics, matchup drill-down, evidence-based insights, simulation activity, and UI-only controls for queuing a batch or filtering matchups.
 
 ## Current Scope
 
-The next implementation work is to connect the dashboard to a minimal application API and simulation queue, replacing the representative UI data with persisted run reports. The deployment target remains a Linux machine; Docker portability validation is deferred until the local application workflow is proven.
+The current planning priority is a Commander-first deck workspace and private manual tabletop for 2–6 players, including team variants and the owner's Pinnacle variant. Deck import/creation, card art, accounts and guests, invitation links, and resumable games are being specified in [Map the Commander deck workspace and private multiplayer tabletop](https://github.com/smartalex32/MTG-Deck-Sim/issues/4).
+
+The original simulation/API/queue direction remains future work. The existing Linux deployment target remains provisional for the new multiplayer architecture, which the map will decide. No new gameplay or import capabilities have been implemented by this planning pass.
 
 ## Running the Dashboard
 
