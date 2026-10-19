@@ -79,3 +79,61 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
  .scouting .zone-spine{bottom:56px}
  .scouting .battle-lanes{grid-template-rows:minmax(0,1fr) minmax(calc(var(--card-height) + 94px),1fr)}
 }
+/* Private library viewing and a card-free sidebar preview. */
+.visual-layout{grid-template-columns:minmax(0,1fr) clamp(280px,26vw,440px)}
+.table-rail{display:grid;grid-template-rows:minmax(140px,1fr) auto;height:calc(100dvh - 46px);max-height:none;overflow:hidden;gap:12px;padding:12px}
+.rail-scroll{display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0;padding:3px 3px 8px}
+.preview-slot{position:relative;width:100%;height:min(56dvh,calc((clamp(280px,26vw,440px) - 24px)*680/488));border:1px solid #80927c26;border-radius:9px;background:#0c151b;overflow:hidden;isolation:isolate}
+.preview-placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:25px;color:#6f8173;font:italic 13px Georgia;pointer-events:none}
+.table-rail .hover-zoom{position:absolute;inset:0;width:100%;height:100%;max-height:none;filter:none;z-index:1;pointer-events:none}
+.table-rail .hover-zoom img{width:100%;height:100%;max-height:100%;object-fit:contain;border-radius:8px}
+.preview-slot:has(.hover-zoom:not([hidden])) .preview-placeholder{visibility:hidden}
+.library-notice{font-size:10px;line-height:1.5;color:#e1cd9a;border:1px solid #a9956255;padding:8px;border-radius:5px;background:#c0a45b14}
+.library-tools{display:flex;align-items:end;gap:10px;flex-wrap:wrap;padding:12px 0 18px;border-bottom:1px solid #ffffff16;margin-bottom:12px}
+.library-tools label{flex:1;min-width:170px;color:#bdc6b7;font-size:10px;gap:7px}.library-tools input{width:100%;padding:10px;background:#132127;color:#e8e3d6;border-color:#81987c55}
+.library-tools button{font-size:11px;padding:10px 12px}.library-tools>span,.zone-result-count{font-size:10px;color:#a9b7a5}
+.card-peek{z-index:70}
+/* Four unnamed flexible areas, with a separate land bar. */
+.battle-surface{--board-card:clamp(64px,5.2vw,108px);grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 18px)}
+.battle-surface .battle-lanes{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0;overflow:hidden}
+.battle-areas{display:flex;gap:10px;flex:1;min-height:0;min-width:0;padding:1px}
+.battle-areas .battle-area{border:1px solid #ffffff10;border-radius:6px;overflow:auto;padding:12px 8px;min-height:0;min-width:0;transition:flex-grow .18s,flex-basis .18s}
+.battle-area.has-cards{flex:var(--area-weight) 1 0;min-width:calc(var(--board-card) + 20px)}
+.battle-area.is-empty{flex:0 0 34px;padding:4px;border-style:dashed;background:#101d1818;display:flex;align-items:center;justify-content:center}
+.battle-area.is-empty:before{content:'+';font-size:15px;font-weight:300;color:#617665;pointer-events:none}
+.battle-area.is-empty .permanents{display:none}
+.battle-area .permanents{min-height:0;padding:4px 3px 12px;align-items:start;gap:18px}
+.land-bar{flex:none;height:calc(var(--card-height) + 60px);min-height:0;border-top:1px solid #8b9f8a30;padding:10px 3px 0;background:linear-gradient(#263d2b12,transparent);border-radius:5px}
+.land-bar>.permanents{height:100%;min-height:0;display:flex;flex-wrap:nowrap;align-items:center;gap:18px;overflow:auto;padding:8px 8px 13px}
+.land-bar .land-stack{flex:none}.land-bar .land-stack.expanded{flex-basis:auto}.land-bar .land-stack.expanded .land-layers{flex-wrap:nowrap}
+/* Personal game zones form the right-hand column beneath the commander. */
+.right-zones{display:flex;flex-direction:column;align-items:center;gap:16px;min-height:0;overflow:auto;border-left:1px solid #ffffff12;padding:0 7px 12px;scrollbar-width:thin}
+.battle-surface .command-spine{flex:none;min-height:0;overflow:visible;border:0;padding:0;gap:12px;width:100%}
+.battle-surface .zone-spine{position:static;inset:auto;display:flex;flex-direction:column;gap:15px;align-items:center;width:100%;z-index:auto;flex:none}
+.battle-surface .zone-spine>label{position:static;inset:auto;display:grid;gap:5px;font-size:8px;color:#92a08c}
+.battle-surface .zone-pile{width:var(--board-card)!important;font-size:8px!important;gap:7px!important}
+.battle-surface .pile-face{width:var(--board-card);aspect-ratio:488/680;height:auto;position:relative;overflow:hidden;font-size:25px}
+.pile-image{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.battle-surface .zone-pile.exile{width:var(--card-height)!important}
+.battle-surface .exile .pile-face{width:var(--card-height);aspect-ratio:680/488}
+.battle-surface .exile .pile-image{position:absolute;left:50%;top:50%;width:var(--board-card);height:var(--card-height);max-width:none;transform:translate(-50%,-50%) rotate(90deg)}
+.battle-surface .pile-count{height:20px;min-width:22px;font-size:10px;bottom:23px;right:5px;top:auto}
+/* Reserve the actual footprint of sideways cards so their neighbors stay clear. */
+.card-slot{--slot-width:var(--board-card,var(--hand-card));display:block;position:relative;flex:none;width:var(--slot-width);height:calc(var(--slot-width)*680/488)}
+.card-slot.tapped-slot{width:calc(var(--slot-width)*680/488);height:var(--slot-width)}
+#visual-tabletop .tapped-slot>.vcard.is-tapped{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(90deg);filter:none}
+#visual-tabletop .tapped-slot>.vcard.is-tapped:hover{transform:translate(-50%,-50%) rotate(90deg)}
+.land-stack{--land-width:var(--board-card);--land-height:var(--card-height)}
+.land-stack.tapped-stack{--land-width:var(--card-height);--land-height:var(--board-card)}
+.land-layers{width:calc(var(--land-width) + var(--stack-depth)*13px);height:calc(var(--land-height) + var(--stack-depth)*10px)}
+#visual-tabletop .drag-ghost{transform:rotate(-5deg)!important}
+@media(max-width:1100px){.visual-layout{grid-template-columns:minmax(0,1fr) 280px}.preview-slot{height:min(56dvh,calc(256px*680/488))}.battle-area.is-empty{flex-basis:25px}.battle-areas{gap:7px}.battle-surface{--board-card:64px}.bottom-dock{grid-template-columns:132px minmax(0,1fr) 112px;gap:6px}}
+@media(max-height:850px) and (min-width:701px){.battle-surface{--board-card:66px}.land-bar{height:calc(var(--card-height) + 55px)}.scouting .battle-surface .battle-lanes{display:flex;grid-template-rows:none}.right-zones{gap:12px}.battle-surface .zone-spine{gap:12px}}
+@media(max-width:800px){.visual-layout{grid-template-columns:minmax(0,1fr) 230px}.preview-slot{height:min(52dvh,calc(206px*680/488))}.battle-surface{--board-card:56px;grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 13px)}.battle-areas{gap:5px}.battle-area.is-empty{flex-basis:20px}.battle-areas .battle-area{padding:7px 4px}.battle-area.has-cards{min-width:calc(var(--board-card) + 10px)}}
+@media(max-width:600px){.visual-layout{display:block}.table-rail{display:none}.battle-surface{--board-card:54px}.card-peek{z-index:70}}
+.battle-areas{overflow:auto}
+.duel-grid .battle-surface,.combat-overview .battle-surface,.atlas-grid .battle-surface{grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 18px)}
+.library-notice>button{font-size:9px;padding:4px 7px;float:right;margin-left:6px}
+.home-hand .hand-fan{display:grid;grid-template-columns:repeat(var(--hand-size),minmax(0,1fr));width:calc(100% - var(--hand-card)*2 + 16px);padding:0;margin:auto}
+.home-hand .hand-slot{margin:0}.home-hand .hand-slot:only-child{justify-self:center}
+.table-map{max-width:240px;width:100%;align-self:center}

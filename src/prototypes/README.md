@@ -23,7 +23,8 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
 ## Try it
 
 - Start at your personal battlefield with your hand, command zone, and card-sized
-  library, graveyard and exile spots. A compact header includes board navigation.
+  library, graveyard and exile spots beneath the commander at the right. Exile
+  uses a horizontal card footprint. A compact header includes board navigation.
   Your hand overlaps a reserved strip of the board, with your name/life to its
   left and common actions to its right. Life buttons have larger click targets.
 - Use **A / D** or **left / right** to scout seats, click the minimap/player list,
@@ -34,18 +35,28 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   Giant teammates retain the agreed hand visibility. Your own hand remains
   available while scouting. Short viewports crop the far edge of the opponent's
   fan to leave more battlefield room.
-- Hover a visible card for a right-side preview, 440 pixels wide when space
-  permits (twice the earlier preview width). Click for manual actions. Try a counter, a tap,
-  a zone move, a draw, and a life adjustment. Drag controlled cards onto labeled
-  zones. Drag battlefield cards into **Frontline**, **Support**, or **Lands** to
-  organize them. These areas do not change card types, ownership or control.
+- Hover a visible card for a preview in the reserved bottom-right sidebar area.
+  The preview scales with the sidebar and never covers board cards. Table controls
+  scroll independently above it. Click cards for manual actions. Try a counter,
+  a tap, a zone move, a draw, and a life adjustment. Tapped cards rotate a full
+  90 degrees and reserve a sideways footprint.
+- Drag controlled battlefield cards between **four unnamed areas** above the
+  **land bar**. Empty areas shrink to narrow drop targets; occupied areas grow
+  according to their card count. The land bar sits immediately above the hand.
+  These areas do not change card types, ownership or control.
   Moving a card from a hand or another game zone is still a logged zone move;
   organizing a card already in play stays within the battlefield and supports
   Undo. Cross-player control changes still use the confirmation tools.
 - Lands with the same name and controller form layered stacks, including mixed
   printings. Use the stack's count button to expand/collapse it and select, tap,
-  inspect or drag each copy separately. Tapped counts remain visible in the
-  stack summary; grouping never combines underlying game-card objects.
+  inspect or drag each copy separately. Tapped and untapped copies form separate
+  groups so orientation stays clear; grouping never combines game-card objects.
+- Click your library, then **Find cards** to view the entire library privately.
+  A public notice and seat status tell the table you are viewing it, without
+  exposing identities to opponents, Giant teammates, or spectators. Filter by
+  card name, select a card, and use **To hand** for a manual tutor. **Done viewing**
+  closes the view; **Shuffle & finish** also shuffles. Closing the zone or opening
+  full card tools ends this private view. Other seats cannot search your library.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
   includes the ten original scenarios. Escape dismisses a drawer or card view.
 - The gear menu changes sample presets or explicitly simulates another player's

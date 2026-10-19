@@ -8,6 +8,7 @@ const variants = {A:'Focus', B:'Duel', C:'Atlas'};
 let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
+let libraryQuery='';
 const expandedLands=new Set();
 const artKeys = {
   'Aesi, Tyrant of Gyre Strait':'aesi', 'Giada, Font of Hope':'giada',
@@ -37,14 +38,14 @@ function visualFixture() {
 visualFixture();
 function visualCard(c, extra='') {
   const v=T.viewCard(state,viewer,c), path=artPath(v), counters=Object.entries(v.counters).filter(([,n])=>n);
-  return `<button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}" style="--tilt:0deg">
+  return `<span class="card-slot ${c.tapped?'tapped-slot':''}"><button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}${c.tapped?' · tapped':''}" style="--tilt:0deg">
     ${path?`<img src="${path}" alt="${esc(v.name)}" draggable="false">`:v.visible?`<span class="fallback-art">✧</span><strong>${esc(v.name)}</strong>`:'<span class="back-glyph">✦</span><span class="back-word">DECKLAB</span>'}
     ${v.visible?`<span class="card-caption">${esc(v.name)}</span>`:''}
     ${counters.length?`<span class="v-counter">${counters.map(([n,a])=>esc(n)+' ×'+a).join(' · ')}</span>`:''}
     ${v.damage?`<span class="v-damage">${v.damage} damage</span>`:''}
     ${c.tapped?'<span class="tap-badge">↷</span>':''}
     ${c.owner!==c.controller?`<span class="owner-badge">Owner ${c.owner} → ${c.controller}</span>`:T.player(state,c.controller)?.team?`<span class="owner-badge">${c.controller} · ${esc(T.player(state,c.controller).name)}</span>`:''}
-  </button>`;
+  </button></span>`;
 }
 function seatLife(p) {return p.team ? state.teams[p.team].life : p.life;}
 function relation(p) {
@@ -55,23 +56,23 @@ function relation(p) {
   return me?'Opponent':'Player';
 }
 function boardMembers(p,combined=false) {return combined&&p.team?state.players.filter(x=>x.team===p.team):[p];}
-function laneFor(c) {return c.layoutLane||(!T.canSee(state,viewer,c)?'frontline':c.kind==='land'?'lands':c.kind==='artifact'?'support':'frontline');}
+function laneFor(c) {return ({frontline:'area1',support:'area2'})[c.layoutLane]||c.layoutLane||(!T.canSee(state,viewer,c)?'area1':c.kind==='land'?'lands':c.kind==='artifact'?'area2':'area1');}
 function laneCards(cards,lane) {
   const groups=new Map();
   for(const c of [...cards].sort((a,b)=>(a.layoutOrder||0)-(b.layoutOrder||0))){
-    const v=T.viewCard(state,viewer,c),key=v.visible&&c.kind==='land'?JSON.stringify([c.name,c.controller,lane]):c.id;
+    const v=T.viewCard(state,viewer,c),key=v.visible&&c.kind==='land'?JSON.stringify([c.name,c.controller,lane,c.tapped]):c.id;
     if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);
   }
   return [...groups.entries()].map(([key,group])=>{
     if(group.length===1)return visualCard(group[0]);
     const expanded=expandedLands.has(key),tapped=group.filter(c=>c.tapped).length;
-    return `<div class="land-stack ${expanded?'expanded':''}" style="--stack-depth:${Math.min(group.length-1,4)}" aria-label="${group.length} ${esc(group[0].name)} lands"><div class="land-layers">${group.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.length} ${esc(group[0].name)} lands">${group.length} × ${esc(group[0].name)}${tapped?' · '+tapped+' tapped':''} ${expanded?'−':'+'}</button></div>`;
+    return `<div class="land-stack ${expanded?'expanded':''} ${tapped?'tapped-stack':''}" style="--stack-depth:${Math.min(group.length-1,4)}" aria-label="${group.length} ${esc(group[0].name)} lands"><div class="land-layers">${group.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.length} ${esc(group[0].name)} lands">${group.length} × ${esc(group[0].name)}${tapped?' · '+tapped+' tapped':''} ${expanded?'−':'+'}</button></div>`;
   }).join('');
 }
 function zonePile(p, zone, label) {
   const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===zone), top=cards.at(-1), v=top&&T.viewCard(state,viewer,top), image=v&&artPath(v);
   return `<button class="zone-pile ${zone}" data-v="zone" data-seat="${p.id}" data-zone="${zone}" aria-label="${p.name} ${label}, ${cards.length} cards" data-drop="${zone}" data-owner="${p.id}">
-    <span class="pile-face ${zone==='library'?'pattern':''}" ${image?`style="background-image:url('${image}')"`:''}>${image?'':zone==='library'?'✦':zone==='graveyard'?'◇':'⊘'}</span><span class="pile-count">${cards.length}</span><span>${label}</span></button>`;
+    <span class="pile-face ${zone==='library'?'pattern':''}">${image?`<img class="pile-image" src="${image}" alt="${esc(v.name)}" draggable="false">`:zone==='library'?'✦':zone==='graveyard'?'◇':'⊘'}</span><span class="pile-count">${cards.length}</span><span>${label}</span></button>`;
 }
 function battlefield(p, compact=false, combined=false) {
   const members=boardMembers(p,combined), ids=members.map(x=>x.id), permanents=state.cards.filter(c=>c.zone==='battlefield'&&ids.includes(c.controller));
@@ -79,9 +80,10 @@ function battlefield(p, compact=false, combined=false) {
   return `<section class="battle-surface ${compact?'compact':''} ${combined?'team-surface':''}" style="--seat-hue:${state.players.indexOf(p)*51+145}" aria-label="${esc(combined?p.team:p.name)} battlefield">
     <div class="surface-etch" aria-hidden="true">✧</div>
     <div class="surface-top"><span>${combined?esc(p.team)+' team · '+members.map(x=>esc(x.name)).join(' / '):esc(p.name)+'’s battlefield'+(p.team?' · '+esc(p.team)+' team':'')}</span><span>${permanents.length} permanents ${combined?'· attacked as a group':''}</span></div>
-    <div class="zone-spine">${zonePile(p,'library','Library')}${zonePile(p,'graveyard','Graveyard')}${zonePile(p,'exile','Exile')}${members.length>1?`<label>Personal zones<select data-v="personal-zone-seat">${members.map(x=>`<option value="${x.id}" ${x.id===p.id?'selected':''}>${x.name}</option>`).join('')}</select></label>`:''}</div>
-    <div class="battle-lanes">${[['frontline','Frontline'],['support','Support'],['lands','Lands']].map(([lane,label])=>{const cards=permanents.filter(c=>laneFor(c)===lane);return `<div class="battle-lane lane-${lane}" data-drop="battlefield" data-lane="${lane}" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''} aria-label="${esc(combined?p.team:p.name)} ${label} area"><div class="zone-label">${label} <span>${cards.length}</span><small>Drag to organize</small></div><div class="permanents">${laneCards(cards,lane)||'<span class="empty-lane">Drop cards here</span>'}</div></div>`;}).join('')}</div>
-    <div class="command-spine" data-drop="command" data-owner="${p.id}"><div class="zone-label">Command <span>${cmd.length}</span></div>${cmd.map(c=>`<div>${visualCard(c)}<span class="tax-label">${c.owner} · tax +${(state.casts[c.id]||0)*2}</span></div>`).join('')||'<span class="empty-lane">Commander in play</span>'}</div>
+    <div class="battle-lanes"><div class="battle-areas">${['area1','area2','area3','area4'].map((lane,i)=>{const cards=permanents.filter(c=>laneFor(c)===lane);return `<div class="battle-lane battle-area ${cards.length?'has-cards':'is-empty'}" style="--area-weight:${Math.max(1,Math.sqrt(cards.length))}" data-drop="battlefield" data-lane="${lane}" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''} aria-label="${esc(combined?p.team:p.name)} battlefield area ${i+1}"><div class="permanents">${laneCards(cards,lane)}</div></div>`;}).join('')}</div>
+    <div class="land-bar" data-drop="battlefield" data-lane="lands" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''} aria-label="${esc(combined?p.team:p.name)} lands"><div class="permanents">${laneCards(permanents.filter(c=>laneFor(c)==='lands'),'lands')}</div></div></div>
+    <div class="right-zones"><div class="command-spine" data-drop="command" data-owner="${p.id}"><div class="zone-label">Command <span>${cmd.length}</span></div>${cmd.map(c=>`<div>${visualCard(c)}<span class="tax-label">${c.owner} · tax +${(state.casts[c.id]||0)*2}</span></div>`).join('')||'<span class="empty-lane">Commander in play</span>'}</div>
+    <div class="zone-spine">${members.length>1?`<label>Personal zones<select data-v="personal-zone-seat">${members.map(x=>`<option value="${x.id}" ${x.id===p.id?'selected':''}>${x.name}</option>`).join('')}</select></label>`:''}${zonePile(p,'library','Library')}${zonePile(p,'graveyard','Graveyard')}${zonePile(p,'exile','Exile')}</div></div>
   </section>`;
 }
 function handView(p, own=false) {
@@ -100,13 +102,27 @@ function visualInspector() {
   const c=state.cards.find(c=>c.id===selected);if(!cardOpen||!c)return '';
   const v=T.viewCard(state,viewer,c), path=artPath(v), can=T.allowed(state,viewer,c);
   return `<aside class="card-peek" aria-label="Selected card"><button class="close-peek" data-v="close-card" aria-label="Close card inspector">×</button>${path?`<img class="zoom-face" src="${path}" alt="${esc(v.name)}">`:`<div class="zoom-back">${v.visible?esc(v.name):'✦<br>Hidden card'}</div>`}<div class="peek-content"><h2>${esc(v.name)}</h2><p>${esc(c.zone)} · owner ${c.owner} / controller ${c.controller}</p>${Object.entries(v.counters).map(([n,a])=>`<span class="peek-counter">${esc(n)} ×${a}</span>`).join('')}
-    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="add-counter" ${!can?'disabled':''}>+1/+1 counter</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag your cards between labeled zones. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
+    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="add-counter" ${!can?'disabled':''}>+1/+1 counter</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag your cards between battlefield areas or game zones. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
+}
+function librarySearching(p) {return openZone?.zone==='library'&&p?.id===viewer&&T.active(state,viewer)&&state.looks.includes(viewer);}
+function zoneGalleryCards() {
+  if(!openZone)return [];
+  const cards=state.cards.filter(c=>c.owner===openZone.seat&&c.zone===openZone.zone);
+  return librarySearching(T.player(state,openZone.seat))?cards.filter(c=>T.viewCard(state,viewer,c).name.toLowerCase().includes(libraryQuery.trim().toLowerCase())):cards;
+}
+function closeZone() {
+  const searching=librarySearching(T.player(state,openZone?.seat));
+  openZone=null;cardOpen=false;libraryQuery='';
+  if(searching)doAction({type:'end-search'});else renderVisual();
 }
 function visualZone() {
   if(!openZone)return '';
   const p=T.player(state,openZone.seat);if(!p)return '';
-  const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===openZone.zone), visible=cards.filter(c=>T.canSee(state,viewer,c));
-  return `<div class="zone-shade"><section class="zone-dialog" role="dialog" aria-modal="true" aria-label="${p.name} ${openZone.zone}"><div class="zone-dialog-head"><div><span class="v-eyebrow">${esc(p.name)} · ${cards.length} cards</span><h2>${esc(openZone.zone)}</h2></div><button data-v="close-zone" aria-label="Close zone">×</button></div><p>${visible.length===cards.length?'Cards visible to your seat.':'Hidden identities stay hidden. Browsing a board does not change your permissions.'}</p><div class="zone-gallery">${cards.map(c=>visualCard(c)).join('')||'<span>This zone is empty.</span>'}</div></section></div>`;
+  const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===openZone.zone),visible=cards.filter(c=>T.canSee(state,viewer,c));
+  const ownLibrary=openZone.zone==='library'&&p.id===viewer&&T.active(state,viewer),searching=librarySearching(p),shown=zoneGalleryCards();
+  return `<div class="zone-shade"><section class="zone-dialog" role="dialog" aria-modal="true" aria-label="${p.name} ${openZone.zone}"><div class="zone-dialog-head"><div><span class="v-eyebrow">${esc(p.name)} · ${cards.length} cards</span><h2>${esc(openZone.zone)}</h2></div><button data-v="close-zone" aria-label="Close zone">×</button></div><p>${searching?'Your library is visible only to you. The table can see that you are viewing it.':visible.length===cards.length?'Cards visible to your seat.':'Hidden identities stay hidden. Browsing a board does not change your permissions.'}</p>
+    ${ownLibrary?`<div class="library-tools">${searching?`<label>Find a card<input id="library-query" type="search" value="${esc(libraryQuery)}" placeholder="Card name…" autocomplete="off"></label><button data-v="finish-search">Done viewing</button><button data-v="shuffle-finish">Shuffle & finish</button>`:'<button data-v="search-library">Find cards</button><span>Reveal your library privately to find a card.</span>'}</div>`:''}
+    <span id="zone-result-count" class="zone-result-count">${shown.length} cards</span><div class="zone-gallery" id="zone-gallery">${shown.map(c=>visualCard(c)).join('')||'<span>No matching cards.</span>'}</div></section></div>`;
 }
 function stageView(p,me) {
   if(p.team&&state.phase===4){
@@ -137,10 +153,10 @@ function renderVisual() {
   <div class="bottom-dock"><div class="identity-dock"><div class="player-identity"><strong>${esc(me?.name||'Spectator')}</strong><span>${me?.team?esc(me.team)+' team · ':''}${me?.status==='active'?'Your seat':esc(me?.status||'Public view')}</span></div><div class="life-orb"><button data-v="life" data-amount="-1" aria-label="Lose one life" ${!me||!T.active(state,viewer)?'disabled':''}>−</button><b>${me?seatLife(me):'—'}</b><button data-v="life" data-amount="1" aria-label="Gain one life" ${!me||!T.active(state,viewer)?'disabled':''}>+</button><span>${me?.team?'TEAM LIFE':'LIFE'}</span></div></div>
   ${me?handView(me,true):'<div class="spectator-dock">Public spectator view · hidden cards remain hidden</div>'}
   <div class="common-actions"><button data-do="draw" ${!T.active(state,viewer)?'disabled':''}>Draw card</button><button data-do="shuffle" ${!T.active(state,viewer)?'disabled':''}>Shuffle</button><button data-do="mill" ${!T.active(state,viewer)?'disabled':''}>Mill a card</button><button data-v="undo" ${$('undo').disabled?'disabled':''}>Undo</button><button data-v="tools">More actions ⋯</button></div></div>
-  </main><aside class="table-rail"><div class="rail-heading"><span class="v-eyebrow">AROUND THE TABLE</span><span>${state.players.filter(x=>x.status==='active').length} active</span></div>${minimap()}<div class="seat-list">${state.players.map(x=>`<button class="seat-link ${focusSeat===x.id?'current':''} ${x.status!=='active'?'seat-out':''}" data-v="visit" data-seat="${x.id}"><span class="seat-initial">${x.id}</span><span class="seat-info"><b>${esc(x.name)}${x.id===viewer?' <small>YOU</small>':''}</b><em>${x.status!=='active'?esc(x.status):relation(x)}${x.team?' · '+esc(x.team):''}</em></span><strong>${seatLife(x)}</strong>${(state.turn===x.id||x.team&&state.turn===x.team)?'<i class="turn-dot" title="Current turn"></i>':''}</button>`).join('')}</div>
+  </main><aside class="table-rail"><div class="rail-scroll">${state.looks.filter(id=>T.active(state,id)).map(id=>`<div class="library-notice" role="status">${esc(T.player(state,id).name)} is viewing their library${id===viewer?'<button data-v="stop-library">Finish</button>':''}</div>`).join('')}<div class="rail-heading"><span class="v-eyebrow">AROUND THE TABLE</span><span>${state.players.filter(x=>x.status==='active').length} active</span></div>${minimap()}<div class="seat-list">${state.players.map(x=>`<button class="seat-link ${focusSeat===x.id?'current':''} ${x.status!=='active'?'seat-out':''}" data-v="visit" data-seat="${x.id}"><span class="seat-initial">${x.id}</span><span class="seat-info"><b>${esc(x.name)}${x.id===viewer?' <small>YOU</small>':''}</b><em>${x.status!=='active'?esc(x.status):relation(x)}${x.team?' · '+esc(x.team):''}${state.looks.includes(x.id)&&T.active(state,x.id)?' · Viewing library':''}</em></span><strong>${seatLife(x)}</strong>${(state.turn===x.id||x.team&&state.turn===x.team)?'<i class="turn-dot" title="Current turn"></i>':''}</button>`).join('')}</div>
   <div class="turn-panel"><span class="v-eyebrow">CURRENT TURN · ${esc(turn)}</span><strong>${phases[state.phase]}</strong><div class="phase-track">${phases.map((x,i)=>`<span class="${i===state.phase?'active':''}" title="${x}"></span>`).join('')}</div><button data-do="phase-marker" ${!T.active(state,viewer)?'disabled':''}>Next phase →</button><span class="rail-fineprint">${combat?'Combined boards for combat':'Personal boards'} · manual resolution</span></div>
-  <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></aside></div>
-  ${visualInspector()}${visualZone()}<button class="close-tools" data-v="close-tools">Close tools ×</button><div class="hover-zoom" id="hover-zoom" hidden></div>`;
+  <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Hover a visible card to inspect it</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
+  ${visualInspector()}${visualZone()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
   $('demo-controls').append(toolbar);
   $('viewer').parentElement.firstChild.textContent='Your seat (demo)';
   if(state.pending||state.players.some(x=>x.status==='cleanup')||T.thresholds(state).length||state.result||T.candidates(state).length){
@@ -151,11 +167,11 @@ function renderVisual() {
 }
 const renderLogic=render;
 render=function(){renderLogic();renderVisual();};
-function visit(id){focusSeat=id;cardOpen=false;openZone=null;renderVisual();}
+function visit(id){if(openZone)closeZone();focusSeat=id;cardOpen=false;openZone=null;renderVisual();}
 function cycleSeat(direction){const i=state.players.findIndex(x=>x.id===focusSeat);visit(state.players[(i+direction+state.players.length)%state.players.length].id);}
 function setVariant(key){variant=key;const url=new URL(location.href);url.searchParams.set('variant',key);try{window.history.replaceState(null,'',url);}catch{}renderVisual();}
 function cycleVariant(direction){const keys=Object.keys(variants);setVariant(keys[(keys.indexOf(variant)+direction+keys.length)%keys.length]);}
-function showTools(guides=false){document.body.classList.add('tools-open');document.body.classList.toggle('guides-open',guides);cardOpen=false;openZone=null;renderVisual();}
+function showTools(guides=false){if(openZone)closeZone();document.body.classList.add('tools-open');document.body.classList.toggle('guides-open',guides);cardOpen=false;openZone=null;renderVisual();}
 visualRoot.addEventListener('click',e=>{
   const b=e.target.closest('[data-v]');if(!b||b.disabled)return;
   switch(b.dataset.v){
@@ -167,22 +183,31 @@ visualRoot.addEventListener('click',e=>{
     case 'combat-toggle':doAction({type:'phase-marker',phase:state.phase===4?5:4});break;
     case 'land-stack':expandedLands.has(b.dataset.group)?expandedLands.delete(b.dataset.group):expandedLands.add(b.dataset.group);renderVisual();break;
     case 'undo':$('undo').click();break;
-    case 'card':if(performance.now()<ignoreCardClickUntil)return;selected=b.dataset.id;cardOpen=true;openZone=null;render();break;
+    case 'card':if(performance.now()<ignoreCardClickUntil)return;selected=b.dataset.id;cardOpen=true;if(!librarySearching(T.player(state,openZone?.seat)))openZone=null;render();break;
     case 'close-card':cardOpen=false;renderVisual();break;
     case 'tools':showTools();break;case 'guides':showTools(true);break;
     case 'stack':showTools();document.querySelector('#stack-text')?.scrollIntoView({block:'center'});break;
     case 'close-tools':document.body.classList.remove('tools-open','guides-open');renderVisual();break;
-    case 'zone':openZone={seat:b.dataset.seat,zone:b.dataset.zone};cardOpen=false;renderVisual();break;
-    case 'close-zone':openZone=null;renderVisual();break;
+    case 'zone':openZone={seat:b.dataset.seat,zone:b.dataset.zone};libraryQuery='';cardOpen=false;renderVisual();break;
+    case 'close-zone':case 'finish-search':closeZone();break;
+    case 'stop-library':if(librarySearching(T.player(state,openZone?.seat)))closeZone();else doAction({type:'end-search'});break;
+    case 'search-library':if(openZone?.seat===viewer&&openZone.zone==='library'){libraryQuery='';doAction({type:'search'});$('library-query')?.focus();}break;
+    case 'shuffle-finish':if(librarySearching(T.player(state,openZone?.seat))){openZone=null;cardOpen=false;libraryQuery='';doAction({type:'shuffle'});}break;
     case 'add-counter':doAction({type:'counter',card:selected,name:'+1/+1',amount:1});break;
     case 'quick-move':doAction({type:'move',card:selected,zone:b.dataset.zone});break;
     case 'life':doAction({type:'life',target:viewer,amount:Number(b.dataset.amount)});break;
   }
 });
 visualRoot.addEventListener('change',e=>{if(e.target.dataset.v==='personal-zone-seat')visit(e.target.value);});
+visualRoot.addEventListener('input',e=>{
+  if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;
+  libraryQuery=e.target.value;const cards=zoneGalleryCards();
+  $('zone-gallery').innerHTML=cards.map(c=>visualCard(c)).join('')||'<span>No matching cards.</span>';
+  $('zone-result-count').textContent=cards.length+' cards';
+});
 visualRoot.addEventListener('dblclick',e=>{const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){cardOpen=false;openZone=null;document.body.classList.remove('tools-open','guides-open');renderVisual();return;}
+  if(e.key==='Escape'){if(cardOpen){cardOpen=false;renderVisual();return;}if(openZone){closeZone();return;}document.body.classList.remove('tools-open','guides-open');renderVisual();return;}
   if(e.target.closest('input,textarea,select,summary,[contenteditable="true"]')||e.altKey||e.ctrlKey||e.metaKey)return;
   if(document.body.classList.contains('tools-open')||openZone)return;
   if(e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();cycleVariant(e.key==='ArrowLeft'?-1:1);return;}
@@ -214,7 +239,7 @@ visualRoot.addEventListener('pointermove',e=>{
   if(!d.started){
     d.started=true;d.card.setPointerCapture(e.pointerId);
     d.ghost=d.card.cloneNode(true);d.ghost.classList.add('drag-ghost');
-    d.ghost.style.width=d.card.getBoundingClientRect().width+'px';
+    d.ghost.style.width=d.card.offsetWidth+'px';
     visualRoot.append(d.ghost);document.body.classList.add('dragging-card');$('hover-zoom').hidden=true;
   }
   e.preventDefault();d.ghost.style.left=(e.clientX-30)+'px';d.ghost.style.top=(e.clientY-35)+'px';
