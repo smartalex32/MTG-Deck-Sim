@@ -45,6 +45,52 @@ const Tabletop = (() => {
   return !c.down||c.controller===viewer;
  }
  function viewCard(s,viewer,c){return canSee(s,viewer,c)?{...c,visible:true}:{id:c.id,owner:c.owner,controller:c.controller,zone:c.zone,visible:false,down:true,name:'Hidden card',counters:['hand','library'].includes(c.zone)?{}:c.counters,damage:c.damage,print:'Hidden',note:'',tapped:c.tapped,phased:c.phased,token:false,commander:c.commander,attached:null,attack:null,block:null};}
+ // Layout metadata never changes card identity or library order.
+ const handCards=(s,owner)=>s.cards.filter(c=>c.owner===owner&&c.zone==='hand').sort((a,b)=>(a.handOrder||0)-(b.handOrder||0));
+ const appendHand=(s,c)=>{c.handOrder=1+Math.max(0,...s.cards.filter(x=>x.owner===c.owner&&x.zone==='hand').map(x=>x.handOrder||0));};
+ const battleLane=(c)=>c.layoutLane==='lands'?'lands':c.layoutLane?'main':!c.down&&c.kind==='land'?'lands':'main';
+ function stackKey(s,c){
+  if(c.down)return c.id; // Never group face-down objects by a hidden identity.
+  const fields=Object.fromEntries(Object.entries(c).filter(([k])=>k!=='id'&&k!=='handOrder'&&!k.startsWith('layout')));
+  fields.counters=Object.fromEntries(Object.entries(c.counters).filter(([,n])=>n).sort(([a],[b])=>a.localeCompare(b)));
+  fields.revealed=[...c.revealed].sort();
+  fields.attachments=s.cards.filter(x=>x.attached===c.id||x.block===c.id).map(x=>x.id).sort();
+  fields.casts=s.casts[c.id]||0;
+  return JSON.stringify(Object.fromEntries(Object.entries(fields).sort(([a],[b])=>a.localeCompare(b))));
+ }
+ function boardLayout(s,viewer,cards,lane){
+  const groups=new Map();
+  for(const c of cards.filter(c=>battleLane(c)===lane)){
+   const key=canSee(s,viewer,c)?(c.layoutPile||'auto')+'|'+stackKey(s,c):c.id;
+   if(!groups.has(key))groups.set(key,{key,cards:[]});groups.get(key).cards.push(c);
+  }
+  const piles=[...groups.values()],used=new Set();
+  for(const pile of piles){pile.preferred=pile.cards.find(c=>Number.isInteger(c.layoutSlot)&&c.layoutSlot>=0)?.layoutSlot;}
+  // Explicit placements have priority over newly arriving cards. State changes split piles safely.
+  piles.sort((a,b)=>(a.preferred===undefined)-(b.preferred===undefined));
+  for(const pile of piles){let slot=pile.preferred??0;while(used.has(slot))slot++;pile.slot=slot;used.add(slot);}
+  return piles.sort((a,b)=>a.slot-b.slot);
+ }
+ function placeCard(s,actor,c,a){
+  const lane=a.lane||battleLane(c),team=player(s,c.controller)?.team;
+  const cards=s.cards.filter(x=>x.zone==='battlefield'&&(x.controller===c.controller||a.combined&&team&&player(s,x.controller)?.team===team));
+  const piles=boardLayout(s,actor,cards,lane),target=a.stack&&cards.find(x=>x.id===a.stack);
+  if(a.stack&&(!target||target.id===c.id||battleLane(target)!==lane||!canSee(s,actor,c)||!canSee(s,actor,target)||stackKey(s,{...c,zone:'battlefield'})!==stackKey(s,target)))return 'Only the same card with exactly the same state can stack.';
+  // Freeze current slots before removing one copy, so its neighbors stay put.
+  for(const pile of piles)for(const x of pile.cards)if(x.controller===c.controller)x.layoutSlot=pile.slot;
+  const others=piles.filter(p=>p.cards.some(x=>x.id!==c.id));
+  const matching=target?piles.find(p=>p.cards.some(x=>x.id===target.id)):a.slot===undefined?others.find(p=>p.cards.some(x=>x.id!==c.id&&canSee(s,actor,c)&&canSee(s,actor,x)&&stackKey(s,{...c,zone:'battlefield'})===stackKey(s,x))):null;
+  c.zone='battlefield';c.layoutLane=lane;delete c.handOrder;
+  if(matching){
+   const anchor=matching.cards.find(x=>x.id!==c.id),key=anchor.layoutPile||anchor.id;
+   for(const x of matching.cards)x.layoutPile=key;
+   c.layoutPile=key;c.layoutSlot=matching.slot;
+  }else{
+   const used=new Set(others.map(p=>p.slot));let slot=Number.isInteger(a.slot)&&a.slot>=0?a.slot:0;
+   while(used.has(slot))slot++;s.layoutNext=(s.layoutNext||0)+1;c.layoutPile='pile-'+s.layoutNext;c.layoutSlot=slot;
+  }
+  return '';
+ }
  function log(s,text,privateTo=null,detail=''){s.logs.push({text,privateTo,detail});}
  function logs(s,viewer){return s.logs.slice(-18).reverse().map(l=>l.text+(l.privateTo&&handAccess(s,viewer,l.privateTo)?' '+l.detail:''));}
  function candidates(s){if(s.preset!=='pinnacle')return [];return s.players.filter(p=>p.status==='active'&&s.originalOpponents[p.id].every(id=>player(s,id).status!=='active')).map(p=>p.id);}
@@ -102,14 +148,14 @@ const Tabletop = (() => {
    if(!who.team)return fail('Choose a Giant preset for team defeat.');s.players.filter(p=>p.team===who.team&&p.status==='active').forEach(p=>p.status='cleanup');log(s,who.team+' confirmed team defeat; each owner must complete cleanup.');return ok('Team defeat recorded manually.');
   }
   if(a.type==='draw'||a.type==='mill'){
-   const top=s.cards.find(x=>x.owner===actor&&x.zone==='library');if(!top)return fail('Library is empty. Declare a loss manually when appropriate.');top.zone=a.type==='draw'?'hand':'graveyard';top.controller=actor;
+   const top=s.cards.find(x=>x.owner===actor&&x.zone==='library');if(!top)return fail('Library is empty. Declare a loss manually when appropriate.');top.zone=a.type==='draw'?'hand':'graveyard';top.controller=actor;if(a.type==='draw')appendHand(s,top);
    if(a.type==='draw')log(s,who.name+' drew a card.',actor,top.name);else log(s,who.name+' milled '+top.name+'.');return ok('Library count updated. Drawing does not expose a hidden card.');
   }
   if(a.type==='shuffle'){
    const next=()=>{s.rng=(s.rng*1664525+1013904223)>>>0;return s.rng/4294967296;};const lib=s.cards.filter(c=>c.owner===actor&&c.zone==='library');for(let i=lib.length-1;i>0;i--){const j=Math.floor(next()*(i+1));[lib[i],lib[j]]=[lib[j],lib[i]];}s.cards=[...s.cards.filter(c=>!(c.owner===actor&&c.zone==='library')),...lib];s.looks=s.looks.filter(x=>x!==actor);log(s,who.name+' shuffled their library.');return ok('Demo library shuffled; search view is closed.');
   }
   if(a.type==='search'){if(s.looks.includes(actor))return fail('You are already viewing your library.');s.looks.push(actor);log(s,who.name+' is viewing their library.');return ok('The table was notified that '+who.name+' is viewing their library. Card identities stay private.');}
-  if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>c.zone='library');Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>c.zone='hand');log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
+  if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>{c.zone='library';delete c.handOrder;});Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>{c.zone='hand';appendHand(s,c);});log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
   if(a.type==='token'){s.cards.push({id:'token-'+s.next++,name:a.name||'Creature token',owner:actor,controller:actor,zone:'battlefield',commander:false,kind:'creature',print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true});log(s,who.name+' created a token.');return ok('Token created as a distinct owned object.');}
   if(a.type==='phase-marker'){s.phase=Number.isInteger(a.phase)&&a.phase>=0&&a.phase<7?a.phase:(s.phase+1)%7;log(s,who.name+' advanced the phase marker. Perform turn actions manually.');return ok('Phase marker advanced; no automatic untapping, draw or cleanup.');}
   if(a.type==='next-turn'){const ids=presets[s.preset].teamSize?Object.keys(s.teams).filter(t=>s.players.some(p=>p.team===t&&p.status==='active')):s.players.filter(p=>p.status==='active').map(p=>p.id);s.turn=ids[(ids.indexOf(s.turn)+1)%ids.length];s.phase=0;log(s,who.name+' moved the turn marker to '+s.turn+'.');return ok('Turn marker advanced; no automatic rules actions.');}
@@ -120,16 +166,29 @@ const Tabletop = (() => {
   if(a.type==='resolve'){s.stack=s.stack.filter(x=>x.id!==Number(a.entry));log(s,who.name+' marked a stack entry resolved. Apply its effects manually.');return ok('Entry removed; the table applies the effect with manual controls.');}
   if(a.type==='result'){if(s.preset!=='pinnacle')return fail('Use the Pinnacle walkthrough for qualification.');const x=candidates(s);if(!x.length)return fail('No active player currently qualifies.');s.result=x.length>1?'Draw':player(s,x[0]).name+' wins';log(s,'The table confirmed: '+s.result+'.');return ok('Agreed result recorded.');}
   if(!c||!allowed(s,actor,c))return fail('Only the current controller or an explicitly delegated player can change this card.');
-  if(a.type==='arrange'){
-   if(c.zone!=='battlefield')return fail('Organization applies to cards already on the battlefield.');
-   if(!['area1','area2','area3','area4','lands'].includes(a.lane))return fail('Choose a battlefield area.');
-   c.layoutLane=a.lane;c.layoutOrder=1+Math.max(0,...s.cards.map(x=>x.layoutOrder||0));
-   log(s,who.name+' arranged a card in the '+a.lane+' area.');return ok('Battlefield arrangement updated; ownership, control and card types are unchanged.');
+  if(a.type==='reorder'){
+   if(c.zone!=='hand'||actor!==c.owner)return fail('Only the hand’s owner can reorder it.');
+   const cards=handCards(s,c.owner).filter(x=>x.id!==c.id),index=a.before?cards.findIndex(x=>x.id===a.before):cards.length;
+   if(index<0)return fail('Choose a position in the same hand.');
+   cards.splice(index,0,c);cards.forEach((x,i)=>x.handOrder=i+1);
+   log(s,who.name+' rearranged their hand.');return ok('Hand order updated. Undo restores the previous order.');
   }
-  if(a.type==='move'){c.zone=a.zone;if(a.zone==='battlefield'&&['area1','area2','area3','area4','lands'].includes(a.lane)){c.layoutLane=a.lane;c.layoutOrder=1+Math.max(0,...s.cards.map(x=>x.layoutOrder||0));}if(a.zone!=='battlefield'){c.tapped=false;c.attack=null;c.block=null;delete c.layoutLane;delete c.layoutOrder;}log(s,who.name+' moved a card to '+a.zone+'.');}
+  if(a.type==='arrange'||a.type==='move'&&a.zone==='battlefield'){
+   if(a.type==='arrange'&&c.zone!=='battlefield')return fail('Organization applies to cards already on the battlefield.');
+   if(a.lane&&!['main','lands'].includes(a.lane))return fail('Choose the battlefield or land bar.');
+   const error=placeCard(s,actor,c,a);if(error)return fail(error);
+   log(s,who.name+(a.type==='arrange'?' arranged a battlefield card.':' moved a card to battlefield.'));
+   return ok('Card placed on the grid. Ownership, control and card types are unchanged.');
+  }
+  if(a.type==='move'){
+   c.zone=a.zone;c.tapped=false;c.attack=null;c.block=null;
+   delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;
+   if(a.zone==='hand')appendHand(s,c);else delete c.handOrder;
+   log(s,who.name+' moved a card to '+a.zone+'.');
+  }
   if(a.type==='top'||a.type==='bottom'){c.zone='library';s.cards=s.cards.filter(x=>x.id!==c.id);if(a.type==='top')s.cards.unshift(c);else s.cards.push(c);}
   if(a.type==='tap')c.tapped=!c.tapped;
-  if(a.type==='down')c.down=!c.down;
+  if(a.type==='down'){if(c.zone==='battlefield'&&!c.layoutLane)c.layoutLane=battleLane(c);c.down=!c.down;}
   if(a.type==='face')c.back=!c.back;
   if(a.type==='phase')c.phased=!c.phased;
   if(a.type==='counter')c.counters[a.name||'+1/+1']=Math.max(0,(c.counters[a.name||'+1/+1']||0)+a.amount);
@@ -144,7 +203,7 @@ const Tabletop = (() => {
   if(!['move','reveal','cast'].includes(a.type))log(s,who.name+' changed a card: '+a.type+'.');
   return ok('Manual card action recorded.');
  }
- return {presets,zones,seed,player,active,recipient,allowed,handAccess,canSee,viewCard,logs,candidates,thresholds,reduce};
+ return {presets,zones,seed,player,active,recipient,allowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,battleLane,stackKey,boardLayout,reduce};
 })();
 </script>
 <script>

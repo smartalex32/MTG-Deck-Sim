@@ -40,17 +40,26 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   scroll independently above it. Click cards for manual actions. Try a counter,
   a tap, a zone move, a draw, and a life adjustment. Tapped cards rotate a full
   90 degrees and reserve a sideways footprint.
-- Drag controlled battlefield cards between **four unnamed areas** above the
-  **land bar**. Empty areas shrink to narrow drop targets; occupied areas grow
-  according to their card count. The land bar sits immediately above the hand.
-  These areas do not change card types, ownership or control.
-  Moving a card from a hand or another game zone is still a logged zone move;
-  organizing a card already in play stays within the battlefield and supports
-  Undo. Cross-player control changes still use the confirmation tools.
-- Lands with the same name and controller form layered stacks, including mixed
-  printings. Use the stack's count button to expand/collapse it and select, tap,
-  inspect or drag each copy separately. Tapped and untapped copies form separate
-  groups so orientation stays clear; grouping never combines game-card objects.
+- **Drag cards in your hand to rearrange them**. A gold insertion marker shows
+  where a card will go; dropping past the last card puts it at the end. Draws and
+  cards returned to hand append to your chosen order. Undo restores hand order
+  without changing library order.
+- The battlefield has **one growing snap grid above a separate land bar**.
+  Drag a card from your hand onto an empty grid slot to play it there; drag a
+  permanent to another empty slot to organize it. New rows appear as needed,
+  and crowded grids scroll independently of the hand. Drag to the land bar for
+  land placement, or to the card-sized game-zone piles to move zones. Organization
+  does not change card types, ownership or control. Zone moves and arrangement
+  both support Undo. Cross-player control changes still use confirmation tools.
+- Matching cards can form layered piles in either the main grid or land bar.
+  Drop onto a matching card to stack it; drag a copy to an empty slot to separate
+  it. Dropping into unused board space automatically finds a free slot or matching
+  pile. The count button spreads copies into individual slots for inspection and
+  dragging. Every copy remains a distinct game object. Stacks require the same
+  name, printing/art, owner, controller and game state, including tapping, counters,
+  damage, face, notes, attachments and combat assignments. Changing one copy's state
+  separates it automatically. Face-down cards stay separate, without comparing
+  secret identities. Mixed-art lands remain separate under this exact-state rule.
 - Click your library, then **Find cards** to view the entire library privately.
   A public notice and seat status tell the table you are viewing it, without
   exposing identities to opponents, Giant teammates, or spectators. Filter by
@@ -66,7 +75,7 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   controller labels. **Leave combat** advances to Second main and restores the
   personal view. This only changes presentation/phase markers; rules resolution
   remains manual. A team combat board's personal-zone selector chooses whose
-  piles to inspect. Dense lanes scroll.
+  piles to inspect. Dense grids scroll.
 - Compare the three layouts from the gear menu or **Shift + arrows**:
   **A / Focus** is the intended single-board scouting view; **B / Duel** keeps
   both sides visible; **C / Atlas** shows a table overview. Giant Combat uses the

@@ -9,7 +9,7 @@ let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
 let libraryQuery='';
-const expandedLands=new Set();
+const expandedPiles=new Set();
 const artKeys = {
   'Aesi, Tyrant of Gyre Strait':'aesi', 'Giada, Font of Hope':'giada',
   'Krenko, Mob Boss':'krenko', 'Muldrotha, the Gravetide':'muldrotha',
@@ -38,7 +38,7 @@ function visualFixture() {
 visualFixture();
 function visualCard(c, extra='') {
   const v=T.viewCard(state,viewer,c), path=artPath(v), counters=Object.entries(v.counters).filter(([,n])=>n);
-  return `<span class="card-slot ${c.tapped?'tapped-slot':''}"><button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}${c.tapped?' · tapped':''}" style="--tilt:0deg">
+  return `<span class="card-slot ${c.tapped?'tapped-slot':''}"><button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}${c.tapped?' · tapped':''}" style="--tilt:0deg">
     ${path?`<img src="${path}" alt="${esc(v.name)}" draggable="false">`:v.visible?`<span class="fallback-art">✧</span><strong>${esc(v.name)}</strong>`:'<span class="back-glyph">✦</span><span class="back-word">DECKLAB</span>'}
     ${v.visible?`<span class="card-caption">${esc(v.name)}</span>`:''}
     ${counters.length?`<span class="v-counter">${counters.map(([n,a])=>esc(n)+' ×'+a).join(' · ')}</span>`:''}
@@ -56,18 +56,22 @@ function relation(p) {
   return me?'Opponent':'Player';
 }
 function boardMembers(p,combined=false) {return combined&&p.team?state.players.filter(x=>x.team===p.team):[p];}
-function laneFor(c) {return ({frontline:'area1',support:'area2'})[c.layoutLane]||c.layoutLane||(!T.canSee(state,viewer,c)?'area1':c.kind==='land'?'lands':c.kind==='artifact'?'area2':'area1');}
-function laneCards(cards,lane) {
-  const groups=new Map();
-  for(const c of [...cards].sort((a,b)=>(a.layoutOrder||0)-(b.layoutOrder||0))){
-    const v=T.viewCard(state,viewer,c),key=v.visible&&c.kind==='land'?JSON.stringify([c.name,c.controller,lane,c.tapped]):c.id;
-    if(!groups.has(key))groups.set(key,[]);groups.get(key).push(c);
+function pileView(group) {
+  const expanded=expandedPiles.has(group.key),cards=expanded?[group.cards[0]]:group.cards;
+  if(group.cards.length===1)return visualCard(cards[0]);
+  return `<div class="land-stack ${expanded?'expanded':''} ${cards[0].tapped?'tapped-stack':''}" style="--stack-depth:${Math.min(cards.length-1,4)}" aria-label="${group.cards.length} ${esc(cards[0].name)} cards"><div class="land-layers">${cards.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(group.key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.cards.length} ${esc(cards[0].name)} cards">${group.cards.length} × ${esc(cards[0].name)} ${expanded?'−':'+'}</button></div>`;
+}
+function laneGrid(cards,lane,p,combined) {
+  const piles=T.boardLayout(state,viewer,cards,lane),cells=new Map(piles.map(g=>[g.slot,g]));
+  for(const group of piles)if(expandedPiles.has(group.key))for(const c of group.cards.slice(1)){
+    let slot=0;while(cells.has(slot))slot++;cells.set(slot,{key:c.id,cards:[c],slot});
   }
-  return [...groups.entries()].map(([key,group])=>{
-    if(group.length===1)return visualCard(group[0]);
-    const expanded=expandedLands.has(key),tapped=group.filter(c=>c.tapped).length;
-    return `<div class="land-stack ${expanded?'expanded':''} ${tapped?'tapped-stack':''}" style="--stack-depth:${Math.min(group.length-1,4)}" aria-label="${group.length} ${esc(group[0].name)} lands"><div class="land-layers">${group.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.length} ${esc(group[0].name)} lands">${group.length} × ${esc(group[0].name)}${tapped?' · '+tapped+' tapped':''} ${expanded?'−':'+'}</button></div>`;
-  }).join('');
+  const count=Math.max(lane==='lands'?8:12,...[...cells.keys()].map(i=>i+7));
+  const attrs=`data-drop="battlefield" data-lane="${lane}" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''}`;
+  return `<div class="${lane==='main'?'battle-grid-scroll':'land-bar'}" ${attrs} aria-label="${esc(combined?p.team:p.name)} ${lane==='main'?'battlefield grid':'lands'}"><div class="card-grid ${lane==='lands'?'land-grid':''}">${Array.from({length:count},(_,slot)=>{
+    const group=cells.get(slot);
+    return `<div class="grid-cell ${group?'occupied':'vacant'}" ${attrs} data-slot="${slot}" ${group?`data-stack="${group.cards[0].id}"`:''} aria-label="${lane==='main'?'Battlefield':'Land'} slot ${slot+1}${group?'':', empty'}">${group?pileView(group):'<span class="grid-plus" aria-hidden="true">+</span>'}</div>`;
+  }).join('')}</div></div>`;
 }
 function zonePile(p, zone, label) {
   const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===zone), top=cards.at(-1), v=top&&T.viewCard(state,viewer,top), image=v&&artPath(v);
@@ -80,15 +84,14 @@ function battlefield(p, compact=false, combined=false) {
   return `<section class="battle-surface ${compact?'compact':''} ${combined?'team-surface':''}" style="--seat-hue:${state.players.indexOf(p)*51+145}" aria-label="${esc(combined?p.team:p.name)} battlefield">
     <div class="surface-etch" aria-hidden="true">✧</div>
     <div class="surface-top"><span>${combined?esc(p.team)+' team · '+members.map(x=>esc(x.name)).join(' / '):esc(p.name)+'’s battlefield'+(p.team?' · '+esc(p.team)+' team':'')}</span><span>${permanents.length} permanents ${combined?'· attacked as a group':''}</span></div>
-    <div class="battle-lanes"><div class="battle-areas">${['area1','area2','area3','area4'].map((lane,i)=>{const cards=permanents.filter(c=>laneFor(c)===lane);return `<div class="battle-lane battle-area ${cards.length?'has-cards':'is-empty'}" style="--area-weight:${Math.max(1,Math.sqrt(cards.length))}" data-drop="battlefield" data-lane="${lane}" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''} aria-label="${esc(combined?p.team:p.name)} battlefield area ${i+1}"><div class="permanents">${laneCards(cards,lane)}</div></div>`;}).join('')}</div>
-    <div class="land-bar" data-drop="battlefield" data-lane="lands" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''} aria-label="${esc(combined?p.team:p.name)} lands"><div class="permanents">${laneCards(permanents.filter(c=>laneFor(c)==='lands'),'lands')}</div></div></div>
+    <div class="battle-lanes">${laneGrid(permanents,'main',p,combined)}${laneGrid(permanents,'lands',p,combined)}</div>
     <div class="right-zones"><div class="command-spine" data-drop="command" data-owner="${p.id}"><div class="zone-label">Command <span>${cmd.length}</span></div>${cmd.map(c=>`<div>${visualCard(c)}<span class="tax-label">${c.owner} · tax +${(state.casts[c.id]||0)*2}</span></div>`).join('')||'<span class="empty-lane">Commander in play</span>'}</div>
     <div class="zone-spine">${members.length>1?`<label>Personal zones<select data-v="personal-zone-seat">${members.map(x=>`<option value="${x.id}" ${x.id===p.id?'selected':''}>${x.name}</option>`).join('')}</select></label>`:''}${zonePile(p,'library','Library')}${zonePile(p,'graveyard','Graveyard')}${zonePile(p,'exile','Exile')}</div></div>
   </section>`;
 }
 function handView(p, own=false) {
-  const cards=state.cards.filter(c=>c.owner===p.id&&c.zone==='hand'), access=T.handAccess(state,viewer,p.id);
-  return `<section class="hand-dock ${own?'home-hand':'away-hand'}" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${access?'Visible to you':'Identities hidden'}</span></div><div class="hand-fan" style="--hand-size:${cards.length}">${cards.map((c,i)=>`<div class="hand-slot" style="--fan:${(i-(cards.length-1)/2)*3}deg;--lift:${Math.abs(i-(cards.length-1)/2)*3}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
+  const cards=T.handCards(state,p.id), access=T.handAccess(state,viewer,p.id);
+  return `<section class="hand-dock ${own?'home-hand':'away-hand'}" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':access?'Visible to you':'Identities hidden'}</span></div><div class="hand-fan" style="--hand-size:${cards.length}">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${(i-(cards.length-1)/2)*3}deg;--lift:${Math.abs(i-(cards.length-1)/2)*3}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
 }
 function minimap() {
   const n=state.players.length,teamSize=T.presets[state.preset].teamSize;
@@ -102,7 +105,7 @@ function visualInspector() {
   const c=state.cards.find(c=>c.id===selected);if(!cardOpen||!c)return '';
   const v=T.viewCard(state,viewer,c), path=artPath(v), can=T.allowed(state,viewer,c);
   return `<aside class="card-peek" aria-label="Selected card"><button class="close-peek" data-v="close-card" aria-label="Close card inspector">×</button>${path?`<img class="zoom-face" src="${path}" alt="${esc(v.name)}">`:`<div class="zoom-back">${v.visible?esc(v.name):'✦<br>Hidden card'}</div>`}<div class="peek-content"><h2>${esc(v.name)}</h2><p>${esc(c.zone)} · owner ${c.owner} / controller ${c.controller}</p>${Object.entries(v.counters).map(([n,a])=>`<span class="peek-counter">${esc(n)} ×${a}</span>`).join('')}
-    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="add-counter" ${!can?'disabled':''}>+1/+1 counter</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag your cards between battlefield areas or game zones. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
+    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="add-counter" ${!can?'disabled':''}>+1/+1 counter</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag to reorder your hand, place cards on the grid, or stack identical cards. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
 }
 function librarySearching(p) {return openZone?.zone==='library'&&p?.id===viewer&&T.active(state,viewer)&&state.looks.includes(viewer);}
 function zoneGalleryCards() {
@@ -138,6 +141,20 @@ function stageView(p,me) {
   }
   return `${p.id!==viewer?handView(p):''}${battlefield(p)}`;
 }
+let gridObserver;
+function growGrids() {
+  for(const scroller of visualRoot.querySelectorAll('.battle-grid-scroll')){
+    const grid=scroller.firstElementChild,style=getComputedStyle(grid),columns=style.gridTemplateColumns.split(' ').length;
+    const rowHeight=parseFloat(style.gridAutoRows)+parseFloat(style.rowGap);
+    const occupied=[...grid.querySelectorAll('.occupied')].map(el=>Number(el.dataset.slot));
+    const count=Math.max(columns*Math.ceil(scroller.clientHeight/rowHeight),(Math.floor(Math.max(0,...occupied)/columns)+2)*columns);
+    const template=grid.querySelector('.vacant');if(!template)return;
+    for(let slot=grid.children.length;slot<count;slot++){
+      const cell=template.cloneNode(true);cell.dataset.slot=slot;cell.setAttribute('aria-label','Battlefield slot '+(slot+1)+', empty');grid.append(cell);
+    }
+    while(grid.children.length>count&&grid.lastElementChild.classList.contains('vacant'))grid.lastElementChild.remove();
+  }
+}
 function renderVisual() {
   if(pointerDrag)clearDrag();
   const toolbar=document.querySelector('.toolbar');
@@ -157,6 +174,9 @@ function renderVisual() {
   <div class="turn-panel"><span class="v-eyebrow">CURRENT TURN · ${esc(turn)}</span><strong>${phases[state.phase]}</strong><div class="phase-track">${phases.map((x,i)=>`<span class="${i===state.phase?'active':''}" title="${x}"></span>`).join('')}</div><button data-do="phase-marker" ${!T.active(state,viewer)?'disabled':''}>Next phase →</button><span class="rail-fineprint">${combat?'Combined boards for combat':'Personal boards'} · manual resolution</span></div>
   <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Hover a visible card to inspect it</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
   ${visualInspector()}${visualZone()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
+  gridObserver?.disconnect();growGrids();
+  gridObserver=new ResizeObserver(growGrids);
+  visualRoot.querySelectorAll('.battle-grid-scroll').forEach(el=>gridObserver.observe(el));
   $('demo-controls').append(toolbar);
   $('viewer').parentElement.firstChild.textContent='Your seat (demo)';
   if(state.pending||state.players.some(x=>x.status==='cleanup')||T.thresholds(state).length||state.result||T.candidates(state).length){
@@ -181,7 +201,7 @@ visualRoot.addEventListener('click',e=>{
     case 'variant':setVariant(b.dataset.variant);break;
     case 'variant-prev':cycleVariant(-1);break;case 'variant-next':cycleVariant(1);break;
     case 'combat-toggle':doAction({type:'phase-marker',phase:state.phase===4?5:4});break;
-    case 'land-stack':expandedLands.has(b.dataset.group)?expandedLands.delete(b.dataset.group):expandedLands.add(b.dataset.group);renderVisual();break;
+    case 'land-stack':expandedPiles.has(b.dataset.group)?expandedPiles.delete(b.dataset.group):expandedPiles.add(b.dataset.group);renderVisual();break;
     case 'undo':$('undo').click();break;
     case 'card':if(performance.now()<ignoreCardClickUntil)return;selected=b.dataset.id;cardOpen=true;if(!librarySearching(T.player(state,openZone?.seat)))openZone=null;render();break;
     case 'close-card':cardOpen=false;renderVisual();break;
@@ -215,18 +235,42 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowRight'||e.key.toLowerCase()==='d'){e.preventDefault();cycleSeat(1);}
   if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();visit(T.player(state,viewer)?viewer:state.players[0].id);}
 });
-function dropCard(c,z) {
+function handInsertion(z,x,cardId) {
+  const slots=[...z.querySelectorAll('[data-hand-card]')].filter(el=>el.dataset.handCard!==cardId);
+  const inverted=z.classList.contains('away-hand');
+  return slots.find(el=>{const r=el.getBoundingClientRect();return inverted?x>r.left+r.width/2:x<r.left+r.width/2;})?.dataset.handCard;
+}
+function dropCard(c,z,x) {
   if(!c||!z)return;
   if(c.owner!==z.dataset.owner&&['hand','library','graveyard','exile','command'].includes(z.dataset.drop)){notice='Move this card to its owner’s personal zone.';renderVisual();return;}
   const controller=T.player(state,c.controller);
   if(z.dataset.drop==='battlefield'&&c.controller!==z.dataset.owner&&(!z.dataset.team||controller?.team!==z.dataset.team)){notice='Use the card tools to offer control to another player. Organization does not transfer control.';renderVisual();return;}
-  doAction(z.dataset.lane&&c.zone==='battlefield'?{type:'arrange',card:c.id,lane:z.dataset.lane}:{type:'move',card:c.id,zone:z.dataset.drop,lane:z.dataset.lane});
+  if(z.dataset.drop==='hand'&&c.zone==='hand'){
+    doAction({type:'reorder',card:c.id,before:handInsertion(z,x,c.id)});return;
+  }
+  if(z.dataset.drop==='battlefield'){
+    if(z.dataset.stack===c.id)return;
+    expandedPiles.clear();
+    doAction({type:c.zone==='battlefield'?'arrange':'move',card:c.id,zone:'battlefield',lane:z.dataset.lane,slot:z.dataset.slot===undefined?undefined:Number(z.dataset.slot),stack:z.dataset.stack,combined:!!z.dataset.team});return;
+  }
+  doAction({type:'move',card:c.id,zone:z.dataset.drop});
+}
+function dragTarget(x,y) {
+  return document.elementFromPoint(x,y)?.closest('[data-drop]');
+}
+function markDragTarget(zone,x) {
+  document.querySelectorAll('.drag-over,.hand-insert').forEach(el=>el.classList.remove('drag-over','hand-insert'));
+  if(zone?.dataset.drop==='hand'){
+    const before=handInsertion(zone,x,pointerDrag.id);
+    const slot=before?[...zone.querySelectorAll('[data-hand-card]')].find(el=>el.dataset.handCard===before):null;
+    if(slot)slot.classList.add('hand-insert');else zone.classList.add('drag-over');
+  }else zone?.classList.add('drag-over');
 }
 let pointerDrag=null,ignoreCardClickUntil=0;
 function clearDrag() {
   pointerDrag?.ghost?.remove();pointerDrag=null;
   document.body.classList.remove('dragging-card');
-  document.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));
+  document.querySelectorAll('.drag-over,.hand-insert').forEach(x=>x.classList.remove('drag-over','hand-insert'));
 }
 visualRoot.addEventListener('pointerdown',e=>{
   const card=e.target.closest('.vcard');
@@ -243,15 +287,17 @@ visualRoot.addEventListener('pointermove',e=>{
     visualRoot.append(d.ghost);document.body.classList.add('dragging-card');$('hover-zoom').hidden=true;
   }
   e.preventDefault();d.ghost.style.left=(e.clientX-30)+'px';d.ghost.style.top=(e.clientY-35)+'px';
-  const zone=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-drop]');
-  document.querySelectorAll('.drag-over').forEach(x=>{if(x!==zone)x.classList.remove('drag-over');});zone?.classList.add('drag-over');
+  const zone=dragTarget(e.clientX,e.clientY);
+  markDragTarget(zone,e.clientX);
+  const scroller=zone?.closest('.battle-grid-scroll,.land-bar');
+  if(scroller){const r=scroller.getBoundingClientRect();if(e.clientY>r.bottom-45)scroller.scrollTop+=18;if(e.clientY<r.top+45)scroller.scrollTop-=18;if(e.clientX>r.right-45)scroller.scrollLeft+=18;if(e.clientX<r.left+45)scroller.scrollLeft-=18;}
 });
 visualRoot.addEventListener('pointerup',e=>{
   const d=pointerDrag;if(!d||d.pointerId!==e.pointerId)return;
   if(!d.started){clearDrag();return;}
   e.preventDefault();ignoreCardClickUntil=performance.now()+250;
-  const zone=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-drop]'),c=state.cards.find(c=>c.id===d.id);
-  d.card.releasePointerCapture(e.pointerId);clearDrag();cardOpen=false;dropCard(c,zone);
+  const zone=dragTarget(e.clientX,e.clientY),c=state.cards.find(c=>c.id===d.id);
+  d.card.releasePointerCapture(e.pointerId);clearDrag();cardOpen=false;dropCard(c,zone,e.clientX);
 });
 visualRoot.addEventListener('pointercancel',clearDrag);
 visualRoot.addEventListener('pointerover',e=>{
@@ -261,6 +307,6 @@ visualRoot.addEventListener('pointerover',e=>{
   const zoom=$('hover-zoom');zoom.innerHTML=`<img src="${path}" alt="${esc(v.name)}">`;zoom.hidden=false;
 });
 visualRoot.addEventListener('pointerout',e=>{if(e.target.closest('.vcard'))$('hover-zoom').hidden=true;});
-$('preset').addEventListener('change',()=>{visualFixture();focusSeat='A';cardOpen=false;openZone=null;expandedLands.clear();render();});
+$('preset').addEventListener('change',()=>{visualFixture();focusSeat='A';cardOpen=false;openZone=null;expandedPiles.clear();render();});
 window.addEventListener('popstate',()=>{const key=new URLSearchParams(location.search).get('variant');variant=variants[key]?key:'A';renderVisual();});
 render();
