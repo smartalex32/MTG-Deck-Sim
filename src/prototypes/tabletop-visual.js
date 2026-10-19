@@ -59,16 +59,16 @@ function boardMembers(p,combined=false) {return combined&&p.team?state.players.f
 function pileView(group) {
   const expanded=expandedPiles.has(group.key),cards=expanded?[group.cards[0]]:group.cards;
   if(group.cards.length===1)return visualCard(cards[0]);
-  return `<div class="land-stack ${expanded?'expanded':''} ${cards[0].tapped?'tapped-stack':''}" style="--stack-depth:${Math.min(cards.length-1,4)}" aria-label="${group.cards.length} ${esc(cards[0].name)} cards"><div class="land-layers">${cards.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(group.key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.cards.length} ${esc(cards[0].name)} cards">${group.cards.length} × ${esc(cards[0].name)} ${expanded?'−':'+'}</button></div>`;
+  return `<div class="land-stack ${expanded?'expanded':''} ${cards[0].tapped?'tapped-stack':''}" style="--stack-depth:${Math.min(cards.length-1,4)}" aria-label="${group.cards.length} ${esc(cards[0].name)} cards"><div class="land-layers">${cards.map((c,i)=>`<div class="land-layer" style="--layer:${Math.min(i,4)}">${visualCard(c)}</div>`).join('')}</div><button class="land-stack-toggle" data-v="land-stack" data-group="${esc(group.key)}" aria-label="${expanded?'Collapse':'Expand'} ${group.cards.length} ${esc(cards[0].name)} cards">${group.cards.length} × ${expanded?'−':'↔'}</button></div>`;
 }
 function laneGrid(cards,lane,p,combined) {
   const piles=T.boardLayout(state,viewer,cards,lane),cells=new Map(piles.map(g=>[g.slot,g]));
   for(const group of piles)if(expandedPiles.has(group.key))for(const c of group.cards.slice(1)){
     let slot=0;while(cells.has(slot))slot++;cells.set(slot,{key:c.id,cards:[c],slot});
   }
-  const count=Math.max(lane==='lands'?8:12,...[...cells.keys()].map(i=>i+7));
+  const count=Math.max(2,...[...cells.keys()].map(i=>i+2));
   const attrs=`data-drop="battlefield" data-lane="${lane}" data-owner="${p.id}" ${combined?`data-team="${p.team}"`:''}`;
-  return `<div class="${lane==='main'?'battle-grid-scroll':'land-bar'}" ${attrs} aria-label="${esc(combined?p.team:p.name)} ${lane==='main'?'battlefield grid':'lands'}"><div class="card-grid ${lane==='lands'?'land-grid':''}">${Array.from({length:count},(_,slot)=>{
+  return `<div class="${lane==='main'?'battle-grid-zone':'land-bar'}" ${attrs} aria-label="${esc(combined?p.team:p.name)} ${lane==='main'?'battlefield grid':'lands'}"><div class="card-grid ${lane==='lands'?'land-grid':''}">${Array.from({length:count},(_,slot)=>{
     const group=cells.get(slot);
     return `<div class="grid-cell ${group?'occupied':'vacant'}" ${attrs} data-slot="${slot}" ${group?`data-stack="${group.cards[0].id}"`:''} aria-label="${lane==='main'?'Battlefield':'Land'} slot ${slot+1}${group?'':', empty'}">${group?pileView(group):'<span class="grid-plus" aria-hidden="true">+</span>'}</div>`;
   }).join('')}</div></div>`;
@@ -142,18 +142,61 @@ function stageView(p,me) {
   return `${p.id!==viewer?handView(p):''}${battlefield(p)}`;
 }
 let gridObserver;
-function growGrids() {
-  for(const scroller of visualRoot.querySelectorAll('.battle-grid-scroll')){
-    const grid=scroller.firstElementChild,style=getComputedStyle(grid),columns=style.gridTemplateColumns.split(' ').length;
-    const rowHeight=parseFloat(style.gridAutoRows)+parseFloat(style.rowGap);
-    const occupied=[...grid.querySelectorAll('.occupied')].map(el=>Number(el.dataset.slot));
-    const count=Math.max(columns*Math.ceil(scroller.clientHeight/rowHeight),(Math.floor(Math.max(0,...occupied)/columns)+2)*columns);
-    const template=grid.querySelector('.vacant');if(!template)return;
-    for(let slot=grid.children.length;slot<count;slot++){
-      const cell=template.cloneNode(true);cell.dataset.slot=slot;cell.setAttribute('aria-label','Battlefield slot '+(slot+1)+', empty');grid.append(cell);
-    }
-    while(grid.children.length>count&&grid.lastElementChild.classList.contains('vacant'))grid.lastElementChild.remove();
+const cardRatio=680/488;
+// Fit the full logical grid, including deliberately empty positions, into its zone.
+function gridFit(width,height,count,wide,tall,ideal) {
+  const gap=3,maxColumns=Math.max(count,Math.ceil(width/(ideal*.5)));
+  let best={size:0,columns:1,rows:count};
+  for(let columns=1;columns<=maxColumns;columns++){
+    const rows=Math.ceil(count/columns);
+    const size=Math.min((width-(columns-1)*gap)/(columns*wide),(height-(rows-1)*gap)/(rows*tall));
+    if(size>ideal*1.12)continue;
+    if(size>best.size+.1||Math.abs(size-best.size)<=.1&&columns>best.columns)best={size,columns,rows};
   }
+  best.size=Math.max(1,Math.floor(best.size*10)/10);
+  best.rows=Math.max(best.rows,Math.floor((height+gap)/(best.size*tall+gap)));
+  return best;
+}
+function fitGrid(grid,ideal,height=grid.parentElement.clientHeight) {
+  const cells=[...grid.querySelectorAll(':scope > .grid-cell')],occupied=cells.filter(el=>el.classList.contains('occupied'));
+  const gallery=!cells.length,items=gallery?[...grid.querySelectorAll(':scope > .card-slot,:scope > .card')]:occupied;
+  const count=gallery?Math.max(1,items.length):Math.max(1,...occupied.map(el=>Number(el.dataset.slot)+2));
+  const wide=Math.max(1,...items.map(el=>{
+    const pile=el.querySelector('.land-stack'),depth=pile&&!pile.classList.contains('expanded')?Number(pile.style.getPropertyValue('--stack-depth')):0;
+    return (el.matches('.tapped-slot')||el.querySelector('.tapped-slot')?cardRatio:1)+depth*.18;
+  }));
+  const tall=items.length&&items.every(el=>el.matches('.tapped-slot')||el.querySelector('.tapped-slot'))?1:cardRatio;
+  const fit=gridFit(grid.clientWidth,height,count,wide,tall,ideal);
+  grid.style.setProperty('--board-card',fit.size+'px');
+  grid.style.setProperty('--card-height',(fit.size*cardRatio)+'px');
+  grid.style.setProperty('--grid-columns',fit.columns);
+  grid.style.setProperty('--grid-rows',fit.rows);
+  if(!gallery){
+    const capacity=fit.columns*fit.rows,template=grid.querySelector('.vacant');
+    for(let slot=grid.children.length;slot<capacity;slot++){
+      const cell=template.cloneNode(true);cell.classList.remove('drag-over');cell.dataset.slot=slot;
+      cell.setAttribute('aria-label',(grid.classList.contains('land-grid')?'Land':'Battlefield')+' slot '+(slot+1)+', empty');grid.append(cell);
+    }
+    while(grid.children.length>capacity&&grid.lastElementChild.classList.contains('vacant'))grid.lastElementChild.remove();
+  }
+  return {...fit,tall};
+}
+function fitZones() {
+  const ideal=Math.min(216,window.innerWidth*.104);
+  for(const surface of visualRoot.querySelectorAll('.battle-surface')){
+    const right=surface.querySelector('.right-zones'),commanders=right.querySelectorAll('.command-spine .vcard').length;
+    const lanes=surface.querySelector('.battle-lanes'),land=surface.querySelector('.land-bar'),landGrid=land.firstElementChild;
+    const factor=(commanders+2)*cardRatio+1,hasSelector=!!right.querySelector('select');
+    let zoneSize=(lanes.clientHeight-112-commanders*16-(hasSelector?40:0))/factor;
+    const compact=zoneSize<40;right.classList.toggle('compact-zones',compact);
+    if(compact)zoneSize=(lanes.clientHeight-20-(hasSelector?18:0))/factor;
+    surface.style.setProperty('--zone-card',Math.max(1,Math.min(ideal,132,zoneSize))+'px');
+    const landFit=fitGrid(landGrid,ideal,Math.max(1,lanes.clientHeight*.41-3));
+    land.style.height=(landFit.rows*(landFit.size*landFit.tall+3))+'px';
+    fitGrid(surface.querySelector('.battle-grid-zone .card-grid'),ideal);
+  }
+  const gallery=$('zone-gallery');if(gallery)fitGrid(gallery,135,gallery.clientHeight);
+  for(const grid of document.querySelectorAll('.workspace .zone-cards'))if(grid.clientWidth)fitGrid(grid,65,grid.clientHeight);
 }
 function renderVisual() {
   if(pointerDrag)clearDrag();
@@ -174,9 +217,9 @@ function renderVisual() {
   <div class="turn-panel"><span class="v-eyebrow">CURRENT TURN · ${esc(turn)}</span><strong>${phases[state.phase]}</strong><div class="phase-track">${phases.map((x,i)=>`<span class="${i===state.phase?'active':''}" title="${x}"></span>`).join('')}</div><button data-do="phase-marker" ${!T.active(state,viewer)?'disabled':''}>Next phase →</button><span class="rail-fineprint">${combat?'Combined boards for combat':'Personal boards'} · manual resolution</span></div>
   <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Hover a visible card to inspect it</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
   ${visualInspector()}${visualZone()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
-  gridObserver?.disconnect();growGrids();
-  gridObserver=new ResizeObserver(growGrids);
-  visualRoot.querySelectorAll('.battle-grid-scroll').forEach(el=>gridObserver.observe(el));
+  gridObserver?.disconnect();fitZones();
+  gridObserver=new ResizeObserver(fitZones);
+  visualRoot.querySelectorAll('.battle-surface,.zone-dialog').forEach(el=>gridObserver.observe(el));
   $('demo-controls').append(toolbar);
   $('viewer').parentElement.firstChild.textContent='Your seat (demo)';
   if(state.pending||state.players.some(x=>x.status==='cleanup')||T.thresholds(state).length||state.result||T.candidates(state).length){
@@ -223,7 +266,7 @@ visualRoot.addEventListener('input',e=>{
   if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;
   libraryQuery=e.target.value;const cards=zoneGalleryCards();
   $('zone-gallery').innerHTML=cards.map(c=>visualCard(c)).join('')||'<span>No matching cards.</span>';
-  $('zone-result-count').textContent=cards.length+' cards';
+  $('zone-result-count').textContent=cards.length+' cards';fitZones();
 });
 visualRoot.addEventListener('dblclick',e=>{const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
 document.addEventListener('keydown',e=>{
@@ -289,8 +332,6 @@ visualRoot.addEventListener('pointermove',e=>{
   e.preventDefault();d.ghost.style.left=(e.clientX-30)+'px';d.ghost.style.top=(e.clientY-35)+'px';
   const zone=dragTarget(e.clientX,e.clientY);
   markDragTarget(zone,e.clientX);
-  const scroller=zone?.closest('.battle-grid-scroll,.land-bar');
-  if(scroller){const r=scroller.getBoundingClientRect();if(e.clientY>r.bottom-45)scroller.scrollTop+=18;if(e.clientY<r.top+45)scroller.scrollTop-=18;if(e.clientX>r.right-45)scroller.scrollLeft+=18;if(e.clientX<r.left+45)scroller.scrollLeft-=18;}
 });
 visualRoot.addEventListener('pointerup',e=>{
   const d=pointerDrag;if(!d||d.pointerId!==e.pointerId)return;

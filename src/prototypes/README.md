@@ -44,14 +44,16 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   where a card will go; dropping past the last card puts it at the end. Draws and
   cards returned to hand append to your chosen order. Undo restores hand order
   without changing library order.
-- The battlefield has **one growing snap grid above a separate land bar**.
+- The battlefield has **one adaptive snap grid above a separate land bar**.
+  Board cards start about twice as large as the earlier layout and shrink as
+  density increases. Grid cells use almost no padding and fill the available board.
   Drag a card from your hand onto an empty grid slot to play it there; drag a
-  permanent to another empty slot to organize it. New rows appear as needed,
-  and crowded grids scroll independently of the hand. Drag to the land bar for
-  land placement, or to the card-sized game-zone piles to move zones. Organization
+  permanent to another empty slot to organize it. Rows and columns adapt to keep
+  every card visible. No game zone scrolls. Drag to the land bar for land placement, or to the card-sized game-zone piles to move zones. Organization
   does not change card types, ownership or control. Zone moves and arrangement
   both support Undo. Cross-player control changes still use confirmation tools.
-- Matching cards can form layered piles in either the main grid or land bar.
+- Matching cards form clear horizontal fans in either the main grid or land bar.
+  A fan has the same height as a single card; its count/expand button sits on the pile.
   Drop onto a matching card to stack it; drag a copy to an empty slot to separate
   it. Dropping into unused board space automatically finds a free slot or matching
   pile. The count button spreads copies into individual slots for inspection and
@@ -62,8 +64,9 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   secret identities. Mixed-art lands remain separate under this exact-state rule.
 - Click your library, then **Find cards** to view the entire library privately.
   A public notice and seat status tell the table you are viewing it, without
-  exposing identities to opponents, Giant teammates, or spectators. Filter by
-  card name, select a card, and use **To hand** for a manual tutor. **Done viewing**
+  exposing identities to opponents, Giant teammates, or spectators. The entire
+  library fits in one panel without scrolling; cards resize when filtering. Filter
+  by card name, select a card, and use **To hand** for a manual tutor. **Done viewing**
   closes the view; **Shuffle & finish** also shuffles. Closing the zone or opening
   full card tools ends this private view. Other seats cannot search your library.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
@@ -75,7 +78,8 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   controller labels. **Leave combat** advances to Second main and restores the
   personal view. This only changes presentation/phase markers; rules resolution
   remains manual. A team combat board's personal-zone selector chooses whose
-  piles to inspect. Dense grids scroll.
+  piles to inspect. Dense grids shrink to fit. Compact overview boards use a
+  smaller pile strip with accessible zone names in place of repeated captions.
 - Compare the three layouts from the gear menu or **Shift + arrows**:
   **A / Focus** is the intended single-board scouting view; **B / Duel** keeps
   both sides visible; **C / Atlas** shows a table overview. Giant Combat uses the

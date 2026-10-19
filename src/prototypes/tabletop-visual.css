@@ -93,25 +93,28 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 .library-tools label{flex:1;min-width:170px;color:#bdc6b7;font-size:10px;gap:7px}.library-tools input{width:100%;padding:10px;background:#132127;color:#e8e3d6;border-color:#81987c55}
 .library-tools button{font-size:11px;padding:10px 12px}.library-tools>span,.zone-result-count{font-size:10px;color:#a9b7a5}
 .card-peek{z-index:70}
-/* A growing snap grid above the independent land bar. */
-.battle-surface{--board-card:clamp(64px,5.2vw,108px);grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 18px)}
-.battle-surface .battle-lanes{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0;overflow:hidden}
-.battle-grid-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;border-radius:6px}
-.card-grid{--cell-width:calc(var(--card-height) + 26px);--cell-height:calc(var(--card-height) + 76px);display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--cell-width),1fr));grid-auto-rows:var(--cell-height);gap:6px;padding:4px;min-height:100%;align-content:start}
-.grid-cell{position:relative;min-width:0;display:flex;align-items:start;justify-content:center;padding:10px 4px;border:1px solid transparent;border-radius:6px}
-.grid-cell.vacant{border-color:#afc9b007;background:#182c2209}
+/* Cards fit the entire zone; horizontal piles use the same height as one card. */
+.battle-surface{--zone-card:90px;grid-template-columns:minmax(0,1fr) calc(var(--zone-card)*680/488 + 14px)}
+.battle-surface .battle-lanes{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0;overflow:clip}
+.battle-grid-zone{flex:1;min-height:0;overflow:clip}
+.card-grid{display:grid;grid-template-columns:repeat(var(--grid-columns,6),minmax(0,1fr));grid-template-rows:repeat(var(--grid-rows,1),minmax(0,1fr));gap:3px;width:100%;height:100%;padding:0;overflow:clip}
+.grid-cell{position:relative;min-width:0;min-height:0;display:flex;align-items:start;justify-content:start;padding:0;border:0;border-radius:4px}
+.grid-cell.vacant{background:#182c2205}
 .grid-plus{position:absolute;inset:0;display:grid;place-items:center;color:#869b7b;font-size:23px;opacity:0;pointer-events:none}
-.dragging-card .grid-cell.vacant{border:1px dashed #a1b99330;background:#7ba57406}.dragging-card .grid-plus{opacity:.35}
-#visual-tabletop .grid-cell.drag-over{background:#b5a57420;border-color:#d3bf84;box-shadow:inset 0 0 25px #d9be7220}
-.grid-cell .land-stack{align-content:start}.grid-cell .land-stack.expanded{flex-basis:auto;width:auto}.grid-cell .land-stack.expanded .land-layers{display:block;width:var(--land-width);height:var(--land-height)}
-.grid-cell .land-stack.expanded .land-layer{position:absolute;inset:0}
-.land-bar{flex:none;height:calc(var(--card-height) + 76px);min-height:0;overflow:auto;border-top:1px solid #8b9f8a30;background:linear-gradient(#263d2b12,transparent);border-radius:5px;scrollbar-width:thin}
-.land-grid{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:var(--cell-width);grid-template-rows:var(--cell-height);min-width:100%;min-height:0}
-.land-grid .land-stack.expanded{flex-basis:auto}.land-grid .land-stack.expanded .land-layers{flex-wrap:nowrap}.land-grid .grid-cell:has(.expanded){width:max-content;min-width:var(--cell-width);z-index:5;background:#1d2a2b}
+.dragging-card .grid-cell.vacant{outline:1px dashed #a1b99330;outline-offset:-1px;background:#7ba57406}.dragging-card .grid-plus{opacity:.35}
+#visual-tabletop .grid-cell.drag-over{background:#b5a57420;box-shadow:inset 0 0 25px #d9be7220}
+.land-bar{flex:none;height:38%;min-height:0;overflow:clip;border-top:1px solid #8b9f8a30;background:linear-gradient(#263d2b12,transparent);border-radius:4px}
+.land-grid{padding-top:2px}
+.grid-cell .land-stack{position:relative;display:block;max-width:none;height:var(--land-height);width:calc(var(--land-width) + var(--stack-depth)*var(--stack-step))}
+.grid-cell .land-stack.expanded{width:var(--land-width)}
+.grid-cell .land-layers{position:relative;display:block;width:100%;height:var(--land-height)}
+.grid-cell .land-stack.expanded .land-layers{width:var(--land-width);height:var(--land-height)}
+.grid-cell .land-layer,.grid-cell .land-stack.expanded .land-layer{position:absolute;left:calc(var(--layer)*var(--stack-step));top:0}
+#visual-tabletop .grid-cell .land-stack-toggle{position:absolute;right:3px;bottom:4px;z-index:22;font-size:clamp(6px,calc(var(--board-card)*.065),13px);padding:2px 4px;max-width:100%;white-space:nowrap;overflow:hidden;color:#fff0bf;background:#172721f5;border:1px solid #ddc684;box-shadow:0 2px 8px #000b}
 .hand-slot{touch-action:none}.hand-slot.hand-insert:before{content:'';position:absolute;left:-9px;top:0;bottom:0;width:4px;border-radius:4px;background:#f0d6a1;box-shadow:0 0 15px #eacb75;z-index:25}
 .dragging-card .hand-slot:hover{transform:translateY(var(--lift)) rotate(var(--fan))}.dragging-card .hand-slot:hover .vcard{transform:none!important}
 /* Personal game zones form the right-hand column beneath the commander. */
-.right-zones{display:flex;flex-direction:column;align-items:center;gap:16px;min-height:0;overflow:auto;border-left:1px solid #ffffff12;padding:0 7px 12px;scrollbar-width:thin}
+.right-zones{--board-card:var(--zone-card);--card-height:calc(var(--board-card)*680/488);display:flex;flex-direction:column;align-items:center;gap:6px;min-height:0;overflow:clip;border-left:1px solid #ffffff12;padding:0 4px 2px}
 .battle-surface .command-spine{flex:none;min-height:0;overflow:visible;border:0;padding:0;gap:12px;width:100%}
 .battle-surface .zone-spine{position:static;inset:auto;display:flex;flex-direction:column;gap:15px;align-items:center;width:100%;z-index:auto;flex:none}
 .battle-surface .zone-spine>label{position:static;inset:auto;display:grid;gap:5px;font-size:8px;color:#92a08c}
@@ -127,17 +130,59 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 .card-slot.tapped-slot{width:calc(var(--slot-width)*680/488);height:var(--slot-width)}
 #visual-tabletop .tapped-slot>.vcard.is-tapped{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(90deg);filter:none}
 #visual-tabletop .tapped-slot>.vcard.is-tapped:hover{transform:translate(-50%,-50%) rotate(90deg)}
-.land-stack{--land-width:var(--board-card);--land-height:var(--card-height)}
+.land-stack{--land-width:var(--board-card);--land-height:var(--card-height);--stack-step:calc(var(--board-card)*.18)}
 .land-stack.tapped-stack{--land-width:var(--card-height);--land-height:var(--board-card)}
-.land-layers{width:calc(var(--land-width) + var(--stack-depth)*4px);height:calc(var(--land-height) + var(--stack-depth)*6px)}
-.land-layer{left:calc(var(--layer)*4px);top:calc(var(--layer)*6px)}
+
 #visual-tabletop .drag-ghost{transform:rotate(-5deg)!important}
 @media(max-width:1100px){.visual-layout{grid-template-columns:minmax(0,1fr) 280px}.preview-slot{height:min(56dvh,calc(256px*680/488))}.battle-surface{--board-card:64px}.bottom-dock{grid-template-columns:132px minmax(0,1fr) 112px;gap:6px}}
 @media(max-height:850px) and (min-width:701px){.battle-surface{--board-card:66px}.land-bar{height:calc(var(--card-height) + 76px)}.scouting .battle-surface .battle-lanes{display:flex;grid-template-rows:none}.right-zones{gap:12px}.battle-surface .zone-spine{gap:12px}}
 @media(max-width:800px){.visual-layout{grid-template-columns:minmax(0,1fr) 230px}.preview-slot{height:min(52dvh,calc(206px*680/488))}.battle-surface{--board-card:56px;grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 13px)}}
 @media(max-width:600px){.visual-layout{display:block}.table-rail{display:none}.battle-surface{--board-card:54px}.card-peek{z-index:70}}
-.duel-grid .battle-surface,.combat-overview .battle-surface,.atlas-grid .battle-surface{grid-template-columns:minmax(0,1fr) calc(var(--card-height) + 18px)}
+.duel-grid .battle-surface,.combat-overview .battle-surface,.atlas-grid .battle-surface{grid-template-columns:minmax(0,1fr) calc(var(--zone-card)*680/488 + 14px)}
 .library-notice>button{font-size:9px;padding:4px 7px;float:right;margin-left:6px}
 .home-hand .hand-fan{display:grid;grid-template-columns:repeat(var(--hand-size),minmax(0,1fr));width:calc(100% - var(--hand-card)*2 + 16px);padding:0;margin:auto}
 .home-hand .hand-slot{margin:0}.home-hand .hand-slot:only-child{justify-self:center}
 .table-map{max-width:240px;width:100%;align-self:center}
+
+/* Every game-zone view adapts to its viewport, including large library searches. */
+.battle-surface .command-spine{gap:6px;padding:0;overflow:clip}
+.battle-surface .zone-spine{gap:8px;min-height:0}
+.battle-surface .zone-label{margin-bottom:3px}.battle-surface .tax-label{margin-top:3px;font-size:7px}
+.battle-surface .zone-pile{gap:4px!important}.battle-surface .pile-count{bottom:18px}
+.battle-surface .right-zones{gap:6px}
+.battle-surface .owner-badge{bottom:2px;max-width:100%;font-size:clamp(4px,calc(var(--board-card)*.05),8px)}
+.battle-surface .tap-badge{top:2px;right:2px}.battle-surface .v-counter{right:2px;bottom:23px}
+.zone-dialog{height:min(90dvh,1000px);max-height:none;width:min(1500px,95vw);display:flex;flex-direction:column;overflow:clip;padding:16px;min-height:0}
+.zone-dialog-head,.zone-dialog>p,.library-tools,.zone-result-count{flex:none}
+.zone-gallery{display:grid;grid-template-columns:repeat(var(--grid-columns,10),minmax(0,1fr));grid-template-rows:repeat(var(--grid-rows,1),minmax(0,1fr));flex:1;min-height:0;gap:3px;padding:0;margin-top:8px;overflow:clip;align-content:stretch}
+.zone-gallery .cardback{width:var(--board-card)!important}
+.zone-gallery .back-glyph{font-size:calc(var(--board-card)*.28)}.zone-gallery .back-word{font-size:calc(var(--board-card)*.045);letter-spacing:.5px}
+.battle-surface .fallback-art,.zone-gallery .fallback-art{height:calc(var(--board-card)*.7);font-size:calc(var(--board-card)*.3)}
+.battle-surface .vcard>strong,.zone-gallery .vcard>strong{font-size:clamp(3px,calc(var(--board-card)*.08),15px);padding:3px}
+.atlas-grid{overflow:clip;grid-template-rows:repeat(3,minmax(0,1fr));padding-bottom:64px;min-height:0}.atlas-seat,.atlas-grid .battle-surface{min-height:0}
+.atlas-grid .battle-surface{padding-bottom:8px}.atlas-visit{padding:3px 6px!important}
+@media(max-width:800px){.combat-overview,.duel-grid{overflow:clip;padding-bottom:0;grid-template-rows:repeat(2,minmax(0,1fr))}.combat-side,.duel-grid>div{min-height:0}.atlas-grid{grid-template-rows:repeat(6,minmax(0,1fr))}}
+
+#visual-tabletop .battle-surface{grid-template-columns:minmax(0,1fr) calc(var(--zone-card)*680/488 + 14px)}
+#visual-tabletop .grid-cell .vcard:hover{transform:none}
+
+#visual-tabletop .zone-gallery .vcard:hover{transform:none}
+.battle-surface .v-counter,.battle-surface .v-damage{max-width:100%;overflow:hidden;white-space:nowrap;font-size:clamp(4px,calc(var(--board-card)*.065),11px);padding:2px}
+.battle-surface .owner-badge{overflow:hidden;white-space:nowrap}
+.battle-surface .compact-zones{gap:2px}
+.battle-surface .compact-zones .command-spine,.battle-surface .compact-zones .zone-spine{gap:2px}
+.compact-zones .zone-label,.compact-zones .tax-label,.compact-zones .empty-lane,.compact-zones .zone-pile>span:last-child{display:none}
+.battle-surface .compact-zones .zone-pile{gap:0!important}
+.battle-surface .compact-zones .pile-count{bottom:0;right:0;min-width:0;height:auto;max-width:100%;font-size:clamp(3px,calc(var(--board-card)*.17),9px);padding:0 1px;line-height:1.1}
+.battle-surface .compact-zones .zone-spine>label{font-size:0;gap:0}
+.compact-zones select{font-size:7px;padding:0;height:15px}
+
+.scouting .battle-surface{padding-bottom:80px}
+.tools-open .workspace .zone-cards{height:250px;max-height:none;display:grid;grid-template-columns:repeat(var(--grid-columns,8),minmax(0,1fr));grid-template-rows:repeat(var(--grid-rows,1),minmax(0,1fr));gap:3px;padding:0;overflow:clip}
+.tools-open .workspace .zone-cards:empty{display:none}
+.tools-open .workspace .zone-cards .card{width:var(--board-card,65px);height:calc(var(--board-card,65px)*680/488);font-size:clamp(3px,calc(var(--board-card)*.1),8px);padding:2px;min-width:0;min-height:0;transform:none;overflow:clip}
+.tools-open .workspace .zone-cards .card .byline{font-size:clamp(2px,calc(var(--board-card)*.075),7px)}
+
+.battle-surface .pile-face{font-size:clamp(4px,calc(var(--board-card)*.24),32px)}
+
+.board-stage{min-height:0}
