@@ -72,20 +72,25 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   to view your library privately in alphabetical order. A public notice and seat
   status tell the table you are viewing it without exposing card identities.
   Filter by name, select multiple cards, choose hand, battlefield, graveyard,
-  exile, library top or library bottom, then **Move selected**. The entire library
-  fits without scrolling. **Done viewing** closes the view; **Shuffle & finish**
-  also shuffles. Moving selections finishes the search without an automatic
-  shuffle. Other seats cannot search your library.
-- Graveyard and exile open as centered horizontal carousels. Cards run from oldest
-  on the left to newest on the right, and the view starts at the newest additions.
-  Arrow buttons browse earlier cards without zone scrollbars.
+  exile, library top or library bottom, then **Move selected**. Eight cards appear
+  per page; selections survive paging and filtering. A brief note reminds you to
+  shuffle on exit using the normal Shuffle action. Closing or moving selections
+  ends private viewing without an automatic shuffle. Other seats cannot search
+  your library.
+- Graveyard and exile float as overlapping card fans over a darkened table, with
+  the newest addition centered. Older cards extend to the left. Click a card or use
+  the arrows / left-right keys to center it, without opening another card inspector.
+  No panel or zone scrollbar surrounds the cards.
 - The bottom action tray beside the hand includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
   **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity
   fields. Tokens have preset types or a custom name/kind and remain distinct game
   objects even when stacked. Drawing or milling past the remaining library moves
   only the available cards; loss resolution remains manual.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
-  includes the ten original scenarios. Escape dismisses a drawer or card view.
+  includes the ten original scenarios. Escape or clicking outside dismisses
+  Tutor, zone fans, card inspectors, counter pickers, and the tools/walkthrough
+  panel. An outside click only dismisses the top surface; it does not activate
+  a board action beneath it.
 - The gear menu changes sample presets or explicitly simulates another player's
   seat. Giant minimaps show opposing sides. Outside combat, each player has a
   personal board, including when scouting teammates. **Enter combat** or advancing

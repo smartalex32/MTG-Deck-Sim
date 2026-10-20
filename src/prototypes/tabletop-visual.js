@@ -9,7 +9,8 @@ let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
 let libraryQuery='',zonePage=null,counterCard=null,counterAnchor={x:20,y:100};
-let tutorDestination='hand';
+let tutorDestination='hand',tutorPage=0;
+const tutorPageSize=8;
 const tutorSelection=new Set();
 const counterDraft={counterName:'+1/+1',counterCount:1};
 const actionDraft={drawCount:1,millCount:1,tokenType:'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
@@ -144,7 +145,7 @@ function closeZone() {
 function openTutor() {
   if(!T.active(state,viewer))return;
   if(openZone)closeZone();
-  openZone={seat:viewer,zone:'library',tutor:true};libraryQuery='';tutorSelection.clear();cardOpen=false;counterCard=null;
+  openZone={seat:viewer,zone:'library',tutor:true};libraryQuery='';tutorSelection.clear();tutorPage=0;cardOpen=false;counterCard=null;
   if(state.looks.includes(viewer))renderVisual();else doAction({type:'search'});
   $('library-query')?.focus();
 }
@@ -157,21 +158,39 @@ function updateTutorSelection() {
   if($('tutor-move'))$('tutor-move').disabled=!tutorSelection.size;
 }
 function toggleTutor(id) {tutorSelection.has(id)?tutorSelection.delete(id):tutorSelection.add(id);updateTutorSelection();}
+function tutorPageCards(cards=zoneGalleryCards()) {
+  tutorPage=Math.max(0,Math.min(tutorPage,Math.ceil(cards.length/tutorPageSize)-1));
+  return cards.slice(tutorPage*tutorPageSize,(tutorPage+1)*tutorPageSize);
+}
+function updateTutorPage() {
+  const cards=zoneGalleryCards();
+  $('zone-gallery').innerHTML=tutorPageCards(cards).map(tutorTile).join('')||'<span>No matching cards.</span>';
+  $('tutor-page').textContent=`${tutorPage+1} / ${Math.max(1,Math.ceil(cards.length/tutorPageSize))}`;
+  visualRoot.querySelector('[data-v="tutor-prev"]').disabled=tutorPage===0;
+  visualRoot.querySelector('[data-v="tutor-next"]').disabled=(tutorPage+1)*tutorPageSize>=cards.length;
+  fitZones();
+}
 function visualZone() {
   if(!openZone)return '';
   const p=T.player(state,openZone.seat);if(!p)return '';
   const cards=T.zoneCards(state,p.id,openZone.zone),searching=librarySearching(p),shown=zoneGalleryCards();
-  if(openZone.zone!=='library')return `<div class="zone-shade"><section class="zone-dialog carousel-dialog" role="dialog" aria-modal="true" aria-label="${p.name} ${openZone.zone}"><div class="zone-dialog-head"><div><span class="v-eyebrow">${esc(p.name)} · ${cards.length} cards</span><h2>${esc(openZone.zone)}</h2></div><button data-v="close-zone" aria-label="Close zone">×</button></div><div class="carousel-toolbar"><button data-v="zone-prev" aria-label="Earlier cards">←</button><span id="carousel-range"></span><span>Newest additions →</span><button data-v="zone-next" aria-label="More recent cards">→</button></div><div class="zone-carousel" id="zone-carousel"><div class="carousel-track">${cards.map(c=>visualCard(c)).join('')||'<span class="empty-lane">This zone is empty</span>'}</div></div></section></div>`;
+  if(openZone.zone!=='library')return `<div class="zone-shade fan-shade"><section class="zone-fan" role="dialog" aria-modal="true" aria-label="${esc(p.name)} ${openZone.zone}"><button class="zone-fan-close" data-v="close-zone" aria-label="Close zone">×</button><div class="zone-carousel" id="zone-carousel">${cards.map((c,i)=>`<div class="fan-card" data-fan-index="${i}">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">This zone is empty</span>'}</div><button class="zone-fan-nav fan-prev" data-v="zone-prev" aria-label="Earlier card">‹</button><button class="zone-fan-nav fan-next" data-v="zone-next" aria-label="More recent card">›</button></section></div>`;
   if(!searching)return '';
-  return `<div class="zone-shade"><section class="zone-dialog tutor-dialog" role="dialog" aria-modal="true" aria-label="Tutor from your library"><div class="zone-dialog-head"><div><span class="v-eyebrow">${cards.length} cards · alphabetical order</span><h2>Tutor</h2></div><button data-v="close-zone" aria-label="Close tutor">×</button></div><p>Your library is private. The table knows you are viewing it. Choose any number of cards.</p><div class="library-tools"><label>Find a card<input id="library-query" type="search" value="${esc(libraryQuery)}" placeholder="Card name…" autocomplete="off"></label><button data-v="finish-search">Done viewing</button><button data-v="shuffle-finish">Shuffle & finish</button></div><div class="tutor-footer"><span id="tutor-selected">${tutorSelection.size} selected</span><label>Move selections to<select id="tutor-destination">${[['hand','Hand'],['battlefield','Battlefield'],['graveyard','Graveyard'],['exile','Exile'],['top','Library top'],['bottom','Library bottom']].map(([v,label])=>`<option value="${v}" ${tutorDestination===v?'selected':''}>${label}</option>`).join('')}</select></label><button id="tutor-move" data-v="tutor-move" ${tutorSelection.size?'':'disabled'}>Move selected</button><button data-v="tutor-clear">Clear</button></div><span id="zone-result-count" class="zone-result-count">${shown.length} cards</span><div class="zone-gallery" id="zone-gallery">${shown.map(tutorTile).join('')||'<span>No matching cards.</span>'}</div></section></div>`;
+  const page=tutorPageCards(shown);
+  return `<div class="zone-shade"><section class="zone-dialog tutor-dialog" role="dialog" aria-modal="true" aria-label="Tutor from your library"><div class="zone-dialog-head"><h2>Tutor</h2><button data-v="close-zone" aria-label="Close tutor">×</button></div><div class="library-tools"><input id="library-query" type="search" aria-label="Find a card" value="${esc(libraryQuery)}" placeholder="Find a card…" autocomplete="off"></div><div class="zone-gallery" id="zone-gallery">${page.map(tutorTile).join('')||'<span>No matching cards.</span>'}</div><div class="tutor-footer"><span id="tutor-selected">${tutorSelection.size} selected</span><select id="tutor-destination" aria-label="Move selections to">${[['hand','Hand'],['battlefield','Battlefield'],['graveyard','Graveyard'],['exile','Exile'],['top','Library top'],['bottom','Library bottom']].map(([v,label])=>`<option value="${v}" ${tutorDestination===v?'selected':''}>${label}</option>`).join('')}</select><button id="tutor-move" data-v="tutor-move" ${tutorSelection.size?'':'disabled'}>Move selected</button></div><div class="tutor-bottom"><small>Shuffle your library when you exit.</small><div class="tutor-pages"><button data-v="tutor-prev" aria-label="Previous tutor page" ${tutorPage===0?'disabled':''}>‹</button><span id="tutor-page">${tutorPage+1} / ${Math.max(1,Math.ceil(shown.length/tutorPageSize))}</span><button data-v="tutor-next" aria-label="Next tutor page" ${(tutorPage+1)*tutorPageSize>=shown.length?'disabled':''}>›</button></div></div></section></div>`;
 }
 function fitCarousel() {
   const viewport=$('zone-carousel');if(!viewport)return;
-  const items=[...viewport.querySelectorAll('.card-slot')],width=items[0]?.offsetWidth||150,step=width+12,capacity=Math.max(1,Math.floor((viewport.clientWidth+4)/step));
-  const last=Math.max(0,items.length-capacity);zonePage=zonePage===null?last:Math.max(0,Math.min(zonePage,last));
-  viewport.firstElementChild.style.transform=`translateX(-${zonePage*step}px)`;
-  items.forEach((el,i)=>{el.inert=i<zonePage||i>=zonePage+capacity;});
-  $('carousel-range').textContent=items.length?`${zonePage+1}–${Math.min(items.length,zonePage+capacity)} of ${items.length}`:'No cards';
+  const items=[...viewport.querySelectorAll('.fan-card')],last=Math.max(0,items.length-1);
+  zonePage=zonePage===null?last:Math.max(0,Math.min(zonePage,last));
+  const width=items[0]?.offsetWidth||200,step=width*.42;
+  items.forEach((el,i)=>{
+    const distance=i-zonePage;
+    el.style.transform=`translateX(calc(-50% + ${distance*step}px)) translateY(calc(-50% + ${Math.min(30,Math.abs(distance)*8)}px)) scale(${i===zonePage?1:.86})`;
+    el.style.zIndex=100-Math.abs(distance);el.classList.toggle('centered',i===zonePage);
+    el.inert=Math.abs(distance)*step>viewport.clientWidth/2+width/2;
+    el.querySelector('.vcard').setAttribute('aria-current',String(i===zonePage));
+  });
   visualRoot.querySelector('[data-v="zone-prev"]').disabled=zonePage===0;
   visualRoot.querySelector('[data-v="zone-next"]').disabled=zonePage>=last;
 }
@@ -243,7 +262,7 @@ function fitZones() {
     land.style.height=(landFit.rows*(landFit.size*landFit.tall+3))+'px';
     fitGrid(surface.querySelector('.battle-grid-zone .card-grid'),ideal);
   }
-  const gallery=$('zone-gallery');if(gallery)fitGrid(gallery,135,gallery.clientHeight);
+  const gallery=$('zone-gallery');if(gallery)fitGrid(gallery,200,gallery.clientHeight);
   fitCarousel();
   for(const grid of document.querySelectorAll('.workspace .zone-cards'))if(grid.clientWidth)fitGrid(grid,65,grid.clientHeight);
 }
@@ -293,7 +312,7 @@ visualRoot.addEventListener('click',e=>{
     case 'combat-toggle':doAction({type:'phase-marker',phase:state.phase===4?5:4});break;
     case 'land-stack':expandedPiles.has(b.dataset.group)?expandedPiles.delete(b.dataset.group):expandedPiles.add(b.dataset.group);renderVisual();break;
     case 'undo':$('undo').click();break;
-    case 'card':if(performance.now()<ignoreCardClickUntil)return;if(openZone?.tutor){toggleTutor(b.dataset.id);break;}selected=b.dataset.id;cardOpen=true;counterCard=null;render();break;
+    case 'card':if(performance.now()<ignoreCardClickUntil)return;if(openZone?.tutor){toggleTutor(b.dataset.id);break;}if(openZone){zonePage=Number(b.closest('[data-fan-index]').dataset.fanIndex);fitCarousel();break;}selected=b.dataset.id;cardOpen=true;counterCard=null;render();break;
     case 'close-card':cardOpen=false;renderVisual();break;
     case 'tools':showTools();break;case 'guides':showTools(true);break;
     case 'stack':showTools();document.querySelector('#stack-text')?.scrollIntoView({block:'center'});break;
@@ -302,15 +321,14 @@ visualRoot.addEventListener('click',e=>{
     case 'zone-prev':zonePage=Math.max(0,zonePage-1);fitCarousel();break;
     case 'zone-next':zonePage++;fitCarousel();break;
     case 'tutor':openTutor();break;
-    case 'tutor-clear':tutorSelection.clear();updateTutorSelection();break;
+    case 'tutor-prev':tutorPage--;updateTutorPage();break;
+    case 'tutor-next':tutorPage++;updateTutorPage();break;
     case 'tutor-move':{const ids=[...tutorSelection],previous=openZone;openZone=null;const result=doAction({type:'tutor',cards:ids,destination:tutorDestination});if(result.changed)tutorSelection.clear();else{openZone=previous;renderVisual();}break;}
     case 'counter-picker':openCounter(b.dataset.id,b);break;
     case 'close-counter':counterCard=null;renderVisual();break;
     case 'counter-step':doAction({type:'counter',card:counterCard,name:b.dataset.name,amount:Number(b.dataset.amount)});break;
-    case 'close-zone':case 'finish-search':closeZone();break;
+    case 'close-zone':closeZone();break;
     case 'stop-library':if(librarySearching(T.player(state,openZone?.seat)))closeZone();else doAction({type:'end-search'});break;
-    case 'search-library':if(openZone?.seat===viewer&&openZone.zone==='library'){libraryQuery='';doAction({type:'search'});$('library-query')?.focus();}break;
-    case 'shuffle-finish':if(librarySearching(T.player(state,openZone?.seat))){openZone=null;cardOpen=false;libraryQuery='';tutorSelection.clear();doAction({type:'shuffle'});}break;
     case 'add-counter':doAction({type:'counter',card:selected,name:'+1/+1',amount:1});break;
     case 'quick-move':doAction({type:'move',card:selected,zone:b.dataset.zone});break;
     case 'life':doAction({type:'life',target:viewer,amount:Number(b.dataset.amount)});break;
@@ -328,9 +346,7 @@ visualRoot.addEventListener('input',e=>{
   if(e.target.closest('.counter-picker')&&e.target.name)counterDraft[e.target.name]=e.target.value;
   if(e.target.name==='tokenName')e.target.setCustomValidity('');
   if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;
-  libraryQuery=e.target.value;const cards=zoneGalleryCards();
-  $('zone-gallery').innerHTML=cards.map(tutorTile).join('')||'<span>No matching cards.</span>';
-  $('zone-result-count').textContent=cards.length+' cards';fitZones();
+  libraryQuery=e.target.value;tutorPage=0;updateTutorPage();
 });
 visualRoot.addEventListener('submit',e=>{
   const form=e.target;if(!form.dataset.action)return;e.preventDefault();
@@ -345,10 +361,24 @@ visualRoot.addEventListener('submit',e=>{
   }
   if(form.dataset.action==='counter')doAction({type:'counter',card:counterCard,name:String(values.get('counterName')).trim(),amount:Number(values.get('counterCount'))*Number(e.submitter?.value||1)});
 });
-visualRoot.addEventListener('dblclick',e=>{const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
+visualRoot.addEventListener('dblclick',e=>{if(e.target.closest('.zone-fan'))return;const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
+document.addEventListener('click',e=>{
+  let dismiss=null;
+  if(counterCard){if(!e.target.closest('.counter-picker'))dismiss=()=>{counterCard=null;renderVisual();};}
+  else if(cardOpen){if(!e.target.closest('.card-peek'))dismiss=()=>{cardOpen=false;renderVisual();};}
+  else if(openZone){
+    const inside=openZone.tutor?e.target.closest('.tutor-dialog'):e.target.closest('.fan-card,.zone-fan-nav,.zone-fan-close');
+    if(!inside)dismiss=closeZone;
+  }else if(document.body.classList.contains('tools-open')){
+    if(!e.target.closest('.workspace,.close-tools'))dismiss=()=>{document.body.classList.remove('tools-open','guides-open');renderVisual();};
+  }
+  if(dismiss){e.preventDefault();e.stopImmediatePropagation();dismiss();}
+  const settings=visualRoot.querySelector('.demo-settings');if(settings?.open&&!e.target.closest('.demo-settings'))settings.open=false;
+},true);
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(counterCard){counterCard=null;renderVisual();return;}if(cardOpen){cardOpen=false;renderVisual();return;}if(openZone){closeZone();return;}document.body.classList.remove('tools-open','guides-open');renderVisual();return;}
   if(e.target.closest('input,textarea,select,summary,[contenteditable="true"]')||e.altKey||e.ctrlKey||e.metaKey)return;
+  if(openZone&&!openZone.tutor&&!counterCard&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();zonePage+=(e.key==='ArrowLeft'?-1:1);fitCarousel();return;}
   if(document.body.classList.contains('tools-open')||openZone||counterCard)return;
   if(e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();cycleVariant(e.key==='ArrowLeft'?-1:1);return;}
   if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a'){e.preventDefault();cycleSeat(-1);}
@@ -393,6 +423,7 @@ function clearDrag() {
   document.querySelectorAll('.drag-over,.hand-insert').forEach(x=>x.classList.remove('drag-over','hand-insert'));
 }
 visualRoot.addEventListener('pointerdown',e=>{
+  if(e.target.closest('.zone-shade'))return;
   const card=e.target.closest('.vcard');
   if(e.button!==0||card?.dataset.canDrag!=='true')return;
   pointerDrag={id:card.dataset.id,card,x:e.clientX,y:e.clientY,pointerId:e.pointerId,started:false};

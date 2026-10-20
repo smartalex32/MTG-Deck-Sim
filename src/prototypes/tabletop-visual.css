@@ -215,12 +215,27 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 .tutor-footer{display:flex;align-items:end;gap:9px;flex-wrap:wrap;margin:0 0 12px;flex:none;color:#d7c496;font-size:11px}.tutor-footer label{min-width:170px;color:#bdc6b7;font-size:10px}.tutor-footer select{padding:7px;color:#eee4d0;background:#122129;border-color:#afbd8155}.tutor-footer>span{align-self:center;margin-right:auto}
 #visual-tabletop #tutor-move{background:#615535;border-color:#d3b775}.tutor-footer>button{padding:8px 12px;font-size:11px}
 .tutor-choice{position:relative;width:var(--board-card);height:calc(var(--board-card)*680/488);min-width:0;min-height:0}.tutor-choice>input{position:absolute;right:3px;top:3px;width:18px;height:18px;z-index:28;accent-color:#d3b575;cursor:pointer}.tutor-choice.chosen{outline:2px solid #edd39b;outline-offset:-1px;border-radius:6px}.tutor-choice .card-counter-trigger{right:auto;left:3px;top:auto;bottom:3px}
-.zone-dialog.carousel-dialog{height:auto;max-height:90dvh;width:min(1400px,94vw);padding:20px;gap:10px}
-.carousel-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;color:#b8c6af;font-size:11px}.carousel-toolbar>span:nth-last-child(2){margin-left:auto;font-size:10px;color:#b9a97e}.carousel-toolbar>button{padding:7px 14px;font-size:17px}
-.zone-carousel{--board-card:clamp(100px,12vw,200px);overflow:clip;width:100%;height:calc(var(--board-card)*680/488 + 10px);padding:4px;flex:none}
-.carousel-track{display:flex;align-items:start;gap:12px;width:max-content;transition:transform .2s ease}
-#visual-tabletop .zone-carousel .vcard:hover{transform:none}
+/* Tutor stays readable through paging; public zones float directly over the table. */
+.zone-dialog.tutor-dialog{width:min(960px,94vw);height:min(800px,90dvh);padding:18px 22px;gap:12px}
+.tutor-dialog .zone-dialog-head h2{font-size:23px;margin:0}
+.tutor-dialog .library-tools{padding:0;margin:0;border:0;display:block}
+.tutor-dialog .zone-gallery{margin:0;gap:9px}
+.tutor-dialog .tutor-footer{margin:0;align-items:center;flex-wrap:nowrap;gap:10px}
+.tutor-footer>select{min-width:0;width:150px;background:#122129;color:#eee4d0;border-color:#afbd8155;font-size:12px;padding:8px}
+.tutor-dialog .tutor-choice .card-counter-trigger{display:none}
+.tutor-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;color:#9fac9f}
+.tutor-bottom small{font-size:10px}.tutor-pages{display:flex;align-items:center;gap:12px;font-size:11px}
+.tutor-pages button{padding:3px 12px;font-size:22px}
+.fan-shade{padding:0;background:#05090fde;backdrop-filter:blur(4px)}
+.zone-fan{position:relative;width:100%;height:100%}
+.zone-fan .zone-carousel{--board-card:min(340px,33vw,58dvh);position:absolute;inset:0;width:100%;height:100%;overflow:clip;padding:0}
+.fan-card{position:absolute;left:50%;top:50%;width:var(--board-card);height:calc(var(--board-card)*680/488);transition:transform .22s ease;transform-origin:center;filter:brightness(.65);will-change:transform}
+.fan-card.centered{filter:none}.fan-card .card-counter-trigger{display:none}
+#visual-tabletop .zone-fan .vcard:hover{transform:none;box-shadow:0 15px 35px #0009}
+.zone-fan .empty-lane{position:absolute;inset:0;display:grid;place-items:center}
+#visual-tabletop .zone-fan-nav,#visual-tabletop .zone-fan-close{position:absolute;z-index:110;border:0;background:#0b121b99;color:#e1d5b8;border-radius:50%;padding:0;width:44px;height:44px;font-size:30px}
+.zone-fan-nav{top:calc(50% - 22px)}.fan-prev{left:4vw}.fan-next{right:4vw}.zone-fan-close{right:4vw;top:24px}
 @media(max-width:1100px){#visual-tabletop .bottom-dock{grid-template-columns:130px minmax(0,1fr) 270px;gap:10px;padding-right:10px}.action-dock{padding:9px}.action-line{grid-template-columns:minmax(0,1fr) 45px minmax(0,1fr)}.token-line{grid-template-columns:minmax(0,1fr) 45px 57px}}
-@media(max-width:600px){#visual-tabletop .bottom-dock{grid-template-columns:90px minmax(0,1fr);padding-right:5px}.bottom-dock .action-dock{grid-column:1/-1}.zone-dialog.carousel-dialog{padding:12px}.carousel-toolbar{font-size:9px}}
+@media(max-width:600px){#visual-tabletop .bottom-dock{grid-template-columns:90px minmax(0,1fr);padding-right:5px}.bottom-dock .action-dock{grid-column:1/-1}.zone-dialog.tutor-dialog{padding:12px}.tutor-bottom{gap:5px}.tutor-bottom small{font-size:9px}}
 
 .hand-dock{--board-card:calc(var(--hand-card)*var(--hand-scale,1))}
