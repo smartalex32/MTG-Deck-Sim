@@ -27,7 +27,8 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   uses a horizontal card footprint. A compact header includes board navigation.
   Your hand overlaps a reserved strip of the board, with your name/life to its
   left. Common actions sit below the board, to the right of your hand. Life buttons
-  have larger click targets.
+  have larger click targets. Phase steps sit underneath the hand: choose a phase
+  directly or use Next phase / Next turn. These only move manual markers.
 - Use **A / D** or **left / right** to scout seats, click the minimap/player list,
   and use **Space** or **Home** to return to your board. Keyboard navigation is
   suspended while typing or choosing a select option. Browsing leaves your seat
@@ -37,9 +38,12 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   Returning a card to the library clears that knowledge. Active Giant teammates
   retain the agreed hand visibility. Scouting never changes who your action tray
   controls. Large hands shrink to fit.
-- Hover a visible card for a preview in the reserved bottom-right sidebar area.
-  The preview scales with the sidebar and never covers board cards. Table controls
-  scroll independently above it. Click cards for manual actions. Try a counter,
+- The minimal sidebar keeps table orientation, compact player life totals, and
+  a large card preview. Hover a visible card to zoom it without covering board
+  cards. Click a player in the map or life totals to scout their board.
+  **Stack** is a prominent button with an item count; it opens a separate view
+  for cards on the stack, spell/ability/target annotations, and manual resolution.
+  Click cards for manual actions. Try a counter,
   a tap, a zone move, a draw, and a life adjustment. The small counter icon on
   hover opens a picker with any counter name, a quantity, and add/remove controls.
   Tapped cards rotate a full
@@ -88,7 +92,7 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   only the available cards; loss resolution remains manual.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
   includes the ten original scenarios. Escape or clicking outside dismisses
-  Tutor, zone fans, card inspectors, counter pickers, and the tools/walkthrough
+  Tutor, zone fans, Stack, card inspectors, counter pickers, and the tools/walkthrough
   panel. An outside click only dismisses the top surface; it does not activate
   a board action beneath it.
 - The gear menu changes sample presets or explicitly simulates another player's
