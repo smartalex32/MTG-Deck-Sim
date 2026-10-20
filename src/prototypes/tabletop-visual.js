@@ -275,7 +275,14 @@ function fitHand() {
   const key=viewer+'|'+state.preset+'|'+dock.dataset.owner+'|'+slots.map(el=>el.dataset.handCard).join(',');
   if(carousel&&handBrowse.key!==key){Object.assign(handBrowse,{key,index:Math.floor(slots.length/2),delta:0,at:0,stepAt:0});}
   if(!carousel)handBrowse.key='';
-  handBrowse.index=Math.max(0,Math.min(slots.length-1,handBrowse.index));
+  // Keep terminal cards inside the viewport, allowing room for the fan's rotation.
+  const edgePadding=Math.min(size*.36,limit/4);
+  const visibleRadius=Math.min((slots.length-1)/2,Math.max(0,(limit-size-2*edgePadding)/(2*step)));
+  handBrowse.min=carousel?visibleRadius:0;handBrowse.max=slots.length-1-handBrowse.min;
+  handBrowse.index=Math.max(handBrowse.min,Math.min(handBrowse.max,handBrowse.index));
+  const fade=Math.min(56,limit*.12);
+  fan.style.setProperty('--hand-fade-left',carousel&&handBrowse.index>handBrowse.min+.001?fade+'px':'0px');
+  fan.style.setProperty('--hand-fade-right',carousel&&handBrowse.index<handBrowse.max-.001?fade+'px':'0px');
   dock.style.setProperty('--board-card',size+'px');
   fan.classList.toggle('hand-carousel',carousel);
   dock.querySelector('.hand-browse-hint').hidden=!carousel;
@@ -290,10 +297,10 @@ function fitHand() {
     card.style.left=carousel?`calc(50% + ${distance*step-size/2}px)`:'';
     card.style.setProperty('--fan',Math.max(-12,Math.min(12,distance*3))+'deg');
     card.style.setProperty('--lift',Math.min(20,Math.abs(distance)*3)+'px');
-    card.style.zIndex=carousel?String(100-Math.abs(distance)):'';
-    card.inert=carousel&&Math.abs(distance)*step>(limit+size)/2;
+    card.style.zIndex=carousel?String(100-Math.round(Math.abs(distance))):'';
+    card.inert=carousel&&Math.abs(distance)*step>(limit+size)/2+edgePadding;
     const button=card.querySelector('.vcard');
-    if(carousel)button.setAttribute('aria-current',String(i===handBrowse.index));else button.removeAttribute('aria-current');
+    if(carousel)button.setAttribute('aria-current',String(i===Math.round(handBrowse.index)));else button.removeAttribute('aria-current');
   });
 }
 

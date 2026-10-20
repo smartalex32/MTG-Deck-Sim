@@ -41,8 +41,10 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   Cards stay grouped at comfortable spacing. Once that fan exceeds the available
   width, it becomes a single-row carousel, initially centered on the middle card.
   Scroll over the hand to browse (down for earlier cards, up for later cards);
-  horizontal trackpad gestures follow left/right order. There are no hand
-  scrollbars or extra rows. Inspecting cards preserves the browsing position;
+  horizontal trackpad gestures follow left/right order. Cards fade at edges where
+  more cards remain; scrolling stops once the first/last card is fully visible,
+  with that terminal edge unfaded. There are no hand scrollbars or extra rows.
+  Inspecting cards preserves the browsing position;
   changing the hand’s contents or order recenters it. Drag-to-reorder still works.
 - The minimal sidebar keeps table orientation, compact player life totals, and
   a large card preview. Hover a visible card to zoom it without covering board
