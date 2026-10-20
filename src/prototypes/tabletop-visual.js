@@ -10,6 +10,7 @@ if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
 let libraryQuery='',zonePage=null,zoneActionCard=null,counterCard=null,counterAnchor={x:20,y:100};
 let carouselWheelDelta=0,carouselWheelAt=0,carouselWheelStepAt=0;
+const handBrowse={key:'',index:0,delta:0,at:0,stepAt:0};
 let tutorDestination='hand',tutorPage=0,stackOpen=false;
 const tutorPageSize=8;
 const tutorSelection=new Set();
@@ -98,7 +99,7 @@ function battlefield(p, compact=false, combined=false) {
 }
 function handView(p) {
   const cards=T.handCards(state,p.id),own=p.id===viewer,known=cards.filter(c=>T.canSee(state,viewer,c)).length;
-  return `<section class="hand-dock home-hand" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':known+' known · '+(cards.length-known)+' hidden'}</span></div><div class="hand-fan">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length>10?-8:-12,Math.min(cards.length>10?8:12,(i-(cards.length-1)/2)*3))}deg;--lift:${Math.min(cards.length>10?6:20,Math.abs(i-(cards.length-1)/2)*3)}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
+  return `<section class="hand-dock home-hand" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':known+' known · '+(cards.length-known)+' hidden'}</span><span class="hand-browse-hint" hidden>Scroll to browse</span></div><div class="hand-fan">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length>10?-8:-12,Math.min(cards.length>10?8:12,(i-(cards.length-1)/2)*3))}deg;--lift:${Math.min(cards.length>10?6:20,Math.abs(i-(cards.length-1)/2)*3)}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
 }
 function phaseDock() {
   const active=T.active(state,viewer),turn=state.players.find(p=>p.id===state.turn)?.name||state.turn;
@@ -273,38 +274,36 @@ function fitGrid(grid,ideal,height=grid.parentElement.clientHeight) {
 }
 function fitHand() {
   const dock=visualRoot.querySelector('.home-hand'),fan=dock?.querySelector('.hand-fan');if(!fan)return;
-  const slots=[...fan.querySelectorAll('.hand-slot')];if(!slots.length)return;
+  const slots=[...fan.querySelectorAll('.hand-slot')];if(!slots.length){handBrowse.key='';return;}
   dock.style.removeProperty('--board-card');
-  const ideal=slots[0].querySelector('.vcard').offsetWidth,limit=Math.min(860,dock.clientWidth-20),minimumStep=28;
-  const heightLimit=Math.max(ideal*cardRatio+20,Math.min(400,window.innerHeight*.42));
-  let size=ideal,rows=1,capacity=slots.length;
-  // Compress the spacing first. Very full hands get centered rows before card size changes.
-  for(;size>28;size--){
-    const width=Math.max(size,limit-size*.56);
-    capacity=Math.max(1,Math.floor((width-size)/minimumStep)+1);rows=Math.ceil(slots.length/capacity);
-    if(size<=limit&&rows*(size*cardRatio+20)+(rows-1)*10<=heightLimit)break;
-  }
-  const available=Math.max(size,limit-size*.56);
-  capacity=Math.max(1,Math.floor((available-size)/minimumStep)+1);rows=Math.ceil(slots.length/capacity);
+  const ideal=slots[0].querySelector('.vcard').offsetWidth,limit=Math.max(1,Math.min(860,dock.clientWidth-20));
+  const size=Math.min(ideal,limit),available=Math.max(size,limit-size*.56),step=Math.max(28,size*.55);
+  const carousel=size+(slots.length-1)*step>available;
+  const key=viewer+'|'+state.preset+'|'+dock.dataset.owner+'|'+slots.map(el=>el.dataset.handCard).join(',');
+  if(carousel&&handBrowse.key!==key){Object.assign(handBrowse,{key,index:Math.floor(slots.length/2),delta:0,at:0,stepAt:0});}
+  if(!carousel)handBrowse.key='';
+  handBrowse.index=Math.max(0,Math.min(slots.length-1,handBrowse.index));
   dock.style.setProperty('--board-card',size+'px');
-  if(Number(fan.dataset.rows)!==rows){
-    fan.replaceChildren();fan.dataset.rows=rows;
-    const perRow=Math.ceil(slots.length/rows);
-    for(let i=0;i<slots.length;i+=perRow){const row=document.createElement('div');row.className='hand-row';row.append(...slots.slice(i,i+perRow));fan.append(row);}
+  fan.classList.toggle('hand-carousel',carousel);
+  dock.querySelector('.hand-browse-hint').hidden=!carousel;
+  if(!fan.querySelector('.hand-row')){
+    const row=document.createElement('div');row.className='hand-row';row.append(...slots);fan.replaceChildren(row);
   }
-  for(const row of fan.children){
-    const cards=[...row.children],count=cards.length;
-    const step=count>1?Math.min(Math.max(minimumStep,size*.55),Math.max(minimumStep,(available-size)/(count-1))):0;
-    row.style.width=(size+(count-1)*step)+'px';
-    row.style.gridTemplateColumns=count>1?`repeat(${count-1},${step}px) ${size}px`:`${size}px`;
-    cards.forEach((card,i)=>{
-      const distance=i-(count-1)/2,angle=count>10?8:12;
-      const spread=size*.55>minimumStep?Math.max(0,Math.min(1,(step-minimumStep)/(size*.55-minimumStep))):0;
-      card.style.setProperty('--fan',Math.max(-angle,Math.min(angle,distance*3))*spread+'deg');
-      card.style.setProperty('--lift',Math.min(count>10?6:20,Math.abs(distance)*3)*spread+'px');
-    });
-  }
+  const row=fan.firstElementChild;
+  row.style.width=(carousel?limit:size+(slots.length-1)*step)+'px';
+  row.style.gridTemplateColumns=carousel?'':slots.length>1?`repeat(${slots.length-1},${step}px) ${size}px`:`${size}px`;
+  slots.forEach((card,i)=>{
+    const distance=i-(carousel?handBrowse.index:(slots.length-1)/2);
+    card.style.left=carousel?`calc(50% + ${distance*step-size/2}px)`:'';
+    card.style.setProperty('--fan',Math.max(-12,Math.min(12,distance*3))+'deg');
+    card.style.setProperty('--lift',Math.min(20,Math.abs(distance)*3)+'px');
+    card.style.zIndex=carousel?String(100-Math.abs(distance)):'';
+    card.inert=carousel&&Math.abs(distance)*step>(limit+size)/2;
+    const button=card.querySelector('.vcard');
+    if(carousel)button.setAttribute('aria-current',String(i===handBrowse.index));else button.removeAttribute('aria-current');
+  });
 }
+
 function fitZones() {
   fitHand();
   const ideal=Math.min(216,window.innerWidth*.104);
@@ -428,6 +427,19 @@ visualRoot.addEventListener('submit',e=>{
   if(form.dataset.action==='counter')doAction({type:'counter',card:counterCard,name:String(values.get('counterName')).trim(),amount:Number(values.get('counterCount'))*Number(e.submitter?.value||1)});
 });
 visualRoot.addEventListener('wheel',e=>{
+  const hand=e.target.closest('.hand-carousel');
+  if(hand&&!openZone&&!cardOpen&&!counterCard&&!stackOpen&&!document.body.classList.contains('tools-open')&&!e.ctrlKey&&!e.metaKey){
+    e.preventDefault();
+    const horizontal=Math.abs(e.deltaX)>Math.abs(e.deltaY);
+    const delta=(horizontal?e.deltaX:-e.deltaY)*(e.deltaMode===1?16:e.deltaMode===2?window.innerHeight:1);
+    if(!delta)return;
+    const now=performance.now();
+    if(now-handBrowse.at>160||Math.sign(delta)!==Math.sign(handBrowse.delta))handBrowse.delta=0;
+    handBrowse.at=now;handBrowse.delta+=delta;
+    if(Math.abs(handBrowse.delta)<40||now-handBrowse.stepAt<90)return;
+    handBrowse.index+=Math.sign(handBrowse.delta);fitHand();
+    handBrowse.delta=0;handBrowse.stepAt=now;return;
+  }
   if(!['graveyard','exile'].includes(openZone?.zone)||counterCard||cardOpen||e.ctrlKey||e.metaKey||!e.target.closest('.fan-shade'))return;
   e.preventDefault();
   // Down browses older cards from the newest-first opening; horizontal swipes follow the fan.

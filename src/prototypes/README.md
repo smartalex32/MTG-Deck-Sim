@@ -38,9 +38,12 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   Returning a card to the library clears that knowledge. Active Giant teammates
   retain the agreed hand visibility. Scouting never changes who your action tray
   controls. The hand stays centered as a group, with an 860px maximum width.
-  Cards begin at comfortable spacing, then overlap more as the hand fills, keeping
-  at least 28px exposed for selection. Very full hands use centered rows; cards
-  shrink only when those rows need to fit the available height.
+  Cards stay grouped at comfortable spacing. Once that fan exceeds the available
+  width, it becomes a single-row carousel, initially centered on the middle card.
+  Scroll over the hand to browse (down for earlier cards, up for later cards);
+  horizontal trackpad gestures follow left/right order. There are no hand
+  scrollbars or extra rows. Inspecting cards preserves the browsing position;
+  changing the hand’s contents or order recenters it. Drag-to-reorder still works.
 - The minimal sidebar keeps table orientation, compact player life totals, and
   a large card preview. Hover a visible card to zoom it without covering board
   cards. Click a player in the map or life totals to scout their board.

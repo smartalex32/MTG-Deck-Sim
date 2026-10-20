@@ -280,3 +280,11 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 .fan-actions{position:absolute;top:calc(100% + 12px);left:0;right:0;display:flex;gap:6px}
 .fan-actions[hidden]{display:none}
 #visual-tabletop .fan-actions button{flex:1;min-width:0;padding:10px 6px;font-size:11px;line-height:1.3;background:#172a2bf5;border-color:#b6a577;color:#fff0cf;box-shadow:0 4px 12px #0007}
+
+/* Full hands stay in one capped row; wheel browsing moves the fan beneath it. */
+.home-hand .hand-fan.hand-carousel{clip-path:inset(-45px 0 -24px);display:block}
+.hand-carousel .hand-row{display:block}
+.home-hand .hand-carousel .hand-slot{position:absolute;top:0;transition:left .2s ease,transform .2s}
+.home-hand .hand-carousel .hand-slot:hover,.home-hand .hand-carousel .hand-slot:focus-within{z-index:120!important}
+.hand-browse-hint{color:#d1bd8c!important}
+.hand-browse-hint[hidden]{display:none}
