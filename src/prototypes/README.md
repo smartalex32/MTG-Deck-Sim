@@ -26,7 +26,7 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   library, graveyard and exile spots beneath the commander at the right. Exile
   uses a horizontal card footprint. A compact header includes board navigation.
   Your hand overlaps a reserved strip of the board, with your name/life to its
-  left. Common actions sit off the board in the lower-right sidebar. Life buttons
+  left. Common actions sit below the board, to the right of your hand. Life buttons
   have larger click targets.
 - Use **A / D** or **left / right** to scout seats, click the minimap/player list,
   and use **Space** or **Home** to return to your board. Keyboard navigation is
@@ -79,7 +79,7 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
 - Graveyard and exile open as centered horizontal carousels. Cards run from oldest
   on the left to newest on the right, and the view starts at the newest additions.
   Arrow buttons browse earlier cards without zone scrollbars.
-- The off-board action tray includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
+- The bottom action tray beside the hand includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
   **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity
   fields. Tokens have preset types or a custom name/kind and remain distinct game
   objects even when stacked. Drawing or milling past the remaining library moves
