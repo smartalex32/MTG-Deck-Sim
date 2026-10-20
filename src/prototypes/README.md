@@ -126,14 +126,12 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   controller labels. **Leave combat** advances to Second main and restores the
   personal view. This only changes presentation/phase markers; rules resolution
   remains manual. A team combat board's personal-zone selector chooses whose
-  piles to inspect. Dense grids shrink to fit. Compact overview boards use a
+  piles to inspect. Dense grids shrink to fit. Compact team combat boards use a
   smaller pile strip with accessible zone names in place of repeated captions.
-- Compare the three layouts from the gear menu or **Shift + arrows**:
-  **A / Focus** is the intended single-board scouting view; **B / Duel** keeps
-  both sides visible; **C / Atlas** shows a table overview. Giant Combat uses the
-  combined team view in all studies.
-  The `?variant=A`, `?variant=B`, and `?variant=C` URLs preserve layout choice on
-  reload. The default Vite production build excludes this prototype route.
+- **Focus** is the sole layout: a personal board with seat scouting and combined
+  Giant combat. Layout switching and the alternate layouts have been removed.
+  Old links with a `variant` query parameter also open Focus. The default Vite
+  production build excludes this prototype route.
 
 ## Limits and verdict
 
@@ -142,7 +140,8 @@ Actions resolve manually. This is a local in-memory demonstration, without
 networking, accounts, a rules engine or durable saves. Perspective masking here
 is a visual test, not secure multiplayer isolation. Reload clears game changes.
 
-**Verdict pending owner testing.** Judge card readability, zone clarity, scouting
+**Focus selected by the owner; interaction verdict pending further testing.**
+Judge card readability, zone clarity, scouting
 and returning home, hidden-hand presentation, team-board density, and whether
 common actions feel comfortable from the board. Record feedback on
 [Test a manual Commander tabletop that covers unusual game actions](https://github.com/smartalex32/MTG-Deck-Sim/issues/11).
