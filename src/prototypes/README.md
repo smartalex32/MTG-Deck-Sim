@@ -18,7 +18,8 @@ npm run prototype:tabletop
 This opens `/src/prototypes/tabletop.prototype.html` in Vite. `npm run dev` also
 works when you open that path. The root URL remains the older dashboard.
 Alternatively open `tabletop.prototype.html` directly, keeping the neighboring
-scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
+scripts, stylesheet, `tabletop-art` and `tabletop-counter-art` folders with it.
+All sample art is local.
 
 ## Try it
 
@@ -57,6 +58,14 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   **+1/+1**, **-1/-1**, and **Loyalty** quick buttons fill the counter type; the
   quantity and Add/Remove buttons apply the change. Typing still shows matching
   catalog suggestions, with no dropdown arrow.
+  Counter badges sit over the card illustration. Numeric P/T counters show their
+  combined modifier without a leading plus: thirteen +1/+1 counters show
+  **13/13**, twelve +2/+2 counters show **24/24**, and four -1/-1 counters show
+  **-4/-4**. These are counter totals, separate from the card’s base P/T.
+  Hovering a card spreads its badges into columns outside the card face; near a
+  screen edge they use the available side. Badges return over the art on exit.
+  Nine keyword counters use actual [Wizards punch-out artwork](tabletop-counter-art/README.md),
+  cached locally for offline use. Other counters retain readable name/count badges.
   Tapped cards rotate a full
   90 degrees and reserve a sideways footprint.
 - **Drag cards in your hand to rearrange them**. A gold insertion marker shows

@@ -15,6 +15,7 @@ const counterDraft={counterName:'+1/+1',counterCount:1};
 const quickCounterTypes=['+1/+1','-1/-1','Loyalty'];
 const actionDraft={drawCount:1,millCount:1,tokenType:T.tokenTypes.find(t=>t.name==='Treasure')?.label||'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
 const expandedPiles=new Set();
+let counterHoverSlot=null,counterHoverFrame=null;
 const artKeys = {
   'Aesi, Tyrant of Gyre Strait':'aesi', 'Giada, Font of Hope':'giada',
   'Krenko, Mob Boss':'krenko', 'Muldrotha, the Gravetide':'muldrotha',
@@ -41,17 +42,48 @@ function visualFixture() {
   notice='Your board is home. Browse the table with A / D or ← / →. Space returns home. Click a card for manual actions.';
 }
 visualFixture();
+function counterMarkers(v) {
+  return Object.entries(v.counters).filter(([,amount])=>amount).map(([name,amount])=>{
+    const pt=/^([+-]?\d+)\/([+-]?\d+)$/.exec(name),value=pt?`${Number(pt[1])*amount}/${Number(pt[2])*amount}`:String(amount);
+    const art=globalThis.TabletopCounterArt,path=art&&Object.prototype.hasOwnProperty.call(art,name)?art[name]:'';
+    const label=name+' counters ×'+amount+(pt?' · '+value:'');
+    return `<span class="counter-marker ${pt?'power-counter':path?'counter-with-art':'counter-with-name'}" style="--counter-font:${Math.min(.09,.5/value.length)}" role="img" aria-label="${esc(label)}" title="${esc(label)}">${path?`<img src="${esc(path)}" alt="" draggable="false">`:''}${!pt?`<span class="counter-name">${esc(name)}</span>`:''}<strong class="counter-value">${esc(value)}</strong></span>`;
+  });
+}
+function clearCounterHover() {
+  counterHoverSlot?.classList.remove('counter-hovered');counterHoverSlot=null;
+  if(counterHoverFrame!==null)cancelAnimationFrame(counterHoverFrame);counterHoverFrame=null;
+  const flyout=$('counter-flyout');if(flyout){flyout.hidden=true;flyout.replaceChildren();}
+}
+function showCounterHover(v,button) {
+  clearCounterHover();const markers=counterMarkers(v);if(!markers.length)return;
+  const flyout=$('counter-flyout');if(!flyout)return;
+  counterHoverSlot=button.closest('.card-slot');counterHoverSlot.classList.add('counter-hovered');
+  const rect=button.getBoundingClientRect(),width=Math.min(140,Math.max(80,rect.width*.65));
+  const sides=rect.left<width+14?['right']:window.innerWidth-rect.right<width+14?['left']:['left','right'];
+  flyout.innerHTML=sides.map((side,i)=>`<div class="counter-flyout-side ${side}">${markers.filter((_,index)=>index%sides.length===i).join('')}</div>`).join('');flyout.hidden=false;
+  const started=performance.now();
+  function position(){
+    if(!counterHoverSlot?.isConnected)return;
+    const r=button.getBoundingClientRect();
+    for(const column of flyout.children){
+      column.style.width=width+'px';column.style.left=(column.classList.contains('left')?r.left-width-8:r.right+8)+'px';
+      column.style.top=Math.max(8,Math.min(window.innerHeight-column.offsetHeight-8,r.top+r.height*.4-column.offsetHeight/2))+'px';
+    }
+    if(performance.now()-started<250)counterHoverFrame=requestAnimationFrame(position);else counterHoverFrame=null;
+  }
+  position();
+}
 function visualCard(c, extra='') {
-  const v=T.viewCard(state,viewer,c), path=artPath(v), counters=Object.entries(v.counters).filter(([,n])=>n);
+  const v=T.viewCard(state,viewer,c), path=artPath(v), counters=counterMarkers(v);
   return `<span class="card-slot ${c.tapped?'tapped-slot':''}"><button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}${c.tapped?' · tapped':''}" style="--tilt:0deg">
     ${path?`<img src="${path}" alt="${esc(v.name)}" draggable="false">`:v.visible?`<span class="fallback-art">✧</span><strong>${esc(v.name)}</strong>`:'<span class="back-glyph">✦</span><span class="back-word">DECKLAB</span>'}
     ${v.visible?`<span class="card-caption">${esc(v.name)}</span>`:''}
     ${v.token&&v.power!==undefined&&v.power!==null?`<span class="token-stats">${esc(v.power)}/${esc(v.toughness)}</span>`:''}
-    ${counters.length?`<span class="v-counter">${counters.map(([n,a])=>esc(n)+' ×'+a).join(' · ')}</span>`:''}
     ${v.damage?`<span class="v-damage">${v.damage} damage</span>`:''}
     ${c.tapped?'<span class="tap-badge">↷</span>':''}
     ${c.owner!==c.controller?`<span class="owner-badge">Owner ${c.owner} → ${c.controller}</span>`:T.player(state,c.controller)?.team?`<span class="owner-badge">${c.controller} · ${esc(T.player(state,c.controller).name)}</span>`:''}
-  </button>${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)?`<button class="card-counter-trigger" data-v="counter-picker" data-id="${c.id}" aria-label="Counters for ${esc(v.name)}" title="Add or remove counters">⊕</button>`:''}</span>`;
+  </button>${counters.length?`<span class="card-counters" style="--counter-columns:${Math.min(3,counters.length)}">${counters.join('')}</span>`:''}${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)?`<button class="card-counter-trigger" data-v="counter-picker" data-id="${c.id}" aria-label="Counters for ${esc(v.name)}" title="Add or remove counters">⊕</button>`:''}</span>`;
 }
 function seatLife(p) {return p.team ? state.teams[p.team].life : p.life;}
 function relation(p) {
@@ -305,7 +337,7 @@ function fitHand() {
 }
 
 function fitZones() {
-  fitHand();
+  clearCounterHover();fitHand();
   const ideal=Math.min(216,window.innerWidth*.104);
   for(const surface of visualRoot.querySelectorAll('.battle-surface')){
     const right=surface.querySelector('.right-zones'),commanders=right.querySelectorAll('.command-spine .vcard').length;
@@ -325,7 +357,7 @@ function fitZones() {
   for(const grid of document.querySelectorAll('.workspace .zone-cards'))if(grid.clientWidth)fitGrid(grid,65,grid.clientHeight);
 }
 function renderVisual() {
-  if(pointerDrag)clearDrag();
+  clearCounterHover();if(pointerDrag)clearDrag();
   const toolbar=document.querySelector('.toolbar');
   if(previousViewer!==viewer){focusSeat=state.players.some(p=>p.id===viewer)?viewer:state.players[0].id;previousViewer=viewer;cardOpen=false;openZone=null;counterCard=null;stackOpen=false;tutorSelection.clear();}
   if(!state.players.some(p=>p.id===focusSeat))focusSeat=state.players[0].id;
@@ -336,7 +368,7 @@ function renderVisual() {
   <div class="visual-layout"><main class="board-stage"><div class="stage-content">${stageView(p)}</div>
   <div class="bottom-dock"><div class="identity-dock"><div class="player-identity"><strong>${esc(p.name)}</strong><span>${esc(relation(p))}${p.team?' · '+esc(p.team):''}</span></div><div class="life-orb"><button data-v="life" data-amount="-1" aria-label="Lose one life" ${!own||!T.active(state,viewer)?'disabled':''}>−</button><b>${seatLife(p)}</b><button data-v="life" data-amount="1" aria-label="Gain one life" ${!own||!T.active(state,viewer)?'disabled':''}>+</button><span>${p.team?'TEAM LIFE':'LIFE'}</span></div></div><div class="hand-column">${handView(p)}${phaseDock()}</div>${actionDock()}</div>
   </main><aside class="table-rail" aria-label="Table overview"><div class="rail-scroll">${state.looks.filter(id=>T.active(state,id)).map(id=>`<div class="library-notice" role="status">${esc(T.player(state,id).name)} is viewing their library</div>`).join('')}${minimap()}<div class="seat-list" aria-label="Player life totals">${state.players.map(x=>`<button class="seat-link ${focusSeat===x.id?'current':''} ${x.status!=='active'?'seat-out':''}" data-v="visit" data-seat="${x.id}" aria-pressed="${focusSeat===x.id}" aria-label="Visit ${esc(x.name)} · ${seatLife(x)} life · ${esc(x.status!=='active'?x.status:relation(x))}${x.team?' · '+esc(x.team):''}"><span class="seat-info"><b>${esc(x.name)}${x.id===viewer?' <small>YOU</small>':''}</b></span><strong>${seatLife(x)}</strong>${(state.turn===x.id||x.team&&state.turn===x.team)?'<i class="turn-dot" title="Current turn"></i>':''}</button>`).join('')}</div><button class="stack-launch" data-v="stack" aria-label="Open stack · ${state.stack.length+state.cards.filter(c=>c.zone==='stack').length} items"><span>Stack <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span><span aria-hidden="true">↗</span></button></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Card preview</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
-  ${catalogLists()}${visualStack()}${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
+  <div id="counter-flyout" class="counter-flyout" hidden aria-hidden="true"></div>${catalogLists()}${visualStack()}${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
   gridObserver?.disconnect();fitZones();
   gridObserver=new ResizeObserver(fitZones);
   visualRoot.querySelectorAll('.battle-surface,.zone-dialog,.stack-dialog,.hand-column').forEach(el=>gridObserver.observe(el));
@@ -434,7 +466,7 @@ visualRoot.addEventListener('wheel',e=>{
     if(now-handBrowse.at>160||Math.sign(delta)!==Math.sign(handBrowse.delta))handBrowse.delta=0;
     handBrowse.at=now;handBrowse.delta+=delta;
     if(Math.abs(handBrowse.delta)<40||now-handBrowse.stepAt<90)return;
-    handBrowse.index+=Math.sign(handBrowse.delta);fitHand();
+    clearCounterHover();handBrowse.index+=Math.sign(handBrowse.delta);fitHand();
     handBrowse.delta=0;handBrowse.stepAt=now;return;
   }
   if(!['graveyard','exile'].includes(openZone?.zone)||counterCard||cardOpen||e.ctrlKey||e.metaKey||!e.target.closest('.fan-shade'))return;
@@ -526,7 +558,7 @@ visualRoot.addEventListener('pointermove',e=>{
   const d=pointerDrag;if(!d||d.pointerId!==e.pointerId)return;
   if(!d.started&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<7)return;
   if(!d.started){
-    d.started=true;d.card.setPointerCapture(e.pointerId);
+    clearCounterHover();d.started=true;d.card.setPointerCapture(e.pointerId);
     d.ghost=d.card.cloneNode(true);d.ghost.classList.add('drag-ghost');
     d.ghost.style.width=d.card.offsetWidth+'px';
     visualRoot.append(d.ghost);document.body.classList.add('dragging-card');$('hover-zoom').hidden=true;
@@ -544,11 +576,11 @@ visualRoot.addEventListener('pointerup',e=>{
 });
 visualRoot.addEventListener('pointercancel',clearDrag);
 visualRoot.addEventListener('pointerover',e=>{
-  if(cardOpen||openZone||stackOpen||document.body.classList.contains('dragging-card'))return;
+  if(cardOpen||counterCard||stackOpen||document.body.classList.contains('tools-open')||document.body.classList.contains('dragging-card'))return;
   const b=e.target.closest('.vcard');if(!b)return;const c=state.cards.find(c=>c.id===b.dataset.id);if(!c)return;
-  const v=T.viewCard(state,viewer,c),path=artPath(v);if(!path)return;
+  const v=T.viewCard(state,viewer,c),path=artPath(v);showCounterHover(v,b);if(openZone||!path)return;
   const zoom=$('hover-zoom');zoom.innerHTML=`<img src="${path}" alt="${esc(v.name)}">`;zoom.hidden=false;
 });
-visualRoot.addEventListener('pointerout',e=>{if(e.target.closest('.vcard'))$('hover-zoom').hidden=true;});
+visualRoot.addEventListener('pointerout',e=>{const slot=e.target.closest('.card-slot');if(slot&&!slot.contains(e.relatedTarget)){clearCounterHover();$('hover-zoom').hidden=true;}});
 $('preset').addEventListener('change',()=>{visualFixture();focusSeat='A';cardOpen=false;openZone=null;counterCard=null;stackOpen=false;tutorSelection.clear();expandedPiles.clear();render();});
 render();
