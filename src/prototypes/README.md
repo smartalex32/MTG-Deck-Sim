@@ -26,19 +26,23 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   library, graveyard and exile spots beneath the commander at the right. Exile
   uses a horizontal card footprint. A compact header includes board navigation.
   Your hand overlaps a reserved strip of the board, with your name/life to its
-  left and common actions to its right. Life buttons have larger click targets.
+  left. Common actions sit off the board in the lower-right sidebar. Life buttons
+  have larger click targets.
 - Use **A / D** or **left / right** to scout seats, click the minimap/player list,
   and use **Space** or **Home** to return to your board. Keyboard navigation is
   suspended while typing or choosing a select option. Browsing leaves your seat
   and its information permissions unchanged.
-- Opponent hands use the same card size as your hand, inverted at the top; active
-  Giant teammates retain the agreed hand visibility. Your own hand remains
-  available while scouting. Short viewports crop the far edge of the opponent's
-  fan to leave more battlefield room.
+- Every scouted seat uses the same board and bottom-hand layout as your own.
+  Unknown hand cards show backs; cards you have seen remain visible in that hand.
+  Returning a card to the library clears that knowledge. Active Giant teammates
+  retain the agreed hand visibility. Scouting never changes who your action tray
+  controls. Large hands shrink to fit.
 - Hover a visible card for a preview in the reserved bottom-right sidebar area.
   The preview scales with the sidebar and never covers board cards. Table controls
   scroll independently above it. Click cards for manual actions. Try a counter,
-  a tap, a zone move, a draw, and a life adjustment. Tapped cards rotate a full
+  a tap, a zone move, a draw, and a life adjustment. The small counter icon on
+  hover opens a picker with any counter name, a quantity, and add/remove controls.
+  Tapped cards rotate a full
   90 degrees and reserve a sideways footprint.
 - **Drag cards in your hand to rearrange them**. A gold insertion marker shows
   where a card will go; dropping past the last card puts it at the end. Draws and
@@ -58,17 +62,28 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   it. Dropping into unused board space automatically finds a free slot or matching
   pile. The count button spreads copies into individual slots for inspection and
   dragging. Every copy remains a distinct game object. Stacks require the same
-  name, printing/art, owner, controller and game state, including tapping, counters,
+  name, owner, controller and game state, including tapping, counters,
   damage, face, notes, attachments and combat assignments. Changing one copy's state
   separates it automatically. Face-down cards stay separate, without comparing
-  secret identities. Mixed-art lands remain separate under this exact-state rule.
-- Click your library, then **Find cards** to view the entire library privately.
-  A public notice and seat status tell the table you are viewing it, without
-  exposing identities to opponents, Giant teammates, or spectators. The entire
-  library fits in one panel without scrolling; cards resize when filtering. Filter
-  by card name, select a card, and use **To hand** for a manual tutor. **Done viewing**
-  closes the view; **Shuffle & finish** also shuffles. Closing the zone or opening
-  full card tools ends this private view. Other seats cannot search your library.
+  secret identities. Lands with the same name stack across different art/printings,
+  including nonbasic lands such as Evolving Wilds. Nonland stacks also require
+  matching printing/art.
+- The library pile does nothing when clicked. Use **Tutor** in your action tray
+  to view your library privately in alphabetical order. A public notice and seat
+  status tell the table you are viewing it without exposing card identities.
+  Filter by name, select multiple cards, choose hand, battlefield, graveyard,
+  exile, library top or library bottom, then **Move selected**. The entire library
+  fits without scrolling. **Done viewing** closes the view; **Shuffle & finish**
+  also shuffles. Moving selections finishes the search without an automatic
+  shuffle. Other seats cannot search your library.
+- Graveyard and exile open as centered horizontal carousels. Cards run from oldest
+  on the left to newest on the right, and the view starts at the newest additions.
+  Arrow buttons browse earlier cards without zone scrollbars.
+- The off-board action tray includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
+  **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity
+  fields. Tokens have preset types or a custom name/kind and remain distinct game
+  objects even when stacked. Drawing or milling past the remaining library moves
+  only the available cards; loss resolution remains manual.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
   includes the ten original scenarios. Escape dismisses a drawer or card view.
 - The gear menu changes sample presets or explicitly simulates another player's

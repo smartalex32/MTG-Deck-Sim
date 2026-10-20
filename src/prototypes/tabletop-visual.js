@@ -8,7 +8,11 @@ const variants = {A:'Focus', B:'Duel', C:'Atlas'};
 let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
-let libraryQuery='';
+let libraryQuery='',zonePage=null,counterCard=null,counterAnchor={x:20,y:100};
+let tutorDestination='hand';
+const tutorSelection=new Set();
+const counterDraft={counterName:'+1/+1',counterCount:1};
+const actionDraft={drawCount:1,millCount:1,tokenType:'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
 const expandedPiles=new Set();
 const artKeys = {
   'Aesi, Tyrant of Gyre Strait':'aesi', 'Giada, Font of Hope':'giada',
@@ -45,7 +49,7 @@ function visualCard(c, extra='') {
     ${v.damage?`<span class="v-damage">${v.damage} damage</span>`:''}
     ${c.tapped?'<span class="tap-badge">↷</span>':''}
     ${c.owner!==c.controller?`<span class="owner-badge">Owner ${c.owner} → ${c.controller}</span>`:T.player(state,c.controller)?.team?`<span class="owner-badge">${c.controller} · ${esc(T.player(state,c.controller).name)}</span>`:''}
-  </button></span>`;
+  </button>${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)?`<button class="card-counter-trigger" data-v="counter-picker" data-id="${c.id}" aria-label="Counters for ${esc(v.name)}" title="Add or remove counters">⊕</button>`:''}</span>`;
 }
 function seatLife(p) {return p.team ? state.teams[p.team].life : p.life;}
 function relation(p) {
@@ -74,9 +78,9 @@ function laneGrid(cards,lane,p,combined) {
   }).join('')}</div></div>`;
 }
 function zonePile(p, zone, label) {
-  const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===zone), top=cards.at(-1), v=top&&T.viewCard(state,viewer,top), image=v&&artPath(v);
-  return `<button class="zone-pile ${zone}" data-v="zone" data-seat="${p.id}" data-zone="${zone}" aria-label="${p.name} ${label}, ${cards.length} cards" data-drop="${zone}" data-owner="${p.id}">
-    <span class="pile-face ${zone==='library'?'pattern':''}">${image?`<img class="pile-image" src="${image}" alt="${esc(v.name)}" draggable="false">`:zone==='library'?'✦':zone==='graveyard'?'◇':'⊘'}</span><span class="pile-count">${cards.length}</span><span>${label}</span></button>`;
+  const cards=T.zoneCards(state,p.id,zone), top=cards.at(-1), v=top&&T.viewCard(state,viewer,top), image=v&&artPath(v);
+  return `<${zone==='library'?'div':'button'} class="zone-pile ${zone}" ${zone==='library'?'role="img"':'data-v="zone"'} data-seat="${p.id}" data-zone="${zone}" aria-label="${p.name} ${label}, ${cards.length} cards" data-drop="${zone}" data-owner="${p.id}">
+    <span class="pile-face ${zone==='library'?'pattern':''}">${image?`<img class="pile-image" src="${image}" alt="${esc(v.name)}" draggable="false">`:zone==='library'?'✦':zone==='graveyard'?'◇':'⊘'}</span><span class="pile-count">${cards.length}</span><span>${label}</span></${zone==='library'?'div':'button'}>`;
 }
 function battlefield(p, compact=false, combined=false) {
   const members=boardMembers(p,combined), ids=members.map(x=>x.id), permanents=state.cards.filter(c=>c.zone==='battlefield'&&ids.includes(c.controller));
@@ -89,9 +93,28 @@ function battlefield(p, compact=false, combined=false) {
     <div class="zone-spine">${members.length>1?`<label>Personal zones<select data-v="personal-zone-seat">${members.map(x=>`<option value="${x.id}" ${x.id===p.id?'selected':''}>${x.name}</option>`).join('')}</select></label>`:''}${zonePile(p,'library','Library')}${zonePile(p,'graveyard','Graveyard')}${zonePile(p,'exile','Exile')}</div></div>
   </section>`;
 }
-function handView(p, own=false) {
-  const cards=T.handCards(state,p.id), access=T.handAccess(state,viewer,p.id);
-  return `<section class="hand-dock ${own?'home-hand':'away-hand'}" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':access?'Visible to you':'Identities hidden'}</span></div><div class="hand-fan" style="--hand-size:${cards.length}">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${(i-(cards.length-1)/2)*3}deg;--lift:${Math.abs(i-(cards.length-1)/2)*3}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
+function handView(p) {
+  const cards=T.handCards(state,p.id),own=p.id===viewer,known=cards.filter(c=>T.canSee(state,viewer,c)).length;
+  return `<section class="hand-dock home-hand" style="--hand-scale:${Math.min(1,Math.sqrt(12/Math.max(1,cards.length)))}" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':known+' known · '+(cards.length-known)+' hidden'}</span></div><div class="hand-fan" style="--hand-size:${cards.length}">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length>10?-8:-12,Math.min(cards.length>10?8:12,(i-(cards.length-1)/2)*3))}deg;--lift:${Math.min(cards.length>10?6:20,Math.abs(i-(cards.length-1)/2)*3)}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
+}
+function actionDock() {
+  const active=T.active(state,viewer);
+  return `<section class="action-dock" aria-label="Your actions"><div class="action-heading">Your actions <span>${esc(T.player(state,viewer)?.name||'Read-only spectator')}</span></div><fieldset ${active?'':'disabled'}>
+  <form class="action-line" data-action="draw"><button type="button" data-do="draw">Draw 1</button><input name="drawCount" type="number" aria-label="Draw quantity" min="1" max="500" required value="${actionDraft.drawCount}"><button type="submit">Draw X</button></form>
+  <form class="action-line" data-action="mill"><button type="button" data-do="mill">Mill 1</button><input name="millCount" type="number" aria-label="Mill quantity" min="1" max="500" required value="${actionDraft.millCount}"><button type="submit">Mill X</button></form>
+  <div class="action-pair"><button data-v="tutor">Tutor</button><button data-do="roll">D20</button></div>
+  <form class="token-form" data-action="token"><div class="token-line"><select name="tokenType" aria-label="Token type">${T.tokenTypes.map(t=>`<option ${actionDraft.tokenType===t.name?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="custom" ${actionDraft.tokenType==='custom'?'selected':''}>Custom…</option></select><input name="tokenCount" type="number" aria-label="Token quantity" min="1" max="100" required value="${actionDraft.tokenCount}"><button type="submit">Token</button></div><div id="custom-token-fields" class="custom-token-fields" ${actionDraft.tokenType==='custom'?'':'hidden'}><input name="tokenName" aria-label="Custom token name" placeholder="Token name" maxlength="80" value="${esc(actionDraft.tokenName)}"><select name="tokenKind" aria-label="Custom token kind">${['creature','artifact','enchantment'].map(k=>`<option ${actionDraft.tokenKind===k?'selected':''}>${k}</option>`).join('')}</select></div></form>
+  </fieldset><div class="action-footer"><button data-do="shuffle" ${active?'':'disabled'}>Shuffle</button><button data-v="undo" ${$('undo').disabled?'disabled':''}>Undo</button><button data-v="tools">More ⋯</button></div></section>`;
+}
+function counterPicker() {
+  const c=state.cards.find(c=>c.id===counterCard);if(!c||!T.allowed(state,viewer,c))return '';
+  const v=T.viewCard(state,viewer,c),counts=Object.entries(v.counters).filter(([,n])=>n);
+  return `<section class="counter-picker" role="dialog" aria-label="Card counters" style="left:${counterAnchor.x}px;top:${counterAnchor.y}px"><div class="counter-picker-head"><strong>${esc(v.name)}</strong><button data-v="close-counter" aria-label="Close counter picker">×</button></div><div class="current-counters">${counts.map(([name,n])=>`<div><span>${esc(name)} · ${n}</span><button data-v="counter-step" data-name="${esc(name)}" data-amount="-1" aria-label="Remove one ${esc(name)} counter">−</button><button data-v="counter-step" data-name="${esc(name)}" data-amount="1" aria-label="Add one ${esc(name)} counter">+</button></div>`).join('')||'<span>No counters yet</span>'}</div><form data-action="counter"><label>Counter type<input id="counter-name" name="counterName" list="counter-types" placeholder="Any counter name" value="${esc(counterDraft.counterName)}" required maxlength="80"></label><datalist id="counter-types">${['+1/+1','-1/-1','Charge','Loyalty','Shield','Stun','Lore','Time'].map(n=>`<option value="${n}">`).join('')}</datalist><label>Number<input name="counterCount" type="number" aria-label="Counter quantity" value="${esc(counterDraft.counterCount)}" min="1" max="9999" required></label><div class="action-pair"><button type="submit" value="1">Add counters</button><button type="submit" value="-1">Remove counters</button></div></form></section>`;
+}
+function openCounter(id,button) {
+  const card=state.cards.find(c=>c.id===id);if(!card||!T.allowed(state,viewer,card))return;
+  const rect=button.getBoundingClientRect();counterAnchor={x:Math.max(8,Math.min(window.innerWidth-292,rect.right+8)),y:Math.max(55,Math.min(window.innerHeight-415,rect.top))};
+  counterCard=id;cardOpen=false;renderVisual();$('counter-name')?.focus();
 }
 function minimap() {
   const n=state.players.length,teamSize=T.presets[state.preset].teamSize;
@@ -105,27 +128,52 @@ function visualInspector() {
   const c=state.cards.find(c=>c.id===selected);if(!cardOpen||!c)return '';
   const v=T.viewCard(state,viewer,c), path=artPath(v), can=T.allowed(state,viewer,c);
   return `<aside class="card-peek" aria-label="Selected card"><button class="close-peek" data-v="close-card" aria-label="Close card inspector">×</button>${path?`<img class="zoom-face" src="${path}" alt="${esc(v.name)}">`:`<div class="zoom-back">${v.visible?esc(v.name):'✦<br>Hidden card'}</div>`}<div class="peek-content"><h2>${esc(v.name)}</h2><p>${esc(c.zone)} · owner ${c.owner} / controller ${c.controller}</p>${Object.entries(v.counters).map(([n,a])=>`<span class="peek-counter">${esc(n)} ×${a}</span>`).join('')}
-    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="add-counter" ${!can?'disabled':''}>+1/+1 counter</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag to reorder your hand, place cards on the grid, or stack identical cards. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
+    <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="counter-picker" data-id="${c.id}" ${!can?'disabled':''}>Counters ⊕</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag to reorder your hand, place cards on the grid, or stack identical cards. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
 }
 function librarySearching(p) {return openZone?.zone==='library'&&p?.id===viewer&&T.active(state,viewer)&&state.looks.includes(viewer);}
 function zoneGalleryCards() {
   if(!openZone)return [];
-  const cards=state.cards.filter(c=>c.owner===openZone.seat&&c.zone===openZone.zone);
-  return librarySearching(T.player(state,openZone.seat))?cards.filter(c=>T.viewCard(state,viewer,c).name.toLowerCase().includes(libraryQuery.trim().toLowerCase())):cards;
+  const cards=T.zoneCards(state,openZone.seat,openZone.zone);
+  return librarySearching(T.player(state,openZone.seat))?cards.filter(c=>T.viewCard(state,viewer,c).name.toLowerCase().includes(libraryQuery.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name)||a.print.localeCompare(b.print)||a.id.localeCompare(b.id,undefined,{numeric:true})):cards;
 }
 function closeZone() {
   const searching=librarySearching(T.player(state,openZone?.seat));
-  openZone=null;cardOpen=false;libraryQuery='';
+  openZone=null;cardOpen=false;counterCard=null;libraryQuery='';tutorSelection.clear();zonePage=null;
   if(searching)doAction({type:'end-search'});else renderVisual();
 }
+function openTutor() {
+  if(!T.active(state,viewer))return;
+  if(openZone)closeZone();
+  openZone={seat:viewer,zone:'library',tutor:true};libraryQuery='';tutorSelection.clear();cardOpen=false;counterCard=null;
+  if(state.looks.includes(viewer))renderVisual();else doAction({type:'search'});
+  $('library-query')?.focus();
+}
+function tutorTile(c) {
+  return `<div class="tutor-choice ${tutorSelection.has(c.id)?'chosen':''}">${visualCard(c)}<input type="checkbox" data-tutor-card="${c.id}" aria-label="Select ${esc(c.name)} · ${esc(c.print)} · ${c.id}" ${tutorSelection.has(c.id)?'checked':''}></div>`;
+}
+function updateTutorSelection() {
+  for(const box of visualRoot.querySelectorAll('[data-tutor-card]')){box.checked=tutorSelection.has(box.dataset.tutorCard);box.closest('.tutor-choice').classList.toggle('chosen',box.checked);}
+  if($('tutor-selected'))$('tutor-selected').textContent=tutorSelection.size+' selected';
+  if($('tutor-move'))$('tutor-move').disabled=!tutorSelection.size;
+}
+function toggleTutor(id) {tutorSelection.has(id)?tutorSelection.delete(id):tutorSelection.add(id);updateTutorSelection();}
 function visualZone() {
   if(!openZone)return '';
   const p=T.player(state,openZone.seat);if(!p)return '';
-  const cards=state.cards.filter(c=>c.owner===p.id&&c.zone===openZone.zone),visible=cards.filter(c=>T.canSee(state,viewer,c));
-  const ownLibrary=openZone.zone==='library'&&p.id===viewer&&T.active(state,viewer),searching=librarySearching(p),shown=zoneGalleryCards();
-  return `<div class="zone-shade"><section class="zone-dialog" role="dialog" aria-modal="true" aria-label="${p.name} ${openZone.zone}"><div class="zone-dialog-head"><div><span class="v-eyebrow">${esc(p.name)} · ${cards.length} cards</span><h2>${esc(openZone.zone)}</h2></div><button data-v="close-zone" aria-label="Close zone">×</button></div><p>${searching?'Your library is visible only to you. The table can see that you are viewing it.':visible.length===cards.length?'Cards visible to your seat.':'Hidden identities stay hidden. Browsing a board does not change your permissions.'}</p>
-    ${ownLibrary?`<div class="library-tools">${searching?`<label>Find a card<input id="library-query" type="search" value="${esc(libraryQuery)}" placeholder="Card name…" autocomplete="off"></label><button data-v="finish-search">Done viewing</button><button data-v="shuffle-finish">Shuffle & finish</button>`:'<button data-v="search-library">Find cards</button><span>Reveal your library privately to find a card.</span>'}</div>`:''}
-    <span id="zone-result-count" class="zone-result-count">${shown.length} cards</span><div class="zone-gallery" id="zone-gallery">${shown.map(c=>visualCard(c)).join('')||'<span>No matching cards.</span>'}</div></section></div>`;
+  const cards=T.zoneCards(state,p.id,openZone.zone),searching=librarySearching(p),shown=zoneGalleryCards();
+  if(openZone.zone!=='library')return `<div class="zone-shade"><section class="zone-dialog carousel-dialog" role="dialog" aria-modal="true" aria-label="${p.name} ${openZone.zone}"><div class="zone-dialog-head"><div><span class="v-eyebrow">${esc(p.name)} · ${cards.length} cards</span><h2>${esc(openZone.zone)}</h2></div><button data-v="close-zone" aria-label="Close zone">×</button></div><div class="carousel-toolbar"><button data-v="zone-prev" aria-label="Earlier cards">←</button><span id="carousel-range"></span><span>Newest additions →</span><button data-v="zone-next" aria-label="More recent cards">→</button></div><div class="zone-carousel" id="zone-carousel"><div class="carousel-track">${cards.map(c=>visualCard(c)).join('')||'<span class="empty-lane">This zone is empty</span>'}</div></div></section></div>`;
+  if(!searching)return '';
+  return `<div class="zone-shade"><section class="zone-dialog tutor-dialog" role="dialog" aria-modal="true" aria-label="Tutor from your library"><div class="zone-dialog-head"><div><span class="v-eyebrow">${cards.length} cards · alphabetical order</span><h2>Tutor</h2></div><button data-v="close-zone" aria-label="Close tutor">×</button></div><p>Your library is private. The table knows you are viewing it. Choose any number of cards.</p><div class="library-tools"><label>Find a card<input id="library-query" type="search" value="${esc(libraryQuery)}" placeholder="Card name…" autocomplete="off"></label><button data-v="finish-search">Done viewing</button><button data-v="shuffle-finish">Shuffle & finish</button></div><div class="tutor-footer"><span id="tutor-selected">${tutorSelection.size} selected</span><label>Move selections to<select id="tutor-destination">${[['hand','Hand'],['battlefield','Battlefield'],['graveyard','Graveyard'],['exile','Exile'],['top','Library top'],['bottom','Library bottom']].map(([v,label])=>`<option value="${v}" ${tutorDestination===v?'selected':''}>${label}</option>`).join('')}</select></label><button id="tutor-move" data-v="tutor-move" ${tutorSelection.size?'':'disabled'}>Move selected</button><button data-v="tutor-clear">Clear</button></div><span id="zone-result-count" class="zone-result-count">${shown.length} cards</span><div class="zone-gallery" id="zone-gallery">${shown.map(tutorTile).join('')||'<span>No matching cards.</span>'}</div></section></div>`;
+}
+function fitCarousel() {
+  const viewport=$('zone-carousel');if(!viewport)return;
+  const items=[...viewport.querySelectorAll('.card-slot')],width=items[0]?.offsetWidth||150,step=width+12,capacity=Math.max(1,Math.floor((viewport.clientWidth+4)/step));
+  const last=Math.max(0,items.length-capacity);zonePage=zonePage===null?last:Math.max(0,Math.min(zonePage,last));
+  viewport.firstElementChild.style.transform=`translateX(-${zonePage*step}px)`;
+  items.forEach((el,i)=>{el.inert=i<zonePage||i>=zonePage+capacity;});
+  $('carousel-range').textContent=items.length?`${zonePage+1}–${Math.min(items.length,zonePage+capacity)} of ${items.length}`:'No cards';
+  visualRoot.querySelector('[data-v="zone-prev"]').disabled=zonePage===0;
+  visualRoot.querySelector('[data-v="zone-next"]').disabled=zonePage>=last;
 }
 function stageView(p,me) {
   if(p.team&&state.phase===4){
@@ -137,9 +185,9 @@ function stageView(p,me) {
   if(variant==='C')return `<div class="atlas-grid">${state.players.map(x=>`<div class="atlas-seat ${x.id===focusSeat?'atlas-focused':''}"><button class="atlas-visit" data-v="visit" data-seat="${x.id}">${esc(x.name)} <span>${seatLife(x)} life · Visit →</span></button>${battlefield(x,true)}</div>`).join('')}</div>`;
   if(variant==='B'){
     const other=p.id===viewer?(state.players.find(x=>x.id!==viewer&&(!me?.team||x.team!==me.team))||p):p;
-    return `<div class="duel-grid"><div>${handView(other)}${battlefield(other,true)}</div><div><div class="duel-label">${me?'Your battlefield':'Public view'}</div>${battlefield(me||p,true)}</div></div>`;
+    return `<div class="duel-grid"><div>${battlefield(other,true)}</div><div><div class="duel-label">${me?'Your battlefield':'Public view'}</div>${battlefield(me||p,true)}</div></div>`;
   }
-  return `${p.id!==viewer?handView(p):''}${battlefield(p)}`;
+  return battlefield(p);
 }
 let gridObserver;
 const cardRatio=680/488;
@@ -159,7 +207,7 @@ function gridFit(width,height,count,wide,tall,ideal) {
 }
 function fitGrid(grid,ideal,height=grid.parentElement.clientHeight) {
   const cells=[...grid.querySelectorAll(':scope > .grid-cell')],occupied=cells.filter(el=>el.classList.contains('occupied'));
-  const gallery=!cells.length,items=gallery?[...grid.querySelectorAll(':scope > .card-slot,:scope > .card')]:occupied;
+  const gallery=!cells.length,items=gallery?[...grid.querySelectorAll(':scope > .card-slot,:scope > .card,:scope > .tutor-choice')]:occupied;
   const count=gallery?Math.max(1,items.length):Math.max(1,...occupied.map(el=>Number(el.dataset.slot)+2));
   const wide=Math.max(1,...items.map(el=>{
     const pile=el.querySelector('.land-stack'),depth=pile&&!pile.classList.contains('expanded')?Number(pile.style.getPropertyValue('--stack-depth')):0;
@@ -196,12 +244,13 @@ function fitZones() {
     fitGrid(surface.querySelector('.battle-grid-zone .card-grid'),ideal);
   }
   const gallery=$('zone-gallery');if(gallery)fitGrid(gallery,135,gallery.clientHeight);
+  fitCarousel();
   for(const grid of document.querySelectorAll('.workspace .zone-cards'))if(grid.clientWidth)fitGrid(grid,65,grid.clientHeight);
 }
 function renderVisual() {
   if(pointerDrag)clearDrag();
   const toolbar=document.querySelector('.toolbar');
-  if(previousViewer!==viewer){focusSeat=state.players.some(p=>p.id===viewer)?viewer:state.players[0].id;previousViewer=viewer;cardOpen=false;openZone=null;}
+  if(previousViewer!==viewer){focusSeat=state.players.some(p=>p.id===viewer)?viewer:state.players[0].id;previousViewer=viewer;cardOpen=false;openZone=null;counterCard=null;tutorSelection.clear();}
   if(!state.players.some(p=>p.id===focusSeat))focusSeat=state.players[0].id;
   const p=T.player(state,focusSeat),me=T.player(state,viewer),own=focusSeat===viewer,combat=!!p.team&&state.phase===4;
   const turn=state.players.find(x=>x.id===state.turn)?.name||state.turn;
@@ -210,13 +259,11 @@ function renderVisual() {
   document.body.classList.toggle('team-combat',combat);
   visualRoot.innerHTML=`<header class="v-header"><div class="v-brand"><span class="brand-symbol">✦</span> DECKLAB <span class="v-development">In development</span></div><div class="board-context"><strong>${combat?'Team combat':own?'Your battlefield':esc(p.name)+'’s battlefield'}</strong><span>${esc(T.presets[state.preset].name)}${!own?' · scouting as '+esc(me?.name||'spectator'):''}</span></div><div class="board-nav"><button data-v="prev" aria-label="Previous board">← <kbd>A</kbd></button><button data-v="home" class="home-button">⌂ Home <kbd>Space</kbd></button><button data-v="next" aria-label="Next board"><kbd>D</kbd> →</button></div><div class="v-header-right"><button data-v="combat-toggle" ${!T.active(state,viewer)?'disabled':''}>${state.phase===4?'Leave combat':'Enter combat'}</button><button data-v="guides">Walkthroughs</button><button data-v="tools">Manual tools</button><details class="demo-settings"><summary aria-label="Prototype settings">⚙</summary><div id="demo-controls"><p>In development · local sample table. Your seat controls privacy; browsing does not change it.</p><div class="visual-switcher" aria-label="Visual layout studies">${Object.entries(variants).map(([k,n])=>`<button class="${variant===k?'active':''}" data-v="variant" data-variant="${k}" aria-pressed="${variant===k}">${k} · ${n}</button>`).join('')}</div></div></details></div></header>
   <div class="visual-layout"><main class="board-stage"><div class="stage-content">${stageView(p,me)}</div>
-  <div class="bottom-dock"><div class="identity-dock"><div class="player-identity"><strong>${esc(me?.name||'Spectator')}</strong><span>${me?.team?esc(me.team)+' team · ':''}${me?.status==='active'?'Your seat':esc(me?.status||'Public view')}</span></div><div class="life-orb"><button data-v="life" data-amount="-1" aria-label="Lose one life" ${!me||!T.active(state,viewer)?'disabled':''}>−</button><b>${me?seatLife(me):'—'}</b><button data-v="life" data-amount="1" aria-label="Gain one life" ${!me||!T.active(state,viewer)?'disabled':''}>+</button><span>${me?.team?'TEAM LIFE':'LIFE'}</span></div></div>
-  ${me?handView(me,true):'<div class="spectator-dock">Public spectator view · hidden cards remain hidden</div>'}
-  <div class="common-actions"><button data-do="draw" ${!T.active(state,viewer)?'disabled':''}>Draw card</button><button data-do="shuffle" ${!T.active(state,viewer)?'disabled':''}>Shuffle</button><button data-do="mill" ${!T.active(state,viewer)?'disabled':''}>Mill a card</button><button data-v="undo" ${$('undo').disabled?'disabled':''}>Undo</button><button data-v="tools">More actions ⋯</button></div></div>
+  <div class="bottom-dock"><div class="identity-dock"><div class="player-identity"><strong>${esc(p.name)}</strong><span>${esc(relation(p))}${p.team?' · '+esc(p.team):''}</span></div><div class="life-orb"><button data-v="life" data-amount="-1" aria-label="Lose one life" ${!own||!T.active(state,viewer)?'disabled':''}>−</button><b>${seatLife(p)}</b><button data-v="life" data-amount="1" aria-label="Gain one life" ${!own||!T.active(state,viewer)?'disabled':''}>+</button><span>${p.team?'TEAM LIFE':'LIFE'}</span></div></div>${handView(p)}</div>
   </main><aside class="table-rail"><div class="rail-scroll">${state.looks.filter(id=>T.active(state,id)).map(id=>`<div class="library-notice" role="status">${esc(T.player(state,id).name)} is viewing their library${id===viewer?'<button data-v="stop-library">Finish</button>':''}</div>`).join('')}<div class="rail-heading"><span class="v-eyebrow">AROUND THE TABLE</span><span>${state.players.filter(x=>x.status==='active').length} active</span></div>${minimap()}<div class="seat-list">${state.players.map(x=>`<button class="seat-link ${focusSeat===x.id?'current':''} ${x.status!=='active'?'seat-out':''}" data-v="visit" data-seat="${x.id}"><span class="seat-initial">${x.id}</span><span class="seat-info"><b>${esc(x.name)}${x.id===viewer?' <small>YOU</small>':''}</b><em>${x.status!=='active'?esc(x.status):relation(x)}${x.team?' · '+esc(x.team):''}${state.looks.includes(x.id)&&T.active(state,x.id)?' · Viewing library':''}</em></span><strong>${seatLife(x)}</strong>${(state.turn===x.id||x.team&&state.turn===x.team)?'<i class="turn-dot" title="Current turn"></i>':''}</button>`).join('')}</div>
   <div class="turn-panel"><span class="v-eyebrow">CURRENT TURN · ${esc(turn)}</span><strong>${phases[state.phase]}</strong><div class="phase-track">${phases.map((x,i)=>`<span class="${i===state.phase?'active':''}" title="${x}"></span>`).join('')}</div><button data-do="phase-marker" ${!T.active(state,viewer)?'disabled':''}>Next phase →</button><span class="rail-fineprint">${combat?'Combined boards for combat':'Personal boards'} · manual resolution</span></div>
-  <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Hover a visible card to inspect it</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
-  ${visualInspector()}${visualZone()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
+  <div class="stack-preview"><span class="v-eyebrow">STACK <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span>${state.stack.length?`<p>${esc(state.stack.at(-1).text)}</p>`:'<p>The stack is clear.</p>'}<button data-v="stack">Open stack & targets ↗</button></div><div class="table-event" role="status">${esc(notice)}</div><a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Hover a visible card to inspect it</div><div class="hover-zoom" id="hover-zoom" hidden></div></section>${actionDock()}</aside></div>
+  ${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
   gridObserver?.disconnect();fitZones();
   gridObserver=new ResizeObserver(fitZones);
   visualRoot.querySelectorAll('.battle-surface,.zone-dialog').forEach(el=>gridObserver.observe(el));
@@ -230,11 +277,11 @@ function renderVisual() {
 }
 const renderLogic=render;
 render=function(){renderLogic();renderVisual();};
-function visit(id){if(openZone)closeZone();focusSeat=id;cardOpen=false;openZone=null;renderVisual();}
+function visit(id){if(openZone)closeZone();focusSeat=id;cardOpen=false;openZone=null;counterCard=null;renderVisual();}
 function cycleSeat(direction){const i=state.players.findIndex(x=>x.id===focusSeat);visit(state.players[(i+direction+state.players.length)%state.players.length].id);}
 function setVariant(key){variant=key;const url=new URL(location.href);url.searchParams.set('variant',key);try{window.history.replaceState(null,'',url);}catch{}renderVisual();}
 function cycleVariant(direction){const keys=Object.keys(variants);setVariant(keys[(keys.indexOf(variant)+direction+keys.length)%keys.length]);}
-function showTools(guides=false){if(openZone)closeZone();document.body.classList.add('tools-open');document.body.classList.toggle('guides-open',guides);cardOpen=false;openZone=null;renderVisual();}
+function showTools(guides=false){if(openZone)closeZone();counterCard=null;document.body.classList.add('tools-open');document.body.classList.toggle('guides-open',guides);cardOpen=false;openZone=null;renderVisual();}
 visualRoot.addEventListener('click',e=>{
   const b=e.target.closest('[data-v]');if(!b||b.disabled)return;
   switch(b.dataset.v){
@@ -246,33 +293,63 @@ visualRoot.addEventListener('click',e=>{
     case 'combat-toggle':doAction({type:'phase-marker',phase:state.phase===4?5:4});break;
     case 'land-stack':expandedPiles.has(b.dataset.group)?expandedPiles.delete(b.dataset.group):expandedPiles.add(b.dataset.group);renderVisual();break;
     case 'undo':$('undo').click();break;
-    case 'card':if(performance.now()<ignoreCardClickUntil)return;selected=b.dataset.id;cardOpen=true;if(!librarySearching(T.player(state,openZone?.seat)))openZone=null;render();break;
+    case 'card':if(performance.now()<ignoreCardClickUntil)return;if(openZone?.tutor){toggleTutor(b.dataset.id);break;}selected=b.dataset.id;cardOpen=true;counterCard=null;render();break;
     case 'close-card':cardOpen=false;renderVisual();break;
     case 'tools':showTools();break;case 'guides':showTools(true);break;
     case 'stack':showTools();document.querySelector('#stack-text')?.scrollIntoView({block:'center'});break;
     case 'close-tools':document.body.classList.remove('tools-open','guides-open');renderVisual();break;
-    case 'zone':openZone={seat:b.dataset.seat,zone:b.dataset.zone};libraryQuery='';cardOpen=false;renderVisual();break;
+    case 'zone':if(b.dataset.zone==='library')break;openZone={seat:b.dataset.seat,zone:b.dataset.zone};zonePage=null;libraryQuery='';cardOpen=false;counterCard=null;renderVisual();break;
+    case 'zone-prev':zonePage=Math.max(0,zonePage-1);fitCarousel();break;
+    case 'zone-next':zonePage++;fitCarousel();break;
+    case 'tutor':openTutor();break;
+    case 'tutor-clear':tutorSelection.clear();updateTutorSelection();break;
+    case 'tutor-move':{const ids=[...tutorSelection],previous=openZone;openZone=null;const result=doAction({type:'tutor',cards:ids,destination:tutorDestination});if(result.changed)tutorSelection.clear();else{openZone=previous;renderVisual();}break;}
+    case 'counter-picker':openCounter(b.dataset.id,b);break;
+    case 'close-counter':counterCard=null;renderVisual();break;
+    case 'counter-step':doAction({type:'counter',card:counterCard,name:b.dataset.name,amount:Number(b.dataset.amount)});break;
     case 'close-zone':case 'finish-search':closeZone();break;
     case 'stop-library':if(librarySearching(T.player(state,openZone?.seat)))closeZone();else doAction({type:'end-search'});break;
     case 'search-library':if(openZone?.seat===viewer&&openZone.zone==='library'){libraryQuery='';doAction({type:'search'});$('library-query')?.focus();}break;
-    case 'shuffle-finish':if(librarySearching(T.player(state,openZone?.seat))){openZone=null;cardOpen=false;libraryQuery='';doAction({type:'shuffle'});}break;
+    case 'shuffle-finish':if(librarySearching(T.player(state,openZone?.seat))){openZone=null;cardOpen=false;libraryQuery='';tutorSelection.clear();doAction({type:'shuffle'});}break;
     case 'add-counter':doAction({type:'counter',card:selected,name:'+1/+1',amount:1});break;
     case 'quick-move':doAction({type:'move',card:selected,zone:b.dataset.zone});break;
     case 'life':doAction({type:'life',target:viewer,amount:Number(b.dataset.amount)});break;
   }
 });
-visualRoot.addEventListener('change',e=>{if(e.target.dataset.v==='personal-zone-seat')visit(e.target.value);});
+visualRoot.addEventListener('change',e=>{
+  if(e.target.dataset.v==='personal-zone-seat')visit(e.target.value);
+  if(e.target.id==='tutor-destination')tutorDestination=e.target.value;
+  if(e.target.dataset.tutorCard)toggleTutor(e.target.dataset.tutorCard);
+  if(e.target.name==='tokenType')$('custom-token-fields').hidden=e.target.value!=='custom';
+  if(e.target.closest('.action-dock')&&e.target.name)actionDraft[e.target.name]=e.target.value;
+});
 visualRoot.addEventListener('input',e=>{
+  if(e.target.closest('.action-dock')&&e.target.name)actionDraft[e.target.name]=e.target.value;
+  if(e.target.closest('.counter-picker')&&e.target.name)counterDraft[e.target.name]=e.target.value;
+  if(e.target.name==='tokenName')e.target.setCustomValidity('');
   if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;
   libraryQuery=e.target.value;const cards=zoneGalleryCards();
-  $('zone-gallery').innerHTML=cards.map(c=>visualCard(c)).join('')||'<span>No matching cards.</span>';
+  $('zone-gallery').innerHTML=cards.map(tutorTile).join('')||'<span>No matching cards.</span>';
   $('zone-result-count').textContent=cards.length+' cards';fitZones();
+});
+visualRoot.addEventListener('submit',e=>{
+  const form=e.target;if(!form.dataset.action)return;e.preventDefault();
+  if(!form.reportValidity())return;
+  const values=new FormData(form);
+  if(form.dataset.action==='draw'||form.dataset.action==='mill')doAction({type:form.dataset.action,count:Number(values.get(form.dataset.action+'Count'))});
+  if(form.dataset.action==='token'){
+    const type=values.get('tokenType'),preset=T.tokenTypes.find(t=>t.name===type);
+    const name=type==='custom'?String(values.get('tokenName')).trim():preset?.name;
+    if(!name){form.elements.tokenName.setCustomValidity('Enter a token name.');form.elements.tokenName.reportValidity();return;}
+    doAction({type:'token',name,kind:preset?.kind||values.get('tokenKind'),count:Number(values.get('tokenCount'))});
+  }
+  if(form.dataset.action==='counter')doAction({type:'counter',card:counterCard,name:String(values.get('counterName')).trim(),amount:Number(values.get('counterCount'))*Number(e.submitter?.value||1)});
 });
 visualRoot.addEventListener('dblclick',e=>{const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){if(cardOpen){cardOpen=false;renderVisual();return;}if(openZone){closeZone();return;}document.body.classList.remove('tools-open','guides-open');renderVisual();return;}
+  if(e.key==='Escape'){if(counterCard){counterCard=null;renderVisual();return;}if(cardOpen){cardOpen=false;renderVisual();return;}if(openZone){closeZone();return;}document.body.classList.remove('tools-open','guides-open');renderVisual();return;}
   if(e.target.closest('input,textarea,select,summary,[contenteditable="true"]')||e.altKey||e.ctrlKey||e.metaKey)return;
-  if(document.body.classList.contains('tools-open')||openZone)return;
+  if(document.body.classList.contains('tools-open')||openZone||counterCard)return;
   if(e.shiftKey&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();cycleVariant(e.key==='ArrowLeft'?-1:1);return;}
   if(e.key==='ArrowLeft'||e.key.toLowerCase()==='a'){e.preventDefault();cycleSeat(-1);}
   if(e.key==='ArrowRight'||e.key.toLowerCase()==='d'){e.preventDefault();cycleSeat(1);}
@@ -348,6 +425,6 @@ visualRoot.addEventListener('pointerover',e=>{
   const zoom=$('hover-zoom');zoom.innerHTML=`<img src="${path}" alt="${esc(v.name)}">`;zoom.hidden=false;
 });
 visualRoot.addEventListener('pointerout',e=>{if(e.target.closest('.vcard'))$('hover-zoom').hidden=true;});
-$('preset').addEventListener('change',()=>{visualFixture();focusSeat='A';cardOpen=false;openZone=null;expandedPiles.clear();render();});
+$('preset').addEventListener('change',()=>{visualFixture();focusSeat='A';cardOpen=false;openZone=null;counterCard=null;tutorSelection.clear();expandedPiles.clear();render();});
 window.addEventListener('popstate',()=>{const key=new URLSearchParams(location.search).get('variant');variant=variants[key]?key:'A';renderVisual();});
 render();

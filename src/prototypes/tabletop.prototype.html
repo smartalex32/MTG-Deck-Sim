@@ -18,6 +18,7 @@
 // QUESTION: Can generic manual actions, player-specific views and explicit cleanup represent the agreed Commander variants? Logic stays separate from the page.
 const Tabletop = (() => {
  const presets={commander:{name:'Commander · 4 seats',n:4,life:40,poison:10},six:{name:'Commander · 6 seats',n:6,life:40,poison:10},two:{name:'2HG Commander · 4 seats',n:4,life:60,poison:15,teamSize:2},three:{name:'3HG Commander · 6 seats',n:6,life:60,poison:20,teamSize:3},pinnacle:{name:'Pinnacle · 5 fixed seats',n:5,life:40,poison:10}};
+ const tokenTypes=[{name:'Treasure',kind:'artifact'},{name:'Food',kind:'artifact'},{name:'Clue',kind:'artifact'},{name:'Blood',kind:'artifact'},{name:'Soldier',kind:'creature'},{name:'Zombie',kind:'creature'},{name:'Goblin',kind:'creature'},{name:'Spirit',kind:'creature'},{name:'Creature token',kind:'creature'}];
  const names=['Alex','Blair','Casey','Devon','Ellis','Frankie'];
  const commanders=['Aesi, Tyrant of Gyre Strait','Giada, Font of Hope','Krenko, Mob Boss','Muldrotha, the Gravetide',"Yuriko, the Tiger’s Shadow",'Wilhelt, the Rotcleaver'];
  const zones=['battlefield','hand','library','graveyard','exile','command','stack'];
@@ -29,7 +30,7 @@ const Tabletop = (() => {
    cards.push({id:x.id+'-'+j,name,owner:x.id,controller:x.id,zone:j===0?'command':j<5?'battlefield':j<8?'hand':'library',commander:j===0,kind:name==='Sol Ring'||name==='Arcane Signet'?'artifact':/Forest|Island|Wilds/.test(name)?'land':'creature',print:j===4?'Sunlit':'Woodland',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:false});
   }});
   const originalOpponents=Object.fromEntries(players.map((x,i)=>[x.id,players.filter((_,j)=>j!==(i+1)%p.n&&j!==(i+p.n-1)%p.n&&j!==i).map(y=>y.id)]));
-  return {preset,players,cards,organizer:'A',teams:p.teamSize?{Sun:{life:p.life,poison:0},Moon:{life:p.life,poison:0}}:{},originalOpponents,commanderCatalog:cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner})),damage:{},casts:{},delegations:[],pending:null,looks:[],stack:[],logs:[{text:'Sample decks loaded. Construction warnings are allowed; all card identities are resolved.',privateTo:null}],draftRevision:3,gameRevision:3,result:null,turn:p.teamSize?'Sun':'A',phase:0,rng:97,next:1};
+  return {preset,players,cards,organizer:'A',teams:p.teamSize?{Sun:{life:p.life,poison:0},Moon:{life:p.life,poison:0}}:{},originalOpponents,commanderCatalog:cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner})),damage:{},casts:{},delegations:[],pending:null,looks:[],stack:[],logs:[{text:'Sample decks loaded. Construction warnings are allowed; all card identities are resolved.',privateTo:null}],draftRevision:3,gameRevision:3,result:null,turn:p.teamSize?'Sun':'A',phase:0,rng:97,next:1,zoneArrivalNext:0};
  }
  const player=(s,id)=>s.players.find(p=>p.id===id);
  const active=(s,id)=>player(s,id)?.status==='active'&&player(s,id)?.connected;
@@ -40,18 +41,40 @@ const Tabletop = (() => {
   if(c.revealed.includes('all'))return true;
   if(!active(s,viewer))return !c.down&&!['hand','library'].includes(c.zone);
   if(c.revealed.includes(viewer))return true;
+  // A remembered hand face never grants access to a library.
   if(c.zone==='library')return viewer===c.owner&&s.looks.includes(viewer);
-  if(c.zone==='hand')return handAccess(s,viewer,c.owner);
+  if(c.zone==='hand')return handAccess(s,viewer,c.owner)||(Array.isArray(c.knownTo)&&c.knownTo.includes(viewer));
   return !c.down||c.controller===viewer;
  }
  function viewCard(s,viewer,c){return canSee(s,viewer,c)?{...c,visible:true}:{id:c.id,owner:c.owner,controller:c.controller,zone:c.zone,visible:false,down:true,name:'Hidden card',counters:['hand','library'].includes(c.zone)?{}:c.counters,damage:c.damage,print:'Hidden',note:'',tapped:c.tapped,phased:c.phased,token:false,commander:c.commander,attached:null,attack:null,block:null};}
  // Layout metadata never changes card identity or library order.
  const handCards=(s,owner)=>s.cards.filter(c=>c.owner===owner&&c.zone==='hand').sort((a,b)=>(a.handOrder||0)-(b.handOrder||0));
  const appendHand=(s,c)=>{c.handOrder=1+Math.max(0,...s.cards.filter(x=>x.owner===c.owner&&x.zone==='hand').map(x=>x.handOrder||0));};
+ const zoneCards=(s,owner,zone)=>{
+  const cards=s.cards.map((card,index)=>({card,index})).filter(x=>x.card.owner===owner&&x.card.zone===zone);
+  if(!['graveyard','exile'].includes(zone))return cards.map(x=>x.card);
+  return cards.sort((a,b)=>{
+   // Unstamped fixture cards predate recorded arrivals, so retain their original order first.
+   const aa=Number.isInteger(a.card.zoneArrival)?a.card.zoneArrival:-Infinity,bb=Number.isInteger(b.card.zoneArrival)?b.card.zoneArrival:-Infinity;
+   return aa===bb?a.index-b.index:aa-bb;
+  }).map(x=>x.card);
+ };
+ const arrive=(s,c,zone)=>{c.zone=zone;if(zone==='graveyard'||zone==='exile')c.zoneArrival=s.zoneArrivalNext=(s.zoneArrivalNext||0)+1;else delete c.zoneArrival;};
+ const remember=(s,c)=>{
+  const viewers=s.players.filter(p=>active(s,p.id)&&canSee(s,p.id,c)).map(p=>p.id);
+  if(viewers.length)c.knownTo=[...new Set([...(c.knownTo||[]),...viewers])];
+ };
+ const forget=(c)=>{delete c.knownTo;};
+ const countOf=(value,min,max)=>{const n=Number(value);return Number.isInteger(n)&&n>=min&&n<=max?n:null;};
+ const own=(object,key)=>Object.prototype.hasOwnProperty.call(object,key);
+ const counterValue=(c,name)=>own(c.counters,name)?c.counters[name]:0;
+ const setCounter=(c,name,value)=>Object.defineProperty(c.counters,name,{value,enumerable:true,writable:true,configurable:true});
  const battleLane=(c)=>c.layoutLane==='lands'?'lands':c.layoutLane?'main':!c.down&&c.kind==='land'?'lands':'main';
  function stackKey(s,c){
   if(c.down)return c.id; // Never group face-down objects by a hidden identity.
-  const fields=Object.fromEntries(Object.entries(c).filter(([k])=>k!=='id'&&k!=='handOrder'&&!k.startsWith('layout')));
+  const fields=Object.fromEntries(Object.entries(c).filter(([k])=>k!=='id'&&k!=='handOrder'&&k!=='knownTo'&&k!=='zoneArrival'&&!k.startsWith('layout')));
+  // A land's printing is presentation, not a distinct pile. Every other state remains meaningful.
+  if(c.kind==='land')delete fields.print;
   fields.counters=Object.fromEntries(Object.entries(c.counters).filter(([,n])=>n).sort(([a],[b])=>a.localeCompare(b)));
   fields.revealed=[...c.revealed].sort();
   fields.attachments=s.cards.filter(x=>x.attached===c.id||x.block===c.id).map(x=>x.id).sort();
@@ -80,7 +103,7 @@ const Tabletop = (() => {
   for(const pile of piles)for(const x of pile.cards)if(x.controller===c.controller)x.layoutSlot=pile.slot;
   const others=piles.filter(p=>p.cards.some(x=>x.id!==c.id));
   const matching=target?piles.find(p=>p.cards.some(x=>x.id===target.id)):a.slot===undefined?others.find(p=>p.cards.some(x=>x.id!==c.id&&canSee(s,actor,c)&&canSee(s,actor,x)&&stackKey(s,{...c,zone:'battlefield'})===stackKey(s,x))):null;
-  c.zone='battlefield';c.layoutLane=lane;delete c.handOrder;
+  c.zone='battlefield';c.layoutLane=lane;delete c.handOrder;delete c.zoneArrival;
   if(matching){
    const anchor=matching.cards.find(x=>x.id!==c.id),key=anchor.layoutPile||anchor.id;
    for(const x of matching.cards)x.layoutPile=key;
@@ -148,15 +171,52 @@ const Tabletop = (() => {
    if(!who.team)return fail('Choose a Giant preset for team defeat.');s.players.filter(p=>p.team===who.team&&p.status==='active').forEach(p=>p.status='cleanup');log(s,who.team+' confirmed team defeat; each owner must complete cleanup.');return ok('Team defeat recorded manually.');
   }
   if(a.type==='draw'||a.type==='mill'){
-   const top=s.cards.find(x=>x.owner===actor&&x.zone==='library');if(!top)return fail('Library is empty. Declare a loss manually when appropriate.');top.zone=a.type==='draw'?'hand':'graveyard';top.controller=actor;if(a.type==='draw')appendHand(s,top);
-   if(a.type==='draw')log(s,who.name+' drew a card.',actor,top.name);else log(s,who.name+' milled '+top.name+'.');return ok('Library count updated. Drawing does not expose a hidden card.');
+   const count=countOf(a.count??1,1,500);if(count===null)return fail('Choose a whole-card count from 1 to 500.');
+   const library=s.cards.filter(x=>x.owner===actor&&x.zone==='library');if(!library.length)return fail('Library is empty. Declare a loss manually when appropriate.');
+   const chosen=library.slice(0,Math.min(count,library.length));
+   for(const card of chosen){
+    if(a.type==='draw'){card.zone='hand';card.controller=actor;appendHand(s,card);}else{card.controller=actor;arrive(s,card,'graveyard');}
+   }
+   if(a.type==='draw')log(s,who.name+' drew '+chosen.length+' card'+(chosen.length===1?'':'s')+'.',actor,chosen.map(c=>c.name).join(', '));
+   else log(s,who.name+' milled '+chosen.length+' card'+(chosen.length===1?'':'s')+': '+chosen.map(c=>c.name).join(', ')+'.');
+   return ok((a.type==='draw'?'Drew ':'Milled ')+chosen.length+' card'+(chosen.length===1?'':'s')+'. Drawing does not expose hidden cards.');
   }
   if(a.type==='shuffle'){
-   const next=()=>{s.rng=(s.rng*1664525+1013904223)>>>0;return s.rng/4294967296;};const lib=s.cards.filter(c=>c.owner===actor&&c.zone==='library');for(let i=lib.length-1;i>0;i--){const j=Math.floor(next()*(i+1));[lib[i],lib[j]]=[lib[j],lib[i]];}s.cards=[...s.cards.filter(c=>!(c.owner===actor&&c.zone==='library')),...lib];s.looks=s.looks.filter(x=>x!==actor);log(s,who.name+' shuffled their library.');return ok('Demo library shuffled; search view is closed.');
+   const next=()=>{s.rng=(s.rng*1664525+1013904223)>>>0;return s.rng/4294967296;};const lib=s.cards.filter(c=>c.owner===actor&&c.zone==='library');for(let i=lib.length-1;i>0;i--){const j=Math.floor(next()*(i+1));[lib[i],lib[j]]=[lib[j],lib[i]];}for(const card of lib){forget(card);card.revealed=[];}s.cards=[...s.cards.filter(c=>!(c.owner===actor&&c.zone==='library')),...lib];s.looks=s.looks.filter(x=>x!==actor);log(s,who.name+' shuffled their library.');return ok('Demo library shuffled; search view is closed.');
   }
   if(a.type==='search'){if(s.looks.includes(actor))return fail('You are already viewing your library.');s.looks.push(actor);log(s,who.name+' is viewing their library.');return ok('The table was notified that '+who.name+' is viewing their library. Card identities stay private.');}
-  if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>{c.zone='library';delete c.handOrder;});Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>{c.zone='hand';appendHand(s,c);});log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
-  if(a.type==='token'){s.cards.push({id:'token-'+s.next++,name:a.name||'Creature token',owner:actor,controller:actor,zone:'battlefield',commander:false,kind:'creature',print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true});log(s,who.name+' created a token.');return ok('Token created as a distinct owned object.');}
+  if(a.type==='tutor'){
+   if(!s.looks.includes(actor))return fail('Start viewing your own library before tutoring.');
+   const destination=a.destination||'hand',validDestinations=['hand','battlefield','graveyard','exile','top','bottom'];
+   if(!validDestinations.includes(destination))return fail('Choose a hand, battlefield, graveyard, exile, library top or library bottom destination.');
+   if(!Array.isArray(a.cards)||!a.cards.length)return fail('Choose at least one library card.');
+   const ids=a.cards.map(String);if(new Set(ids).size!==ids.length)return fail('Choose each library card only once.');
+   const chosen=ids.map(id=>s.cards.find(card=>card.id===id));
+   if(chosen.some(card=>!card||card.owner!==actor||card.zone!=='library'))return fail('Every chosen card must still be in your library.');
+   // Validate all choices before changing any card so a failed tutor is atomic.
+   for(const card of chosen)card.controller=actor;
+   if(destination==='battlefield'){
+    for(const card of chosen){const error=placeCard(s,actor,card,{type:'move',zone:'battlefield'});if(error)return fail(error);}
+   }else if(destination==='top'||destination==='bottom'){
+    const chosenIds=new Set(ids);const remaining=s.cards.filter(card=>!chosenIds.has(card.id));
+    for(const card of chosen){forget(card);delete card.handOrder;delete card.layoutLane;delete card.layoutSlot;delete card.layoutPile;}
+    s.cards=destination==='top'?[...chosen,...remaining]:[...remaining,...chosen];
+   }else for(const card of chosen){
+    delete card.layoutLane;delete card.layoutSlot;delete card.layoutPile;
+    if(destination==='hand'){card.zone='hand';card.controller=actor;appendHand(s,card);}
+    else arrive(s,card,destination);
+   }
+   s.looks=s.looks.filter(id=>id!==actor);
+   log(s,who.name+' finished viewing their library and moved '+chosen.length+' card'+(chosen.length===1?'':'s')+'.');
+   return ok('Tutor completed. The table was notified that library viewing finished; shuffle manually if needed.');
+  }
+  if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>{c.zone='library';forget(c);c.revealed=[];delete c.handOrder;});Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>{c.zone='hand';appendHand(s,c);});log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
+  if(a.type==='token'){
+   const count=countOf(a.count??1,1,100);if(count===null)return fail('Choose a whole-token count from 1 to 100.');
+   const name=String(a.name??'').trim()||'Creature token',kind=a.kind??'creature';if(!['artifact','creature','enchantment'].includes(kind))return fail('Choose an artifact, creature or enchantment token.');
+   for(let i=0;i<count;i++)s.cards.push({id:'token-'+s.next++,name,owner:actor,controller:actor,zone:'battlefield',commander:false,kind,print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true});
+   log(s,who.name+' created '+count+' '+name+' token'+(count===1?'':'s')+'.');return ok(count+' distinct owned token'+(count===1?' was':'s were')+' created.');
+  }
   if(a.type==='phase-marker'){s.phase=Number.isInteger(a.phase)&&a.phase>=0&&a.phase<7?a.phase:(s.phase+1)%7;log(s,who.name+' advanced the phase marker. Perform turn actions manually.');return ok('Phase marker advanced; no automatic untapping, draw or cleanup.');}
   if(a.type==='next-turn'){const ids=presets[s.preset].teamSize?Object.keys(s.teams).filter(t=>s.players.some(p=>p.team===t&&p.status==='active')):s.players.filter(p=>p.status==='active').map(p=>p.id);s.turn=ids[(ids.indexOf(s.turn)+1)%ids.length];s.phase=0;log(s,who.name+' moved the turn marker to '+s.turn+'.');return ok('Turn marker advanced; no automatic rules actions.');}
   if(a.type==='roll'||a.type==='coin'){s.rng=(s.rng*1664525+1013904223)>>>0;const n=a.type==='roll'?Math.floor(s.rng/4294967296*20)+1:(s.rng%2?'Heads':'Tails');log(s,who.name+' recorded a demo '+(a.type==='roll'?'d20 roll: ':'coin flip: ')+n+'.');return ok('Demo result: '+n+' · sample generator, not a real game service.');}
@@ -181,20 +241,32 @@ const Tabletop = (() => {
    return ok('Card placed on the grid. Ownership, control and card types are unchanged.');
   }
   if(a.type==='move'){
-   c.zone=a.zone;c.tapped=false;c.attack=null;c.block=null;
+   const from=c.zone;
+   if(a.zone==='hand'&&from!=='library'){remember(s,c);c.revealed=[];}
+   if(a.zone==='library'){forget(c);c.revealed=[];c.zone='library';}else if(a.zone==='graveyard'||a.zone==='exile')arrive(s,c,a.zone);else c.zone=a.zone;
+   if(a.zone==='hand')c.controller=c.owner;
+   c.tapped=false;c.attack=null;c.block=null;
    delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;
    if(a.zone==='hand')appendHand(s,c);else delete c.handOrder;
    log(s,who.name+' moved a card to '+a.zone+'.');
   }
-  if(a.type==='top'||a.type==='bottom'){c.zone='library';s.cards=s.cards.filter(x=>x.id!==c.id);if(a.type==='top')s.cards.unshift(c);else s.cards.push(c);}
+  if(a.type==='top'||a.type==='bottom'){c.zone='library';forget(c);c.revealed=[];delete c.handOrder;delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;s.cards=s.cards.filter(x=>x.id!==c.id);if(a.type==='top')s.cards.unshift(c);else s.cards.push(c);}
   if(a.type==='tap')c.tapped=!c.tapped;
-  if(a.type==='down'){if(c.zone==='battlefield'&&!c.layoutLane)c.layoutLane=battleLane(c);c.down=!c.down;}
+  if(a.type==='down'){if(c.zone==='battlefield'&&!c.layoutLane)c.layoutLane=battleLane(c);c.down=!c.down;if(c.down)c.revealed=[];}
   if(a.type==='face')c.back=!c.back;
   if(a.type==='phase')c.phased=!c.phased;
-  if(a.type==='counter')c.counters[a.name||'+1/+1']=Math.max(0,(c.counters[a.name||'+1/+1']||0)+a.amount);
+  if(a.type==='counter'){
+   const name=String(a.name??'').trim(),delta=Number(a.amount);if(!name)return fail('Enter a counter name.');if(!Number.isFinite(delta)||!Number.isInteger(delta))return fail('Counter changes use a finite whole number.');
+   setCounter(c,name,Math.max(0,counterValue(c,name)+delta));
+  }
   if(a.type==='damage')c.damage=Math.max(0,c.damage+a.amount);
   if(a.type==='note')c.note=a.text;
-  if(a.type==='reveal'){c.revealed=a.to==='team'?s.players.filter(p=>p.team&&p.team===who.team&&p.status==='active').map(p=>p.id):[a.to];log(s,who.name+' changed a card reveal audience to '+a.to+'.');}
+  if(a.type==='reveal'){
+   const audience=a.to==='all'?s.players.filter(p=>active(s,p.id)).map(p=>p.id):a.to==='team'?s.players.filter(p=>p.team&&p.team===who.team&&p.status==='active').map(p=>p.id):a.to==='none'?[]:[a.to];
+   c.revealed=a.to==='all'?['all']:audience;
+   if(audience.length)c.knownTo=[...new Set([...(c.knownTo||[]),...audience])];
+   log(s,who.name+' changed a card reveal audience to '+a.to+'.');
+  }
   if(a.type==='attach')c.attached=a.to||null;
   if(a.type==='attack')c.attack=a.to;
   if(a.type==='block')c.block=a.to||null;
@@ -203,7 +275,7 @@ const Tabletop = (() => {
   if(!['move','reveal','cast'].includes(a.type))log(s,who.name+' changed a card: '+a.type+'.');
   return ok('Manual card action recorded.');
  }
- return {presets,zones,seed,player,active,recipient,allowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,battleLane,stackKey,boardLayout,reduce};
+ return {presets,zones,tokenTypes,seed,player,active,recipient,allowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,zoneCards,battleLane,stackKey,boardLayout,reduce};
 })();
 </script>
 <script>
