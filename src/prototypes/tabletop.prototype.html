@@ -39,6 +39,7 @@ const Tabletop = (() => {
  const active=(s,id)=>player(s,id)?.status==='active'&&player(s,id)?.connected;
  const recipient=(s,id)=>player(s,id)?.team||id;
  const allowed=(s,actor,c)=>active(s,actor)&&(c.controller===actor||s.delegations.some(d=>d.from===c.controller&&d.to===actor));
+ const zoneMoveAllowed=(s,actor,c)=>!!c&&active(s,actor)&&['graveyard','exile'].includes(c.zone)&&canSee(s,actor,c);
  function handAccess(s,viewer,owner){const v=player(s,viewer),o=player(s,owner);return active(s,viewer)&&(viewer===owner||(v?.team&&v.team===o?.team&&o.status==='active'));}
  function canSee(s,viewer,c){
   if(c.revealed.includes('all'))return true;
@@ -229,6 +230,21 @@ const Tabletop = (() => {
   if(a.type==='stack'){s.stack.push({id:s.next++,actor,text:a.text||'Manual spell / ability · choose targets and resolve together'});log(s,who.name+' added a public stack entry.');return ok('Stack annotation added. No rule or effect was resolved automatically.');}
   if(a.type==='resolve'){s.stack=s.stack.filter(x=>x.id!==Number(a.entry));log(s,who.name+' marked a stack entry resolved. Apply its effects manually.');return ok('Entry removed; the table applies the effect with manual controls.');}
   if(a.type==='result'){if(s.preset!=='pinnacle')return fail('Use the Pinnacle walkthrough for qualification.');const x=candidates(s);if(!x.length)return fail('No active player currently qualifies.');s.result=x.length>1?'Draw':player(s,x[0]).name+' wins';log(s,'The table confirmed: '+s.result+'.');return ok('Agreed result recorded.');}
+  if(a.type==='zone-move'){
+   if(!zoneMoveAllowed(s,actor,c))return fail('Choose a visible graveyard or exile card as an active player.');
+   const from=c.zone,opposite=from==='graveyard'?'exile':'graveyard',name=c.down&&!c.revealed.includes('all')?'a face-down card':c.name;
+   if(!['hand','battlefield',opposite].includes(a.zone))return fail('Choose hand, battlefield or the opposite public zone.');
+   if(a.zone==='hand'){remember(s,c);c.revealed=[];}
+   c.controller=a.zone==='battlefield'?actor:c.owner;
+   c.tapped=false;c.attack=null;c.block=null;
+   delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;delete c.handOrder;
+   if(a.zone==='battlefield'){
+    const error=placeCard(s,actor,c,{type:'move',zone:'battlefield'});if(error)return fail(error);
+   }else{arrive(s,c,a.zone);if(a.zone==='hand')appendHand(s,c);}
+   const destination=a.zone==='battlefield'?who.name+'’s battlefield':player(s,c.owner).name+'’s '+a.zone;
+   log(s,who.name+' moved '+name+' from '+player(s,c.owner).name+'’s '+from+' to '+destination+'; owner remains '+c.owner+'.');
+   return ok('Moved to '+destination+'. Ownership is unchanged.');
+  }
   if(!c||!allowed(s,actor,c))return fail('Only the current controller or an explicitly delegated player can change this card.');
   if(a.type==='reorder'){
    if(c.zone!=='hand'||actor!==c.owner)return fail('Only the hand’s owner can reorder it.');
@@ -279,7 +295,7 @@ const Tabletop = (() => {
   if(!['move','reveal','cast'].includes(a.type))log(s,who.name+' changed a card: '+a.type+'.');
   return ok('Manual card action recorded.');
  }
- return {presets,zones,tokenTypes,counterTypes,seed,player,active,recipient,allowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,zoneCards,battleLane,stackKey,boardLayout,reduce};
+ return {presets,zones,tokenTypes,counterTypes,seed,player,active,recipient,allowed,zoneMoveAllowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,zoneCards,battleLane,stackKey,boardLayout,reduce};
 })();
 </script>
 <script>

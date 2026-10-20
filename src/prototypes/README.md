@@ -89,6 +89,13 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   the arrows / left-right keys to center it, without opening another card inspector.
   Use the scroll wheel anywhere over the open fan: down for older cards, up for
   newer cards. Horizontal trackpad gestures follow left/right order.
+  Click a card to show move buttons underneath it: **To owner’s hand**,
+  **To your battlefield**, and the opposite public pile (**To exile** or
+  **To graveyard**). Active players can also use these on visible cards in
+  another player’s piles to resolve stealing/reanimation effects manually.
+  Ownership stays unchanged; hand and public-pile moves return to the owner,
+  while battlefield moves give the acting player control. Face-down cards stay
+  unavailable to players who cannot see them. Undo restores the prior state.
   No panel or zone scrollbar surrounds the cards.
 - The bottom action tray beside the hand includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
   **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity

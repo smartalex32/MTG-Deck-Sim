@@ -8,7 +8,7 @@ const variants = {A:'Focus', B:'Duel', C:'Atlas'};
 let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
-let libraryQuery='',zonePage=null,counterCard=null,counterAnchor={x:20,y:100};
+let libraryQuery='',zonePage=null,zoneActionCard=null,counterCard=null,counterAnchor={x:20,y:100};
 let carouselWheelDelta=0,carouselWheelAt=0,carouselWheelStepAt=0;
 let tutorDestination='hand',tutorPage=0,stackOpen=false;
 const tutorPageSize=8;
@@ -160,7 +160,7 @@ function zoneGalleryCards() {
 }
 function closeZone() {
   const searching=librarySearching(T.player(state,openZone?.seat));
-  openZone=null;cardOpen=false;counterCard=null;libraryQuery='';tutorSelection.clear();zonePage=null;
+  openZone=null;cardOpen=false;counterCard=null;libraryQuery='';tutorSelection.clear();zonePage=null;zoneActionCard=null;
   if(searching)doAction({type:'end-search'});else renderVisual();
 }
 function openTutor() {
@@ -195,7 +195,7 @@ function visualZone() {
   if(!openZone)return '';
   const p=T.player(state,openZone.seat);if(!p)return '';
   const cards=T.zoneCards(state,p.id,openZone.zone),searching=librarySearching(p),shown=zoneGalleryCards();
-  if(openZone.zone!=='library')return `<div class="zone-shade fan-shade"><section class="zone-fan" role="dialog" aria-modal="true" aria-label="${esc(p.name)} ${openZone.zone}"><button class="zone-fan-close" data-v="close-zone" aria-label="Close zone">×</button><div class="zone-carousel" id="zone-carousel">${cards.map((c,i)=>`<div class="fan-card" data-fan-index="${i}">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">This zone is empty</span>'}</div><button class="zone-fan-nav fan-prev" data-v="zone-prev" aria-label="Earlier card">‹</button><button class="zone-fan-nav fan-next" data-v="zone-next" aria-label="More recent card">›</button></section></div>`;
+  if(openZone.zone!=='library')return `<div class="zone-shade fan-shade"><section class="zone-fan" role="dialog" aria-modal="true" aria-label="${esc(p.name)} ${openZone.zone}"><button class="zone-fan-close" data-v="close-zone" aria-label="Close zone">×</button><div class="zone-carousel" id="zone-carousel">${cards.map((c,i)=>`<div class="fan-card" data-fan-index="${i}" data-fan-card="${c.id}">${visualCard(c)}<div class="fan-actions" hidden aria-label="Move ${esc(T.viewCard(state,viewer,c).name)}">${[['hand','To owner’s hand'],['battlefield','To your battlefield'],[openZone.zone==='graveyard'?'exile':'graveyard',openZone.zone==='graveyard'?'To exile':'To graveyard']].map(([zone,label])=>`<button data-v="zone-move" data-id="${c.id}" data-zone="${zone}" ${T.zoneMoveAllowed(state,viewer,c)?'':'disabled'}>${label}</button>`).join('')}</div></div>`).join('')||'<span class="empty-lane">This zone is empty</span>'}</div><button class="zone-fan-nav fan-prev" data-v="zone-prev" aria-label="Earlier card">‹</button><button class="zone-fan-nav fan-next" data-v="zone-next" aria-label="More recent card">›</button></section></div>`;
   if(!searching)return '';
   const page=tutorPageCards(shown);
   return `<div class="zone-shade"><section class="zone-dialog tutor-dialog" role="dialog" aria-modal="true" aria-label="Tutor from your library"><div class="zone-dialog-head"><h2>Tutor</h2><button data-v="close-zone" aria-label="Close tutor">×</button></div><div class="library-tools"><input id="library-query" type="search" aria-label="Find a card" value="${esc(libraryQuery)}" placeholder="Find a card…" autocomplete="off"></div><div class="zone-gallery" id="zone-gallery">${page.map(tutorTile).join('')||'<span>No matching cards.</span>'}</div><div class="tutor-footer"><span id="tutor-selected">${tutorSelection.size} selected</span><select id="tutor-destination" aria-label="Move selections to">${[['hand','Hand'],['battlefield','Battlefield'],['graveyard','Graveyard'],['exile','Exile'],['top','Library top'],['bottom','Library bottom']].map(([v,label])=>`<option value="${v}" ${tutorDestination===v?'selected':''}>${label}</option>`).join('')}</select><button id="tutor-move" data-v="tutor-move" ${tutorSelection.size?'':'disabled'}>Move selected</button></div><div class="tutor-bottom"><small>Shuffle your library when you exit.</small><div class="tutor-pages"><button data-v="tutor-prev" aria-label="Previous tutor page" ${tutorPage===0?'disabled':''}>‹</button><span id="tutor-page">${tutorPage+1} / ${Math.max(1,Math.ceil(shown.length/tutorPageSize))}</span><button data-v="tutor-next" aria-label="Next tutor page" ${(tutorPage+1)*tutorPageSize>=shown.length?'disabled':''}>›</button></div></div></section></div>`;
@@ -211,6 +211,8 @@ function fitCarousel() {
     el.style.zIndex=100-Math.abs(distance);el.classList.toggle('centered',i===zonePage);
     el.inert=Math.abs(distance)*step>viewport.clientWidth/2+width/2;
     el.querySelector('.vcard').setAttribute('aria-current',String(i===zonePage));
+    const chosen=i===zonePage&&el.dataset.fanCard===zoneActionCard;
+    el.querySelector('.fan-actions').hidden=!chosen;
   });
   visualRoot.querySelector('[data-v="zone-prev"]').disabled=zonePage===0;
   visualRoot.querySelector('[data-v="zone-next"]').disabled=zonePage>=last;
@@ -367,7 +369,7 @@ visualRoot.addEventListener('click',e=>{
     case 'combat-toggle':doAction({type:'phase-marker',phase:state.phase===4?5:4});break;
     case 'land-stack':expandedPiles.has(b.dataset.group)?expandedPiles.delete(b.dataset.group):expandedPiles.add(b.dataset.group);renderVisual();break;
     case 'undo':$('undo').click();break;
-    case 'card':if(performance.now()<ignoreCardClickUntil)return;if(openZone?.tutor){toggleTutor(b.dataset.id);break;}if(openZone){zonePage=Number(b.closest('[data-fan-index]').dataset.fanIndex);fitCarousel();break;}selected=b.dataset.id;cardOpen=true;counterCard=null;render();break;
+    case 'card':if(performance.now()<ignoreCardClickUntil)return;if(openZone?.tutor){toggleTutor(b.dataset.id);break;}if(openZone){zonePage=Number(b.closest('[data-fan-index]').dataset.fanIndex);zoneActionCard=b.dataset.id;fitCarousel();break;}selected=b.dataset.id;cardOpen=true;counterCard=null;render();break;
     case 'close-card':cardOpen=false;renderVisual();break;
     case 'tools':showTools();break;case 'guides':showTools(true);break;
     case 'stack':if(openZone)closeZone();cardOpen=false;counterCard=null;stackOpen=true;renderVisual();break;
@@ -375,7 +377,8 @@ visualRoot.addEventListener('click',e=>{
     case 'resolve-stack':doAction({type:'resolve',entry:Number(b.dataset.entry)});break;
     case 'phase':doAction({type:'phase-marker',phase:Number(b.dataset.phase)});break;
     case 'close-tools':document.body.classList.remove('tools-open','guides-open');renderVisual();break;
-    case 'zone':if(b.dataset.zone==='library')break;openZone={seat:b.dataset.seat,zone:b.dataset.zone};zonePage=null;carouselWheelDelta=0;carouselWheelStepAt=0;libraryQuery='';cardOpen=false;counterCard=null;renderVisual();break;
+    case 'zone':if(b.dataset.zone==='library')break;openZone={seat:b.dataset.seat,zone:b.dataset.zone};zonePage=null;zoneActionCard=null;carouselWheelDelta=0;carouselWheelStepAt=0;libraryQuery='';cardOpen=false;counterCard=null;renderVisual();break;
+    case 'zone-move':zoneActionCard=null;doAction({type:'zone-move',card:b.dataset.id,zone:b.dataset.zone});break;
     case 'zone-prev':zonePage=Math.max(0,zonePage-1);fitCarousel();break;
     case 'zone-next':zonePage++;fitCarousel();break;
     case 'tutor':openTutor();break;
