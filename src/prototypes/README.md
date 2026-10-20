@@ -92,8 +92,14 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   No panel or zone scrollbar surrounds the cards.
 - The bottom action tray beside the hand includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
   **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity
-  fields. Tokens have preset types or a custom name/kind and remain distinct game
-  objects even when stacked. Drawing or milling past the remaining library moves
+  fields. The token picker offers 789 alphabetized variants across 445 names; type
+  to find a token, then choose its stats/colors/abilities variant. Presets retain
+  those characteristics for manual reference and remain distinct game objects
+  even when stacked. Choose **Custom…** for an unlisted token name/kind.
+  Counter inputs offer 273 alphabetized choices, including keyword and uncommon
+  counters; type to filter or enter a custom name. Both catalogs work offline.
+  See the [token snapshot](tabletop-tokens.sources.md) and
+  [counter coverage](tabletop-counters.sources.md) for sources and refresh limits. Drawing or milling past the remaining library moves
   only the available cards; loss resolution remains manual.
 - **Manual tools** opens the existing full action workbench; **Walkthroughs**
   includes the ten original scenarios. Escape or clicking outside dismisses

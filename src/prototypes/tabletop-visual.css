@@ -274,3 +274,5 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 @media(max-width:1100px){#visual-tabletop .phase-steps>button{font-size:8px}.phase-heading,.phase-heading button{font-size:8px!important}.table-rail .seat-info b{font-size:9px}.table-rail .seat-link>strong{font-size:23px}}
 
 #visual-tabletop .table-rail .seat-link.current{border-color:#cbb17b88;background:#c9ad7615}
+
+.token-stats{position:absolute;right:3px;bottom:4px;z-index:3;background:#172623ef;border:1px solid #c8b778;border-radius:3px;color:#fff0c4;padding:2px 4px;font-weight:800;font-size:clamp(7px,calc(var(--board-card)*.075),14px);line-height:1.1;pointer-events:none}

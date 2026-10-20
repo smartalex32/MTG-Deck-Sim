@@ -14,7 +14,7 @@ let tutorDestination='hand',tutorPage=0,stackOpen=false;
 const tutorPageSize=8;
 const tutorSelection=new Set();
 const counterDraft={counterName:'+1/+1',counterCount:1};
-const actionDraft={drawCount:1,millCount:1,tokenType:'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
+const actionDraft={drawCount:1,millCount:1,tokenType:T.tokenTypes.find(t=>t.name==='Treasure')?.label||'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
 const expandedPiles=new Set();
 const artKeys = {
   'Aesi, Tyrant of Gyre Strait':'aesi', 'Giada, Font of Hope':'giada',
@@ -47,6 +47,7 @@ function visualCard(c, extra='') {
   return `<span class="card-slot ${c.tapped?'tapped-slot':''}"><button class="vcard ${v.visible?'face':'cardback'} ${c.tapped?'is-tapped':''} ${selected===c.id&&cardOpen?'is-selected':''} ${c.phased?'is-phased':''} ${extra}" data-v="card" data-id="${c.id}" data-can-drag="${T.allowed(state,viewer,c)&&(c.zone!=='hand'||c.owner===viewer)}" draggable="false" aria-label="${esc(v.visible?v.name:'Face-down card')} · ${esc(c.zone)} · ${c.controller}${c.tapped?' · tapped':''}" style="--tilt:0deg">
     ${path?`<img src="${path}" alt="${esc(v.name)}" draggable="false">`:v.visible?`<span class="fallback-art">✧</span><strong>${esc(v.name)}</strong>`:'<span class="back-glyph">✦</span><span class="back-word">DECKLAB</span>'}
     ${v.visible?`<span class="card-caption">${esc(v.name)}</span>`:''}
+    ${v.token&&v.power!==undefined&&v.power!==null?`<span class="token-stats">${esc(v.power)}/${esc(v.toughness)}</span>`:''}
     ${counters.length?`<span class="v-counter">${counters.map(([n,a])=>esc(n)+' ×'+a).join(' · ')}</span>`:''}
     ${v.damage?`<span class="v-damage">${v.damage} damage</span>`:''}
     ${c.tapped?'<span class="tap-badge">↷</span>':''}
@@ -108,19 +109,29 @@ function visualStack() {
   const cards=state.cards.filter(c=>c.zone==='stack'),active=T.active(state,viewer);
   return `<div class="stack-shade"><section class="stack-dialog" role="dialog" aria-modal="true" aria-label="Stack and targets"><div class="zone-dialog-head"><h2>Stack</h2><button data-v="close-stack" aria-label="Close stack">×</button></div>${cards.length?`<div class="stack-cards" id="stack-cards">${cards.map(c=>visualCard(c)).join('')}</div>`:''}<div class="stack-entries">${[...state.stack].reverse().map((entry,i)=>`<div class="stack-item"><span>${i===0?'Top · ':''}${esc(T.player(state,entry.actor)?.name||entry.actor)}</span><p>${esc(entry.text)}</p><button data-v="resolve-stack" data-entry="${entry.id}" ${active?'':'disabled'}>Resolved</button></div>`).join('')||(!cards.length?'<div class="stack-empty">The stack is empty</div>':'')}</div><form data-action="stack-note" class="stack-form"><input name="stackNote" aria-label="Spell, ability, modes and targets" placeholder="Spell, ability, modes and targets…" required maxlength="1000" ${active?'':'disabled'}><button type="submit" ${active?'':'disabled'}>Add entry</button></form><small>Players resolve effects manually.</small></section></div>`;
 }
+const customToken=value=>/^custom(?:…|\.\.\.)?$/i.test(value.trim());
+function selectedToken(value) {
+  const query=value.trim().toLowerCase();
+  const exact=T.tokenTypes.find(t=>(t.label||t.name).toLowerCase()===query);
+  if(exact)return exact;
+  const named=T.tokenTypes.filter(t=>t.name.toLowerCase()===query);return named.length===1?named[0]:null;
+}
+function catalogLists() {
+  return `<datalist id="token-types">${T.tokenTypes.map(t=>`<option value="${esc(t.label||t.name)}"></option>`).join('')}<option value="Custom…"></option></datalist><datalist id="counter-types">${T.counterTypes.map(name=>`<option value="${esc(name)}"></option>`).join('')}</datalist>`;
+}
 function actionDock() {
   const active=T.active(state,viewer);
   return `<section class="action-dock" aria-label="Your actions"><div class="action-heading">Your actions <span>${esc(T.player(state,viewer)?.name||'Read-only spectator')}</span></div><fieldset ${active?'':'disabled'}>
   <form class="action-line" data-action="draw"><button type="button" data-do="draw">Draw 1</button><input name="drawCount" type="number" aria-label="Draw quantity" min="1" max="500" required value="${actionDraft.drawCount}"><button type="submit">Draw X</button></form>
   <form class="action-line" data-action="mill"><button type="button" data-do="mill">Mill 1</button><input name="millCount" type="number" aria-label="Mill quantity" min="1" max="500" required value="${actionDraft.millCount}"><button type="submit">Mill X</button></form>
   <div class="action-pair"><button data-v="tutor">Tutor</button><button data-do="roll">D20</button></div>
-  <form class="token-form" data-action="token"><div class="token-line"><select name="tokenType" aria-label="Token type">${T.tokenTypes.map(t=>`<option ${actionDraft.tokenType===t.name?'selected':''}>${esc(t.name)}</option>`).join('')}<option value="custom" ${actionDraft.tokenType==='custom'?'selected':''}>Custom…</option></select><input name="tokenCount" type="number" aria-label="Token quantity" min="1" max="100" required value="${actionDraft.tokenCount}"><button type="submit">Token</button></div><div id="custom-token-fields" class="custom-token-fields" ${actionDraft.tokenType==='custom'?'':'hidden'}><input name="tokenName" aria-label="Custom token name" placeholder="Token name" maxlength="80" value="${esc(actionDraft.tokenName)}"><select name="tokenKind" aria-label="Custom token kind">${['creature','artifact','enchantment'].map(k=>`<option ${actionDraft.tokenKind===k?'selected':''}>${k}</option>`).join('')}</select></div></form>
+  <form class="token-form" data-action="token"><div class="token-line"><input id="token-type" name="tokenType" list="token-types" aria-label="Token type" placeholder="Find a token…" autocomplete="off" required value="${esc(actionDraft.tokenType)}" title="${esc(actionDraft.tokenType)}"><input name="tokenCount" type="number" aria-label="Token quantity" min="1" max="100" required value="${actionDraft.tokenCount}"><button type="submit">Token</button></div><div id="custom-token-fields" class="custom-token-fields" ${customToken(actionDraft.tokenType)?'':'hidden'}><input name="tokenName" aria-label="Custom token name" placeholder="Token name" maxlength="80" value="${esc(actionDraft.tokenName)}"><select name="tokenKind" aria-label="Custom token kind">${['creature','artifact','enchantment','land','planeswalker'].map(k=>`<option ${actionDraft.tokenKind===k?'selected':''}>${k}</option>`).join('')}</select></div></form>
   </fieldset><div class="action-footer"><button data-do="shuffle" ${active?'':'disabled'}>Shuffle</button><button data-v="undo" ${$('undo').disabled?'disabled':''}>Undo</button><button data-v="tools">More ⋯</button></div></section>`;
 }
 function counterPicker() {
   const c=state.cards.find(c=>c.id===counterCard);if(!c||!T.allowed(state,viewer,c))return '';
   const v=T.viewCard(state,viewer,c),counts=Object.entries(v.counters).filter(([,n])=>n);
-  return `<section class="counter-picker" role="dialog" aria-label="Card counters" style="left:${counterAnchor.x}px;top:${counterAnchor.y}px"><div class="counter-picker-head"><strong>${esc(v.name)}</strong><button data-v="close-counter" aria-label="Close counter picker">×</button></div><div class="current-counters">${counts.map(([name,n])=>`<div><span>${esc(name)} · ${n}</span><button data-v="counter-step" data-name="${esc(name)}" data-amount="-1" aria-label="Remove one ${esc(name)} counter">−</button><button data-v="counter-step" data-name="${esc(name)}" data-amount="1" aria-label="Add one ${esc(name)} counter">+</button></div>`).join('')||'<span>No counters yet</span>'}</div><form data-action="counter"><label>Counter type<input id="counter-name" name="counterName" list="counter-types" placeholder="Any counter name" value="${esc(counterDraft.counterName)}" required maxlength="80"></label><datalist id="counter-types">${['+1/+1','-1/-1','Charge','Loyalty','Shield','Stun','Lore','Time'].map(n=>`<option value="${n}">`).join('')}</datalist><label>Number<input name="counterCount" type="number" aria-label="Counter quantity" value="${esc(counterDraft.counterCount)}" min="1" max="9999" required></label><div class="action-pair"><button type="submit" value="1">Add counters</button><button type="submit" value="-1">Remove counters</button></div></form></section>`;
+  return `<section class="counter-picker" role="dialog" aria-label="Card counters" style="left:${counterAnchor.x}px;top:${counterAnchor.y}px"><div class="counter-picker-head"><strong>${esc(v.name)}</strong><button data-v="close-counter" aria-label="Close counter picker">×</button></div><div class="current-counters">${counts.map(([name,n])=>`<div><span>${esc(name)} · ${n}</span><button data-v="counter-step" data-name="${esc(name)}" data-amount="-1" aria-label="Remove one ${esc(name)} counter">−</button><button data-v="counter-step" data-name="${esc(name)}" data-amount="1" aria-label="Add one ${esc(name)} counter">+</button></div>`).join('')||'<span>No counters yet</span>'}</div><form data-action="counter"><label>Counter type<input id="counter-name" name="counterName" list="counter-types" placeholder="Any counter name" value="${esc(counterDraft.counterName)}" required maxlength="80"></label><label>Number<input name="counterCount" type="number" aria-label="Counter quantity" value="${esc(counterDraft.counterCount)}" min="1" max="9999" required></label><div class="action-pair"><button type="submit" value="1">Add counters</button><button type="submit" value="-1">Remove counters</button></div></form></section>`;
 }
 function openCounter(id,button) {
   const card=state.cards.find(c=>c.id===id);if(!card||!T.allowed(state,viewer,card))return;
@@ -138,7 +149,7 @@ function minimap() {
 function visualInspector() {
   const c=state.cards.find(c=>c.id===selected);if(!cardOpen||!c)return '';
   const v=T.viewCard(state,viewer,c), path=artPath(v), can=T.allowed(state,viewer,c);
-  return `<aside class="card-peek" aria-label="Selected card"><button class="close-peek" data-v="close-card" aria-label="Close card inspector">×</button>${path?`<img class="zoom-face" src="${path}" alt="${esc(v.name)}">`:`<div class="zoom-back">${v.visible?esc(v.name):'✦<br>Hidden card'}</div>`}<div class="peek-content"><h2>${esc(v.name)}</h2><p>${esc(c.zone)} · owner ${c.owner} / controller ${c.controller}</p>${Object.entries(v.counters).map(([n,a])=>`<span class="peek-counter">${esc(n)} ×${a}</span>`).join('')}
+  return `<aside class="card-peek" aria-label="Selected card"><button class="close-peek" data-v="close-card" aria-label="Close card inspector">×</button>${path?`<img class="zoom-face" src="${path}" alt="${esc(v.name)}">`:`<div class="zoom-back">${v.visible?esc(v.name):'✦<br>Hidden card'}</div>`}<div class="peek-content"><h2>${esc(v.name)}</h2><p>${esc(c.zone)} · owner ${c.owner} / controller ${c.controller}</p>${v.token&&v.typeLine?`<p class="token-details">${esc(v.typeLine)}${v.power!==null&&v.power!==undefined?' · '+esc(v.power)+'/'+esc(v.toughness):''}${v.loyalty?' · Loyalty '+esc(v.loyalty):''}</p><p>${esc(v.rulesText||'')}</p>`:''}${Object.entries(v.counters).map(([n,a])=>`<span class="peek-counter">${esc(n)} ×${a}</span>`).join('')}
     <div class="quick-actions"><button data-do="card-tap" ${!can?'disabled':''}>${c.tapped?'Untap':'Tap'} ↷</button><button data-v="counter-picker" data-id="${c.id}" ${!can?'disabled':''}>Counters ⊕</button><button data-v="quick-move" data-zone="hand" ${!can?'disabled':''}>To hand</button><button data-v="quick-move" data-zone="battlefield" ${!can?'disabled':''}>To battlefield</button><button data-v="quick-move" data-zone="graveyard" ${!can?'disabled':''}>To graveyard</button>${c.commander?`<button data-do="card-cast" ${!can?'disabled':''}>Record cast</button>`:''}<button data-v="tools">All card tools ↗</button></div><p class="peek-hint">${can?'Double-click a permanent to tap. Drag to reorder your hand, place cards on the grid, or stack identical cards. Effects resolve manually.':'Browsing this board does not grant control or reveal hidden cards.'}</p></div></aside>`;
 }
 function librarySearching(p) {return openZone?.zone==='library'&&p?.id===viewer&&T.active(state,viewer)&&state.looks.includes(viewer);}
@@ -325,7 +336,7 @@ function renderVisual() {
   <div class="visual-layout"><main class="board-stage"><div class="stage-content">${stageView(p,me)}</div>
   <div class="bottom-dock"><div class="identity-dock"><div class="player-identity"><strong>${esc(p.name)}</strong><span>${esc(relation(p))}${p.team?' · '+esc(p.team):''}</span></div><div class="life-orb"><button data-v="life" data-amount="-1" aria-label="Lose one life" ${!own||!T.active(state,viewer)?'disabled':''}>−</button><b>${seatLife(p)}</b><button data-v="life" data-amount="1" aria-label="Gain one life" ${!own||!T.active(state,viewer)?'disabled':''}>+</button><span>${p.team?'TEAM LIFE':'LIFE'}</span></div></div><div class="hand-column">${handView(p)}${phaseDock()}</div>${actionDock()}</div>
   </main><aside class="table-rail" aria-label="Table overview"><div class="rail-scroll">${state.looks.filter(id=>T.active(state,id)).map(id=>`<div class="library-notice" role="status">${esc(T.player(state,id).name)} is viewing their library</div>`).join('')}${minimap()}<div class="seat-list" aria-label="Player life totals">${state.players.map(x=>`<button class="seat-link ${focusSeat===x.id?'current':''} ${x.status!=='active'?'seat-out':''}" data-v="visit" data-seat="${x.id}" aria-pressed="${focusSeat===x.id}" aria-label="Visit ${esc(x.name)} · ${seatLife(x)} life · ${esc(x.status!=='active'?x.status:relation(x))}${x.team?' · '+esc(x.team):''}"><span class="seat-info"><b>${esc(x.name)}${x.id===viewer?' <small>YOU</small>':''}</b></span><strong>${seatLife(x)}</strong>${(state.turn===x.id||x.team&&state.turn===x.team)?'<i class="turn-dot" title="Current turn"></i>':''}</button>`).join('')}</div><button class="stack-launch" data-v="stack" aria-label="Open stack · ${state.stack.length+state.cards.filter(c=>c.zone==='stack').length} items"><span>Stack <b>${state.stack.length+state.cards.filter(c=>c.zone==='stack').length}</b></span><span aria-hidden="true">↗</span></button></div><section class="preview-slot" aria-label="Card preview"><div class="preview-placeholder">Card preview</div><div class="hover-zoom" id="hover-zoom" hidden></div></section></aside></div>
-  ${visualStack()}${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
+  ${catalogLists()}${visualStack()}${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
   gridObserver?.disconnect();fitZones();
   gridObserver=new ResizeObserver(fitZones);
   visualRoot.querySelectorAll('.battle-surface,.zone-dialog,.stack-dialog,.hand-column').forEach(el=>gridObserver.observe(el));
@@ -381,17 +392,19 @@ visualRoot.addEventListener('click',e=>{
     case 'life':doAction({type:'life',target:viewer,amount:Number(b.dataset.amount)});break;
   }
 });
+visualRoot.addEventListener('focusin',e=>{if(e.target.matches('#token-type,#counter-name'))e.target.select();});
 visualRoot.addEventListener('change',e=>{
   if(e.target.dataset.v==='personal-zone-seat')visit(e.target.value);
   if(e.target.id==='tutor-destination')tutorDestination=e.target.value;
   if(e.target.dataset.tutorCard)toggleTutor(e.target.dataset.tutorCard);
-  if(e.target.name==='tokenType')$('custom-token-fields').hidden=e.target.value!=='custom';
+  if(e.target.name==='tokenType')$('custom-token-fields').hidden=!customToken(e.target.value);
   if(e.target.closest('.action-dock')&&e.target.name)actionDraft[e.target.name]=e.target.value;
 });
 visualRoot.addEventListener('input',e=>{
   if(e.target.closest('.action-dock')&&e.target.name)actionDraft[e.target.name]=e.target.value;
   if(e.target.closest('.counter-picker')&&e.target.name)counterDraft[e.target.name]=e.target.value;
-  if(e.target.name==='tokenName')e.target.setCustomValidity('');
+  if(e.target.name==='tokenName'||e.target.name==='tokenType')e.target.setCustomValidity('');
+  if(e.target.name==='tokenType'){$('custom-token-fields').hidden=!customToken(e.target.value);e.target.title=e.target.value;}
   if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;
   libraryQuery=e.target.value;tutorPage=0;updateTutorPage();
 });
@@ -401,10 +414,12 @@ visualRoot.addEventListener('submit',e=>{
   const values=new FormData(form);
   if(form.dataset.action==='draw'||form.dataset.action==='mill')doAction({type:form.dataset.action,count:Number(values.get(form.dataset.action+'Count'))});
   if(form.dataset.action==='token'){
-    const type=values.get('tokenType'),preset=T.tokenTypes.find(t=>t.name===type);
-    const name=type==='custom'?String(values.get('tokenName')).trim():preset?.name;
+    const type=String(values.get('tokenType')),custom=customToken(type),preset=selectedToken(type);
+    if(!custom&&!preset){form.elements.tokenType.setCustomValidity('Choose a token variant from the list, or choose Custom…');form.elements.tokenType.reportValidity();return;}
+    const name=custom?String(values.get('tokenName')).trim():preset.name;
     if(!name){form.elements.tokenName.setCustomValidity('Enter a token name.');form.elements.tokenName.reportValidity();return;}
-    doAction({type:'token',name,kind:preset?.kind||values.get('tokenKind'),count:Number(values.get('tokenCount'))});
+    if(preset)actionDraft.tokenType=preset.label||preset.name;
+    doAction({type:'token',preset:preset?.id,name,kind:preset?.kind||values.get('tokenKind'),count:Number(values.get('tokenCount'))});
   }
   if(form.dataset.action==='stack-note')doAction({type:'stack',text:String(values.get('stackNote')).trim()});
   if(form.dataset.action==='counter')doAction({type:'counter',card:counterCard,name:String(values.get('counterName')).trim(),amount:Number(values.get('counterCount'))*Number(e.submitter?.value||1)});
