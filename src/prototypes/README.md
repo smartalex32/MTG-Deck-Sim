@@ -84,6 +84,8 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
 - Graveyard and exile float as overlapping card fans over a darkened table, with
   the newest addition centered. Older cards extend to the left. Click a card or use
   the arrows / left-right keys to center it, without opening another card inspector.
+  Use the scroll wheel anywhere over the open fan: down for older cards, up for
+  newer cards. Horizontal trackpad gestures follow left/right order.
   No panel or zone scrollbar surrounds the cards.
 - The bottom action tray beside the hand includes **Draw 1**, **Draw X**, **Mill 1**, **Mill X**,
   **Tutor**, **Token**, and **D20**, plus Shuffle and Undo. Bulk actions have quantity

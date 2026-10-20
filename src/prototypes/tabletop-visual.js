@@ -9,6 +9,7 @@ let variant = new URLSearchParams(location.search).get('variant') || 'A';
 if (!variants[variant]) variant = 'A';
 let focusSeat = 'A', cardOpen = false, openZone = null, previousViewer = viewer;
 let libraryQuery='',zonePage=null,counterCard=null,counterAnchor={x:20,y:100};
+let carouselWheelDelta=0,carouselWheelAt=0,carouselWheelStepAt=0;
 let tutorDestination='hand',tutorPage=0,stackOpen=false;
 const tutorPageSize=8;
 const tutorSelection=new Set();
@@ -328,7 +329,7 @@ visualRoot.addEventListener('click',e=>{
     case 'resolve-stack':doAction({type:'resolve',entry:Number(b.dataset.entry)});break;
     case 'phase':doAction({type:'phase-marker',phase:Number(b.dataset.phase)});break;
     case 'close-tools':document.body.classList.remove('tools-open','guides-open');renderVisual();break;
-    case 'zone':if(b.dataset.zone==='library')break;openZone={seat:b.dataset.seat,zone:b.dataset.zone};zonePage=null;libraryQuery='';cardOpen=false;counterCard=null;renderVisual();break;
+    case 'zone':if(b.dataset.zone==='library')break;openZone={seat:b.dataset.seat,zone:b.dataset.zone};zonePage=null;carouselWheelDelta=0;carouselWheelStepAt=0;libraryQuery='';cardOpen=false;counterCard=null;renderVisual();break;
     case 'zone-prev':zonePage=Math.max(0,zonePage-1);fitCarousel();break;
     case 'zone-next':zonePage++;fitCarousel();break;
     case 'tutor':openTutor();break;
@@ -373,6 +374,20 @@ visualRoot.addEventListener('submit',e=>{
   if(form.dataset.action==='stack-note')doAction({type:'stack',text:String(values.get('stackNote')).trim()});
   if(form.dataset.action==='counter')doAction({type:'counter',card:counterCard,name:String(values.get('counterName')).trim(),amount:Number(values.get('counterCount'))*Number(e.submitter?.value||1)});
 });
+visualRoot.addEventListener('wheel',e=>{
+  if(!['graveyard','exile'].includes(openZone?.zone)||counterCard||cardOpen||e.ctrlKey||e.metaKey||!e.target.closest('.fan-shade'))return;
+  e.preventDefault();
+  // Down browses older cards from the newest-first opening; horizontal swipes follow the fan.
+  const horizontal=Math.abs(e.deltaX)>Math.abs(e.deltaY);
+  const delta=(horizontal?e.deltaX:-e.deltaY)*(e.deltaMode===1?16:e.deltaMode===2?window.innerHeight:1);
+  if(!delta)return;
+  const now=performance.now();
+  if(now-carouselWheelAt>160||Math.sign(delta)!==Math.sign(carouselWheelDelta))carouselWheelDelta=0;
+  carouselWheelAt=now;carouselWheelDelta+=delta;
+  if(Math.abs(carouselWheelDelta)<40||now-carouselWheelStepAt<90)return;
+  zonePage+=Math.sign(carouselWheelDelta);fitCarousel();
+  carouselWheelDelta=0;carouselWheelStepAt=now;
+},{passive:false});
 visualRoot.addEventListener('dblclick',e=>{if(e.target.closest('.zone-fan'))return;const b=e.target.closest('.vcard');if(b){const c=state.cards.find(c=>c.id===b.dataset.id);if(c?.zone==='battlefield'&&T.allowed(state,viewer,c)){selected=c.id;doAction({type:'tap',card:c.id});}}});
 document.addEventListener('click',e=>{
   let dismiss=null;
