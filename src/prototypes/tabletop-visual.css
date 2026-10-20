@@ -140,7 +140,9 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 @media(max-width:600px){.visual-layout{display:block}.table-rail{display:none}.battle-surface{--board-card:54px}.card-peek{z-index:70}}
 .duel-grid .battle-surface,.combat-overview .battle-surface,.atlas-grid .battle-surface{grid-template-columns:minmax(0,1fr) calc(var(--zone-card)*680/488 + 14px)}
 .library-notice>button{font-size:9px;padding:4px 7px;float:right;margin-left:6px}
-.home-hand .hand-fan{display:grid;grid-template-columns:repeat(var(--hand-size),minmax(0,1fr));width:calc(100% - var(--hand-card)*2 + 16px);padding:0;margin:auto}
+.home-hand .hand-fan{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(100%,860px);padding:0;margin:auto}
+.hand-row{display:grid;position:relative;height:calc(var(--board-card)*680/488 + 20px);flex:none}
+.home-hand .hand-fan>.empty-lane{height:calc(var(--hand-card)*680/488 + 20px);display:grid;place-items:center}
 .home-hand .hand-slot{margin:0}.home-hand .hand-slot:only-child{justify-self:center}
 .table-map{max-width:240px;width:100%;align-self:center}
 
@@ -238,7 +240,7 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 @media(max-width:1100px){#visual-tabletop .bottom-dock{grid-template-columns:130px minmax(0,1fr) 270px;gap:10px;padding-right:10px}.action-dock{padding:9px}.action-line{grid-template-columns:minmax(0,1fr) 45px minmax(0,1fr)}.token-line{grid-template-columns:minmax(0,1fr) 45px 57px}}
 @media(max-width:600px){#visual-tabletop .bottom-dock{grid-template-columns:90px minmax(0,1fr);padding-right:5px}.bottom-dock .action-dock{grid-column:1/-1}.zone-dialog.tutor-dialog{padding:12px}.tutor-bottom{gap:5px}.tutor-bottom small{font-size:9px}}
 
-.hand-dock{--board-card:calc(var(--hand-card)*var(--hand-scale,1))}
+.hand-dock{--board-card:var(--hand-card)}
 
 /* Keep turn markers with the hand and reserve the rail for the table and card art. */
 .hand-column{min-width:0;align-self:start}

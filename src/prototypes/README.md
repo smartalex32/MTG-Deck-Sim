@@ -37,7 +37,10 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   Unknown hand cards show backs; cards you have seen remain visible in that hand.
   Returning a card to the library clears that knowledge. Active Giant teammates
   retain the agreed hand visibility. Scouting never changes who your action tray
-  controls. Large hands shrink to fit.
+  controls. The hand stays centered as a group, with an 860px maximum width.
+  Cards begin at comfortable spacing, then overlap more as the hand fills, keeping
+  at least 28px exposed for selection. Very full hands use centered rows; cards
+  shrink only when those rows need to fit the available height.
 - The minimal sidebar keeps table orientation, compact player life totals, and
   a large card preview. Hover a visible card to zoom it without covering board
   cards. Click a player in the map or life totals to scout their board.

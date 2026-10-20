@@ -97,7 +97,7 @@ function battlefield(p, compact=false, combined=false) {
 }
 function handView(p) {
   const cards=T.handCards(state,p.id),own=p.id===viewer,known=cards.filter(c=>T.canSee(state,viewer,c)).length;
-  return `<section class="hand-dock home-hand" style="--hand-scale:${Math.min(1,Math.sqrt(12/Math.max(1,cards.length)))}" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':known+' known · '+(cards.length-known)+' hidden'}</span></div><div class="hand-fan" style="--hand-size:${cards.length}">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length>10?-8:-12,Math.min(cards.length>10?8:12,(i-(cards.length-1)/2)*3))}deg;--lift:${Math.min(cards.length>10?6:20,Math.abs(i-(cards.length-1)/2)*3)}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
+  return `<section class="hand-dock home-hand" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own?'Your hand':esc(p.name)+'’s hand'}</strong><span>${cards.length} cards · ${own?'Drag to reorder':known+' known · '+(cards.length-known)+' hidden'}</span></div><div class="hand-fan">${cards.map((c,i)=>`<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length>10?-8:-12,Math.min(cards.length>10?8:12,(i-(cards.length-1)/2)*3))}deg;--lift:${Math.min(cards.length>10?6:20,Math.abs(i-(cards.length-1)/2)*3)}px">${visualCard(c)}</div>`).join('')||'<span class="empty-lane">No cards in hand</span>'}</div></section>`;
 }
 function phaseDock() {
   const active=T.active(state,viewer),turn=state.players.find(p=>p.id===state.turn)?.name||state.turn;
@@ -258,7 +258,42 @@ function fitGrid(grid,ideal,height=grid.parentElement.clientHeight) {
   }
   return {...fit,tall};
 }
+function fitHand() {
+  const dock=visualRoot.querySelector('.home-hand'),fan=dock?.querySelector('.hand-fan');if(!fan)return;
+  const slots=[...fan.querySelectorAll('.hand-slot')];if(!slots.length)return;
+  dock.style.removeProperty('--board-card');
+  const ideal=slots[0].querySelector('.vcard').offsetWidth,limit=Math.min(860,dock.clientWidth-20),minimumStep=28;
+  const heightLimit=Math.max(ideal*cardRatio+20,Math.min(400,window.innerHeight*.42));
+  let size=ideal,rows=1,capacity=slots.length;
+  // Compress the spacing first. Very full hands get centered rows before card size changes.
+  for(;size>28;size--){
+    const width=Math.max(size,limit-size*.56);
+    capacity=Math.max(1,Math.floor((width-size)/minimumStep)+1);rows=Math.ceil(slots.length/capacity);
+    if(size<=limit&&rows*(size*cardRatio+20)+(rows-1)*10<=heightLimit)break;
+  }
+  const available=Math.max(size,limit-size*.56);
+  capacity=Math.max(1,Math.floor((available-size)/minimumStep)+1);rows=Math.ceil(slots.length/capacity);
+  dock.style.setProperty('--board-card',size+'px');
+  if(Number(fan.dataset.rows)!==rows){
+    fan.replaceChildren();fan.dataset.rows=rows;
+    const perRow=Math.ceil(slots.length/rows);
+    for(let i=0;i<slots.length;i+=perRow){const row=document.createElement('div');row.className='hand-row';row.append(...slots.slice(i,i+perRow));fan.append(row);}
+  }
+  for(const row of fan.children){
+    const cards=[...row.children],count=cards.length;
+    const step=count>1?Math.min(Math.max(minimumStep,size*.55),Math.max(minimumStep,(available-size)/(count-1))):0;
+    row.style.width=(size+(count-1)*step)+'px';
+    row.style.gridTemplateColumns=count>1?`repeat(${count-1},${step}px) ${size}px`:`${size}px`;
+    cards.forEach((card,i)=>{
+      const distance=i-(count-1)/2,angle=count>10?8:12;
+      const spread=size*.55>minimumStep?Math.max(0,Math.min(1,(step-minimumStep)/(size*.55-minimumStep))):0;
+      card.style.setProperty('--fan',Math.max(-angle,Math.min(angle,distance*3))*spread+'deg');
+      card.style.setProperty('--lift',Math.min(count>10?6:20,Math.abs(distance)*3)*spread+'px');
+    });
+  }
+}
 function fitZones() {
+  fitHand();
   const ideal=Math.min(216,window.innerWidth*.104);
   for(const surface of visualRoot.querySelectorAll('.battle-surface')){
     const right=surface.querySelector('.right-zones'),commanders=right.querySelectorAll('.command-spine .vcard').length;
@@ -293,7 +328,7 @@ function renderVisual() {
   ${visualStack()}${visualInspector()}${visualZone()}${counterPicker()}<button class="close-tools" data-v="close-tools">Close tools ×</button>`;
   gridObserver?.disconnect();fitZones();
   gridObserver=new ResizeObserver(fitZones);
-  visualRoot.querySelectorAll('.battle-surface,.zone-dialog,.stack-dialog').forEach(el=>gridObserver.observe(el));
+  visualRoot.querySelectorAll('.battle-surface,.zone-dialog,.stack-dialog,.hand-column').forEach(el=>gridObserver.observe(el));
   $('demo-controls').append(toolbar);
   $('demo-controls').insertAdjacentHTML('beforeend','<a class="art-credit" href="tabletop-art/README.md" target="_blank">Card artwork © Wizards / artists · via Scryfall</a>');
   $('viewer').parentElement.firstChild.textContent='Your seat (demo)';
@@ -414,18 +449,22 @@ document.addEventListener('keydown',e=>{
   if(e.key==='ArrowRight'||e.key.toLowerCase()==='d'){e.preventDefault();cycleSeat(1);}
   if(e.code==='Space'&&!e.target.closest('button')){e.preventDefault();visit(T.player(state,viewer)?viewer:state.players[0].id);}
 });
-function handInsertion(z,x,cardId) {
-  const slots=[...z.querySelectorAll('[data-hand-card]')].filter(el=>el.dataset.handCard!==cardId);
-  const inverted=z.classList.contains('away-hand');
-  return slots.find(el=>{const r=el.getBoundingClientRect();return inverted?x>r.left+r.width/2:x<r.left+r.width/2;})?.dataset.handCard;
+function handInsertion(z,x,cardId,y) {
+  const rows=[...z.querySelectorAll('.hand-row')];
+  const row=rows.reduce((best,el)=>{const r=el.getBoundingClientRect(),distance=Math.abs(y-(r.top+r.height/2));return !best||distance<best.distance?{el,distance}:best;},null)?.el;
+  if(!row)return;
+  const slots=[...row.querySelectorAll('[data-hand-card]')].filter(el=>el.dataset.handCard!==cardId),rect=row.getBoundingClientRect();
+  const before=slots.find((el,i)=>{const next=slots[i+1],exposed=next?next.offsetLeft-el.offsetLeft:el.offsetWidth;return x<rect.left+el.offsetLeft+exposed/2;});
+  if(before)return before.dataset.handCard;
+  return rows.slice(rows.indexOf(row)+1).flatMap(el=>[...el.querySelectorAll('[data-hand-card]')]).find(el=>el.dataset.handCard!==cardId)?.dataset.handCard;
 }
-function dropCard(c,z,x) {
+function dropCard(c,z,x,y) {
   if(!c||!z)return;
   if(c.owner!==z.dataset.owner&&['hand','library','graveyard','exile','command'].includes(z.dataset.drop)){notice='Move this card to its owner’s personal zone.';renderVisual();return;}
   const controller=T.player(state,c.controller);
   if(z.dataset.drop==='battlefield'&&c.controller!==z.dataset.owner&&(!z.dataset.team||controller?.team!==z.dataset.team)){notice='Use the card tools to offer control to another player. Organization does not transfer control.';renderVisual();return;}
   if(z.dataset.drop==='hand'&&c.zone==='hand'){
-    doAction({type:'reorder',card:c.id,before:handInsertion(z,x,c.id)});return;
+    doAction({type:'reorder',card:c.id,before:handInsertion(z,x,c.id,y)});return;
   }
   if(z.dataset.drop==='battlefield'){
     if(z.dataset.stack===c.id)return;
@@ -437,10 +476,10 @@ function dropCard(c,z,x) {
 function dragTarget(x,y) {
   return document.elementFromPoint(x,y)?.closest('[data-drop]');
 }
-function markDragTarget(zone,x) {
+function markDragTarget(zone,x,y) {
   document.querySelectorAll('.drag-over,.hand-insert').forEach(el=>el.classList.remove('drag-over','hand-insert'));
   if(zone?.dataset.drop==='hand'){
-    const before=handInsertion(zone,x,pointerDrag.id);
+    const before=handInsertion(zone,x,pointerDrag.id,y);
     const slot=before?[...zone.querySelectorAll('[data-hand-card]')].find(el=>el.dataset.handCard===before):null;
     if(slot)slot.classList.add('hand-insert');else zone.classList.add('drag-over');
   }else zone?.classList.add('drag-over');
@@ -468,14 +507,14 @@ visualRoot.addEventListener('pointermove',e=>{
   }
   e.preventDefault();d.ghost.style.left=(e.clientX-30)+'px';d.ghost.style.top=(e.clientY-35)+'px';
   const zone=dragTarget(e.clientX,e.clientY);
-  markDragTarget(zone,e.clientX);
+  markDragTarget(zone,e.clientX,e.clientY);
 });
 visualRoot.addEventListener('pointerup',e=>{
   const d=pointerDrag;if(!d||d.pointerId!==e.pointerId)return;
   if(!d.started){clearDrag();return;}
   e.preventDefault();ignoreCardClickUntil=performance.now()+250;
   const zone=dragTarget(e.clientX,e.clientY),c=state.cards.find(c=>c.id===d.id);
-  d.card.releasePointerCapture(e.pointerId);clearDrag();cardOpen=false;dropCard(c,zone,e.clientX);
+  d.card.releasePointerCapture(e.pointerId);clearDrag();cardOpen=false;dropCard(c,zone,e.clientX,e.clientY);
 });
 visualRoot.addEventListener('pointercancel',clearDrag);
 visualRoot.addEventListener('pointerover',e=>{
