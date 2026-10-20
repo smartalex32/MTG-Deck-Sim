@@ -288,3 +288,10 @@ body>header,body>.intro,body>.notice,body>.workspace,body>.footer{display:none}
 .home-hand .hand-carousel .hand-slot:hover,.home-hand .hand-carousel .hand-slot:focus-within{z-index:120!important}
 .hand-browse-hint{color:#d1bd8c!important}
 .hand-browse-hint[hidden]{display:none}
+
+/* Counter names use typed suggestions, without the native dropdown affordance. */
+input[list="counter-types"]{appearance:none;background-image:none}
+input[list="counter-types"]::-webkit-calendar-picker-indicator{display:none!important}
+.counter-quick-types{display:flex;gap:5px;margin-top:6px}
+#visual-tabletop .counter-quick-types button{flex:1;min-width:0;padding:5px;font-size:10px}
+#visual-tabletop .counter-quick-types button[aria-pressed="true"]{border-color:#d7be7e;background:#605133;color:#fff0cc}

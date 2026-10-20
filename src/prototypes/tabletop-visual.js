@@ -15,6 +15,7 @@ let tutorDestination='hand',tutorPage=0,stackOpen=false;
 const tutorPageSize=8;
 const tutorSelection=new Set();
 const counterDraft={counterName:'+1/+1',counterCount:1};
+const quickCounterTypes=['+1/+1','-1/-1','Loyalty'];
 const actionDraft={drawCount:1,millCount:1,tokenType:T.tokenTypes.find(t=>t.name==='Treasure')?.label||'Treasure',tokenCount:1,tokenName:'',tokenKind:'creature'};
 const expandedPiles=new Set();
 const artKeys = {
@@ -132,7 +133,7 @@ function actionDock() {
 function counterPicker() {
   const c=state.cards.find(c=>c.id===counterCard);if(!c||!T.allowed(state,viewer,c))return '';
   const v=T.viewCard(state,viewer,c),counts=Object.entries(v.counters).filter(([,n])=>n);
-  return `<section class="counter-picker" role="dialog" aria-label="Card counters" style="left:${counterAnchor.x}px;top:${counterAnchor.y}px"><div class="counter-picker-head"><strong>${esc(v.name)}</strong><button data-v="close-counter" aria-label="Close counter picker">×</button></div><div class="current-counters">${counts.map(([name,n])=>`<div><span>${esc(name)} · ${n}</span><button data-v="counter-step" data-name="${esc(name)}" data-amount="-1" aria-label="Remove one ${esc(name)} counter">−</button><button data-v="counter-step" data-name="${esc(name)}" data-amount="1" aria-label="Add one ${esc(name)} counter">+</button></div>`).join('')||'<span>No counters yet</span>'}</div><form data-action="counter"><label>Counter type<input id="counter-name" name="counterName" list="counter-types" placeholder="Any counter name" value="${esc(counterDraft.counterName)}" required maxlength="80"></label><label>Number<input name="counterCount" type="number" aria-label="Counter quantity" value="${esc(counterDraft.counterCount)}" min="1" max="9999" required></label><div class="action-pair"><button type="submit" value="1">Add counters</button><button type="submit" value="-1">Remove counters</button></div></form></section>`;
+  return `<section class="counter-picker" role="dialog" aria-label="Card counters" style="left:${counterAnchor.x}px;top:${counterAnchor.y}px"><div class="counter-picker-head"><strong>${esc(v.name)}</strong><button data-v="close-counter" aria-label="Close counter picker">×</button></div><div class="current-counters">${counts.map(([name,n])=>`<div><span>${esc(name)} · ${n}</span><button data-v="counter-step" data-name="${esc(name)}" data-amount="-1" aria-label="Remove one ${esc(name)} counter">−</button><button data-v="counter-step" data-name="${esc(name)}" data-amount="1" aria-label="Add one ${esc(name)} counter">+</button></div>`).join('')||'<span>No counters yet</span>'}</div><form data-action="counter"><div class="counter-type-field"><label>Counter type<input id="counter-name" name="counterName" list="counter-types" placeholder="Type a counter name…" autocomplete="off" value="${esc(counterDraft.counterName)}" required maxlength="80"></label><div class="counter-quick-types" role="group" aria-label="Quick counter types">${quickCounterTypes.map(name=>`<button type="button" data-v="counter-type" data-name="${name}" aria-label="Use ${name} counters" aria-pressed="${counterDraft.counterName.trim().toLowerCase()===name.toLowerCase()}">${name}</button>`).join('')}</div></div><label>Number<input name="counterCount" type="number" aria-label="Counter quantity" value="${esc(counterDraft.counterCount)}" min="1" max="9999" required></label><div class="action-pair"><button type="submit" value="1">Add counters</button><button type="submit" value="-1">Remove counters</button></div></form></section>`;
 }
 function openCounter(id,button) {
   const card=state.cards.find(c=>c.id===id);if(!card||!T.allowed(state,viewer,card))return;
@@ -386,6 +387,7 @@ visualRoot.addEventListener('click',e=>{
     case 'tutor-move':{const ids=[...tutorSelection],previous=openZone;openZone=null;const result=doAction({type:'tutor',cards:ids,destination:tutorDestination});if(result.changed)tutorSelection.clear();else{openZone=previous;renderVisual();}break;}
     case 'counter-picker':openCounter(b.dataset.id,b);break;
     case 'close-counter':counterCard=null;renderVisual();break;
+    case 'counter-type':counterDraft.counterName=b.dataset.name;visualRoot.querySelector('.counter-picker [name=counterName]').value=b.dataset.name;updateQuickCounterTypes();visualRoot.querySelector('.counter-picker [name=counterCount]').focus();break;
     case 'counter-step':doAction({type:'counter',card:counterCard,name:b.dataset.name,amount:Number(b.dataset.amount)});break;
     case 'close-zone':closeZone();break;
     case 'stop-library':if(librarySearching(T.player(state,openZone?.seat)))closeZone();else doAction({type:'end-search'});break;
@@ -394,6 +396,7 @@ visualRoot.addEventListener('click',e=>{
     case 'life':doAction({type:'life',target:viewer,amount:Number(b.dataset.amount)});break;
   }
 });
+function updateQuickCounterTypes(){for(const button of visualRoot.querySelectorAll('[data-v=counter-type]'))button.setAttribute('aria-pressed',String(button.dataset.name.toLowerCase()===counterDraft.counterName.trim().toLowerCase()));}
 visualRoot.addEventListener('focusin',e=>{if(e.target.matches('#token-type,#counter-name'))e.target.select();});
 visualRoot.addEventListener('change',e=>{
   if(e.target.dataset.v==='personal-zone-seat')visit(e.target.value);
@@ -404,7 +407,7 @@ visualRoot.addEventListener('change',e=>{
 });
 visualRoot.addEventListener('input',e=>{
   if(e.target.closest('.action-dock')&&e.target.name)actionDraft[e.target.name]=e.target.value;
-  if(e.target.closest('.counter-picker')&&e.target.name)counterDraft[e.target.name]=e.target.value;
+  if(e.target.closest('.counter-picker')&&e.target.name){counterDraft[e.target.name]=e.target.value;if(e.target.name==='counterName')updateQuickCounterTypes();}
   if(e.target.name==='tokenName'||e.target.name==='tokenType')e.target.setCustomValidity('');
   if(e.target.name==='tokenType'){$('custom-token-fields').hidden=!customToken(e.target.value);e.target.title=e.target.value;}
   if(e.target.id!=='library-query'||!librarySearching(T.player(state,openZone?.seat)))return;

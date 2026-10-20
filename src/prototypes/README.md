@@ -51,7 +51,10 @@ scripts, stylesheet and `tabletop-art` folder with it. All sample art is local.
   for cards on the stack, spell/ability/target annotations, and manual resolution.
   Click cards for manual actions. Try a counter,
   a tap, a zone move, a draw, and a life adjustment. The small counter icon on
-  hover opens a picker with any counter name, a quantity, and add/remove controls.
+  hover opens a picker with a typed counter name, a quantity, and add/remove controls.
+  **+1/+1**, **-1/-1**, and **Loyalty** quick buttons fill the counter type; the
+  quantity and Add/Remove buttons apply the change. Typing still shows matching
+  catalog suggestions, with no dropdown arrow.
   Tapped cards rotate a full
   90 degrees and reserve a sideways footprint.
 - **Drag cards in your hand to rearrange them**. A gold insertion marker shows
