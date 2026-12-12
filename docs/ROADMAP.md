@@ -8,7 +8,7 @@ The immediate planning priority is deck import and creation with card art, follo
 
 The canonical decision map is [Map the Commander deck workspace and private multiplayer tabletop](https://github.com/smartalex32/MTG-Deck-Sim/issues/4). It records the confirmed requirements, open child decisions, research evidence, and dependencies for an implementation-ready specification. It includes Commander, team variants, and the owner's five-player Pinnacle rules, account/guest boundaries, and resumable games.
 
-The phases below retain the original simulation-track plan and historical findings. Their CLI, dashboard, metrics, insights, and queue capabilities are all In development; production integration and the visible in-app status treatment remain planned work.
+The phases below retain the original simulation-track plan and historical findings. The CLI and browser dashboard are in development. Server-side simulation integration and a job queue remain planned work.
 
 ## Phase 0 — Forge Feasibility Spike
 
@@ -68,8 +68,8 @@ Turn the validated simulation spike into the first usable deck-analysis workspac
 
 ### Progress
 
-- **In development — UI prototype:** A responsive React/Vite DeckLab dashboard based on the approved visual direction. It includes an active-deck workspace, performance summary, matchup cards and filter control, evidence-based insight panel, engine-status treatment, and simulation activity state.
-- **Current limitation:** UI values are representative local data. The run button and queue state are visual-only; no API, database, authentication, job queue, or live Forge execution is wired to the interface yet.
+- **In development — browser workspace:** The responsive dashboard and manual Commander tabletop share one static build. The dashboard includes representative matchup data, the fixture decklist, and local Forge report import with outcome, telemetry, and per-game views.
+- **Current limitation:** Forge execution remains in the CLI. The browser experience has no backing API, job queue, account service, or persisted multiplayer games.
 
 ### Original simulation track — future work
 
