@@ -10,13 +10,13 @@
     "simulate": "node --experimental-strip-types src/cli.ts",
     "test": "node --experimental-strip-types --test tests/**/*.test.ts",
     "dev": "vite",
-    "prototype:tabletop": "vite --open /src/prototypes/tabletop.prototype.html",
+    "prototype:tabletop": "vite --open /tabletop/",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
-    "vite": "latest",
+    "vite": "8.2.4",
     "react": "latest",
     "react-dom": "latest"
   },
