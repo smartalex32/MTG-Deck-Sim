@@ -199,6 +199,8 @@ small { font-size: .78rem; }
 .report-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .report-pagination button { min-height: 44px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-mat); }
 
+.report-pagination button[aria-disabled="true"] { cursor: default; opacity: .6; }
+
 .deck-dialog {
   width: min(650px, calc(100% - 28px));
   max-height: min(84dvh, 740px);
@@ -223,7 +225,7 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
 .quiet-divider { padding-inline: 4px; color: var(--line); }
 
 @media (hover: hover) {
-  .primary-nav a:hover, .button:not(:disabled):hover, .report-pagination button:not(:disabled):hover { background: var(--bg-elevated); border-color: var(--line); }
+  .primary-nav a:hover, .button:not(:disabled):hover, .report-pagination button:not([aria-disabled="true"]):hover { background: var(--bg-elevated); border-color: var(--line); }
   .button.primary:hover { background: var(--accent-brass-bright); border-color: var(--accent-brass-bright); }
   .action-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 }

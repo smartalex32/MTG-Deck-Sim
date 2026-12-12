@@ -15,7 +15,7 @@ const presets = [
   { id: "six", name: "Commander · 6 seats" },
   { id: "two", name: "Two-Headed Giant · 4 seats" },
   { id: "three", name: "Three-Headed Giant · 6 seats" },
-  { id: "pinnacle", name: "Pinnacle · 5 seats" },
+  { id: "pinnacle", name: "Pinnacle · 5 fixed seats" },
 ];
 
 const deckFixtures = [
@@ -97,7 +97,7 @@ function App() {
     }
   }
 
-  function useSampleData() {
+  function showSampleData() {
     importRevision.current++;
     setReadingReport(false);
     setImported(null);
@@ -155,7 +155,7 @@ function App() {
                 <div className="section-title"><h2 id="preview-title">Playtest analysis</h2><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span></div>
                 <div className="promo-main">
                   <strong>{imported ? (imported.report.summary.primaryWinRate === null ? "—" : `${(imported.report.summary.primaryWinRate * 100).toFixed(1)}%`) : `${(sampleResults.wins / sampleResults.games * 100).toFixed(1)}%`}</strong>
-                  <div>Primary win rate<small>{imported ? `${imported.report.summary.requestedGames} games in this report` : `${sampleResults.games} games in the sample suite`}</small></div>
+                  <div>Primary win rate<small>{imported ? `${imported.report.summary.primaryWins} wins / ${imported.report.summary.primaryWins + imported.report.summary.opponentWins} decisive games` : `${sampleResults.games} games in the sample suite`}</small></div>
                 </div>
                 <div className="promo-footer"><a href="#simulations" className="action-link">View analysis <Icon name="arrow" /></a>{importButton}</div>
               </section>
@@ -172,10 +172,10 @@ function App() {
           <div className="analysis-view">
             <div className="analysis-source">
               <div><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span><p>{imported ? "Opened from this device. Reloading clears the report." : "Representative matchups. Import a Forge report to inspect a real run."}</p></div>
-              {imported && <button className="button" type="button" onClick={useSampleData}>Back to sample data</button>}
+              {imported && <button className="button" type="button" onClick={showSampleData}>Back to sample data</button>}
             </div>
             {readingReport && <p className="import-notice" role="status">Reading report…</p>}
-            {importError && <p className="import-notice import-error" role="alert">{importError}</p>}
+            {importError && <p className="import-notice import-error" role="alert">{importError}{imported && " The previous report is still displayed."}</p>}
             {imported ? <ReportView key={imported.revision} report={imported.report} fileName={imported.fileName} /> : <SampleAnalysis />}
             <details className="cli-panel"><summary>Generate a Forge report</summary><p>Run the CLI with a local Java runtime and Forge JAR. Import the resulting <code>report.json</code>.</p><pre>npm run simulate -- --help</pre></details>
           </div>

@@ -32,7 +32,7 @@ export function ReportView({ report, fileName }: { report: ImportedReport; fileN
       {summary.diagnostics.cardScriptWarningCount > 0 && (
         <p className="report-warning"><strong>{summary.diagnostics.cardScriptWarningCount} Forge card script warnings</strong>{summary.diagnostics.affectedCards.length > 0 && <> · {summary.diagnostics.affectedCards.join(", ")}</>}</p>
       )}
-      {summary.telemetry.eventCount > 0 && (
+      {Object.values(summary.telemetry.byType).some((count) => count > 0) && (
         <details className="report-details"><summary>Telemetry events by type</summary><dl>{Object.entries(eventLabels).map(([type, label]) => (
           <div key={type}><dt>{label}</dt><dd>{summary.telemetry.byType[type as keyof typeof eventLabels].toLocaleString()}</dd></div>
         ))}</dl></details>
@@ -50,7 +50,7 @@ export function ReportView({ report, fileName }: { report: ImportedReport; fileN
               </tr>
             ))}</tbody>
           </table>
-          {pageCount > 1 && <div className="report-pagination"><button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button><span aria-live="polite">{page + 1} of {pageCount}</span><button type="button" disabled={page + 1 === pageCount} onClick={() => setPage(page + 1)}>Next</button></div>}
+          {pageCount > 1 && <div className="report-pagination"><button type="button" aria-disabled={page === 0} onClick={() => setPage((current) => Math.max(0, current - 1))}>Previous</button><span aria-live="polite">{page + 1} of {pageCount}</span><button type="button" aria-disabled={page + 1 === pageCount} onClick={() => setPage((current) => Math.min(pageCount - 1, current + 1))}>Next</button></div>}
         </>
       )}
     </section>

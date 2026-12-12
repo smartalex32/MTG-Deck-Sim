@@ -30,3 +30,24 @@ test("rejects malformed, unsupported and inconsistent reports", () => {
   assert.throws(() => parseReport(JSON.stringify({ ...report, games: [] })), /schema-version 1/);
   assert.throws(() => parseReport(JSON.stringify({ ...report, games: [{ ...game, status: "unknown" }] })), /schema-version 1/);
 });
+
+test("derives results for early v1 reports without summaries, seeds or telemetry", () => {
+  const completed = { gameNumber: 1, status: "completed", winner: "primary", turns: 8, elapsedMs: 514, failureReason: null };
+  const earlierReport = { ...report, summary: undefined, games: [completed] };
+  const imported = parseReport(JSON.stringify(earlierReport));
+  assert.equal(imported.summary.primaryWinRate, 1);
+  assert.equal(imported.summary.turns.p95, 8);
+  assert.equal(imported.summary.diagnostics.count, 0);
+  assert.equal(imported.summary.telemetry.eventCount, 0);
+  assert.equal(imported.games[0].seed, null);
+});
+
+test("keeps per-game outcomes and telemetry authoritative when summaries lack details", () => {
+  const withTelemetry = { ...game, telemetryPath: "/private/telemetry.json", telemetryEventCount: 1, telemetryEventCounts: { SPELL_CAST: 1 } };
+  const imported = parseReport(JSON.stringify({ ...report, games: [withTelemetry], summary: { requestedGames: 1, primaryWinRate: 4 } }));
+  assert.equal(imported.summary.primaryWinRate, null);
+  assert.equal(imported.summary.telemetry.gamesWithTelemetry, 1);
+  assert.equal(imported.summary.telemetry.byType.SPELL_CAST, 1);
+  assert.doesNotMatch(JSON.stringify(imported), /private/);
+  assert.throws(() => parseReport(JSON.stringify({ ...report, games: [{ ...game, elapsedMs: .5 }] })), /schema-version 1/);
+});
