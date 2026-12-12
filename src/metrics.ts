@@ -1,4 +1,5 @@
-import type { GameResult, SimulationSummary, TelemetryEventType } from "./types.ts";
+import type { GameResult, SimulationSummary } from "./types.ts";
+import type { TelemetryEventType } from "./telemetry.ts";
 
 const telemetryEventTypes: readonly TelemetryEventType[] = [
   "TURN_STARTED", "MULLIGAN", "LAND_PLAYED", "SPELL_CAST", "ABILITY_ACTIVATED", "COMBAT_DAMAGE", "LIFE_CHANGED", "CARD_TO_GRAVEYARD",
