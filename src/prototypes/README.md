@@ -1,6 +1,6 @@
 # Commander tabletop visual prototype
 
-**Throwaway evidence on `codex/tabletop-prototype`; in development.**
+**Local Commander tabletop; in development.**
 
 The question is whether a card-first battlefield, visible hand and seat scouting
 make manual Commander play comfortable enough to evaluate. The owner's direction
@@ -15,11 +15,17 @@ npm ci
 npm run prototype:tabletop
 ```
 
-This opens `/src/prototypes/tabletop.prototype.html` in Vite. `npm run dev` also
-works when you open that path. The root URL remains the older dashboard.
-Alternatively open `tabletop.prototype.html` directly, keeping the neighboring
-scripts, stylesheet, `tabletop-art` and `tabletop-counter-art` folders with it.
-All sample art is local.
+This opens the tabletop in Vite. With `npm run dev`, choose **Open tabletop**
+from the dashboard or visit `/tabletop/`. The production build ships the table
+at `dist/tabletop/index.html`. The source HTML file also works directly when
+kept with its neighboring scripts, stylesheets, and art folders. All sample
+art is local.
+
+## Using a phone or tablet
+
+- Browse the seat strip to scout another battlefield. **Back to my seat** returns to the acting seat. To change who you are playing as in the demo, open **Table settings** and change **Acting seat**.
+- Swipe across the hand to browse. Tap a card to play, tap or untap, move zones, change counters, or move that card earlier or later in your hand.
+- The header keeps **Stack**, **Table settings**, and the tools available. The life and phase controls and the draw, mill, token, tutor, shuffle and undo actions stay with the board.
 
 ## Try it
 
@@ -141,8 +147,7 @@ All sample art is local.
   smaller pile strip with accessible zone names in place of repeated captions.
 - **Focus** is the sole layout: a personal board with seat scouting and combined
   Giant combat. Layout switching and the alternate layouts have been removed.
-  Old links with a `variant` query parameter also open Focus. The default Vite
-  production build excludes this prototype route.
+  Old links with a `variant` query parameter also open Focus.
 
 ## Limits and verdict
 

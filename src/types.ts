@@ -1,3 +1,5 @@
+import type { TelemetryEventType } from "./telemetry.ts";
+
 export type GameStatus = "completed" | "draw" | "timed_out" | "failed";
 
 export interface ForgeDiagnostic {
