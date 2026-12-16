@@ -2,6 +2,19 @@
 
 **Local Commander tabletop; in development.**
 
+It wears the **Verdigris Atlas** reskin shared with the workspace (tokens in
+`decklab-theme.css`, tabletop rules in `tabletop-redesign.css`).
+
+### Modes and shortcuts
+
+The table has eight modes: **board** (personal board), **team**, **Pinnacle**,
+**Stack**, **Tutor**, **graveyard/exile fan**, **commander damage** and
+**elimination**. Team and Pinnacle appear only for matching presets.
+Shortcuts: **A / D** scout seats, **Space** returns to your board, and **T**
+taps or untaps the selected battlefield card when your seat may. They pause
+while typing. On phones a **companion** card shows your board with a bottom
+sheet for Stack, Card and Counters; the full table stays on desktop and tablet.
+
 The question is whether a card-first battlefield, visible hand and seat scouting
 make manual Commander play comfortable enough to evaluate. The owner's direction
 is Arena-inspired card presentation and TFT-style navigation between boards.
@@ -154,7 +167,8 @@ art is local.
 Sample decks are deliberately representative rather than legal decklists.
 Actions resolve manually. This is a local in-memory demonstration, without
 networking, accounts, a rules engine or durable saves. Perspective masking here
-is a visual test, not secure multiplayer isolation. Reload clears game changes.
+is a visual test, not secure multiplayer isolation. Game state is local to one
+browser tab (single-tab); reloading resets it, and nothing is saved or synced.
 
 **Focus selected by the owner; interaction verdict pending further testing.**
 Judge card readability, zone clarity, scouting
