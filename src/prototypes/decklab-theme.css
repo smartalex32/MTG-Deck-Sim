@@ -33,25 +33,41 @@
 
 :root {
   color-scheme: dark;
-  --bg-canvas: #0e1216;
-  --bg-mat: #141a20;
-  --bg-surface: #1a2128;
-  --bg-elevated: #232c36;
-  --ink-primary: #efece4;
-  --ink-secondary: #b1bbc0;
-  --ink-muted: #9aa7ae;
-  --ink-on-accent: #131610;
-  --line: #3b454f;
-  --line-subtle: #2c353e;
-  --accent-brass: #d4b272;
-  --accent-brass-bright: #edd29a;
-  --accent-sky: #7eb3e0;
-  --accent-sage: #7cc497;
-  --accent-crimson: #e07a6b;
-  --accent-amber: #e5a95c;
+  /* Verdigris Atlas: ink surfaces */
+  --i0: #0a0d12; --i1: #10141b; --i2: #161b24; --i3: #1e2430; --i4: #28303e;
+  --ln: #242b37; --ln2: #323b4a;
+  /* text (AA on i0..i3: t3 >= 4.84:1) */
+  --t1: #ede6d8; --t2: #b6afa2; --t3: #958f84;
+  /* semantic roles */
+  --v: #5fd0b1; --vd: #06261f; --l: #f1c46d; --r: #f08479; --s: #84bbff; --p: #b6a0ff;
+  /* mana */
+  --mW: #efe6c8; --mU: #6aa6de; --mB: #a495b4; --mR: #e47859; --mG: #6cc07a; --mC: #b6afa2;
+
+  /* legacy aliases */
+  --bg-canvas: var(--i0);
+  --bg-mat: var(--i1);
+  --bg-surface: var(--i2);
+  --bg-elevated: var(--i3);
+  --ink-primary: var(--t1);
+  --ink-secondary: var(--t2);
+  --ink-muted: var(--t3);
+  --ink-on-accent: var(--vd);
+  --line: var(--ln2);
+  --line-subtle: var(--ln);
+  --accent-brass: var(--v);
+  --accent-brass-bright: #8fe3cb;
+  --accent-sky: var(--s);
+  --accent-sage: var(--mG);
+  --accent-crimson: var(--r);
+  --accent-amber: var(--l);
   --font-display: Fraunces, Georgia, serif;
   --font-sans: Manrope, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 }
 
-:focus-visible { outline: 2px solid var(--accent-sky); outline-offset: 3px; }
-::selection { color: var(--ink-on-accent); background: var(--accent-brass-bright); }
+.tnum, table, .num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--s); outline-offset: 3px; }
+::selection { color: var(--vd); background: var(--v); }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+}

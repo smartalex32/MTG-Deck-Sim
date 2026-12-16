@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
 import aesiArt from "./prototypes/tabletop-art/aesi.jpg";
 import yurikoArt from "./prototypes/tabletop-art/yuriko.jpg";
 import muldrothaArt from "./prototypes/tabletop-art/muldrotha.jpg";
@@ -8,6 +8,11 @@ import { sampleMatchups, sampleResults } from "./dashboard/sample.ts";
 import { DecksView } from "./decks/DecksView.tsx";
 import { DeckDialog, DeckFixtureList } from "./decks/SampleFixtures.tsx";
 import type { DeckFixture } from "./decks/sample-fixtures.ts";
+import {
+  DEPTH_LEVELS, DEPTH_NAMES, buildTabletopHref, createBrowserPreferenceStorage, getBrowserStorage, initialWorkspace,
+  reduceWorkspace, selectWorkspaceView, type WorkspaceAction, type WorkspaceDestination, type WorkspaceState,
+} from "./workspace/model.ts";
+import { SystemView } from "./workspace/SystemView.tsx";
 
 const presets = [
   { id: "commander", name: "Commander · 4 seats" },
@@ -17,29 +22,32 @@ const presets = [
   { id: "pinnacle", name: "Pinnacle · 5 fixed seats" },
 ];
 
-type View = "workspace" | "decks" | "simulations";
-type IconName = View | "tabletop" | "arrow" | "upload";
-const viewNames: Record<View, string> = { workspace: "Workspace", decks: "Decks", simulations: "Simulations" };
+type IconName = "home" | "decks" | "games" | "table" | "lab" | "system" | "arrow" | "upload";
 const paths: Record<IconName, ReactNode> = {
-  workspace: <><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/></>,
-  tabletop: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 17v3m10-3v3M9 8h6m-6 5h6"/></>,
+  home: <><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/></>,
+  table: <><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M7 17v3m10-3v3M9 8h6m-6 5h6"/></>,
   decks: <><rect x="8" y="3" width="12" height="16" rx="2"/><path d="M4 7v12a2 2 0 002 2h10m-4-12h4m-4 4h4"/></>,
-  simulations: <><path d="M4 4v16h16M8 14l4-4 3 2 5-6"/><path d="M16 6h4v4"/></>,
+  games: <><circle cx="9" cy="9" r="4"/><circle cx="16" cy="15" r="4"/></>,
+  lab: <><path d="M4 4v16h16M8 14l4-4 3 2 5-6"/><path d="M16 6h4v4"/></>,
+  system: <><circle cx="12" cy="12" r="3"/><path d="M12 3v3m0 12v3M3 12h3m12 0h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1m0-12.8-2.1 2.1M7.7 16.3l-2.1 2.1"/></>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
   upload: <><path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></>,
 };
+const railItems: { key: Exclude<WorkspaceDestination, "import" | "system"> | "table"; label: string }[] = [
+  { key: "home", label: "Home" }, { key: "decks", label: "Decks" }, { key: "games", label: "Games" }, { key: "table", label: "Table" }, { key: "lab", label: "Lab" },
+];
 
 function Icon({ name }: { name: IconName }) {
   return <svg className="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
 }
 
-function currentView(): View {
-  const view = window.location.hash.slice(1);
-  return view === "decks" || view === "simulations" ? view : "workspace";
-}
-
 function App() {
-  const [view, setView] = useState(currentView);
+  const storage = useMemo(() => createBrowserPreferenceStorage(getBrowserStorage()), []);
+  const deps = useMemo(() => ({ storage }), [storage]);
+  const [workspace, setWorkspace] = useState<WorkspaceState>(() => initialWorkspace({ storage, hash: window.location.hash }));
+  const dispatch = (action: WorkspaceAction) => setWorkspace((state) => reduceWorkspace(state, action, deps));
+  const wsView = selectWorkspaceView(workspace, deps);
+  const view = workspace.destination;
   const [preset, setPreset] = useState(presets[0].id);
   const [selectedDeck, setSelectedDeck] = useState<DeckFixture | null>(null);
   const [imported, setImported] = useState<{ report: ImportedReport; fileName: string; revision: number } | null>(null);
@@ -51,18 +59,18 @@ function App() {
   const lastView = useRef(view);
 
   useEffect(() => {
-    const onHashChange = () => setView(currentView());
+    const onHashChange = () => setWorkspace((state) => reduceWorkspace(state, { type: "hashChanged", hash: window.location.hash }, deps));
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [deps]);
 
   useEffect(() => {
-    document.title = `DeckLab · ${viewNames[view]}`;
+    document.title = wsView.documentTitle;
     if (lastView.current === view) return;
     lastView.current = view;
     heading.current?.focus();
     window.scrollTo(0, 0);
-  }, [view]);
+  }, [view, wsView.documentTitle]);
 
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.currentTarget.files?.[0];
@@ -71,7 +79,7 @@ function App() {
     const revision = ++importRevision.current;
     setImportError("");
     setReadingReport(true);
-    window.location.hash = "simulations";
+    window.location.hash = "lab";
     try {
       if (file.size > maxReportBytes) throw new Error("The report is larger than 16 MB. Choose a smaller Forge run report.");
       let contents: string;
@@ -96,27 +104,40 @@ function App() {
     setImportError("");
   }
 
-  const tabletopUrl = `tabletop/?preset=${preset}`;
+  const tabletopUrl = buildTabletopHref({ preset, depth: workspace.depth });
   const importButton = <button className="button" type="button" disabled={readingReport} onClick={() => fileInput.current?.click()}><Icon name="upload" /> Import report</button>;
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-depth={workspace.depth} data-density={workspace.density} data-role={workspace.role}>
       <a className="skip-link" href="#page-title" onClick={(event) => { event.preventDefault(); heading.current?.focus(); }}>Skip to content</a>
       <aside className="shell-rail">
-        <a className="wordmark" href="#workspace" aria-label="DeckLab workspace"><span className="logo-mark" aria-hidden="true" />DeckLab</a>
+        <a className="wordmark" href="#home" aria-label="DeckLab home"><span className="logo-mark" aria-hidden="true" /><span className="wordmark-text">DeckLab</span></a>
+        <a className="mobile-system-link" href="#system" aria-current={view === "system" ? "page" : undefined}><Icon name="system" /><span className="sr-only">System</span></a>
         <nav className="primary-nav" aria-label="Primary navigation">
-          {Object.entries(viewNames).map(([key, label]) => <a key={key} href={`#${key}`} aria-current={view === key ? "page" : undefined}><Icon name={key as View} /><span>{label}</span></a>)}
-          <a href={tabletopUrl}><Icon name="tabletop" /><span>Tabletop</span></a>
+          {railItems.map(({ key, label }) => key === "table"
+            ? <a key={key} href={tabletopUrl}><Icon name="table" /><span>{label}</span></a>
+            : <a key={key} href={`#${key}`} aria-current={view === key || (key === "decks" && view === "import") ? "page" : undefined}><Icon name={key} /><span>{label}</span></a>)}
         </nav>
-        <span className="shell-status"><span aria-hidden="true" /> Local preview</span>
+        <div className="rail-footer">
+          <button className="rail-jump" type="button" aria-label="Jump to (coming soon)" disabled title="Jump search is planned"><kbd>⌘K</kbd></button>
+          <a className="rail-system" href="#system" aria-current={view === "system" ? "page" : undefined}><Icon name="system" /><span>System</span></a>
+        </div>
       </aside>
       <main className="main-content">
+        <div className="top-bar">
+          <p className="breadcrumb" aria-label="Breadcrumb">{wsView.breadcrumb}</p>
+          <span className="status-pill"><span aria-hidden="true">{wsView.persistentPill.icon}</span>{wsView.persistentPill.label}</span>
+          <div className="depth-dial" role="group" aria-label="Depth">
+            {DEPTH_LEVELS.map((level) => <button key={level} type="button" aria-pressed={workspace.depth === level} onClick={() => dispatch({ type: "setDepth", depth: level })}>{DEPTH_NAMES[level]}</button>)}
+          </div>
+          <span className="role-indicator">{wsView.roleLabel}</span>
+        </div>
         <header className="page-heading">
-          <h1 id="page-title" ref={heading} tabIndex={-1}>{viewNames[view]}</h1>
-          {view === "simulations" && importButton}
+          <h1 id="page-title" ref={heading} tabIndex={-1}>{wsView.title}</h1>
+          {view === "lab" && importButton}
         </header>
         <input type="file" accept=".json,application/json" aria-label="Import Forge report" ref={fileInput} onChange={importFile} hidden />
-        {view === "workspace" && (
+        {view === "home" && (
           <>
             <section className="table-launch" aria-labelledby="launch-title">
               <div className="launch-copy">
@@ -143,19 +164,27 @@ function App() {
                 <div className="section-title"><h2 id="fixtures-title">Sample decklists</h2><a href="#decks" className="action-link">All decks <Icon name="arrow" /></a></div>
                 <DeckFixtureList onInspect={setSelectedDeck} />
               </section>
-              <section className="workspace-panel report-promo" aria-labelledby="preview-title">
+              <section className="workspace-panel report-promo d2" aria-labelledby="preview-title">
                 <div className="section-title"><h2 id="preview-title">Playtest analysis</h2><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span></div>
                 <div className="promo-main">
                   <strong>{imported ? (imported.report.summary.primaryWinRate === null ? "—" : `${(imported.report.summary.primaryWinRate * 100).toFixed(1)}%`) : `${(sampleResults.wins / sampleResults.games * 100).toFixed(1)}%`}</strong>
                   <div>Primary win rate<small>{imported ? `${imported.report.summary.primaryWins} wins / ${imported.report.summary.primaryWins + imported.report.summary.opponentWins} decisive games` : `${sampleResults.games} games in the sample suite`}</small></div>
                 </div>
-                <div className="promo-footer"><a href="#simulations" className="action-link">View analysis <Icon name="arrow" /></a>{importButton}</div>
+                <div className="promo-footer"><a href="#lab" className="action-link">View analysis <Icon name="arrow" /></a>{importButton}</div>
               </section>
             </div>
           </>
         )}
-        {view === "decks" && <DecksView onInspectFixture={setSelectedDeck} />}
-        {view === "simulations" && (
+        {(view === "decks" || view === "import") && <DecksView onInspectFixture={setSelectedDeck} />}
+        {view === "games" && (
+          <section className="workspace-panel" aria-labelledby="games-title">
+            <div className="section-title"><h2 id="games-title">Multiplayer games</h2><span className="status-pill"><span aria-hidden="true">◌</span>Planned multiplayer</span></div>
+            <p className="setting-note">Shared tables are not built yet. Use the local sample table from Home or Table in the meantime.</p>
+            <a className="button primary" href={tabletopUrl}>Open tabletop <Icon name="arrow" /></a>
+          </section>
+        )}
+        {view === "system" && <SystemView depth={workspace.depth} density={workspace.density} role={workspace.role} onDepth={(depth) => dispatch({ type: "setDepth", depth })} onDensity={(density) => dispatch({ type: "setDensity", density })} onRole={(role) => dispatch({ type: "setRole", role })} />}
+        {view === "lab" && (
           <div className="analysis-view">
             <div className="analysis-source">
               <div><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span><p>{imported ? "Opened from this device. Reloading clears the report." : "Representative matchups. Import a Forge report to inspect a real run."}</p></div>
@@ -167,7 +196,7 @@ function App() {
             <details className="cli-panel"><summary>Generate a Forge report</summary><p>Run the CLI with a local Java runtime and Forge JAR. Import the resulting <code>report.json</code>.</p><pre>npm run simulate -- --help</pre></details>
           </div>
         )}
-        <footer className="page-footer"><span>DeckLab <span className="quiet-divider">/</span> In development</span><a href="tabletop/tabletop-art/README.md">Card art credits</a></footer>
+        <footer className="page-footer"><span>DeckLab <span className="quiet-divider">/</span> In development</span><a href="#system">System</a></footer>
       </main>
       {selectedDeck && <DeckDialog deck={selectedDeck} onClose={() => setSelectedDeck(null)} />}
     </div>
