@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "retrievedAt": "2026-10-19",
+  "license": "Magic: The Gathering, its counter artwork, and associated intellectual property are © Wizards of the Coast. Prototype reference use only.",
+  "source": {
+    "publisher": "Wizards of the Coast",
+    "article": {
+      "title": "Ikoria: Lair of Behemoths Mechanics",
+      "url": "https://magic.wizards.com/en/news/feature/ikoria-lair-behemoths-mechanics-2020-04-02",
+      "published": "2020-04-02",
+      "evidence": "The article labels the linked image 'Keyword counters' and states that Wizards made punch-out counters to track the listed abilities."
+    },
+    "imageUrl": "https://media.wizards.com/2020/images/daily/3me4gK9Z89.png",
+    "localFile": "ikoria-keyword-counters-source.png",
+    "sha256": "6884d21e77692ac974ceb10f1ad275a432dff2cc0d516ce411700a6887d1cd95"
+  },
+  "extraction": {
+    "tooling": "macOS sips for initial crop; Pillow for final RGBA crop and a hand-fitted octagonal alpha mask.",
+    "sourceCoordinateSystem": "top, left pixels",
+    "outputDimensions": [112, 112],
+    "masking": "Only pixels inside the counter's punch-out boundary are retained. Low-value sheet background and adjacent-counter fragments are made transparent; retained source pixels are otherwise unchanged."
+  },
+  "assets": [
+    {"counter": "Deathtouch", "file": "deathtouch.png", "crop": [184, 408], "sha256": "8b794c038df7e12c4a95cd96655dce29886dd8f120a9d07d789b3f94ed70688f"},
+    {"counter": "First strike", "file": "first-strike.png", "crop": [73, 247], "sha256": "b6d28a317a87ab125a80e57b3d6af0102efbc79e37893ff8931c6d8ed4ad7c15"},
+    {"counter": "Flying", "file": "flying.png", "crop": [74, 415], "sha256": "9bab1b4a776e6e545f3e5c82f593b4ebf3a443cb8b776653664fe25e045fc4ab"},
+    {"counter": "Hexproof", "file": "hexproof.png", "crop": [187, 162], "sha256": "f255cc3b6d28db50ffd6223969bbe792e25886ccba212f46ff65d72e51eb5331"},
+    {"counter": "Lifelink", "file": "lifelink.png", "crop": [185, 261], "sha256": "4d073b9df8dca2523b237d1f816723e2a3d14f9cb97568828e157e45a2fd4ce5"},
+    {"counter": "Menace", "file": "menace.png", "crop": [74, 134], "sha256": "f517c5dcb15c019912f9e358c9df2d39237a4f912ece74377fa994ed69693770"},
+    {"counter": "Reach", "file": "reach.png", "crop": [284, 260], "sha256": "8179131a7bf56d49d690bceb7702bf02210433255ca5571d2a65c93057b0a9c3"},
+    {"counter": "Trample", "file": "trample.png", "crop": [81, 525], "sha256": "962d9eac1de45cd6fa983897c8c9294e7aa7b5a9ebe31d5370e6f1605b6fb01a"},
+    {"counter": "Vigilance", "file": "vigilance.png", "crop": [285, 405], "sha256": "2c39dc0f2822a87df9b4915b5656a22d91ce5f1d90e3a0d3b921a4d263b3cffd"}
+  ],
+  "fallbackCounters": [
+    "Double strike",
+    "Indestructible",
+    "Loyalty",
+    "Shield",
+    "Stun"
+  ]
+}

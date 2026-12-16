@@ -1,11 +1,14 @@
-import type { GameResult, SimulationSummary, TelemetryEventType } from "./types.ts";
+import type { GameResult, SimulationSummary } from "./types.ts";
+import type { TelemetryEventType } from "./telemetry.ts";
 
-const telemetryEventTypes: readonly TelemetryEventType[] = [
+export const telemetryEventTypes: readonly TelemetryEventType[] = [
   "TURN_STARTED", "MULLIGAN", "LAND_PLAYED", "SPELL_CAST", "ABILITY_ACTIVATED", "COMBAT_DAMAGE", "LIFE_CHANGED", "CARD_TO_GRAVEYARD",
 ];
 
-/** Produces stable, presentation-independent metrics from one isolated-game run. */
-export function summarizeGames(games: readonly GameResult[]): SimulationSummary {
+export type GameForSummary = Pick<GameResult, "status" | "winner" | "turns" | "elapsedMs" | "telemetryEventCounts" | "telemetryEventCount" | "telemetryPath" | "diagnostics">;
+
+/** Produces stable, presentation-independent metrics from a simulation run. */
+export function summarizeGames(games: readonly GameForSummary[]): SimulationSummary {
   const completed = games.filter((game) => game.status === "completed");
   const durations = games.map((game) => game.elapsedMs);
   const turns = completed.flatMap((game) => game.turns === null ? [] : [game.turns]);

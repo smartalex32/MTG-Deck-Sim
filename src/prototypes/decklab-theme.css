@@ -1,0 +1,57 @@
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./decklab-fonts/manrope-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Manrope;
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url('./decklab-fonts/manrope-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./decklab-fonts/fraunces-700-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: Fraunces;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('./decklab-fonts/fraunces-700-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #0e1216;
+  --bg-mat: #141a20;
+  --bg-surface: #1a2128;
+  --bg-elevated: #232c36;
+  --ink-primary: #efece4;
+  --ink-secondary: #b1bbc0;
+  --ink-muted: #9aa7ae;
+  --ink-on-accent: #131610;
+  --line: #3b454f;
+  --line-subtle: #2c353e;
+  --accent-brass: #d4b272;
+  --accent-brass-bright: #edd29a;
+  --accent-sky: #7eb3e0;
+  --accent-sage: #7cc497;
+  --accent-crimson: #e07a6b;
+  --accent-amber: #e5a95c;
+  --font-display: Fraunces, Georgia, serif;
+  --font-sans: Manrope, system-ui, sans-serif;
+}
+
+:focus-visible { outline: 2px solid var(--accent-sky); outline-offset: 3px; }
+::selection { color: var(--ink-on-accent); background: var(--accent-brass-bright); }

@@ -1,22 +1,28 @@
-# MTG Automated Playtesting Platform
+# DeckLab
 
-A self-hostable automated playtesting and deck-analysis platform for Magic: The Gathering.
+A Magic: The Gathering workspace for deck analysis and local manual Commander play.
 
 ## Current Status
 
-**Phase 0 — Forge feasibility is complete.** The decision is to proceed with Forge as a replaceable external simulation engine, using native batches for normal throughput and isolated reruns for investigation. The web application, database, queue, and frontend have not been implemented.
+**DeckLab is in development.** The web workspace includes a playtest dashboard and a manual Commander tabletop. Both run in the browser from the same static build.
 
-The current repository content is:
+- **Dashboard.** Explore the sample matchup suite and the two pinned Standard fixtures. Import a local Forge `report.json` to see real outcomes, turns, telemetry, warnings, and individual games. The browser reads the file locally, calculates metrics from its game records, and clears it when the page reloads.
+- **Commander Deck drafts (In development).** Paste plain-text Commander decklists into the Decks workspace, preview every line without silent drops, repair unknown or ambiguous cards against a local fixture catalog, surface non-blocking **House-rule deck** construction warnings, choose per-copy or bulk **Card printing**s for signed-in drafts (or enforce deterministic default art in **Guest** paste mode), autosave locally on this device, export plain text, and capture an immutable **Game deck copy** at readiness.
+- **Tabletop.** Try sample Commander games, including team and Pinnacle presets. Scout seats, manage cards and zones, adjust life, and resolve effects manually. State lives in one browser tab and resets on reload.
+- **Forge CLI.** Run seeded isolated or batched games and emit JSON reports with deck provenance, outcomes, performance, and optional telemetry. Forge remains a separate Java process.
 
-- [`AGENTS.md`](AGENTS.md): collaboration and delegation guidance.
-- [`docs/ROADMAP.md`](docs/ROADMAP.md): the approved Phase 0 Forge feasibility-spike plan.
-- A Windows/Node-first TypeScript CLI foundation for one-process-per-game Forge simulations.
-- Result parsing and JSON report generation for game status, winner, turns, process duration, exit status, Linux peak RSS, deck content hashes/provenance, outcome rates, duration/turn percentiles, telemetry-event coverage, and known Forge card-script warnings.
-- A completed local Windows smoke game using Forge 2.0.14, with per-game Forge user-data isolation.
+Private multiplayer, live external card-catalog synchronization, account-backed **Deck library** persistence, loading captured **Game deck copy** snapshots into the tabletop, and browser-launched Forge jobs are future work. See the [Commander planning map](https://github.com/smartalex32/MTG-Deck-Sim/issues/4).
 
-## Current Scope
+## Running DeckLab
 
-The next implementation work is to obtain pinned Standard fixtures and a pinned Forge release, then run the CLI locally on Windows. That validation will establish telemetry access, reproducibility, performance, fault isolation, and GPL-3.0 distribution considerations before any production web-app architecture is adopted. The deployment target remains a Linux machine; Docker portability validation is deferred until the local spike is proven.
+```sh
+npm ci
+npm run dev
+```
+
+Open the printed Vite URL for the dashboard. Choose **Open tabletop** or visit `/tabletop/` directly. The [tabletop walkthrough](src/prototypes/README.md) covers the sample controls. `npm run build` writes both pages to `dist/`, and `npm run preview` serves that build locally. On a static host, serve the tabletop with its trailing slash so that its local assets resolve.
+
+To inspect a run, finish the CLI command below and choose **Import report** on the dashboard. Select the `report.json` from the run’s output directory.
 
 ## Running the Phase 0 CLI on Windows
 
