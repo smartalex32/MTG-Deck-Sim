@@ -1366,3 +1366,66 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 @media (max-width: 900px) and (pointer: coarse) {
   #visual-tabletop input, #visual-tabletop select, #visual-tabletop textarea { font-size: 16px; }
 }
+
+/* ==== Mobile pass ==========================================================
+   The demo lives in one tab and resets on reload, so a stray pull-to-refresh
+   wipes the game. Block it on the page; inner scrollers keep their own bounce. */
+html, body { overscroll-behavior-y: none; }
+.tmodes, .scout-chips, .home-hand .hand-fan.hand-scroll, #demo-controls, .zone-shade { overscroll-behavior: contain; }
+#visual-tabletop button, #visual-tabletop summary, #visual-tabletop select, #visual-tabletop a { touch-action: manipulation; }
+#visual-tabletop button, #visual-tabletop summary, .tmode-btn, .sc { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+@media (max-width: 900px) {
+  /* Hand pips duplicate the count in the text and squeezed it to "your han…". */
+  .sc-hand i { display: none; }
+  .sc-hand span { margin-left: 0; }
+}
+
+/* Thumbs need ~44px; the desktop-sized header, tabs and action dock sit at 22–36px. */
+@media (max-width: 900px) and (pointer: coarse) {
+  #visual-tabletop .depth-dial button, #visual-tabletop .v-header-right > .util-btn,
+  #visual-tabletop .back-link, .tmode-btn, #visual-tabletop .action-dock button,
+  #visual-tabletop .action-dock input, #visual-tabletop .action-dock select,
+  #demo-controls button, #demo-controls select { min-height: var(--tap-min); }
+  .demo-settings summary { width: var(--tap-min); height: var(--tap-min); }
+  #visual-tabletop .mc-meta .pill-phase, #visual-tabletop .mc-cd-link { min-height: 36px; padding: 0 10px; display: inline-flex; align-items: center; }
+  #visual-tabletop .land-stack-toggle { min-width: 32px; min-height: 24px; }
+}
+
+/* 320px phones: the depth dial + Guides + Tools + settings row needs ~350px.
+   Give the dial its own full-width row instead of pushing the page sideways. */
+@media (max-width: 360px) {
+  .v-header-right { flex-wrap: wrap; row-gap: 6px; }
+  #visual-tabletop .v-header-right > .depth-dial { flex: 1 0 100%; }
+  #visual-tabletop .v-header-right > .depth-dial button { flex: 1; }
+  .v-header-right > .util-btn { flex: 1; }
+}
+
+/* A closed <details> still lays out its fixed-position panel off-screen,
+   which gave narrow phones a sideways page scroll. Remove it while closed. */
+.demo-settings:not([open]) > #demo-controls { display: none; }
+/* The header subtitle is one unbreakable line; let the title column shrink and
+   ellipsize instead of pushing the page 38px wider on a 320px phone. */
+@media (max-width: 900px) {
+  .tbar-left, .v-brand, .game-title-block { min-width: 0; }
+  .game-title-block > strong, .companion-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+/* Narrow phones: four stack columns left the card text 76px wide. Drop the
+   Resolve control under the text so the name and annotations get the width. */
+@media (max-width: 420px) {
+  #visual-tabletop .stack-row { grid-template-columns: 22px 46px minmax(0, 1fr); }
+  #visual-tabletop .stack-row-end { grid-column: 3; flex-direction: row; align-items: center; justify-content: space-between; }
+}
+@media (max-width: 900px) {
+  /* space-between scattered Guides/Tools across wide phones; group them, settings to the edge. */
+  .v-header-right { justify-content: flex-start; gap: 6px; }
+  .v-header-right > .demo-settings { margin-left: auto; }
+}
+/* Landscape phones have ~390px of height: a sticky 119px header plus a 340px
+   minimum board left the battlefield mostly off-screen. Let both yield. */
+@media (max-width: 900px) and (max-height: 500px) {
+  .v-header.tbar { position: static; }
+  #visual-tabletop .battle-surface { min-height: 0; height: auto; }
+  /* The card grid fits itself to this box, so one screen tall keeps the whole board in view. */
+  #visual-tabletop .stage-content { flex: none; min-height: 0; height: calc(100dvh - 16px); }
+}

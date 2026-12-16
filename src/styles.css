@@ -549,7 +549,7 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
 .mobile-back { display: none; justify-self: start; }
 @media (max-width: 1100px) { .deck-lab-grid { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); } .deck-history { grid-column: 1 / -1; } }
 @media (max-width: 767px) {
-  .deck-lab-grid { grid-template-columns: 1fr; }
+  .deck-lab-grid { grid-template-columns: minmax(0, 1fr); }
   .deck-lab-grid[data-mobile-pane="list"] .deck-builder, .deck-lab-grid[data-mobile-pane="list"] .deck-history { display: none; }
   .deck-lab-grid[data-mobile-pane="builder"] .deck-library { display: none; }
   .mobile-back { display: inline-flex; }
@@ -2078,7 +2078,7 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
 .lobby-held .button, .lobby-step .button { width: 100%; min-height: 44px; }
 @media (max-width: 760px) {
   .lobby-grid { grid-template-columns: minmax(0, 1fr); }
-  .lobby-rules { grid-template-columns: minmax(0, 1fr); }
+  .lobby-rules { align-items: end; }
   .lobby-status { margin-left: 0; width: 100%; }
 }
 
@@ -2156,7 +2156,7 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
 .saved-game-row .button { min-height: 34px; }
 
 .draft-art-duo { width: 46px; }
-.home-draft-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); min-height: 54px; }
+.home-draft-row { display: grid; grid-template-columns: 46px minmax(0, 1fr) auto; min-height: 54px; }
 .home-draft-body small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
 .home-draft-source-note { margin: 0; }
 .home-decks-scroll { display: grid; gap: 12px; align-content: start; }
@@ -2324,3 +2324,66 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
 }
 .lobby-grid > .workspace-panel { padding: 12px 14px; }
 .lobby-recovery .lobby-warn { margin: 0 0 6px; padding: 6px 10px; }
+
+/* ==== Mobile pass ==========================================================
+   Platform-layer fixes so the workspace feels native on a phone. Each rule
+   says why; gate by capability (pointer/hover), never by device. */
+
+/* No grey tap flash: every control has its own :active press state. */
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+/* Fire click on tap without the double-tap-zoom wait. */
+button, a, select, summary, label, [role="button"], [role="tab"], [role="option"] { touch-action: manipulation; }
+/* Holding a control shouldn't select its label or pop the link callout. */
+button, [role="button"], [role="tab"], [role="option"], .chip, .primary-nav a, .preset-card, .mobile-kpi-tile, .home-draft-row {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+/* Inner scrollers stop at their edge instead of dragging the page. */
+.panel-scroll, .mobile-preset-strip, .lab-mobile-matchups, .bottom-sheet, .printing-popover { overscroll-behavior: contain; }
+
+/* Thumbs need ~44px. Desktop trims many controls to 30–38px; restore on touch. */
+@media (pointer: coarse) {
+  .button, .small-button, .chip, .lab-chip, .segmented button, .depth-dial button, .lab-btn-sm,
+  .lobby-stepper button, .lobby-rules input, .lobby-seat-actions .button, .lobby-actions .button,
+  .lobby-lumen button, .saved-game-row .button, .home-fixture-row .button,
+  .view-toolbar .segmented button, .setting-row .segmented button, .top-bar .button,
+  .top-bar .depth-dial button, .top-bar .top-palette-btn, [role="tab"] { min-height: 44px; }
+  .lobby-stepper button { min-width: 44px; }
+  .panel-head .action-link, .system-view a { display: inline-flex; align-items: center; min-height: 44px; }
+}
+
+@media (max-width: 760px) {
+  /* Two provenance sentences stack on a phone; the joining dot was left orphaned. */
+  .lab-prov-sub { display: grid; gap: 4px; }
+  .lab-prov-sub .quiet-divider { display: none; }
+}
+@media (max-width: 380px) {
+  /* Three toolbar tabs wrapped to two lines on a 320px phone. */
+  .view-toolbar .segmented button { padding-inline: 6px; white-space: nowrap; font-size: .76rem; }
+}
+/* Landscape phones show the sidebar rail at ~390px tall; its last link (System)
+   fell below the fold with no way to scroll to it. */
+@media (min-width: 761px) and (max-height: 500px) {
+  .shell-rail { overflow-y: auto; overscroll-behavior: contain; gap: 6px; padding-block: 8px; }
+  .primary-nav a { min-height: 44px; }
+}
+/* In narrow panels the status badge squeezed saved-game names to "Pinn…";
+   let the badge drop below the name instead. */
+.saved-game-title { flex-wrap: wrap; row-gap: 2px; }
+.saved-game-title > strong { flex: 0 1 auto; min-width: 0; }
+/* User-typed names (deck drafts, cards, seats) can be one unbroken string.
+   Break them anywhere rather than widen the page — found by pasting a 200-char name. */
+body { overflow-wrap: break-word; }
+.import-notice, .report-warning, .library-meta, .library-meta strong, .builder-title { overflow-wrap: anywhere; min-width: 0; }
+.builder-title input { min-width: 0; width: 100%; }
+.deck-builder { grid-template-columns: minmax(0, 1fr); }
+.builder-header { min-width: 0; }
+/* A 200-character name wrapped to 12 lines in the library; two is enough to tell drafts apart. */
+.library-meta strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.readiness-banner { grid-template-columns: minmax(0, 1fr); }
+.readiness-banner li, .builder-row, .builder-row strong, .import-line-text, .tok-name { overflow-wrap: anywhere; }
+/* A <select> is as wide as its longest option — a long Deck draft name widened the seat list. */
+.lobby-seat-list { grid-template-columns: minmax(0, 1fr); }
+.lobby-deck-pick, .lobby-deck-pick select { min-width: 0; max-width: 100%; }
+.lobby-deck-pick select { width: 100%; text-overflow: ellipsis; }
+/* Modal sheets: the page behind shouldn't scroll while one is open. */
+body:has(.sheet-backdrop) { overflow: hidden; }

@@ -192,8 +192,10 @@ export function HomeView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileSheetOpen]);
 
-  function openMobileSheet(nextPreset?: VariantPresetId) {
-    mobileSheetTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  function openMobileSheet(trigger: HTMLElement, nextPreset?: VariantPresetId) {
+    // iOS Safari doesn't focus a tapped button, so document.activeElement would be <body>;
+    // remember the element that was actually tapped so focus can return to it on close.
+    mobileSheetTriggerRef.current = trigger;
     if (nextPreset) onPresetChange(nextPreset);
     setMobileSheetOpen(true);
   }
@@ -500,7 +502,7 @@ export function HomeView({
                   role="listitem"
                   className={`preset-card mobile-preset-tile${selected ? " is-selected" : ""}`}
                   aria-pressed={selected}
-                  onClick={() => openMobileSheet(preset.id)}
+                  onClick={(event) => openMobileSheet(event.currentTarget, preset.id)}
                 >
                   <MiniSeatsSvg presetId={preset.id} ffaSeats={ffaSeats} />
                   <span className="preset-card-text">
@@ -514,7 +516,7 @@ export function HomeView({
           <button
             type="button"
             className="button mobile-full-btn"
-            onClick={() => openMobileSheet()}
+            onClick={(event) => openMobileSheet(event.currentTarget)}
           >
             Launch Commander table…
           </button>

@@ -32,6 +32,10 @@ Destinations are Home, Decks, Import, Games, Lab and System, reached from a desk
 
 On desktop (at least 1024 × 760) every workspace screen and the tabletop fit the viewport: the page never scrolls, and long content scrolls inside its own panel (the Lab games table, the seat list, the deck library). Shorter windows fall back to normal page scrolling, and phones keep a single scrolling column. Text truncates with an ellipsis instead of wrapping inside rows, and badges never wrap.
 
+## Mobile
+
+Phones get the platform details a native app has. Touch controls are at least 44 px tall (`@media (pointer: coarse)` restores the height that desktop trims). There is no tap-highlight flash, taps fire without the double-tap-zoom delay (`touch-action: manipulation`), and holding a control doesn't select its label. Inputs are 16 px on touch so iOS doesn't zoom. Inner scrollers use `overscroll-behavior: contain`; the tabletop also blocks pull-to-refresh, because a reload wipes the local game. Modal sheets lock the page behind them and return focus to the element that was tapped (not `document.activeElement`, which iOS Safari leaves on `<body>`). Layouts are checked at 320 px wide, in landscape (844 × 390) and at 150 % text. User-typed names (deck drafts, cards) can be one unbroken string, so grids that hold them use `minmax(0, 1fr)` columns and the text breaks with `overflow-wrap: anywhere`.
+
 ## Motion
 
 Motion is functional and fast. Every pressable scales to 0.97 on `:active` (160 ms, `--ease-out`). Hover styles apply only on fine pointers (`@media (hover: hover) and (pointer: fine)`), so taps never leave a stuck hover. Easing tokens live in the theme: `--ease-out`, `--ease-in-out` and `--ease-drawer`; nothing uses `ease-in`. Only `transform` and `opacity` (or the `translate` property) animate. Reduced motion removes movement but keeps opacity and colour fades.
