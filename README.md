@@ -22,6 +22,8 @@ npm run dev
 
 Open the printed Vite URL for the dashboard. Choose **Open tabletop** or visit `/tabletop/` directly. The [tabletop walkthrough](src/prototypes/README.md) covers the sample controls. `npm run build` writes both pages to `dist/`, and `npm run preview` serves that build locally. On a static host, serve the tabletop with its trailing slash so that its local assets resolve.
 
+**Live preview (GitHub Pages · In development):** `main` deploys automatically via [deploy-pages.yml](.github/workflows/deploy-pages.yml) to [https://smartalex32.github.io/MTG-Deck-Sim/](https://smartalex32.github.io/MTG-Deck-Sim/) (workspace) and [https://smartalex32.github.io/MTG-Deck-Sim/tabletop/](https://smartalex32.github.io/MTG-Deck-Sim/tabletop/) (local Commander tabletop). The hosted site serves static browser features only; the Forge CLI remains local.
+
 To inspect a run, finish the CLI command below and choose **Import report** on the dashboard. Select the `report.json` from the run’s output directory.
 
 ## Running the Phase 0 CLI on Windows
