@@ -100,6 +100,27 @@ export interface DeckDraft {
   readonly unresolvedEntries: readonly ImportReviewEntry[];
 }
 
+export interface GameDeckCopyCard {
+  readonly gameplayId: string;
+  readonly name: string;
+  readonly commander: boolean;
+  readonly section: DeckSection;
+  readonly copies: readonly DeckCardCopy[];
+}
+
+export interface GameDeckCopy {
+  readonly copyId: string;
+  readonly sourceDraftId: string;
+  readonly sourceDraftName: string;
+  readonly capturedAt: string;
+  readonly role: ImportRole;
+  readonly commanders: readonly GameDeckCopyCard[];
+  readonly cards: readonly GameDeckCopyCard[];
+  readonly totalCards: number;
+  readonly warnings: readonly ConstructionWarning[];
+  readonly isHouseRuleDeck: boolean;
+}
+
 const sectionAliases: ReadonlyArray<readonly [RegExp, DeckSection]> = [
   [/^(?:commanders?|commander\s+zone)$/i, "commander"],
   [/^(?:deck|main|mainboard|maindeck|main\s+deck)$/i, "mainboard"],
@@ -720,6 +741,146 @@ export function setDraftBulkPrinting(
     updatedAt: now,
     cards: nextCards,
   };
+}
+
+/** Updates a card's copy count in a Deck draft (0 removes the card). */
+export function setDraftCardQuantity(
+  draft: DeckDraft,
+  gameplayId: string,
+  section: DeckSection,
+  commander: boolean,
+  nextQuantity: number,
+  catalog: CardCatalog,
+  now = new Date().toISOString(),
+): DeckDraft {
+  if (!Number.isSafeInteger(nextQuantity) || nextQuantity < 0 || nextQuantity > 999) {
+    throw new Error("Quantity must be a whole number from 0 to 999.");
+  }
+  const cardRecord = catalog.getByGameplayId(gameplayId);
+  if (!cardRecord) throw new Error(`Unknown card "${gameplayId}".`);
+
+  if (nextQuantity === 0) {
+    return {
+      ...draft,
+      updatedAt: now,
+      cards: draft.cards.filter(
+        (item) => !(item.gameplayId === gameplayId && item.section === section && item.commander === commander),
+      ),
+    };
+  }
+
+  let copySeq = nextCopyIdStart(draft.cards);
+  const defaultPrintingId = catalog.getDefaultPrinting(gameplayId).printingId;
+
+  return {
+    ...draft,
+    updatedAt: now,
+    cards: draft.cards.map((item) => {
+      if (item.gameplayId !== gameplayId || item.section !== section || item.commander !== commander) {
+        return item;
+      }
+      if (nextQuantity <= item.copies.length) {
+        return { ...item, copies: item.copies.slice(0, nextQuantity) };
+      }
+      const added: DeckCardCopy[] = [];
+      for (let i = item.copies.length; i < nextQuantity; i += 1) {
+        copySeq += 1;
+        added.push({ copyId: `copy-${copySeq}`, printingId: defaultPrintingId });
+      }
+      return { ...item, copies: [...item.copies, ...added] };
+    }),
+  };
+}
+
+/** Toggles commander designation on a card inside an accepted Deck draft. */
+export function setDraftCardCommander(
+  draft: DeckDraft,
+  gameplayId: string,
+  section: DeckSection,
+  currentCommander: boolean,
+  nextCommander: boolean,
+  now = new Date().toISOString(),
+): DeckDraft {
+  const nextSection: DeckSection = nextCommander
+    ? "commander"
+    : section === "commander"
+      ? "mainboard"
+      : section;
+  const updated = draft.cards.map((item) =>
+    item.gameplayId === gameplayId && item.section === section && item.commander === currentCommander
+      ? { ...item, commander: nextCommander, section: nextSection }
+      : item,
+  );
+  const merged = new Map<string, DeckDraftCard>();
+  for (const card of updated) {
+    const key = `${card.gameplayId}::${card.commander ? "cmd" : card.section}`;
+    const existing = merged.get(key);
+    if (existing) {
+      merged.set(key, { ...existing, copies: [...existing.copies, ...card.copies] });
+    } else {
+      merged.set(key, card);
+    }
+  }
+  return {
+    ...draft,
+    updatedAt: now,
+    cards: [...merged.values()],
+  };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== "object" || value === null) return value;
+  for (const child of Object.values(value as Record<string, unknown>)) {
+    deepFreeze(child);
+  }
+  return Object.freeze(value);
+}
+
+/** Captures an immutable Game deck copy snapshot when readiness blockers are clear. */
+export function createGameDeckCopy(
+  draft: DeckDraft,
+  catalog: CardCatalog,
+  options?: { readonly copyId?: string; readonly now?: string },
+): GameDeckCopy {
+  const readiness = evaluateDeckReadiness(draft, catalog);
+  if (!readiness.ready) {
+    throw new Error(
+      `Cannot capture Game deck copy while readiness is blocked: ${readiness.blockers.map((b) => b.message).join(" ")}`,
+    );
+  }
+
+  const capturedAt = options?.now ?? new Date().toISOString();
+  const copyId = options?.copyId ?? `game-copy-${draft.id}-${Date.now()}`;
+
+  const cards: GameDeckCopyCard[] = draft.cards.map((card) => {
+    const defaultPrintingId = catalog.getDefaultPrinting(card.gameplayId).printingId;
+    return {
+      gameplayId: card.gameplayId,
+      name: card.name,
+      commander: card.commander,
+      section: card.section,
+      copies: card.copies.map((copy) => ({
+        copyId: copy.copyId,
+        printingId: draft.role === "guest" ? defaultPrintingId : copy.printingId,
+      })),
+    };
+  });
+
+  const commanders = cards.filter((card) => card.commander);
+  const totalCards = cards.reduce((sum, card) => sum + card.copies.length, 0);
+
+  return deepFreeze({
+    copyId,
+    sourceDraftId: draft.id,
+    sourceDraftName: draft.name,
+    capturedAt,
+    role: draft.role,
+    commanders,
+    cards,
+    totalCards,
+    warnings: readiness.warnings.map((warning) => ({ ...warning })),
+    isHouseRuleDeck: readiness.isHouseRuleDeck,
+  });
 }
 
 interface EvaluableCardEntry {

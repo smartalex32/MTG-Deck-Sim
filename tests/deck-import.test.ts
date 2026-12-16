@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fixtureCatalog } from "../src/decks/fixture-catalog.ts";
 import {
   acceptDeckImport,
+  createGameDeckCopy,
   evaluateCommanderWarnings,
   evaluateDeckReadiness,
   evaluatePreviewWarnings,
@@ -11,6 +12,8 @@ import {
   repairImportEntry,
   reviewPastedDecklist,
   setDraftBulkPrinting,
+  setDraftCardCommander,
+  setDraftCardQuantity,
   setDraftCopyPrinting,
   setPreviewEntryCommander,
 } from "../src/decks/import.ts";
@@ -461,4 +464,113 @@ test("signed-in per-copy and bulk Card printing changes preserve gameplay identi
       ),
     /Guests always play with default card art/,
   );
+});
+
+test("createGameDeckCopy captures an immutable snapshot isolated from later Deck draft edits", () => {
+  const unresolvedDraft = acceptDeckImport(
+    reviewPastedDecklist("Commander\n1 Aesi, Tyrant of Gyre Strait\nMainboard\n1 Unknown Card", fixtureCatalog),
+    fixtureCatalog,
+    { id: "blocked", name: "Blocked Draft", now: "2026-12-16T00:00:00.000Z" },
+  );
+  assert.throws(() => createGameDeckCopy(unresolvedDraft, fixtureCatalog), /readiness is blocked/);
+
+  const houseRulePaste = [
+    "Commander",
+    "1 Aesi, Tyrant of Gyre Strait",
+    "Mainboard",
+    "1 Sol Ring (FRC) 21",
+    "2 Forest (M21) 272",
+  ].join("\n");
+
+  let draft = acceptDeckImport(reviewPastedDecklist(houseRulePaste, fixtureCatalog), fixtureCatalog, {
+    id: "editable-draft",
+    name: "Initial Draft Name",
+    role: "account",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+
+  const captured = createGameDeckCopy(draft, fixtureCatalog, {
+    copyId: "copy-snap-1",
+    now: "2026-12-16T00:01:00.000Z",
+  });
+
+  assert.equal(captured.copyId, "copy-snap-1");
+  assert.equal(captured.sourceDraftName, "Initial Draft Name");
+  assert.equal(captured.totalCards, 4);
+  assert.equal(captured.isHouseRuleDeck, true);
+  assert.equal(captured.commanders.length, 1);
+  assert.equal(captured.commanders[0].name, "Aesi, Tyrant of Gyre Strait");
+
+  // Snapshot is recursively frozen.
+  assert.equal(Object.isFrozen(captured), true);
+  assert.equal(Object.isFrozen(captured.cards), true);
+  assert.equal(Object.isFrozen(captured.cards[2].copies[0]), true);
+  assert.throws(() => {
+    (captured.cards[2].copies[0] as { printingId: string }).printingId = "mutated";
+  }, TypeError);
+
+  // Subsequent edits to the Deck draft (name, printing, quantity, commander) do not alter the captured Game deck copy.
+  draft = { ...draft, name: "Renamed After Start", updatedAt: "2026-12-16T00:02:00.000Z" };
+  draft = setDraftBulkPrinting(
+    draft,
+    "oracle-forest",
+    "aea5c36b-c107-4daf-bedb-507b4cd64724",
+    fixtureCatalog,
+    "2026-12-16T00:02:00.000Z",
+  );
+  draft = setDraftCardQuantity(
+    draft,
+    "oracle-forest",
+    "mainboard",
+    false,
+    5,
+    fixtureCatalog,
+    "2026-12-16T00:02:00.000Z",
+  );
+  draft = setDraftCardCommander(
+    draft,
+    "oracle-sol-ring",
+    "mainboard",
+    false,
+    true,
+    "2026-12-16T00:02:00.000Z",
+  );
+
+  // Original captured Game deck copy stays fixed.
+  assert.equal(captured.sourceDraftName, "Initial Draft Name");
+  assert.equal(captured.totalCards, 4);
+  assert.equal(captured.commanders.length, 1);
+  const originalForest = captured.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(originalForest);
+  assert.equal(originalForest.copies.length, 2);
+  assert.equal(originalForest.copies[0].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b");
+
+  // Explicit unready + re-capture reflects the updated Deck draft.
+  const recaptured = createGameDeckCopy(draft, fixtureCatalog, {
+    copyId: "copy-snap-2",
+    now: "2026-12-16T00:03:00.000Z",
+  });
+  assert.equal(recaptured.sourceDraftName, "Renamed After Start");
+  assert.equal(recaptured.totalCards, 7);
+  assert.equal(recaptured.commanders.length, 2);
+  const updatedForest = recaptured.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(updatedForest);
+  assert.equal(updatedForest.copies.length, 5);
+  assert.equal(updatedForest.copies[0].printingId, "aea5c36b-c107-4daf-bedb-507b4cd64724");
+
+  // Guest Game deck copy always binds default printings defensively.
+  const guestDraft = acceptDeckImport(
+    reviewPastedDecklist("Commander\n1 Aesi, Tyrant of Gyre Strait\nMainboard\n1 Forest (NEO) 291", fixtureCatalog, {
+      role: "guest",
+    }),
+    fixtureCatalog,
+    { id: "guest-ready", name: "Guest Ready", role: "guest", now: "2026-12-16T00:00:00.000Z" },
+  );
+  const guestCopy = createGameDeckCopy(guestDraft, fixtureCatalog, {
+    copyId: "guest-copy-1",
+    now: "2026-12-16T00:01:00.000Z",
+  });
+  const guestForest = guestCopy.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(guestForest);
+  assert.equal(guestForest.copies[0].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b");
 });

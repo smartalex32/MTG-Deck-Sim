@@ -3,6 +3,7 @@ import { resolveLocalCardArt } from "./art-map.ts";
 import { fixtureCatalog } from "./fixture-catalog.ts";
 import {
   acceptDeckImport,
+  createGameDeckCopy,
   evaluateDeckReadiness,
   evaluatePreviewWarnings,
   exportDeckDraftText,
@@ -10,11 +11,15 @@ import {
   repairImportEntry,
   reviewPastedDecklist,
   setDraftBulkPrinting,
+  setDraftCardCommander,
+  setDraftCardQuantity,
   setDraftCopyPrinting,
   setPreviewEntryCommander,
   type ConstructionWarning,
   type DeckDraft,
   type DeckDraftCard,
+  type DeckSection,
+  type GameDeckCopy,
   type ImportPreview,
   type ImportRepairResolution,
   type ImportReviewEntry,
@@ -192,11 +197,15 @@ function EntryRepairControls({
 function DraftCardRow({
   card,
   role,
+  onChangeQuantity,
+  onToggleCommander,
   onChangeCopyPrinting,
   onChangeBulkPrinting,
 }: {
   card: DeckDraftCard;
   role: ImportRole;
+  onChangeQuantity: (gameplayId: string, section: DeckSection, commander: boolean, nextQty: number) => void;
+  onToggleCommander: (gameplayId: string, section: DeckSection, currentCommander: boolean) => void;
   onChangeCopyPrinting: (gameplayId: string, copyId: string, printingId: string) => void;
   onChangeBulkPrinting: (gameplayId: string, printingId: string) => void;
 }) {
@@ -246,6 +255,32 @@ function DraftCardRow({
           <small className="printing-summary">
             {role === "guest" ? `Default art (Guest): ${displayPrinting?.label ?? "Default"}` : `Printings: ${printingSummary}`}
           </small>
+        </div>
+        <div className="draft-card-actions">
+          <button
+            type="button"
+            className="button small-button"
+            aria-label={`Decrease quantity of ${card.name}`}
+            onClick={() => onChangeQuantity(card.gameplayId, card.section, card.commander, card.copies.length - 1)}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="button small-button"
+            aria-label={`Increase quantity of ${card.name}`}
+            onClick={() => onChangeQuantity(card.gameplayId, card.section, card.commander, card.copies.length + 1)}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="button small-button"
+            aria-pressed={card.commander}
+            onClick={() => onToggleCommander(card.gameplayId, card.section, card.commander)}
+          >
+            {card.commander ? "Commander ✓" : "Set commander"}
+          </button>
         </div>
       </div>
 
@@ -306,6 +341,9 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const [drafts, setDrafts] = useState<readonly DeckDraft[]>(() => storage.loadDrafts());
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(() => storage.loadDrafts()[0]?.id ?? null);
   const [guestDraft, setGuestDraft] = useState<DeckDraft | null>(null);
+  const [capturedCopies, setCapturedCopies] = useState<
+    Record<string, { readonly copy: GameDeckCopy; readonly sourceDraft: DeckDraft }>
+  >({});
   const [importRole, setImportRole] = useState<ImportRole>("account");
   const [deckName, setDeckName] = useState("My Commander Draft");
   const [rawPaste, setRawPaste] = useState("");
@@ -320,6 +358,8 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const activeAccountDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
   const activeDraft = importRole === "guest" ? guestDraft : activeAccountDraft;
   const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, fixtureCatalog) : null;
+  const activeCaptured = activeDraft ? capturedCopies[activeDraft.id] ?? null : null;
+  const activeCapturedCopy = activeCaptured?.copy ?? null;
   const previewWarnings = preview ? evaluatePreviewWarnings(preview, fixtureCatalog) : [];
 
   function handleRoleChange(nextRole: ImportRole) {
@@ -425,8 +465,50 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
       if (selectedDraftId === id) setSelectedDraftId(remaining[0]?.id ?? null);
       return remaining;
     });
+    setCapturedCopies((current) => {
+      const { [id]: _removed, ...rest } = current;
+      return rest;
+    });
     setExportedText(null);
     setStatusMessage("Removed Deck draft from this device.");
+  }
+
+  function updateActiveDraft(updater: (draft: DeckDraft) => DeckDraft) {
+    if (!activeDraft) return;
+    if (importRole === "guest") {
+      setGuestDraft((current) => (current && current.id === activeDraft.id ? updater(current) : current));
+      return;
+    }
+    setDrafts((current) => current.map((draft) => (draft.id === activeDraft.id ? updater(draft) : draft)));
+  }
+
+  function handleChangeQuantity(gameplayId: string, section: DeckSection, commander: boolean, nextQty: number) {
+    updateActiveDraft((draft) =>
+      setDraftCardQuantity(draft, gameplayId, section, commander, nextQty, fixtureCatalog),
+    );
+    setStatusMessage(nextQty === 0 ? "Removed card from Deck draft." : `Updated card quantity to ${nextQty}.`);
+  }
+
+  function handleToggleDraftCommander(gameplayId: string, section: DeckSection, currentCommander: boolean) {
+    updateActiveDraft((draft) =>
+      setDraftCardCommander(draft, gameplayId, section, currentCommander, !currentCommander),
+    );
+    setStatusMessage(!currentCommander ? "Marked card as commander." : "Moved card out of commander slot.");
+  }
+
+  function handleCaptureGameDeckCopy() {
+    if (!activeDraft || !activeReadiness?.ready) return;
+    const copy = createGameDeckCopy(activeDraft, fixtureCatalog);
+    setCapturedCopies((current) => ({ ...current, [activeDraft.id]: { copy, sourceDraft: activeDraft } }));
+    setStatusMessage(`Captured immutable Game deck copy for "${activeDraft.name}".`);
+  }
+
+  function handleUnreadyGameDeckCopy(draftId: string) {
+    setCapturedCopies((current) => {
+      const { [draftId]: _removed, ...rest } = current;
+      return rest;
+    });
+    setStatusMessage("Unreadied Game deck copy. You can edit the draft and capture a new copy.");
   }
 
   function handleChangeCopyPrinting(gameplayId: string, copyId: string, printingId: string) {
@@ -698,11 +780,21 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             </div>
 
             <div className={activeReadiness.ready ? "readiness-banner is-ready" : "readiness-banner is-blocked"} role="status">
-              <strong>
-                {activeReadiness.ready
-                  ? "All card identities resolved — ready for Game deck copy"
-                  : `Readiness blocked (${activeReadiness.blockers.length} issue${activeReadiness.blockers.length === 1 ? "" : "s"})`}
-              </strong>
+              <div className="readiness-header">
+                <strong>
+                  {activeReadiness.ready
+                    ? "All card identities resolved — ready for Game deck copy"
+                    : `Readiness blocked (${activeReadiness.blockers.length} issue${activeReadiness.blockers.length === 1 ? "" : "s"})`}
+                </strong>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={!activeReadiness.ready}
+                  onClick={handleCaptureGameDeckCopy}
+                >
+                  {activeCapturedCopy ? "Re-capture Game deck copy" : "Ready · Capture Game deck copy"}
+                </button>
+              </div>
               {activeReadiness.blockers.length > 0 && (
                 <ul>
                   {activeReadiness.blockers.map((blocker, index) => (
@@ -713,6 +805,42 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 </ul>
               )}
             </div>
+
+            {activeCapturedCopy && (
+              <section className="captured-copy-panel" aria-labelledby="captured-copy-title">
+                <div className="section-title">
+                  <div>
+                    <div className="house-rule-header">
+                      <span className="context-tag copy-locked-tag">Game deck copy · Locked</span>
+                      {activeCapturedCopy.isHouseRuleDeck && (
+                        <span className="context-tag house-rule-tag">House-rule deck</span>
+                      )}
+                      {activeCapturedCopy.role === "guest" && (
+                        <span className="context-tag">Default art (Guest)</span>
+                      )}
+                    </div>
+                    <h4 id="captured-copy-title">{activeCapturedCopy.sourceDraftName}</h4>
+                    <small>
+                      {activeCapturedCopy.totalCards} cards ·{" "}
+                      {activeCapturedCopy.commanders.map((cmd) => cmd.name).join(" / ") || "No commander"} · Captured{" "}
+                      {new Date(activeCapturedCopy.capturedAt).toLocaleTimeString()}
+                    </small>
+                  </div>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => handleUnreadyGameDeckCopy(activeDraft.id)}
+                  >
+                    Unready
+                  </button>
+                </div>
+                {activeCaptured && activeCaptured.sourceDraft !== activeDraft && (
+                  <p className="copy-stale-note" role="status">
+                    Draft edited after readiness — your captured Game deck copy is unchanged. Unready or re-capture to update it.
+                  </p>
+                )}
+              </section>
+            )}
 
             <HouseRuleWarningsBanner warnings={activeReadiness.warnings} />
 
@@ -769,6 +897,8 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                   key={`${card.gameplayId}-${card.commander ? "cmd" : card.section}`}
                   card={card}
                   role={activeDraft.role}
+                  onChangeQuantity={handleChangeQuantity}
+                  onToggleCommander={handleToggleDraftCommander}
                   onChangeCopyPrinting={handleChangeCopyPrinting}
                   onChangeBulkPrinting={handleChangeBulkPrinting}
                 />

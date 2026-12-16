@@ -240,6 +240,20 @@ small { font-size: .78rem; }
 }
 .readiness-banner.is-blocked { border-color: #87504c; }
 .readiness-banner.is-ready { border-color: #3c654d; }
+.readiness-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.captured-copy-panel {
+  display: grid;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--accent-brass);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.captured-copy-panel h4 { margin: 6px 0 2px; font-size: 1rem; }
+.captured-copy-panel small { color: var(--ink-secondary); }
+.copy-locked-tag { color: var(--accent-brass-bright); border-color: var(--accent-brass); }
+.copy-stale-note { color: var(--accent-amber); font-size: .84rem; }
+.draft-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .readiness-banner ul, .house-rule-banner ul { margin: 0; padding-left: 18px; color: var(--ink-secondary); font-size: .86rem; }
 .house-rule-banner {
   display: grid;
