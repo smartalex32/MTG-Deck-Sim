@@ -2,11 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { fixtureCatalog } from "./fixture-catalog.ts";
 import {
   acceptDeckImport,
+  evaluateDeckReadiness,
   exportDeckDraftText,
+  repairDraftUnresolvedEntry,
+  repairImportEntry,
   reviewPastedDecklist,
   setPreviewEntryCommander,
   type DeckDraft,
   type ImportPreview,
+  type ImportRepairResolution,
+  type ImportReviewEntry,
 } from "./import.ts";
 import { createBrowserDraftStorage } from "./storage.ts";
 import { DeckFixtureList } from "./SampleFixtures.tsx";
@@ -29,6 +34,136 @@ Mainboard
 8 Island (MDD) 294
 4 Plains`;
 
+function EntryRepairControls({
+  entry,
+  allowRestore,
+  onRepair,
+}: {
+  entry: ImportReviewEntry;
+  allowRestore: boolean;
+  onRepair: (entryId: string, resolution: ImportRepairResolution) => void;
+}) {
+  const [searchQuery, setSearchQuery] = useState(entry.cardQuery);
+  const [quantityValue, setQuantityValue] = useState(String(entry.quantity ?? 1));
+  const parsedQty = Number(quantityValue);
+  const validQty = Number.isSafeInteger(parsedQty) && parsedQty >= 1 && parsedQty <= 999 ? parsedQty : null;
+  const searchMatches = useMemo(() => fixtureCatalog.search(searchQuery, 6), [searchQuery]);
+
+  if (entry.removed && allowRestore) {
+    return (
+      <div className="repair-panel">
+        <span className="context-tag">Removed from import</span>
+        <button
+          type="button"
+          className="button small-button"
+          onClick={() => onRepair(entry.entryId, { action: "restore" })}
+        >
+          Restore line
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="repair-panel">
+      {entry.candidates.length > 0 && entry.status === "ambiguous" && (
+        <div className="repair-candidates">
+          <span>Select match:</span>
+          <div className="repair-chip-list">
+            {entry.candidates.map((candidate) => (
+              <button
+                key={candidate.gameplayId}
+                type="button"
+                className="button small-button"
+                disabled={validQty === null}
+                onClick={() =>
+                  validQty !== null &&
+                  onRepair(entry.entryId, {
+                    action: "resolve",
+                    gameplayId: candidate.gameplayId,
+                    quantity: validQty,
+                    commander: entry.commander,
+                  })
+                }
+              >
+                {candidate.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="repair-controls-grid">
+        <div className="import-field-row">
+          <label htmlFor={`repair-qty-${entry.entryId}`}>Qty (1–999)</label>
+          <input
+            id={`repair-qty-${entry.entryId}`}
+            type="number"
+            min={1}
+            max={999}
+            value={quantityValue}
+            onChange={(event) => setQuantityValue(event.target.value)}
+          />
+        </div>
+        <div className="import-field-row">
+          <label htmlFor={`repair-search-${entry.entryId}`}>Search card catalog</label>
+          <input
+            id={`repair-search-${entry.entryId}`}
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder="Type card name to match…"
+          />
+        </div>
+      </div>
+
+      {validQty === null && <p className="entry-reason">Enter a whole quantity from 1 to 999 to apply a fix.</p>}
+
+      {searchMatches.length > 0 && (
+        <div className="repair-chip-list" aria-label={`Catalog matches for line ${entry.lineNumber}`}>
+          {searchMatches.map((candidate) => (
+            <button
+              key={candidate.gameplayId}
+              type="button"
+              className="button small-button"
+              disabled={validQty === null}
+              onClick={() =>
+                validQty !== null &&
+                onRepair(entry.entryId, {
+                  action: "resolve",
+                  gameplayId: candidate.gameplayId,
+                  quantity: validQty,
+                  commander: entry.commander,
+                })
+              }
+            >
+              Use {candidate.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="repair-actions-row">
+        <button
+          type="button"
+          className="button small-button"
+          aria-pressed={entry.commander}
+          onClick={() => onRepair(entry.entryId, { action: "update", commander: !entry.commander })}
+        >
+          {entry.commander ? "Commander ✓" : "Mark commander"}
+        </button>
+        <button
+          type="button"
+          className="button small-button"
+          onClick={() => onRepair(entry.entryId, { action: "remove" })}
+        >
+          Remove line
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /** Dedicated Decks workspace view boundary for Commander Deck drafts and sample fixtures. */
 export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckFixture) => void }) {
   const storage = useMemo(() => createBrowserDraftStorage(), []);
@@ -45,6 +180,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   }, [drafts, storage]);
 
   const activeDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
+  const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, fixtureCatalog) : null;
 
   function handleReview() {
     if (!rawPaste.trim()) {
@@ -66,6 +202,20 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     setStatusMessage("Loaded sample Commander list into the import preview.");
   }
 
+  function handleRepairPreview(entryId: string, resolution: ImportRepairResolution) {
+    setPreview((current) => (current ? repairImportEntry(current, entryId, resolution, fixtureCatalog) : null));
+    setStatusMessage(resolution.action === "remove" ? "Removed entry from import preview." : "Updated import preview entry.");
+  }
+
+  function handleRepairDraft(draftId: string, entryId: string, resolution: ImportRepairResolution) {
+    setDrafts((current) =>
+      current.map((draft) =>
+        draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, fixtureCatalog) : draft,
+      ),
+    );
+    setStatusMessage(resolution.action === "remove" ? "Removed unresolved entry from Deck draft." : "Repaired Deck draft entry.");
+  }
+
   function handleAcceptDraft() {
     if (!preview) return;
     const accepted = acceptDeckImport(preview, fixtureCatalog, {
@@ -76,7 +226,11 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     setSelectedDraftId(accepted.id);
     setPreview(null);
     setExportedText(null);
-    setStatusMessage(`Saved "${accepted.name}" as a local Deck draft.`);
+    setStatusMessage(
+      accepted.unresolvedEntries.length > 0
+        ? `Saved unfinished Deck draft "${accepted.name}" with ${accepted.unresolvedEntries.length} unresolved entry(s).`
+        : `Saved "${accepted.name}" as a local Deck draft.`,
+    );
   }
 
   function handleRenameDraft(id: string, nextName: string) {
@@ -171,6 +325,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 <p>
                   {preview.entries.length} pasted lines ·{" "}
                   {preview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length} resolved ·{" "}
+                  {preview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length} unresolved ·{" "}
                   {preview.entries.filter((entry) => entry.commander && !entry.removed).length} commander(s)
                 </p>
               </div>
@@ -184,37 +339,66 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             ) : (
               <ul className="preview-line-list">
                 {preview.entries.map((entry) => (
-                  <li key={entry.entryId} className={`preview-line status-${entry.status}`}>
-                    <div className="preview-line-main">
-                      <span className="line-number">L{entry.lineNumber}</span>
-                      <div className="preview-line-body">
-                        <strong>
-                          {entry.quantity !== null ? `${entry.quantity}× ` : ""}
-                          {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
-                        </strong>
-                        <small>
-                          Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
-                        </small>
-                        {entry.reason && <p className="entry-reason">{entry.reason}</p>}
+                  <li
+                    key={entry.entryId}
+                    className={`preview-line status-${entry.status} ${entry.removed ? "is-removed" : ""}`}
+                  >
+                    <div className="preview-line-row">
+                      <div className="preview-line-main">
+                        <span className="line-number">L{entry.lineNumber}</span>
+                        <div className="preview-line-body">
+                          <strong>
+                            {entry.quantity !== null ? `${entry.quantity}× ` : ""}
+                            {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
+                          </strong>
+                          <small>
+                            Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
+                          </small>
+                          {entry.reason && !entry.removed && <p className="entry-reason">{entry.reason}</p>}
+                        </div>
+                      </div>
+                      <div className="preview-line-controls">
+                        <span className={`context-tag status-badge-${entry.removed ? "removed" : entry.status}`}>
+                          {entry.removed ? "removed" : entry.status}
+                        </span>
+                        {entry.status === "resolved" && !entry.removed && (
+                          <>
+                            <button
+                              type="button"
+                              className="button small-button"
+                              aria-pressed={entry.commander}
+                              onClick={() =>
+                                setPreview((current) =>
+                                  current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null,
+                                )
+                              }
+                            >
+                              {entry.commander ? "Commander ✓" : "Set commander"}
+                            </button>
+                            <button
+                              type="button"
+                              className="button small-button"
+                              onClick={() => handleRepairPreview(entry.entryId, { action: "remove" })}
+                            >
+                              Remove
+                            </button>
+                          </>
+                        )}
+                        {entry.status === "resolved" && entry.removed && (
+                          <button
+                            type="button"
+                            className="button small-button"
+                            onClick={() => handleRepairPreview(entry.entryId, { action: "restore" })}
+                          >
+                            Restore
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <div className="preview-line-controls">
-                      <span className={`context-tag status-badge-${entry.status}`}>{entry.status}</span>
-                      {entry.status === "resolved" && (
-                        <button
-                          type="button"
-                          className="button small-button"
-                          aria-pressed={entry.commander}
-                          onClick={() =>
-                            setPreview((current) =>
-                              current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null,
-                            )
-                          }
-                        >
-                          {entry.commander ? "Commander ✓" : "Set commander"}
-                        </button>
-                      )}
-                    </div>
+
+                    {(entry.status !== "resolved" || entry.removed) && entry.status !== "resolved" && (
+                      <EntryRepairControls entry={entry} allowRestore={true} onRepair={handleRepairPreview} />
+                    )}
                   </li>
                 ))}
               </ul>
@@ -263,7 +447,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
           </section>
         )}
 
-        {activeDraft && (
+        {activeDraft && activeReadiness && (
           <section className="active-draft-panel" aria-labelledby="active-draft-title">
             <div className="draft-header-bar">
               <div className="import-field-row">
@@ -281,6 +465,58 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 Export text
               </button>
             </div>
+
+            <div className={activeReadiness.ready ? "readiness-banner is-ready" : "readiness-banner is-blocked"} role="status">
+              <strong>
+                {activeReadiness.ready
+                  ? "All card identities resolved — ready for Game deck copy"
+                  : `Readiness blocked (${activeReadiness.blockers.length} issue${activeReadiness.blockers.length === 1 ? "" : "s"})`}
+              </strong>
+              {activeReadiness.blockers.length > 0 && (
+                <ul>
+                  {activeReadiness.blockers.map((blocker, index) => (
+                    <li key={blocker.code === "unresolved_entry" ? blocker.entryId : `empty-${index}`}>
+                      {blocker.message}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {activeDraft.unresolvedEntries.length > 0 && (
+              <div className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
+                <h4 id="draft-unresolved-title">
+                  Unresolved entries in draft ({activeDraft.unresolvedEntries.length})
+                </h4>
+                <ul className="preview-line-list">
+                  {activeDraft.unresolvedEntries.map((entry) => (
+                    <li key={entry.entryId} className={`preview-line status-${entry.status}`}>
+                      <div className="preview-line-row">
+                        <div className="preview-line-main">
+                          <span className="line-number">L{entry.lineNumber}</span>
+                          <div className="preview-line-body">
+                            <strong>
+                              {entry.quantity !== null ? `${entry.quantity}× ` : ""}
+                              {entry.cardQuery || entry.rawLine}
+                            </strong>
+                            <small>
+                              Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
+                            </small>
+                            {entry.reason && <p className="entry-reason">{entry.reason}</p>}
+                          </div>
+                        </div>
+                        <span className={`context-tag status-badge-${entry.status}`}>{entry.status}</span>
+                      </div>
+                      <EntryRepairControls
+                        entry={entry}
+                        allowRestore={false}
+                        onRepair={(entryId, resolution) => handleRepairDraft(activeDraft.id, entryId, resolution)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {exportedText !== null && (
               <div className="export-box">

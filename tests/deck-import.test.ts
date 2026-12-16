@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { fixtureCatalog } from "../src/decks/fixture-catalog.ts";
 import {
   acceptDeckImport,
+  evaluateDeckReadiness,
   exportDeckDraftText,
+  repairDraftUnresolvedEntry,
+  repairImportEntry,
   reviewPastedDecklist,
   setPreviewEntryCommander,
 } from "../src/decks/import.ts";
@@ -127,4 +130,140 @@ test("createBrowserDraftStorage persists signed-in drafts and ignores corrupt or
 
   stored = "{not valid json";
   assert.deepEqual(draftStorage.loadDrafts(), []);
+});
+
+test("repairImportEntry resolves ambiguous, unknown, and invalid-quantity entries without disturbing sibling lines", () => {
+  const pasted = [
+    "Commander",
+    "1 Aesi, Tyrant of Gyre Strait",
+    "1 Unknown Commander",
+    "Mainboard",
+    "1 Llanowar",
+    "0 Sol Ring",
+    "-1 Forest",
+    "1.5 Island",
+    "Sol Ring",
+  ].join("\n");
+
+  let preview = reviewPastedDecklist(pasted, fixtureCatalog);
+  assert.equal(preview.entries.length, 7);
+  assert.equal(preview.entries[1].status, "unknown");
+  assert.equal(preview.entries[1].commander, true);
+  assert.equal(preview.entries[2].status, "ambiguous");
+  assert.equal(preview.entries[3].status, "invalid");
+  assert.equal(preview.entries[4].status, "invalid");
+  assert.equal(preview.entries[5].status, "invalid");
+  assert.equal(preview.entries[6].status, "invalid");
+
+  // Resolving an invalid-quantity line without supplying a valid quantity keeps it invalid.
+  const stillInvalid = repairImportEntry(
+    preview,
+    preview.entries[3].entryId,
+    { action: "resolve", gameplayId: "oracle-sol-ring" },
+    fixtureCatalog,
+  );
+  assert.equal(stillInvalid.entries[3].status, "invalid");
+
+  // Resolve invalid quantity with explicit valid quantity; sibling lines remain unchanged.
+  preview = repairImportEntry(
+    preview,
+    preview.entries[3].entryId,
+    { action: "resolve", gameplayId: "oracle-sol-ring", quantity: 1 },
+    fixtureCatalog,
+  );
+  assert.equal(preview.entries[3].status, "resolved");
+  assert.equal(preview.entries[3].resolvedName, "Sol Ring");
+  assert.equal(preview.entries[0].resolvedName, "Aesi, Tyrant of Gyre Strait");
+  assert.equal(preview.entries[2].status, "ambiguous");
+
+  // Resolve ambiguous entry to Llanowar Elves.
+  preview = repairImportEntry(
+    preview,
+    preview.entries[2].entryId,
+    { action: "resolve", gameplayId: "oracle-llanowar-elves" },
+    fixtureCatalog,
+  );
+  assert.equal(preview.entries[2].status, "resolved");
+  assert.equal(preview.entries[2].resolvedName, "Llanowar Elves");
+
+  // Remove the unknown commander and invalid lines.
+  preview = repairImportEntry(preview, preview.entries[1].entryId, { action: "remove" }, fixtureCatalog);
+  preview = repairImportEntry(preview, preview.entries[4].entryId, { action: "remove" }, fixtureCatalog);
+  assert.equal(preview.entries[1].removed, true);
+  assert.equal(preview.entries[4].removed, true);
+
+  // Restore line 4 and verify it returns to unresolved state.
+  preview = repairImportEntry(preview, preview.entries[4].entryId, { action: "restore" }, fixtureCatalog);
+  assert.equal(preview.entries[4].removed, false);
+  assert.equal(preview.entries[4].status, "invalid");
+});
+
+test("unfinished drafts retain unresolved entries across autosave and block readiness until resolved", () => {
+  const pasted = [
+    "Commander",
+    "1 Aesi, Tyrant of Gyre Strait",
+    "Mainboard",
+    "1 Unknown Card",
+    "1 Llanowar",
+  ].join("\n");
+
+  const preview = reviewPastedDecklist(pasted, fixtureCatalog);
+  let draft = acceptDeckImport(preview, fixtureCatalog, {
+    id: "draft-unfinished",
+    name: "Unfinished Draft",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+  assert.equal(draft.unresolvedEntries.length, 2);
+
+  let savedJson = "";
+  const draftStorage = createBrowserDraftStorage({
+    getItem: () => savedJson,
+    setItem: (_k, v) => {
+      savedJson = v;
+    },
+  });
+  draftStorage.saveDrafts([draft]);
+  const reloaded = draftStorage.loadDrafts()[0];
+  assert.equal(reloaded.unresolvedEntries.length, 2);
+
+  const blocked = evaluateDeckReadiness(reloaded, fixtureCatalog);
+  assert.equal(blocked.ready, false);
+  assert.equal(blocked.blockers.length, 2);
+
+  draft = repairDraftUnresolvedEntry(
+    reloaded,
+    reloaded.unresolvedEntries[0].entryId,
+    { action: "remove" },
+    fixtureCatalog,
+    "2026-12-16T00:01:00.000Z",
+  );
+  assert.equal(evaluateDeckReadiness(draft, fixtureCatalog).ready, false);
+
+  draft = repairDraftUnresolvedEntry(
+    draft,
+    draft.unresolvedEntries[0].entryId,
+    { action: "resolve", gameplayId: "oracle-llanowar-elves" },
+    fixtureCatalog,
+    "2026-12-16T00:02:00.000Z",
+  );
+  const readyState = evaluateDeckReadiness(draft, fixtureCatalog);
+  assert.equal(readyState.ready, true);
+  assert.equal(readyState.blockers.length, 0);
+  assert.equal(draft.cards.some((card) => card.gameplayId === "oracle-llanowar-elves"), true);
+
+  // Empty draft is also blocked from readiness.
+  const emptyDraft = acceptDeckImport(reviewPastedDecklist("1 Unknown Card", fixtureCatalog), fixtureCatalog, {
+    id: "draft-empty",
+    name: "Empty",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+  const emptyAfterRemove = repairDraftUnresolvedEntry(
+    emptyDraft,
+    emptyDraft.unresolvedEntries[0].entryId,
+    { action: "remove" },
+    fixtureCatalog,
+  );
+  const emptyReadiness = evaluateDeckReadiness(emptyAfterRemove, fixtureCatalog);
+  assert.equal(emptyReadiness.ready, false);
+  assert.equal(emptyReadiness.blockers[0].code, "empty_deck");
 });

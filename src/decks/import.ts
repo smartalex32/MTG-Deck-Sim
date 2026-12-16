@@ -42,6 +42,55 @@ export interface DeckDraftCard {
   readonly copies: readonly DeckCardCopy[];
 }
 
+export type ImportRepairResolution =
+  | {
+      readonly action: "resolve";
+      readonly gameplayId: string;
+      readonly quantity?: number;
+      readonly commander?: boolean;
+    }
+  | {
+      readonly action: "update";
+      readonly quantity?: number;
+      readonly commander?: boolean;
+    }
+  | { readonly action: "remove" }
+  | { readonly action: "restore" };
+
+export type ConstructionWarningCode =
+  | "missing_commander"
+  | "deck_size"
+  | "singleton_duplicate"
+  | "color_identity"
+  | "format_legality";
+
+export interface ConstructionWarning {
+  readonly code: ConstructionWarningCode;
+  readonly message: string;
+  readonly gameplayId?: string;
+}
+
+export type ReadinessBlocker =
+  | {
+      readonly code: "unresolved_entry";
+      readonly entryId: string;
+      readonly lineNumber: number;
+      readonly rawLine: string;
+      readonly status: Exclude<ImportLineStatus, "resolved">;
+      readonly message: string;
+    }
+  | {
+      readonly code: "empty_deck";
+      readonly message: string;
+    };
+
+export interface DeckReadiness {
+  readonly ready: boolean;
+  readonly blockers: readonly ReadinessBlocker[];
+  readonly warnings: readonly ConstructionWarning[];
+  readonly isHouseRuleDeck: boolean;
+}
+
 export interface DeckDraft {
   readonly id: string;
   readonly name: string;
@@ -341,6 +390,288 @@ export function setPreviewEntryCommander(
           : entry.section;
       return { ...entry, commander, section: nextSection };
     }),
+  };
+}
+
+function isValidQuantity(quantity: number | null | undefined): quantity is number {
+  return typeof quantity === "number" && Number.isSafeInteger(quantity) && quantity >= 1 && quantity <= 999;
+}
+
+function applyEntryResolution(
+  entry: ImportReviewEntry,
+  resolution: ImportRepairResolution,
+  role: ImportRole,
+  catalog: CardCatalog,
+): ImportReviewEntry {
+  if (resolution.action === "remove") {
+    return { ...entry, removed: true };
+  }
+  if (resolution.action === "restore") {
+    return { ...entry, removed: false };
+  }
+
+  const nextCommander = resolution.commander ?? entry.commander;
+  const nextSection: DeckSection = nextCommander
+    ? "commander"
+    : entry.section === "commander"
+      ? "mainboard"
+      : entry.section;
+
+  if (resolution.action === "update") {
+    const nextQty = resolution.quantity === undefined ? entry.quantity : resolution.quantity;
+    if (!isValidQuantity(nextQty)) {
+      return {
+        ...entry,
+        quantity: null,
+        commander: nextCommander,
+        section: nextSection,
+        status: "invalid",
+        gameplayId: null,
+        resolvedName: null,
+        printingIds: [],
+        reason: "Quantity must be a whole number from 1 to 999.",
+      };
+    }
+    if (entry.status === "resolved" && entry.gameplayId) {
+      const card = catalog.getByGameplayId(entry.gameplayId);
+      if (card) {
+        const defaultPrintingId = catalog.getDefaultPrinting(card.gameplayId).printingId;
+        const nextPrintingIds = Array.from({ length: nextQty }, (_, index) =>
+          role === "guest" ? defaultPrintingId : entry.printingIds[index] ?? entry.printingIds[0] ?? defaultPrintingId,
+        );
+        return {
+          ...entry,
+          quantity: nextQty,
+          commander: nextCommander,
+          section: nextSection,
+          printingIds: nextPrintingIds,
+        };
+      }
+    }
+    if (entry.status === "invalid" && entry.cardQuery) {
+      const effectiveHint = role === "guest" ? undefined : entry.printingHint;
+      const lookup = catalog.lookupByName(entry.cardQuery);
+      if (lookup.status === "exact") {
+        return {
+          ...entry,
+          quantity: nextQty,
+          commander: nextCommander,
+          section: nextSection,
+          ...(effectiveHint ? { printingHint: effectiveHint } : {}),
+          status: "resolved",
+          gameplayId: lookup.card.gameplayId,
+          resolvedName: lookup.card.name,
+          printingIds: buildResolvedPrintings(lookup.card, nextQty, role, effectiveHint, catalog),
+          candidates: [lookup.card],
+          reason: null,
+        };
+      }
+      if (lookup.status === "ambiguous") {
+        return {
+          ...entry,
+          quantity: nextQty,
+          commander: nextCommander,
+          section: nextSection,
+          status: "ambiguous",
+          candidates: lookup.candidates,
+          reason: `Ambiguous card name (${lookup.candidates.length} matches). Select the intended card.`,
+        };
+      }
+      return {
+        ...entry,
+        quantity: nextQty,
+        commander: nextCommander,
+        section: nextSection,
+        status: "unknown",
+        candidates: [],
+        reason: `Card "${entry.cardQuery}" was not found in the catalog.`,
+      };
+    }
+    return {
+      ...entry,
+      quantity: nextQty,
+      commander: nextCommander,
+      section: nextSection,
+    };
+  }
+
+  // action === "resolve"
+  const card = catalog.getByGameplayId(resolution.gameplayId);
+  if (!card) {
+    return {
+      ...entry,
+      status: "unknown",
+      gameplayId: null,
+      resolvedName: null,
+      printingIds: [],
+      reason: `Card "${resolution.gameplayId}" was not found in the catalog.`,
+    };
+  }
+
+  const nextQty = resolution.quantity === undefined ? entry.quantity : resolution.quantity;
+  if (!isValidQuantity(nextQty)) {
+    return {
+      ...entry,
+      quantity: null,
+      cardQuery: card.name,
+      commander: nextCommander,
+      section: nextSection,
+      status: "invalid",
+      gameplayId: null,
+      resolvedName: null,
+      printingIds: [],
+      candidates: [card],
+      reason: "Quantity must be a whole number from 1 to 999.",
+      removed: false,
+    };
+  }
+
+  const effectiveHint = role === "guest" ? undefined : entry.printingHint;
+  return {
+    ...entry,
+    quantity: nextQty,
+    cardQuery: card.name,
+    commander: nextCommander,
+    section: nextSection,
+    ...(effectiveHint ? { printingHint: effectiveHint } : {}),
+    status: "resolved",
+    gameplayId: card.gameplayId,
+    resolvedName: card.name,
+    printingIds: buildResolvedPrintings(card, nextQty, role, effectiveHint, catalog),
+    candidates: [card],
+    reason: null,
+    removed: false,
+  };
+}
+
+/** Repairs or explicitly removes one entry in an import preview without disturbing sibling lines. */
+export function repairImportEntry(
+  preview: ImportPreview,
+  entryId: string,
+  resolution: ImportRepairResolution,
+  catalog: CardCatalog,
+): ImportPreview {
+  return {
+    ...preview,
+    entries: preview.entries.map((entry) =>
+      entry.entryId === entryId ? applyEntryResolution(entry, resolution, preview.role, catalog) : entry,
+    ),
+  };
+}
+
+function nextCopyIdStart(cards: readonly DeckDraftCard[]): number {
+  let maxId = 0;
+  for (const card of cards) {
+    for (const copy of card.copies) {
+      const match = /^copy-(\d+)$/.exec(copy.copyId);
+      if (match) maxId = Math.max(maxId, Number(match[1]));
+    }
+  }
+  return maxId;
+}
+
+/** Repairs or removes an unresolved entry retained inside an unfinished Deck draft. */
+export function repairDraftUnresolvedEntry(
+  draft: DeckDraft,
+  entryId: string,
+  resolution: ImportRepairResolution,
+  catalog: CardCatalog,
+  now = new Date().toISOString(),
+): DeckDraft {
+  const target = draft.unresolvedEntries.find((entry) => entry.entryId === entryId);
+  if (!target) return draft;
+
+  const updated = applyEntryResolution(target, resolution, draft.role, catalog);
+  if (updated.removed) {
+    return {
+      ...draft,
+      updatedAt: now,
+      unresolvedEntries: draft.unresolvedEntries.filter((entry) => entry.entryId !== entryId),
+    };
+  }
+
+  if (updated.status !== "resolved" || !updated.gameplayId || !isValidQuantity(updated.quantity)) {
+    return {
+      ...draft,
+      updatedAt: now,
+      unresolvedEntries: draft.unresolvedEntries.map((entry) =>
+        entry.entryId === entryId ? updated : entry,
+      ),
+    };
+  }
+
+  const cardRecord = catalog.getByGameplayId(updated.gameplayId);
+  if (!cardRecord) return draft;
+
+  let copySeq = nextCopyIdStart(draft.cards);
+  const defaultPrintingId = catalog.getDefaultPrinting(cardRecord.gameplayId).printingId;
+  const newCopies: DeckCardCopy[] = Array.from({ length: updated.quantity }, (_, index) => {
+    copySeq += 1;
+    const printingId =
+      draft.role === "guest" ? defaultPrintingId : updated.printingIds[index] ?? defaultPrintingId;
+    return { copyId: `copy-${copySeq}`, printingId };
+  });
+
+  const targetSection: DeckSection = updated.commander ? "commander" : updated.section;
+  const matchIndex = draft.cards.findIndex(
+    (item) =>
+      item.gameplayId === cardRecord.gameplayId &&
+      item.commander === updated.commander &&
+      item.section === targetSection,
+  );
+
+  const nextCards =
+    matchIndex >= 0
+      ? draft.cards.map((item, index) =>
+          index === matchIndex ? { ...item, copies: [...item.copies, ...newCopies] } : item,
+        )
+      : [
+          ...draft.cards,
+          {
+            gameplayId: cardRecord.gameplayId,
+            name: cardRecord.name,
+            commander: updated.commander,
+            section: targetSection,
+            copies: newCopies,
+          },
+        ];
+
+  return {
+    ...draft,
+    updatedAt: now,
+    cards: nextCards,
+    unresolvedEntries: draft.unresolvedEntries.filter((entry) => entry.entryId !== entryId),
+  };
+}
+
+/** Evaluates whether a Deck draft is ready to capture as a Game deck copy. */
+export function evaluateDeckReadiness(draft: DeckDraft, _catalog: CardCatalog): DeckReadiness {
+  const blockers: ReadinessBlocker[] = [];
+  for (const entry of draft.unresolvedEntries) {
+    if (entry.removed || entry.status === "resolved") continue;
+    blockers.push({
+      code: "unresolved_entry",
+      entryId: entry.entryId,
+      lineNumber: entry.lineNumber,
+      rawLine: entry.rawLine,
+      status: entry.status,
+      message: entry.reason ?? `Line ${entry.lineNumber} ("${entry.rawLine}") is unresolved.`,
+    });
+  }
+
+  const totalCopies = draft.cards.reduce((sum, card) => sum + card.copies.length, 0);
+  if (totalCopies === 0) {
+    blockers.push({
+      code: "empty_deck",
+      message: "Deck draft has no resolved cards yet.",
+    });
+  }
+
+  return {
+    ready: blockers.length === 0,
+    blockers,
+    warnings: [],
+    isHouseRuleDeck: false,
   };
 }
 
