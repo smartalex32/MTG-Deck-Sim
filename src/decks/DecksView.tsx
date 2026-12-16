@@ -6,7 +6,6 @@ import {
   changePreviewRole,
   createGameDeckCopy,
   evaluateDeckReadiness,
-  evaluatePreviewWarnings,
   exportDeckDraftText,
   repairDraftUnresolvedEntry,
   repairImportEntry,
@@ -16,7 +15,6 @@ import {
   setDraftCardQuantity,
   setDraftCopyPrinting,
   setPreviewEntryCommander,
-  type ConstructionWarning,
   type DeckDraft,
   type DeckDraftCard,
   type DeckSection,
@@ -58,41 +56,43 @@ import {
   type DeckRevisionStore,
 } from "./revisions.ts";
 import type { ManaColor } from "./catalog.ts";
+import { DeckInsights } from "./DeckInsights.tsx";
+import { ImportReview } from "./ImportReview.tsx";
 
-const sampleCommanderPaste = `Commander
+const sampleCommanderPaste = `// Thrasios & Tymna — Value Pile
+Commander
 1 Thrasios, Triton Hero (C16) 46
 1 Tymna the Weaver (C16) 48
 
 Mainboard
 1 Sol Ring (FRC) 21
-1 Arcane Signet
+1 Arcane Signet (FRC) 20 *F*
+1x Counterspell [DSC]
 1 Command Tower
 1 Cultivate
 1 Rampant Growth
 1 Swords to Plowshares
-1 Counterspell
 10 Forest (M21) 272
 8 Forest (NEO) 291
 8 Island (MDD) 294
 4 Plains`;
 
-function HouseRuleWarningsBanner({ warnings }: { warnings: readonly ConstructionWarning[] }) {
-  if (warnings.length === 0) return null;
-  return (
-    <div className="house-rule-banner" role="note" aria-label="House-rule deck construction warnings">
-      <div className="house-rule-header">
-        <span className="context-tag house-rule-tag">House-rule deck</span>
-        <strong>Construction warnings (non-blocking)</strong>
-      </div>
-      <p>These Commander construction notes do not block saving this Deck draft or marking it ready for play.</p>
-      <ul>
-        {warnings.map((warning, index) => (
-          <li key={`${warning.code}-${warning.gameplayId ?? index}`}>{warning.message}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+const sampleRepairPaste = `// Thrasios & Tymna — Repair Walkthrough
+Commander
+1 Thrasios, Triton Hero (C16) 46
+1 Tymna the Weaver (C16) 48
+
+Deck
+1 Sol Ring (FRC) 21
+1 Arcane Signet (FRC) 20 *F*
+1x Counterspell [DSC]
+10 Forest (M21) 272
+8 Forest (NEO) 291
+1 Llanowar
+1 Llanowar Elfs
+0 Evolving Wilds
+1 Lightning Bolt
+1200 Island`;
 
 function EntryRepairControls({
   entry,
@@ -404,7 +404,6 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const activeCaptured = activeDraft ? capturedCopies[activeDraft.id] ?? null : null;
   const activeHistory = activeDraft && activeDraft.role === "account" ? revisions[activeDraft.id] : undefined;
   const activeRevision = activeHistory ? latestRevision(activeHistory).revision : null;
-  const previewWarnings = preview ? evaluatePreviewWarnings(preview, fixtureCatalog) : [];
   const libraryEntries = useMemo(
     () => (guestMode ? (guestDraft ? [guestDraft] : []) : drafts).map((draft) => buildLibraryEntry(draft, fixtureCatalog)),
     [drafts, guestDraft, guestMode],
@@ -423,7 +422,9 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     setImportRole(nextRole);
     setExportedText(null);
     setPrintingTarget(null);
-    setPreview((current) => (current ? changePreviewRole(current, nextRole, fixtureCatalog) : null));
+    setPreview((current) =>
+      current ? changePreviewRole(current, nextRole, fixtureCatalog, { restoreHints: rawPaste.trim().length > 0 }) : null,
+    );
     setStatusMessage(
       nextRole === "guest"
         ? "Guest preview: this deck stays in the tab, printing hints are ignored, and default art is locked."
@@ -431,23 +432,74 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     );
   }
 
-  function handleReview() {
-    if (!rawPaste.trim()) {
+  function handleUpgradeGuestToAccount() {
+    const hasOriginalPaste = rawPaste.trim().length > 0;
+    const upgraded = preview
+      ? changePreviewRole(preview, "account", fixtureCatalog, { restoreHints: hasOriginalPaste })
+      : null;
+    const restoredCount = upgraded
+      ? upgraded.entries.filter((entry) => !entry.removed && entry.printingHint !== undefined).length
+      : 0;
+    setImportRole("account");
+    setExportedText(null);
+    setPrintingTarget(null);
+    setPreview(upgraded);
+    setStatusMessage(
+      hasOriginalPaste && restoredCount > 0
+        ? `Account preview enabled — repairs kept and ${restoredCount} printing hint${restoredCount === 1 ? "" : "s"} restored.`
+        : "Account preview enabled — repairs kept and Deck library saving unlocked.",
+    );
+  }
+
+  function handleReview(rawOverride?: string) {
+    const source = rawOverride ?? rawPaste;
+    if (!source.trim()) {
+      setPreview(null);
       setStatusMessage("Paste a Commander decklist before reviewing.");
       return;
     }
-    const nextPreview = reviewPastedDecklist(rawPaste, fixtureCatalog, { role: importRole });
+    const nextPreview = reviewPastedDecklist(source, fixtureCatalog, { role: importRole });
     setPreview(nextPreview);
     const resolved = nextPreview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length;
     const unresolved = nextPreview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length;
-    setStatusMessage(`Reviewed ${nextPreview.entries.length} lines: ${resolved} resolved, ${unresolved} unresolved.`);
+    setStatusMessage(`Reviewed ${nextPreview.entries.length} card lines: ${resolved} resolved, ${unresolved} unresolved.`);
   }
 
-  function handleLoadSample() {
-    setDeckName("Thrasios & Tymna Sample");
-    setRawPaste(sampleCommanderPaste);
-    setPreview(reviewPastedDecklist(sampleCommanderPaste, fixtureCatalog, { role: importRole }));
-    setStatusMessage("Loaded sample Commander list into the import preview.");
+  function handleLoadSample(kind: "clean" | "repair" = "clean") {
+    const text = kind === "repair" ? sampleRepairPaste : sampleCommanderPaste;
+    setDeckName(kind === "repair" ? "Thrasios & Tymna (Repair Demo)" : "Thrasios & Tymna Sample");
+    setRawPaste(text);
+    setPreview(reviewPastedDecklist(text, fixtureCatalog, { role: importRole }));
+    setStatusMessage(
+      kind === "repair"
+        ? "Loaded repair walkthrough sample with Ambiguous, Unknown, Invalid, and House-rule lines."
+        : "Loaded sample Commander list into the import preview.",
+    );
+  }
+
+  function handleCaptureFromImport() {
+    if (!preview) return;
+    const accepted = acceptDeckImport(preview, fixtureCatalog, { name: deckName, role: importRole });
+    try {
+      const copy = createGameDeckCopy(accepted, fixtureCatalog);
+      setPreview(null);
+      setExportedText(null);
+      setShowImport(false);
+      if (guestMode) {
+        setGuestDraft(accepted);
+        setCapturedCopies((current) => ({ ...current, [accepted.id]: { copy, sourceDraft: accepted, revision: 0 } }));
+        setMobilePane("builder");
+        setStatusMessage(`Captured Guest Game deck copy for "${accepted.name}" with deterministic default art.`);
+        return;
+      }
+      mutateAccount((current) => [accepted, ...current]);
+      setSelectedDraftId(accepted.id);
+      setCapturedCopies((current) => ({ ...current, [accepted.id]: { copy, sourceDraft: accepted, revision: 1 } }));
+      setMobilePane("builder");
+      setStatusMessage(`Saved "${accepted.name}" and captured immutable Game deck copy from r1.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Resolve blocking entries before capturing a Game deck copy.");
+    }
   }
 
   function handleRepairPreview(entryId: string, resolution: ImportRepairResolution) {
@@ -658,97 +710,26 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
         )}
 
         {showImport && (
-          <div className="import-form">
-            <div className="import-field-row">
-              <label htmlFor="draft-name">Deck name</label>
-              <input id="draft-name" type="text" value={deckName} onChange={(event) => setDeckName(event.target.value)} placeholder="Name this Deck draft" />
-            </div>
-            <div className="import-field-row">
-              <label htmlFor="decklist-paste">Paste plain-text decklist</label>
-              <textarea
-                id="decklist-paste"
-                rows={7}
-                value={rawPaste}
-                onChange={(event) => setRawPaste(event.target.value)}
-                placeholder={"Commander\n1 Aesi, Tyrant of Gyre Strait\n\nMainboard\n1 Sol Ring\n10 Forest (M21) 272"}
-              />
-            </div>
-            <div className="import-actions">
-              <button type="button" className="button primary" onClick={handleReview}>Review decklist</button>
-              <button type="button" className="button" onClick={handleLoadSample}>Load sample Commander list</button>
-              <button type="button" className="button" onClick={() => setShowImport(false)}>Cancel</button>
-            </div>
-          </div>
-        )}
-
-        {showImport && preview && (
-          <section className="review-preview" aria-labelledby="review-preview-title">
-            <div className="section-title">
-              <div>
-                <h3 id="review-preview-title">Import preview</h3>
-                <p>
-                  {preview.entries.length} pasted lines ·{" "}
-                  {preview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length} resolved ·{" "}
-                  {preview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length} unresolved ·{" "}
-                  {preview.entries.filter((entry) => entry.commander && !entry.removed).length} commander(s)
-                </p>
-              </div>
-              <button type="button" className="button primary" onClick={handleAcceptDraft}>
-                {guestMode ? "Use Guest decklist" : "Accept into Deck draft"}
-              </button>
-            </div>
-            <HouseRuleWarningsBanner warnings={previewWarnings} />
-            {preview.entries.length === 0 ? (
-              <p className="import-empty">No card lines found in pasted text.</p>
-            ) : (
-              <ul className="preview-line-list">
-                {preview.entries.map((entry) => {
-                  const previewCard = entry.gameplayId ? fixtureCatalog.getByGameplayId(entry.gameplayId) : undefined;
-                  const firstPrinting = previewCard?.printings.find((p) => p.printingId === entry.printingIds[0]);
-                  return (
-                    <li key={entry.entryId} className={`preview-line status-${entry.status} ${entry.removed ? "is-removed" : ""}`}>
-                      <div className="preview-line-row">
-                        <div className="preview-line-main">
-                          <span className="line-number">L{entry.lineNumber}</span>
-                          <div className="preview-line-body">
-                            <strong>
-                              {entry.quantity !== null ? `${entry.quantity}× ` : ""}
-                              {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
-                            </strong>
-                            <small>
-                              Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
-                              {firstPrinting ? ` · Printing: ${firstPrinting.label}` : ""}
-                            </small>
-                            {entry.reason && !entry.removed && <p className="entry-reason">{entry.reason}</p>}
-                          </div>
-                        </div>
-                        <div className="preview-line-controls">
-                          <span className={`context-tag status-badge-${entry.removed ? "removed" : entry.status}`}>{entry.removed ? "removed" : entry.status}</span>
-                          {entry.status === "resolved" && !entry.removed && (
-                            <>
-                              <button
-                                type="button"
-                                className="button small-button"
-                                aria-pressed={entry.commander}
-                                onClick={() => setPreview((current) => (current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null))}
-                              >
-                                {entry.commander ? "Commander ✓" : "Set commander"}
-                              </button>
-                              <button type="button" className="button small-button" onClick={() => handleRepairPreview(entry.entryId, { action: "remove" })}>Remove</button>
-                            </>
-                          )}
-                          {entry.status === "resolved" && entry.removed && (
-                            <button type="button" className="button small-button" onClick={() => handleRepairPreview(entry.entryId, { action: "restore" })}>Restore</button>
-                          )}
-                        </div>
-                      </div>
-                      {entry.status !== "resolved" && <EntryRepairControls entry={entry} allowRestore={true} onRepair={handleRepairPreview} />}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </section>
+          <ImportReview
+            role={importRole}
+            deckName={deckName}
+            rawPaste={rawPaste}
+            preview={preview}
+            catalog={fixtureCatalog}
+            onDeckNameChange={setDeckName}
+            onRawPasteChange={setRawPaste}
+            onRoleChange={handleRoleChange}
+            onUpgradeGuestToAccount={handleUpgradeGuestToAccount}
+            onReview={handleReview}
+            onLoadSample={handleLoadSample}
+            onRepair={handleRepairPreview}
+            onToggleCommander={(entryId, nextCommander) =>
+              setPreview((current) => (current ? setPreviewEntryCommander(current, entryId, nextCommander) : null))
+            }
+            onSaveDraft={handleAcceptDraft}
+            onCaptureGameDeckCopy={handleCaptureFromImport}
+            onClose={() => setShowImport(false)}
+          />
         )}
 
         <div className="deck-lab-grid" data-mobile-pane={mobilePane}>
@@ -1051,35 +1032,16 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             )}
           </div>
 
-          <aside className="deck-history" aria-label="Deck revisions">
-            <h3>Deck revisions</h3>
-            {!activeDraft && <p className="library-empty">Select a deck to see its history.</p>}
-            {activeDraft && guestMode && <p className="library-empty">Guest decks do not keep revisions.</p>}
-            {activeHistory && (
-              <ol className="revision-list">
-                {[...activeHistory.revisions].reverse().map((item) => {
-                  const current = item.revision === activeRevision;
-                  const pinned = activeCaptured?.revision === item.revision;
-                  return (
-                    <li key={item.revision} className={current ? "revision-item current" : "revision-item"}>
-                      <div>
-                        <strong>r{item.revision}</strong>{" "}
-                        <small>{new Date(item.savedAt).toLocaleTimeString()}</small>
-                        {current && <span className="context-tag"> current</span>}
-                        {pinned && <span className="context-tag copy-locked-tag"> Game copy</span>}
-                        <p>{item.summary}</p>
-                      </div>
-                      {!current && (
-                        <button type="button" className="button small-button" aria-label={`Restore revision r${item.revision}`} onClick={() => handleRestoreRevision(item.revision)}>
-                          Restore
-                        </button>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </aside>
+          <DeckInsights
+            draft={activeDraft}
+            catalog={fixtureCatalog}
+            history={activeHistory}
+            currentRevision={activeRevision}
+            gameCopyRevision={activeCaptured?.revision ?? null}
+            guest={guestMode}
+            onRestore={handleRestoreRevision}
+          />
+          <DeckInsights variant="sheet" draft={activeDraft} catalog={fixtureCatalog} currentRevision={activeRevision} gameCopyRevision={null} guest={guestMode} onRestore={handleRestoreRevision} />
         </div>
       </section>
     </div>

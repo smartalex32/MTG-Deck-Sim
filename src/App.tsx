@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
-import { ReportView } from "./dashboard/ReportView.tsx";
-import { maxReportBytes, parseReport, type ImportedReport } from "./dashboard/report.ts";
-import { sampleMatchups, sampleResults } from "./dashboard/sample.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { LabView } from "./dashboard/LabView.tsx";
+import type { LabSource } from "./dashboard/lab-model.ts";
+import { groupImportedReports, parseReport, validateReportFileSize, type ImportedReportGroup } from "./dashboard/report.ts";
 import { DecksView } from "./decks/DecksView.tsx";
 import { DeckDialog } from "./decks/SampleFixtures.tsx";
 import type { DeckFixture } from "./decks/sample-fixtures.ts";
@@ -49,16 +49,31 @@ function App() {
   const [presetId, setPresetId] = useState<VariantPresetId>("ffa");
   const [ffaSeats, setFfaSeats] = useState<number>(FFA_DEFAULT_SEATS);
   const [selectedDeck, setSelectedDeck] = useState<DeckFixture | null>(null);
-  const [imported, setImported] = useState<{ report: ImportedReport; fileName: string; revision: number } | null>(null);
+  const [importedGroup, setImportedGroup] = useState<ImportedReportGroup | null>(null);
   const [analysisSource, setAnalysisSource] = useState<AnalysisSourceMode>("sample");
+  const [labSource, setLabSource] = useState<LabSource>("sample");
   const [importError, setImportError] = useState("");
   const [readingReport, setReadingReport] = useState(false);
   const [paletteState, setPaletteState] = useState<PaletteState>(() => initialPaletteState());
   const heading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const importModeRef = useRef<"replace" | "append">("replace");
   const importRevision = useRef(0);
   const lastView = useRef(view);
   const paletteReturnFocus = useRef<HTMLElement | null>(null);
+
+  const imported = useMemo(() => {
+    if (!importedGroup) return null;
+    const first = importedGroup.entries[0];
+    return {
+      report: { ...first.report, summary: importedGroup.combinedSummary },
+      fileName:
+        importedGroup.entries.length === 1
+          ? first.fileName
+          : `${importedGroup.entries.length} grouped reports`,
+      revision: importedGroup.revision,
+    };
+  }, [importedGroup]);
 
   const paletteCommands = useMemo(
     () => buildPaletteCommands({ role: workspace.role, destination: view, hasImportedReport: Boolean(imported) }),
@@ -118,40 +133,69 @@ function App() {
     window.scrollTo(0, 0);
   }, [view, wsView.documentTitle]);
 
+  function triggerReportImport(mode: "replace" | "append" = "replace") {
+    importModeRef.current = mode;
+    fileInput.current?.click();
+  }
+
   async function importFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
+    const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
-    if (!file) return;
+    if (files.length === 0) return;
+    const mode = importModeRef.current;
+    importModeRef.current = "replace";
     const revision = ++importRevision.current;
     setImportError("");
     setReadingReport(true);
     window.location.hash = "lab";
     try {
-      if (file.size > maxReportBytes) throw new Error("The report is larger than 16 MB. Choose a smaller Forge run report.");
-      let contents: string;
-      try {
-        contents = await file.text();
-      } catch {
-        throw new Error("This file could not be opened. Choose a readable local Forge report.");
+      const parsedEntries = [];
+      for (const file of files) {
+        validateReportFileSize(file.name, file.size);
+        let contents: string;
+        try {
+          contents = await file.text();
+        } catch {
+          throw new Error(`"${file.name}" could not be opened. Choose a readable local Forge report.`);
+        }
+        parsedEntries.push({ fileName: file.name, report: parseReport(contents) });
       }
-      const report = parseReport(contents);
+      const nextGroup = groupImportedReports({
+        existing: importedGroup,
+        incoming: parsedEntries,
+        mode,
+        revision,
+      });
       if (revision === importRevision.current) {
-        setImported({ report, fileName: file.name, revision });
+        setImportedGroup(nextGroup);
         setAnalysisSource("import");
+        setLabSource("import");
       }
     } catch (error) {
-      if (revision === importRevision.current) setImportError(error instanceof Error ? error.message : "The report could not be opened.");
+      if (revision === importRevision.current) {
+        setImportError(error instanceof Error ? error.message : "The report could not be opened.");
+        setLabSource("import");
+      }
     } finally {
       if (revision === importRevision.current) setReadingReport(false);
     }
   }
 
-  function showSampleData() {
+  function clearImportedReports() {
     importRevision.current++;
     setReadingReport(false);
-    setImported(null);
+    setImportedGroup(null);
     setAnalysisSource("sample");
+    setLabSource("sample");
     setImportError("");
+  }
+
+  function handleLabSourceChange(nextSource: LabSource) {
+    setLabSource(nextSource);
+    setImportError("");
+    if (nextSource === "sample" || nextSource === "import") {
+      setAnalysisSource(nextSource);
+    }
   }
 
   function runPaletteIntent(command: PaletteCommand) {
@@ -177,14 +221,13 @@ function App() {
       }
       case "setAnalysisSource":
         setAnalysisSource(intent.source);
-        if (intent.source === "sample" && view === "lab") {
-          showSampleData();
-        } else if (view !== "home" && view !== "lab") {
+        setLabSource(intent.source);
+        if (view !== "home" && view !== "lab") {
           window.location.hash = "lab";
         }
         return;
       case "importReport":
-        fileInput.current?.click();
+        triggerReportImport("replace");
         return;
       case "setDepth":
         dispatch({ type: "setDepth", depth: intent.depth });
@@ -207,7 +250,7 @@ function App() {
   }
 
   const tabletopUrl = buildQuickLaunchHref({ presetId, seats: ffaSeats, depth: workspace.depth });
-  const importButton = <button className="button" type="button" disabled={readingReport} onClick={() => fileInput.current?.click()}><Icon name="upload" /> Import report</button>;
+  const importButton = <button className="button" type="button" disabled={readingReport} onClick={() => triggerReportImport("replace")}><Icon name="upload" /> Import report</button>;
 
   return (
     <div className="app-shell" data-depth={workspace.depth} data-density={workspace.density} data-role={workspace.role}>
@@ -246,7 +289,7 @@ function App() {
           <h1 id="page-title" ref={heading} tabIndex={-1}>{wsView.title}</h1>
           {view === "lab" && importButton}
         </header>
-        <input type="file" accept=".json,application/json" aria-label="Import Forge report" ref={fileInput} onChange={importFile} hidden />
+        <input type="file" accept=".json,application/json" multiple aria-label="Import Forge report" ref={fileInput} onChange={importFile} hidden />
         {view === "home" && (
           <HomeView
             depth={workspace.depth}
@@ -264,8 +307,8 @@ function App() {
             onRole={(role) => dispatch({ type: "setRole", role })}
             onOpenPalette={openPalette}
             onInspectDeck={setSelectedDeck}
-            onAnalysisSourceChange={setAnalysisSource}
-            onImportReport={() => fileInput.current?.click()}
+            onAnalysisSourceChange={(next) => { setAnalysisSource(next); setLabSource(next); }}
+            onImportReport={() => triggerReportImport("replace")}
           />
         )}
         {(view === "decks" || view === "import") && <DecksView onInspectFixture={setSelectedDeck} />}
@@ -278,16 +321,16 @@ function App() {
         )}
         {view === "system" && <SystemView depth={workspace.depth} density={workspace.density} role={workspace.role} onDepth={(depth) => dispatch({ type: "setDepth", depth })} onDensity={(density) => dispatch({ type: "setDensity", density })} onRole={(role) => dispatch({ type: "setRole", role })} />}
         {view === "lab" && (
-          <div className="analysis-view">
-            <div className="analysis-source">
-              <div><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span><p>{imported ? "Opened from this device. Reloading clears the report." : "Representative matchups. Import a Forge report to inspect a real run."}</p></div>
-              {imported && <button className="button" type="button" onClick={showSampleData}>Back to sample data</button>}
-            </div>
-            {readingReport && <p className="import-notice" role="status">Reading report…</p>}
-            {importError && <p className="import-notice import-error" role="alert">{importError}{imported && " The previous report is still displayed."}</p>}
-            {imported ? <ReportView key={imported.revision} report={imported.report} fileName={imported.fileName} /> : <SampleAnalysis />}
-            <details className="cli-panel"><summary>Generate a Forge report</summary><p>Run the CLI with a local Java runtime and Forge JAR. Import the resulting <code>report.json</code>.</p><pre>npm run simulate -- --help</pre></details>
-          </div>
+          <LabView
+            depth={workspace.depth}
+            source={labSource}
+            importedGroup={importedGroup}
+            readingReport={readingReport}
+            importError={importError}
+            onSourceChange={handleLabSourceChange}
+            onImportReports={triggerReportImport}
+            onClearImported={clearImportedReports}
+          />
         )}
         <footer className="page-footer"><span>DeckLab <span className="quiet-divider">/</span> In development</span><a href="#system">System</a></footer>
       </main>
@@ -303,37 +346,6 @@ function App() {
         onClose={closePalette}
       />
     </div>
-  );
-}
-
-function SampleAnalysis() {
-  const [filter, setFilter] = useState("all");
-  const matchups = filter === "all" ? sampleMatchups : sampleMatchups.filter((matchup) => matchup.name === filter);
-  const rate = (sampleResults.wins / sampleResults.games * 100).toFixed(1);
-  return (
-    <>
-      <section className="sample-summary" aria-labelledby="sample-title">
-        <div className="section-title"><div><h2 id="sample-title">Mono-Green Landfall</h2><p>Standard <span aria-hidden="true">·</span> Best of one</p></div></div>
-        <dl className="report-metrics">
-          <div><dt>Primary win rate</dt><dd><strong>{rate}%</strong><small>{sampleResults.wins} wins in {sampleResults.games} sample games</small></dd></div>
-          <div><dt>Average game length</dt><dd><strong>7.6</strong><small>Turns per game</small></dd></div>
-          <div><dt>Land drops by turn 4</dt><dd><strong>84%</strong><small>Reached four land drops</small></dd></div>
-          <div><dt>Cards cast per game</dt><dd><strong>8.3</strong><small>Primary deck average</small></dd></div>
-        </dl>
-      </section>
-      <section className="workspace-panel matchup-panel" aria-labelledby="matchups-title">
-        <div className="section-title"><h2 id="matchups-title">Matchup results</h2><label><span className="sr-only">Filter matchup</span><select value={filter} onChange={(event) => setFilter(event.target.value)}><option value="all">All matchups</option>{sampleMatchups.map(({ name }) => <option key={name}>{name}</option>)}</select></label></div>
-        <ul className="matchup-list">{matchups.map((matchup) => {
-          const winRate = matchup.wins / matchup.games * 100;
-          return <li key={matchup.name}><div><h3>{matchup.name}</h3><p>{matchup.archetype} · {matchup.games} sample games</p></div><div className="matchup-bar" aria-hidden="true"><i style={{ width: `${winRate}%` }} /></div><strong>{winRate.toFixed(1)}%</strong><p className="matchup-note">{matchup.note}</p></li>;
-        })}</ul>
-      </section>
-      <section className="workspace-panel evidence-panel" aria-labelledby="evidence-title">
-        <div className="section-title"><h2 id="evidence-title">Hand size after turn five</h2><span className="context-tag">Sample insight</span></div>
-        <p>The sample deck wins less often when it reaches turn five with two cards or fewer in hand.</p>
-        <dl className="evidence-bars">{[["Three or more cards", 57], ["Two or fewer cards", 31]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd><i style={{ "--bar-width": `${value}%` } as CSSProperties} aria-hidden="true" /><b>{value}%</b></dd></div>)}</dl>
-      </section>
-    </>
   );
 }
 

@@ -199,16 +199,13 @@ export function deckCardTotal(draft: DeckDraft): number {
 
 export type TypeFilter = "all" | "creatures" | "ramp" | "interaction" | "lands";
 
-const rampNames = /sol ring|signet|talisman|cultivate|rampant growth|kodama|farseek|mana (?:vault|crypt)|worn powerstone|thought vessel|llanowar|birds of paradise/i;
-const interactionNames = /swords|counterspell|path to exile|swan song|negate|doom blade|cyclonic|beast within|chaos warp|wrath/i;
-
 export function classifyCard(record: CardRecord | undefined): Exclude<TypeFilter, "all"> | "other" {
   if (!record) return "other";
   const type = record.typeLine.toLowerCase();
   if (type.includes("land")) return "lands";
-  if (rampNames.test(record.name)) return "ramp";
+  if (record.roles?.includes("Ramp")) return "ramp";
   if (type.includes("creature")) return "creatures";
-  if (interactionNames.test(record.name) || type.includes("instant")) return "interaction";
+  if (record.roles?.includes("Interaction")) return "interaction";
   return "other";
 }
 

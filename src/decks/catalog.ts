@@ -6,6 +6,19 @@ export type ImageAvailability = "available" | "missing";
 
 export type CardLayout = "normal" | "modal_dfc" | "transform" | "reversible_card" | "split";
 
+export type RoleTag = "Ramp" | "Card draw" | "Interaction" | "Tutor" | "Win con";
+
+export const ROLE_TAGS: readonly RoleTag[] = ["Ramp", "Card draw", "Interaction", "Tutor", "Win con"];
+
+/** Gameplay-level mana metadata, independent of Card printing. Absent = Unknown. */
+export interface CardManaRecord {
+  readonly manaValue: number;
+  /** Mana-cost symbols, e.g. ["2", "G", "G"] or ["X", "U"]. Empty for lands/free spells. */
+  readonly manaSymbols: readonly string[];
+  /** Colors this card can produce as a mana source (empty = none/colorless only). */
+  readonly producedColors: readonly ManaColor[];
+}
+
 export interface CardPrintingRecord {
   readonly printingId: string;
   readonly setCode: string;
@@ -29,6 +42,10 @@ export interface CardRecord {
   readonly allowAnyQuantity: boolean;
   readonly canBeCommander: boolean;
   readonly commanderLegality: CommanderLegality;
+  /** Gameplay-level mana data; undefined when the fixture lacks it (tracked as Unknown). */
+  readonly mana?: CardManaRecord;
+  /** Curated role tags; undefined when not curated (tracked as Unknown), [] when curated with no role. */
+  readonly roles?: readonly RoleTag[];
   readonly defaultPrintingId: string;
   readonly printings: readonly CardPrintingRecord[];
 }

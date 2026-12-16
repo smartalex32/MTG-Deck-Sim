@@ -3,9 +3,59 @@ import {
   type CardCatalog,
   type CardLookupResult,
   type CardPrintingRecord,
+  type CardManaRecord,
   type CardRecord,
   type PrintingHint,
+  type RoleTag,
 } from "./catalog.ts";
+
+type MetaEntry = { mana: CardManaRecord; roles: readonly RoleTag[] };
+const m = (manaValue: number, manaSymbols: string[], producedColors: CardManaRecord["producedColors"] = []): CardManaRecord => ({
+  manaValue,
+  manaSymbols,
+  producedColors,
+});
+
+/** Curated gameplay-level metadata keyed by gameplayId. Cards absent here land in the Unknown bucket. */
+const fixtureMetadata: Readonly<Record<string, MetaEntry>> = {
+  "oracle-aesi": { mana: m(5, ["3", "G", "U"]), roles: ["Card draw", "Ramp"] },
+  "oracle-arcane-signet": { mana: m(2, ["2"], ["W", "U", "B", "R", "G"]), roles: ["Ramp"] },
+  "oracle-bala-ged-recovery": { mana: m(3, ["2", "G"], ["G"]), roles: [] },
+  "oracle-black-lotus": { mana: m(0, [], ["W", "U", "B", "R", "G"]), roles: ["Ramp"] },
+  "oracle-command-tower": { mana: m(0, [], ["W", "U", "B", "R", "G"]), roles: [] },
+  "oracle-counterspell": { mana: m(2, ["U", "U"]), roles: ["Interaction"] },
+  "oracle-cultivate": { mana: m(3, ["2", "G"]), roles: ["Ramp"] },
+  "oracle-elvish-mystic": { mana: m(1, ["G"], ["G"]), roles: ["Ramp"] },
+  "oracle-evolving-wilds": { mana: m(0, [], []), roles: ["Ramp"] },
+  "oracle-forest": { mana: m(0, [], ["G"]), roles: [] },
+  "oracle-giada": { mana: m(2, ["1", "W"]), roles: [] },
+  "oracle-hullbreacher": { mana: m(3, ["2", "U"]), roles: ["Interaction"] },
+  "oracle-island": { mana: m(0, [], ["U"]), roles: [] },
+  "oracle-krenko": { mana: m(4, ["2", "R", "R"]), roles: ["Win con"] },
+  "oracle-lightning-bolt": { mana: m(1, ["R"]), roles: ["Interaction"] },
+  "oracle-llanowar-elves": { mana: m(1, ["G"], ["G"]), roles: ["Ramp"] },
+  "oracle-llanowar-tribe": { mana: m(3, ["G", "G", "G"], ["G"]), roles: ["Ramp"] },
+  "oracle-llanowar-wastes": { mana: m(0, [], ["B", "G"]), roles: [] },
+  "oracle-mountain": { mana: m(0, [], ["R"]), roles: [] },
+  "oracle-muldrotha": { mana: m(6, ["3", "U", "B", "G"]), roles: ["Card draw"] },
+  "oracle-okaun": { mana: m(4, ["2", "R", "R"]), roles: ["Win con"] },
+  "oracle-plains": { mana: m(0, [], ["W"]), roles: [] },
+  "oracle-rampant-growth": { mana: m(2, ["1", "G"]), roles: ["Ramp"] },
+  "oracle-relentless-rats": { mana: m(2, ["1", "B"]), roles: ["Win con"] },
+  "oracle-sol-ring": { mana: m(1, ["1"], []), roles: ["Ramp"] },
+  "oracle-swamp": { mana: m(0, [], ["B"]), roles: [] },
+  "oracle-swords-to-plowshares": { mana: m(1, ["W"]), roles: ["Interaction"] },
+  "oracle-thrasios": { mana: m(2, ["G", "U"]), roles: ["Ramp", "Card draw"] },
+  "oracle-tymna": { mana: m(3, ["1", "W", "B"]), roles: ["Card draw"] },
+  "oracle-wastes": { mana: m(0, [], []), roles: [] },
+  "oracle-wilhelt": { mana: m(4, ["2", "U", "B"]), roles: ["Win con"] },
+  "oracle-yuriko": { mana: m(3, ["1", "U", "B"]), roles: ["Win con"] },
+};
+
+function withMetadata(card: CardRecord): CardRecord {
+  const meta = fixtureMetadata[card.gameplayId];
+  return meta && !card.mana ? { ...card, mana: meta.mana, roles: meta.roles } : card;
+}
 
 const fixtureCards: readonly CardRecord[] = [
   {
@@ -833,7 +883,8 @@ const fixtureCards: readonly CardRecord[] = [
 ];
 
 /** Creates an offline deterministic CardCatalog backed by local fixture cards. */
-export function createFixtureCatalog(cards: readonly CardRecord[] = fixtureCards): CardCatalog {
+export function createFixtureCatalog(inputCards: readonly CardRecord[] = fixtureCards): CardCatalog {
+  const cards = inputCards.map(withMetadata);
   const byId = new Map(cards.map((card) => [card.gameplayId, card]));
   const searchableNames = (card: CardRecord): string[] =>
     [card.name, ...(card.aliases ?? [])].map(normalizeCardName);
