@@ -8,7 +8,7 @@ Ink-graphite surfaces give card artwork a neutral background: `--i0` canvas, `--
 
 ## Contrast and color
 
-Text meets WCAG AA on every ink surface (muted text is at least 4.84:1). Color never carries meaning alone: each semantic color is paired with a sign and a word (for example ◐ In development, ⛔ Blocking). Sky focus rings are always visible.
+Text meets WCAG AA on every ink surface (muted text is at least 4.84:1). Color never carries meaning alone: each semantic color is paired with a sign and a word (for example ◐ In development, ⊘ Blocking). Sky focus rings are always visible.
 
 ## Depth
 
@@ -22,11 +22,19 @@ Essential and blocking regions are never hidden by Depth; blocking regions show 
 
 ## Status pills
 
-The status taxonomy is closed; labels are never invented per screen. Each pill has an icon and a one-line meaning (`STATUS_PILL_CATALOG` in `src/workspace/model.ts`): ◐ In development, ▣ Local autosave, ◇ Sample data, ⇪ Imported report, ◌ Planned multiplayer, ⚑ Standard · Forge fixture, ⚖ House-rule deck, ⛔ Blocking. Together they separate representative data, local saves, imported evidence and unbuilt features.
+The status taxonomy is closed; labels are never invented per screen. Each pill has an icon and a one-line meaning (`STATUS_PILL_CATALOG` in `src/workspace/model.ts`): ◐ In development, ▣ Local autosave, ◇ Sample data, ⇪ Imported report, ◌ Planned multiplayer, ⚑ Standard · Forge fixture, ⚖ House-rule deck, ⊘ Blocking. Together they separate representative data, local saves, imported evidence and unbuilt features.
 
 ## Workspace
 
-Destinations are Home, Decks, Import, Games, Lab and System, reached from a desktop sidebar, tablet header or compact phone tabs, plus a command palette. Home is a hub with quick launch. Decks is a three-pane library and builder with local **Deck revision**s, a printing picker and a client-side **Deck insights** rail. Import is a line-by-line review with highlighting. Games previews the **Planned multiplayer** lobby and Saved games shell. Lab frames Forge simulation with sample or imported-report provenance. System explains Depth.
+Destinations are Home, Decks, Import, Games, Lab and System, reached from a desktop sidebar, tablet header or compact phone tabs, plus a command palette. One header row carries the page title, search (⌘K) and the Depth dial; there is no breadcrumb or footer, and a Guest preview pill appears only when that role is active. Home is four panels: Start a table, Saved games, Deck drafts and Playtest analysis. Decks is a three-pane library, builder and **Deck insights** rail with local **Deck revision**s and a printing picker; Import replaces those panes while it is open. Games is a private lobby (setup, seating, seats & readiness, invitation, recovery) with Mobile guest and Saved games tabs. Lab frames Forge simulation with sample or imported-report provenance. System explains Depth.
+
+## Layout
+
+On desktop (at least 1024 × 760) every workspace screen and the tabletop fit the viewport: the page never scrolls, and long content scrolls inside its own panel (the Lab games table, the seat list, the deck library). Shorter windows fall back to normal page scrolling, and phones keep a single scrolling column. Text truncates with an ellipsis instead of wrapping inside rows, and badges never wrap.
+
+## Motion
+
+Motion is functional and fast. Every pressable scales to 0.97 on `:active` (160 ms, `--ease-out`). Hover styles apply only on fine pointers (`@media (hover: hover) and (pointer: fine)`), so taps never leave a stuck hover. Easing tokens live in the theme: `--ease-out`, `--ease-in-out` and `--ease-drawer`; nothing uses `ease-in`. Only `transform` and `opacity` (or the `translate` property) animate. Reduced motion removes movement but keeps opacity and colour fades.
 
 ## Tabletop
 

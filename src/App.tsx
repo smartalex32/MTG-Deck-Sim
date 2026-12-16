@@ -132,6 +132,7 @@ function App() {
     lastView.current = view;
     heading.current?.focus();
     window.scrollTo(0, 0);
+    document.querySelector(".view-body")?.scrollTo(0, 0);
   }, [view, wsView.documentTitle]);
 
   function triggerReportImport(mode: "replace" | "append" = "replace") {
@@ -268,33 +269,30 @@ function App() {
             : <a key={key} href={`#${key}`} aria-current={view === key || (key === "decks" && view === "import") ? "page" : undefined}><Icon name={key} /><span>{label}</span></a>)}
         </nav>
         <div className="rail-footer">
-          <button className="rail-jump" type="button" aria-label="Open command palette" title="Command palette (⌘K)" onClick={openPalette}><kbd>⌘K</kbd></button>
           <a className="rail-system" href="#system" aria-current={view === "system" ? "page" : undefined}><Icon name="system" /><span>System</span></a>
         </div>
       </aside>
       <main className="main-content">
-        <div className="top-bar">
-          <p className="breadcrumb" aria-label="Breadcrumb">{wsView.breadcrumb}</p>
-          <span className="status-pill"><span aria-hidden="true">{wsView.persistentPill.icon}</span>{wsView.persistentPill.label}</span>
-          <button className="top-palette-btn" type="button" onClick={openPalette} aria-label="Open command palette">
-            <Icon name="search" />
-            <span>Search or jump to…</span>
-            <kbd>⌘K</kbd>
-          </button>
-          <div className="depth-dial" role="group" aria-label="Depth">
-            {DEPTH_LEVELS.map((level) => <button key={level} type="button" aria-pressed={workspace.depth === level} onClick={() => dispatch({ type: "setDepth", depth: level })}>{DEPTH_NAMES[level]}</button>)}
-          </div>
-          <span className="role-indicator">{wsView.roleLabel}</span>
-        </div>
-        <header className="page-heading">
+        <header className="top-bar">
           <h1 id="page-title" ref={heading} tabIndex={-1}>{wsView.title}</h1>
-          {view === "lab" && importButton}
+          {workspace.role === "guest" && <span className="status-pill role-pill" title="Role preview only changes what this prototype shows.">{wsView.roleLabel}</span>}
+          <div className="top-bar-actions">
+            {view === "lab" && importButton}
+            <button className="top-palette-btn" type="button" onClick={openPalette} aria-label="Open command palette">
+              <Icon name="search" />
+              <span>Search or jump to…</span>
+              <kbd>⌘K</kbd>
+            </button>
+            <div className="depth-dial" role="group" aria-label="Depth" title="Depth: how much detail each screen shows">
+              {DEPTH_LEVELS.map((level) => <button key={level} type="button" aria-pressed={workspace.depth === level} onClick={() => dispatch({ type: "setDepth", depth: level })}>{DEPTH_NAMES[level]}</button>)}
+            </div>
+          </div>
         </header>
         <input type="file" accept=".json,application/json" multiple aria-label="Import Forge report" ref={fileInput} onChange={importFile} hidden />
+        <div className="view-body" data-view={view}>
         {view === "home" && (
           <HomeView
             depth={workspace.depth}
-            density={workspace.density}
             role={workspace.role}
             presetId={presetId}
             ffaSeats={ffaSeats}
@@ -303,16 +301,12 @@ function App() {
             readingReport={readingReport}
             onPresetChange={setPresetId}
             onFfaSeatsChange={(nextSeats) => setFfaSeats(clampFfaSeats(nextSeats))}
-            onDepth={(depth) => dispatch({ type: "setDepth", depth })}
-            onDensity={(density) => dispatch({ type: "setDensity", density })}
-            onRole={(role) => dispatch({ type: "setRole", role })}
-            onOpenPalette={openPalette}
             onInspectDeck={setSelectedDeck}
             onAnalysisSourceChange={(next) => { setAnalysisSource(next); setLabSource(next); }}
             onImportReport={() => triggerReportImport("replace")}
           />
         )}
-        {(view === "decks" || view === "import") && <DecksView onInspectFixture={setSelectedDeck} />}
+        {(view === "decks" || view === "import") && <DecksView onInspectFixture={setSelectedDeck} importRequested={view === "import"} />}
         {view === "games" && <GamesView />}
         {view === "system" && <SystemView depth={workspace.depth} density={workspace.density} role={workspace.role} onDepth={(depth) => dispatch({ type: "setDepth", depth })} onDensity={(density) => dispatch({ type: "setDensity", density })} onRole={(role) => dispatch({ type: "setRole", role })} />}
         {view === "lab" && (
@@ -327,7 +321,7 @@ function App() {
             onClearImported={clearImportedReports}
           />
         )}
-        <footer className="page-footer"><span>DeckLab <span className="quiet-divider">/</span> In development</span><a href="#system">System</a></footer>
+        </div>
       </main>
       {selectedDeck && <DeckDialog deck={selectedDeck} onClose={() => setSelectedDeck(null)} />}
       <CommandPalette

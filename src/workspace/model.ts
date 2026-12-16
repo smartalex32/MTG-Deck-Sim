@@ -114,7 +114,7 @@ export const STATUS_PILL_CATALOG: readonly StatusPill[] = [
   { label: "Planned multiplayer", icon: "◌", meaning: "Not built yet. Shown so you know where it will live." },
   { label: "Standard · Forge fixture", icon: "⚑", meaning: "A bundled Standard deck used by the Forge simulator." },
   { label: "House-rule deck", icon: "⚖", meaning: "Deck construction departs from official format rules." },
-  { label: "Blocking", icon: "⛔", meaning: "Something must be fixed before you can continue." },
+  { label: "Blocking", icon: "⊘", meaning: "Something must be fixed before you can continue." },
 ];
 export const STATUS_PILL_LABELS: readonly string[] = STATUS_PILL_CATALOG.map((pill) => pill.label);
 

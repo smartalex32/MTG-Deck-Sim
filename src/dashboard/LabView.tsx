@@ -344,6 +344,8 @@ export function LabView({
   const clampedPage = Math.min(page, pageCount - 1);
   const pageStart = clampedPage * GAMES_PER_PAGE;
   const visibleGames = vm.filteredGames.slice(pageStart, pageStart + GAMES_PER_PAGE);
+  // Sample runs carry no seeds; an all-dash column is noise.
+  const showSeedColumn = vm.filteredGames.some((game) => game.seed !== null);
   const drawerGame = mobileDrawerGameId ? vm.allGames.find((g) => g.id === mobileDrawerGameId) ?? null : null;
 
   const filterChips: { key: GameFilter; label: string }[] = [
@@ -600,7 +602,7 @@ export function LabView({
             {/* Forge Card Script Warnings Banner */}
             {vm.warnings && (
               <section className="lab-wbar" aria-label="Forge card script warnings">
-                <div className="lab-wbar-copy">
+                <div className="lab-wbar-copy" title={vm.warnings.inclusionNote}>
                   <strong className="lab-lumen">
                     Forge card script warnings · {vm.warnings.warningCount}
                   </strong>
@@ -741,7 +743,7 @@ export function LabView({
                         <th scope="col">Turns</th>
                         <th scope="col">Mulligan</th>
                         <th scope="col">Play / Draw</th>
-                        <th scope="col">Seed</th>
+                        {showSeedColumn && <th scope="col">Seed</th>}
                         <th scope="col">Events</th>
                         <th scope="col">Flags</th>
                         <th scope="col">
@@ -777,9 +779,11 @@ export function LabView({
                               <td className={game.playDrawLabel === NOT_AVAILABLE_IN_REPORT ? "lab-muted-xs" : undefined}>
                                 {game.playDrawLabel}
                               </td>
-                              <td className="lab-mono lab-muted-xs tnum">
-                                {game.seed !== null ? game.seed : "—"}
-                              </td>
+                              {showSeedColumn && (
+                                <td className="lab-mono lab-muted-xs tnum">
+                                  {game.seed !== null ? game.seed : "—"}
+                                </td>
+                              )}
                               <td className="lab-mono lab-muted-xs tnum">
                                 {game.hasTelemetry ? game.telemetryEventCount.toLocaleString() : "—"}
                               </td>
@@ -807,7 +811,7 @@ export function LabView({
                             </tr>
                             {isOpen && (
                               <tr className="lab-detail-row">
-                                <td colSpan={10}>
+                                <td colSpan={showSeedColumn ? 10 : 9}>
                                   <GameTelemetryBody
                                     game={game}
                                     showInstrumentDetails={vm.showInstrumentDetails}

@@ -2,6 +2,9 @@
 // Classic browser script — no ESM syntax. Local single-tab demo that resets on reload.
 const VR = globalThis.DeckLabVariantRules;
 const PREFERENCES_KEY = 'decklab.workspace.preferences.v1';
+// Pluralize card counts ("1 card", "2 cards").
+const cardRules = new Intl.PluralRules('en-US');
+const cardsLabel = (n) => `${n} ${cardRules.select(n) === 'one' ? 'card' : 'cards'}`;
 
 const visualRoot = document.createElement('div');
 visualRoot.id = 'visual-tabletop';
@@ -432,7 +435,7 @@ function zonePile(p, zone, label) {
   const actionAttr = zone === 'library'
     ? (isOwnLibrary ? 'data-v="open-tutor"' : `role="img" title="${p.id !== viewer && T.handAccess(state, viewer, p.id) ? 'Teammate library is private' : 'Library count is public; cards are hidden'}"`)
     : `data-v="open-fan" data-seat="${p.id}" data-zone="${zone}"`;
-  return `<${tag} class="zone-pile ${zone}" ${actionAttr} data-drop="${zone}" data-owner="${p.id}" aria-label="${esc(p.name)} ${label}, ${cards.length} cards">
+  return `<${tag} class="zone-pile ${zone}" ${actionAttr} data-drop="${zone}" data-owner="${p.id}" aria-label="${esc(p.name)} ${label}, ${cardsLabel(cards.length)}">
     <span class="pile-face ${zone === 'library' ? 'pattern' : ''}" aria-hidden="true">${image ? `<img class="pile-image" src="${image}" alt="${esc(v.name)}" draggable="false">` : zone === 'library' ? '✦' : zone === 'graveyard' ? '◇' : '⊘'}</span><span class="pile-count tnum">${cards.length}</span><span>${label}</span></${tag}>`;
 }
 
@@ -482,11 +485,11 @@ function handView(p) {
   const hiddenCount = cards.length - known;
   let subtitle = '';
   if (own) {
-    subtitle = `${cards.length} cards<span class="hint-fine"> · Drag to reorder or play</span><span class="hint-touch"> · Tap a card for actions</span>`;
+    subtitle = `${cardsLabel(cards.length)}<span class="hint-fine"> · Drag to reorder or play</span><span class="hint-touch"> · Tap a card for actions</span>`;
   } else if (teammate) {
-    subtitle = `<span class="cv-text">visible teammate hand</span> · ${cards.length} cards · library stays private`;
+    subtitle = `<span class="cv-text">visible teammate hand</span> · ${cardsLabel(cards.length)} · library stays private`;
   } else {
-    subtitle = `${cards.length} cards · ${revealedToMe ? `${revealedToMe} revealed · ` : ''}${hiddenCount} hidden`;
+    subtitle = `${cardsLabel(cards.length)} · ${revealedToMe ? `${revealedToMe} revealed · ` : ''}${hiddenCount} hidden`;
   }
   return `<section class="hand-dock home-hand" data-drop="hand" data-owner="${p.id}" aria-label="${esc(p.name)} hand"><div class="hand-label"><strong>${own ? 'Your hand' : esc(p.name) + '’s hand'}</strong><span>${subtitle}</span><span class="hand-browse-hint" hidden>Scroll to browse</span><span class="hand-nav" hidden><button type="button" data-v="hand-prev" aria-label="Scroll hand left">‹</button><button type="button" data-v="hand-next" aria-label="Scroll hand right">›</button></span></div><div class="hand-fan">${cards.map((c, i) => `<div class="hand-slot" data-hand-card="${c.id}" style="--fan:${Math.max(cards.length > 10 ? -8 : -12, Math.min(cards.length > 10 ? 8 : 12, (i - (cards.length - 1) / 2) * 3))}deg;--lift:${Math.min(cards.length > 10 ? 6 : 20, Math.abs(i - (cards.length - 1) / 2) * 3)}px">${visualCard(c)}</div>`).join('') || '<span class="empty-lane">No cards in hand</span>'}</div></section>`;
 }
@@ -986,7 +989,7 @@ function renderEliminationMode() {
               return `<div class="owned-row"><strong>${esc(item.label)}</strong><span class="${foreign ? 'cl-text' : 'muted-text'}">${foreign ? `controlled by ${esc(ctrlName)}` : esc(item.zone)}</span></div>`;
             }).join('')}
             ${publicOwned.length > 8 ? `<div class="owned-row"><span>+ ${publicOwned.length - 8} more public cards</span><span class="muted-text">public</span></div>` : ''}
-            ${Object.entries(hiddenByZone).map(([z, count]) => `<div class="owned-row"><strong>${esc(z[0].toUpperCase() + z.slice(1))} · ${count} cards</strong><span class="muted-text">leaves face-down (unidentified)</span></div>`).join('')}
+            ${Object.entries(hiddenByZone).map(([z, count]) => `<div class="owned-row"><strong>${esc(z[0].toUpperCase() + z.slice(1))} · ${cardsLabel(count)}</strong><span class="muted-text">leaves face-down (unidentified)</span></div>`).join('')}
           </div>
           <div class="elim-actions">
             <button type="button" class="btn-danger" data-v="cleanup-self" ${!me || me.status === 'eliminated' ? 'disabled' : ''}>Remove all my cards</button>
@@ -1103,7 +1106,7 @@ function seatStrip(p) {
         } else {
           handVisual = `${'<i class="hb-back"></i>'.repeat(Math.min(hiddenCount, 6))}${'<i class="hb-rev" title="Revealed to you"></i>'.repeat(Math.min(revCount, 4))}<span>${hand.length}${revCount ? ` · ${revCount} revealed` : ' hidden'}</span>`;
         }
-        return `<button type="button" class="sc ${x.id === p.id ? 'on' : ''} ${x.id === viewer ? 'home' : ''} ${x.status !== 'active' ? 'el' : ''} ${x.team ? 'team-' + x.team : ''}" data-v="visit" data-seat="${x.id}" aria-pressed="${x.id === p.id}" aria-label="${esc(x.name)} · ${seatLife(x)} life${poison > 0 ? ` · ${poison} poison` : ''} · ${hand.length} cards in hand">
+        return `<button type="button" class="sc ${x.id === p.id ? 'on' : ''} ${x.id === viewer ? 'home' : ''} ${x.status !== 'active' ? 'el' : ''} ${x.team ? 'team-' + x.team : ''}" data-v="visit" data-seat="${x.id}" aria-pressed="${x.id === p.id}" aria-label="${esc(x.name)} · ${seatLife(x)} life${poison > 0 ? ` · ${poison} poison` : ''} · ${cardsLabel(hand.length)} in hand">
           ${art ? `<img class="sc-art" src="${art}" alt="">` : `<span class="sc-art sc-art-fallback" style="background:${seatColor(x.id)}">${esc(x.name[0])}</span>`}
           <span class="sc-top">
             <strong class="sc-name">${esc(x.name)}${x.id === viewer ? ' <em class="you-tag">YOU</em>' : ''}</strong>
@@ -1729,7 +1732,9 @@ function fitHand() {
   row.style.gridTemplateColumns = carousel ? '' : slots.length > 1 ? `repeat(${slots.length - 1},${step}px) ${size}px` : `${size}px`;
   slots.forEach((card, i) => {
     const distance = i - (carousel ? handBrowse.index : (slots.length - 1) / 2);
-    card.style.left = carousel ? `calc(50% + ${distance * step - size / 2}px)` : '';
+    // Anchor once, then move with the composited `translate` property (not `left`).
+    card.style.left = carousel ? `calc(50% - ${size / 2}px)` : '';
+    card.style.translate = carousel ? `${distance * step}px 0` : '';
     card.style.setProperty('--fan', Math.max(-12, Math.min(12, distance * 3)) + 'deg');
     card.style.setProperty('--lift', Math.min(20, Math.abs(distance) * 3) + 'px');
     card.style.zIndex = carousel ? String(100 - Math.round(Math.abs(distance))) : '';

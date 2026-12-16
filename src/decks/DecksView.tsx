@@ -347,7 +347,7 @@ interface CapturedEntry {
 }
 
 /** Decks workspace: Deck library & builder with local Deck revisions and Card printing picker. */
-export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckFixture) => void }) {
+export function DecksView({ onInspectFixture, importRequested = false }: { onInspectFixture: (deck: DeckFixture) => void; importRequested?: boolean }) {
   const storage = useMemo(() => createBrowserDraftStorage(), []);
   const revisionStorage = useMemo(() => createBrowserRevisionStorage(), []);
   const initialDrafts = useMemo(() => storage.loadDrafts(), [storage]);
@@ -366,7 +366,13 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const [statusMessage, setStatusMessage] = useState("");
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
-  const [showImport, setShowImport] = useState(false);
+  const [showImport, setShowImportState] = useState(importRequested);
+  // #import opens the import mode; leaving it returns the URL to #decks.
+  useEffect(() => { if (importRequested) setShowImportState(true); }, [importRequested]);
+  function setShowImport(open: boolean) {
+    setShowImportState(open);
+    if (!open && window.location.hash === "#import") window.location.hash = "decks";
+  }
   const [mobilePane, setMobilePane] = useState<"list" | "builder">("list");
   const [printingTarget, setPrintingTarget] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -688,19 +694,13 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
 
   return (
     <div className="decks-stack decks-atlas">
-      <section className="workspace-panel deck-lab" aria-labelledby="commander-drafts-title">
-        <div className="section-title">
-          <div>
-            <h2 id="commander-drafts-title">Deck library &amp; builder</h2>
-            <p>Paste a list, build with the fixture catalog, and capture a Game deck copy for play.</p>
-          </div>
-          <div className="role-switcher" role="group" aria-label="Import player role">
-            <button type="button" className={!guestMode ? "button primary" : "button"} aria-pressed={!guestMode} onClick={() => handleRoleChange("account")}>
-              Signed-in
-            </button>
-            <button type="button" className={guestMode ? "button primary" : "button"} aria-pressed={guestMode} onClick={() => handleRoleChange("guest")}>
-              Guest preview
-            </button>
+      <section className="deck-lab" aria-labelledby="commander-drafts-title">
+        <div className="view-toolbar">
+          <h2 id="commander-drafts-title" className="sr-only">Deck library &amp; builder</h2>
+          <p className="lobby-tagline">Paste a list, build with the fixture catalog, and capture a Game deck copy for play.</p>
+          <div className="segmented role-switcher" role="group" aria-label="Import player role">
+            <button type="button" aria-pressed={!guestMode} onClick={() => handleRoleChange("account")}>Signed-in</button>
+            <button type="button" aria-pressed={guestMode} onClick={() => handleRoleChange("guest")}>Guest preview</button>
           </div>
         </div>
 
@@ -733,6 +733,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
           />
         )}
 
+        {!showImport && (
         <div className="deck-lab-grid" data-mobile-pane={mobilePane}>
           <aside className="deck-library" aria-label="Deck library">
             <div className="deck-library-head">
@@ -742,23 +743,23 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 <button type="button" className="button small-button" disabled={guestMode} onClick={handleBlank}>Blank</button>
               </div>
             </div>
-            <div className="chip-row" role="group" aria-label="Filter Deck library">
+            {libraryEntries.length > 0 && <div className="chip-row" role="group" aria-label="Filter Deck library">
               {libraryFilters.map(([key, label]) => (
                 <button key={key} type="button" className="chip" aria-pressed={libraryFilter === key} onClick={() => setLibraryFilter(key)}>
                   {label} <span>{filterCounts[key]}</span>
                 </button>
               ))}
-            </div>
+            </div>}
 
             <div className="library-pinned">
-              <h3>Pinned</h3>
+              <h3>Pinned Forge fixtures</h3>
               <ul className="deck-list deck-list-pinned">
                 {deckFixtures.map((fixture) => (
                   <li key={fixture.name}>
                     <img src={fixture.art} alt="" width="40" height="45" />
                     <div>
                       <h4>{fixture.name}</h4>
-                      <p>Standard · Forge fixture</p>
+                      <p>Standard · {fixture.type}</p>
                     </div>
                     <button type="button" className="button small-button" aria-label={`View decklist for ${fixture.name}`} onClick={() => onInspectFixture(fixture)}>
                       View
@@ -797,7 +798,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                         <small>
                           {entry.totalCards}/100 · {entry.unresolvedCount} unresolved
                           {history ? ` · r${latestRevision(history).revision}` : ""}
-                          {captured ? ` · 🔒 Game copy${captured.revision === null ? "" : ` r${captured.revision}`}` : ""}
+                          {captured ? ` · Game copy${captured.revision === null ? "" : ` r${captured.revision}`}` : ""}
                         </small>
                         <small>{entry.ready ? "Ready" : "Draft"}{entry.houseRule ? " · House-rule deck" : ""}</small>
                       </span>
@@ -810,7 +811,8 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                   </li>
                 );
               })}
-              {visibleEntries.length === 0 && <li className="library-empty">No decks match this filter.</li>}
+              {libraryEntries.length === 0 && <li className="library-empty">No drafts yet. Import a pasted list or start a blank deck.</li>}
+              {libraryEntries.length > 0 && visibleEntries.length === 0 && <li className="library-empty">No drafts match this filter.</li>}
             </ul>
 
             {guestMode && (
@@ -826,7 +828,12 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
           <div className="deck-builder">
             {!activeDraft || !activeReadiness ? (
               <div className="builder-empty">
-                <p>Select a deck from the library, or import a list to start building.</p>
+                <h3>No deck open</h3>
+                <p>Pick a draft from the library, or start one here.</p>
+                <div className="builder-empty-actions">
+                  <button type="button" className="button primary" onClick={() => setShowImport(true)}>Import pasted list</button>
+                  <button type="button" className="button" disabled={guestMode} onClick={handleBlank}>Start blank</button>
+                </div>
               </div>
             ) : (
               <>
@@ -1044,6 +1051,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
           />
           <DeckInsights variant="sheet" draft={activeDraft} catalog={fixtureCatalog} currentRevision={activeRevision} gameCopyRevision={null} guest={guestMode} onRestore={handleRestoreRevision} />
         </div>
+        )}
       </section>
     </div>
   );

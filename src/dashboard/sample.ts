@@ -103,8 +103,12 @@ export const sampleMatchups: readonly SampleMatchupRecord[] = [
 ] as const;
 
 export const sampleResults = sampleMatchups.reduce(
-  (total, matchup) => ({ games: total.games + matchup.games, wins: total.wins + matchup.wins }),
-  { games: 0, wins: 0 },
+  (total, matchup) => ({
+    games: total.games + matchup.games,
+    wins: total.wins + matchup.wins,
+    decisive: total.decisive + matchup.wins + matchup.losses,
+  }),
+  { games: 0, wins: 0, decisive: 0 },
 );
 
 export interface SampleGameRecord {

@@ -26,8 +26,9 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
 export function SystemView({ depth, density, role, onDepth, onDensity, onRole }: SystemViewProps) {
   return (
     <div className="system-view">
+      <div className="system-col">
       <section className="workspace-panel" aria-labelledby="prefs-title">
-        <div className="section-title"><h2 id="prefs-title">Preferences</h2><span className="context-tag">Local autosave</span></div>
+        <div className="section-title"><h2 id="prefs-title">Preferences</h2><span className="status-pill status-pill-compact" title="Changes are saved in this browser only."><span aria-hidden="true">▣</span>Local autosave</span></div>
         <Segmented label="Depth" value={depth} onChange={onDepth} options={DEPTH_LEVELS.map((level) => ({ value: level, label: DEPTH_NAMES[level] }))} />
         <Segmented label="Density" value={density} onChange={onDensity} options={DENSITY_MODES.map((mode) => ({ value: mode, label: mode === "comfort" ? "Comfort" : "Compact" }))} />
         <Segmented label="Role preview" value={role} onChange={onRole} options={ROLE_PREVIEWS.map((option) => ({ value: option, label: ROLE_LABELS[option] }))} />
@@ -40,6 +41,8 @@ export function SystemView({ depth, density, role, onDepth, onDensity, onRole }:
         </dl>
         <p className="setting-note">Anything that blocks you is always shown, even at Calm.</p>
       </section>
+      </div>
+      <div className="system-col">
       <section className="workspace-panel" aria-labelledby="legend-title">
         <div className="section-title"><h2 id="legend-title">Status legend</h2></div>
         <ul className="legend-list">
@@ -50,6 +53,7 @@ export function SystemView({ depth, density, role, onDepth, onDensity, onRole }:
         <div className="section-title"><h2 id="credits-title">Credits</h2></div>
         <p className="setting-note">Card art is stored locally. <a href="tabletop/tabletop-art/README.md">Card art credits</a></p>
       </section>
+      </div>
     </div>
   );
 }
