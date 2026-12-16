@@ -25,3 +25,26 @@ test("the tabletop prototype can be shipped verbatim", () => {
   const html = readFileSync(resolve(dir, "tabletop.prototype.html"), "utf8");
   assert.deepEqual(staticPageProblems(html, (ref) => existsSync(resolve(dir, ref))), []);
 });
+
+test("tabletop prototype loads Verdigris Atlas theme and classic variant rules without ESM syntax", () => {
+  const dir = resolve("src/prototypes");
+  const html = readFileSync(resolve(dir, "tabletop.prototype.html"), "utf8");
+  const refs = localReferences(html);
+  assert.ok(refs.includes("decklab-theme.css"), "tabletop must load decklab-theme.css");
+  assert.ok(refs.includes("tabletop-variant-rules.js"), "tabletop must load tabletop-variant-rules.js");
+  assert.ok(refs.includes("tabletop-visual.js"), "tabletop must load tabletop-visual.js");
+  assert.ok(refs.includes("tabletop-redesign.css"), "tabletop must load tabletop-redesign.css");
+
+  for (const ref of refs.filter((r) => r.endsWith(".js"))) {
+    const js = readFileSync(resolve(dir, ref), "utf8");
+    assert.equal(/^\s*(?:import|export)\b/m.test(js), false, `${ref} must stay a classic script`);
+  }
+
+  const visualJs = readFileSync(resolve(dir, "tabletop-visual.js"), "utf8");
+  assert.match(visualJs, /full table on desktop\/tablet/);
+  assert.match(visualJs, /visible teammate hand/);
+  assert.match(visualJs, /Demo: mark/);
+  assert.match(visualJs, /decklab\.workspace\.preferences\.v1/);
+  assert.equal(/Simulate:\s/i.test(visualJs), false, "Pinnacle demo must never use Simulate");
+  assert.equal(/shared hand/i.test(visualJs), false, "Giant teammate visibility must use visible teammate hand");
+});

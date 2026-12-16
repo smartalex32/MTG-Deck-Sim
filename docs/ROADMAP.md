@@ -10,6 +10,14 @@ The canonical decision map is [Map the Commander deck workspace and private mult
 
 The phases below retain the original simulation-track plan and historical findings. The CLI and browser dashboard are in development. Server-side simulation integration and a job queue remain planned work.
 
+## Verdigris Atlas workspace — In development
+
+The unified workspace (Home, Decks, Import, Games, Lab, System), Deck revisions and Deck insights (local, client-side), the Import review, the **Planned multiplayer** lobby and Saved games preview shell, the Playtest Lab with imported `report.json` provenance, and the eight-mode tabletop with a mobile companion are all **In development**. None is released: there is no multiplayer service, server persistence, account system or automated rules resolution. Forge stays an external process (ADR 0001).
+
+### Issue #14 reconciliation
+
+[#14](https://github.com/smartalex32/MTG-Deck-Sim/issues/14) asked for the navigation and In development treatment of every feature. Verdigris Atlas answers it: a sidebar/header/tab navigation with a command palette; the closed status-pill set (In development, Local autosave, Sample data, Imported report, Planned multiplayer, Standard · Forge fixture, House-rule deck, Blocking) separates historical CLI evidence and sample figures from imported or locally saved data; and this roadmap and the README carry the readiness statement. Issue #14 stays open until the owner confirms the treatment.
+
 ## Phase 0 — Forge Feasibility Spike
 
 Build a containerized TypeScript CLI prototype—not the web app—that runs repeated 1v1 Standard AI-vs-AI games through a pinned Forge release. This spike determines whether Forge can serve as a process-isolated dependency for Phase 1.

@@ -73,10 +73,18 @@ function isValidDraft(value: unknown): value is DeckDraft {
   );
 }
 
+/** window.localStorage can itself throw (e.g. blocked site data), so look it up defensively. */
+function defaultLocalStorage(): Pick<Storage, "getItem" | "setItem"> | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Persists signed-in Commander Deck drafts locally on the device. */
 export function createBrowserDraftStorage(
-  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined =
-    typeof window !== "undefined" ? window.localStorage : null,
+  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined = defaultLocalStorage(),
 ): DeckDraftStorage {
   return {
     loadDrafts(): readonly DeckDraft[] {

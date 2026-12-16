@@ -1,4 +1,37 @@
 import type { CardCatalog, CardRecord, ManaColor, PrintingHint } from "./catalog.ts";
+import {
+  buildImportLineAccounting,
+  extractRawLinePrintingHint,
+  filterAccountedLines,
+  parseDecklistLine,
+  type AccountedBucket,
+  type AccountedDisplayStatus,
+  type AccountedFilter,
+  type HighlightToken,
+  type HighlightTokenKind,
+  type ImportAccountedLine,
+  type ImportLineAccounting,
+  type ImportLineCounts,
+  type ParsedDecklistLine,
+  type ParsedLineKind,
+} from "./import-highlight.ts";
+
+export {
+  buildImportLineAccounting,
+  extractRawLinePrintingHint,
+  filterAccountedLines,
+  parseDecklistLine,
+  type AccountedBucket,
+  type AccountedDisplayStatus,
+  type AccountedFilter,
+  type HighlightToken,
+  type HighlightTokenKind,
+  type ImportAccountedLine,
+  type ImportLineAccounting,
+  type ImportLineCounts,
+  type ParsedDecklistLine,
+  type ParsedLineKind,
+};
 
 export type ImportRole = "account" | "guest";
 
@@ -127,32 +160,6 @@ export interface GameDeckCopy {
   readonly isHouseRuleDeck: boolean;
 }
 
-const sectionAliases: ReadonlyArray<readonly [RegExp, DeckSection]> = [
-  [/^(?:commanders?|commander\s+zone)$/i, "commander"],
-  [/^(?:deck|main|mainboard|maindeck|main\s+deck)$/i, "mainboard"],
-  [/^sideboard$/i, "sideboard"],
-  [/^(?:maybeboard|considering)$/i, "maybeboard"],
-];
-
-function parseSectionHeader(line: string): DeckSection | null {
-  const cleaned = line
-    .trim()
-    .replace(/^\/\/\s*/, "")
-    .replace(/^#\s*/, "")
-    .replace(/^\[([^\]]+)\]$/, "$1")
-    .replace(/:$/, "")
-    .trim();
-  if (!cleaned) return null;
-  for (const [pattern, section] of sectionAliases) {
-    if (pattern.test(cleaned)) return section;
-  }
-  return null;
-}
-
-function isCommentLine(line: string): boolean {
-  return line.startsWith("//") || line.startsWith("#");
-}
-
 let generatedIdCounter = 0;
 
 function nextGeneratedId(prefix: string): string {
@@ -160,52 +167,6 @@ function nextGeneratedId(prefix: string): string {
   if (uuid) return `${prefix}-${uuid}`;
   generatedIdCounter += 1;
   return `${prefix}-${Date.now()}-${generatedIdCounter}`;
-}
-
-function stripTrailingMarkers(text: string): {
-  readonly body: string;
-  readonly commanderTag: boolean;
-} {
-  let body = text.trim().replace(/[ \t]+/g, " ");
-  let commanderTag = false;
-
-  while (true) {
-    const before = body;
-    body = body.replace(/\s+\*(?:CMDR|Commander)\*\s*$/i, () => {
-      commanderTag = true;
-      return "";
-    });
-    body = body.replace(/\s+#Commander\b\s*$/i, () => {
-      commanderTag = true;
-      return "";
-    });
-    body = body.replace(/\s+\*(?:F|E|Foil|Etched)\*\s*$/i, "");
-    body = body.replace(/\s+\^[^^]+\^\s*$/, "");
-    body = body.replace(/\s+\[([^\]]+)\]\s*$/, (_match, inner: string) => {
-      if (/^commander(?:\{[^}]*\})?$/i.test(inner.trim())) commanderTag = true;
-      return "";
-    });
-    if (body === before) break;
-  }
-
-  return { body: body.trim(), commanderTag };
-}
-
-function extractPrintingHint(text: string): {
-  readonly cardQuery: string;
-  readonly printingHint?: PrintingHint;
-} {
-  const withParen = /^(.*?)\s+\(([A-Za-z0-9]{2,6})\)(?:\s+([A-Za-z0-9-]+))?$/.exec(text.trim());
-  if (withParen && withParen[1].trim()) {
-    return {
-      cardQuery: withParen[1].trim(),
-      printingHint: {
-        setCode: withParen[2].toUpperCase(),
-        ...(withParen[3] ? { collectorNumber: withParen[3] } : {}),
-      },
-    };
-  }
-  return { cardQuery: text.trim() };
 }
 
 function buildResolvedPrintings(
@@ -236,107 +197,49 @@ export function reviewPastedDecklist(
 
   for (let index = 0; index < lines.length; index += 1) {
     const rawLine = lines[index];
-    const trimmed = rawLine.trim();
-    if (!trimmed) continue;
+    const lineNumber = index + 1;
+    const parsed = parseDecklistLine(rawLine, lineNumber, currentSection);
 
-    const sectionHeader = parseSectionHeader(trimmed);
-    if (sectionHeader) {
-      currentSection = sectionHeader;
+    if (parsed.kind === "section_header") {
+      currentSection = parsed.section;
       continue;
     }
-
-    if (isCommentLine(trimmed)) continue;
+    if (parsed.kind !== "card") continue;
 
     entryCounter += 1;
-    const entryId = `line-${index + 1}-${entryCounter}`;
-    const lineNumber = index + 1;
+    const entryId = `line-${lineNumber}-${entryCounter}`;
+    const effectiveHint = role === "guest" ? undefined : parsed.printingHint;
 
-    const badNumberPrefix = /^(-?\d+\.\d+|-\d+|0+)x?(?:\s+(.*))?$/i.exec(trimmed);
-    if (badNumberPrefix) {
-      const rest = (badNumberPrefix[2] ?? "").trim();
-      const { body, commanderTag } = stripTrailingMarkers(rest);
-      const { cardQuery, printingHint } = extractPrintingHint(body);
+    if (parsed.quantity === null) {
       entries.push({
         entryId,
         lineNumber,
         rawLine,
-        section: currentSection,
+        section: parsed.section,
         quantity: null,
-        cardQuery,
-        commander: currentSection === "commander" || commanderTag,
-        ...(role === "account" && printingHint ? { printingHint } : {}),
-        status: "invalid",
-        gameplayId: null,
-        resolvedName: null,
-        printingIds: [],
-        candidates: [],
-        reason: "Quantity must be a whole number from 1 to 999.",
-        removed: false,
-      });
-      continue;
-    }
-
-    const qtyMatch = /^(\d+)x?\s+(.+)$/i.exec(trimmed);
-    if (!qtyMatch) {
-      const { body, commanderTag } = stripTrailingMarkers(trimmed);
-      const { cardQuery, printingHint } = extractPrintingHint(body);
-      entries.push({
-        entryId,
-        lineNumber,
-        rawLine,
-        section: currentSection,
-        quantity: null,
-        cardQuery,
-        commander: currentSection === "commander" || commanderTag,
-        ...(role === "account" && printingHint ? { printingHint } : {}),
-        status: "invalid",
-        gameplayId: null,
-        resolvedName: null,
-        printingIds: [],
-        candidates: [],
-        reason: "Missing or invalid leading card quantity.",
-        removed: false,
-      });
-      continue;
-    }
-
-    const quantity = Number(qtyMatch[1]);
-    const remainder = qtyMatch[2].trim();
-    const { body, commanderTag } = stripTrailingMarkers(remainder);
-    const { cardQuery, printingHint } = extractPrintingHint(body);
-    const commander = currentSection === "commander" || commanderTag;
-    const effectiveHint = role === "guest" ? undefined : printingHint;
-
-    if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 999) {
-      entries.push({
-        entryId,
-        lineNumber,
-        rawLine,
-        section: currentSection,
-        quantity: null,
-        cardQuery,
-        commander,
+        cardQuery: parsed.cardQuery,
+        commander: parsed.commander,
         ...(effectiveHint ? { printingHint: effectiveHint } : {}),
         status: "invalid",
         gameplayId: null,
         resolvedName: null,
         printingIds: [],
         candidates: [],
-        reason: "Quantity must be a whole number from 1 to 999.",
+        reason: parsed.quantityError ?? "Missing or invalid leading card quantity.",
         removed: false,
       });
       continue;
     }
 
-    if (!cardQuery) {
+    if (!parsed.cardQuery) {
       entries.push({
         entryId,
         lineNumber,
         rawLine,
-        section: currentSection,
-        quantity,
+        section: parsed.section,
+        quantity: parsed.quantity,
         cardQuery: "",
-        commander,
+        commander: parsed.commander,
         status: "invalid",
         gameplayId: null,
         resolvedName: null,
@@ -348,21 +251,21 @@ export function reviewPastedDecklist(
       continue;
     }
 
-    const lookup = catalog.lookupByName(cardQuery);
+    const lookup = catalog.lookupByName(parsed.cardQuery);
     if (lookup.status === "exact") {
       entries.push({
         entryId,
         lineNumber,
         rawLine,
-        section: currentSection,
-        quantity,
-        cardQuery,
-        commander,
+        section: parsed.section,
+        quantity: parsed.quantity,
+        cardQuery: parsed.cardQuery,
+        commander: parsed.commander,
         ...(effectiveHint ? { printingHint: effectiveHint } : {}),
         status: "resolved",
         gameplayId: lookup.card.gameplayId,
         resolvedName: lookup.card.name,
-        printingIds: buildResolvedPrintings(lookup.card, quantity, role, effectiveHint, catalog),
+        printingIds: buildResolvedPrintings(lookup.card, parsed.quantity, role, effectiveHint, catalog),
         candidates: [lookup.card],
         reason: null,
         removed: false,
@@ -372,10 +275,10 @@ export function reviewPastedDecklist(
         entryId,
         lineNumber,
         rawLine,
-        section: currentSection,
-        quantity,
-        cardQuery,
-        commander,
+        section: parsed.section,
+        quantity: parsed.quantity,
+        cardQuery: parsed.cardQuery,
+        commander: parsed.commander,
         ...(effectiveHint ? { printingHint: effectiveHint } : {}),
         status: "ambiguous",
         gameplayId: null,
@@ -390,17 +293,17 @@ export function reviewPastedDecklist(
         entryId,
         lineNumber,
         rawLine,
-        section: currentSection,
-        quantity,
-        cardQuery,
-        commander,
+        section: parsed.section,
+        quantity: parsed.quantity,
+        cardQuery: parsed.cardQuery,
+        commander: parsed.commander,
         ...(effectiveHint ? { printingHint: effectiveHint } : {}),
         status: "unknown",
         gameplayId: null,
         resolvedName: null,
         printingIds: [],
         candidates: [],
-        reason: `Card "${cardQuery}" was not found in the catalog.`,
+        reason: `Card "${parsed.cardQuery}" was not found in the catalog.`,
         removed: false,
       });
     }
@@ -409,35 +312,48 @@ export function reviewPastedDecklist(
   return { role, entries };
 }
 
-/** Rebinds an existing ImportPreview to a new player role while preserving repairs, removals, and commander choices. */
+/**
+ * Rebinds an existing ImportPreview to a new player role while preserving repairs,
+ * removals, and commander choices. Upgrading from Guest to Account restores printing
+ * hints from each entry's original pasted line when `restoreHints` is enabled (default).
+ */
 export function changePreviewRole(
   preview: ImportPreview,
   nextRole: ImportRole,
   catalog: CardCatalog,
+  options?: { readonly restoreHints?: boolean },
 ): ImportPreview {
   if (preview.role === nextRole) return preview;
+  const restoreHints = options?.restoreHints !== false;
+
   return {
     role: nextRole,
     entries: preview.entries.map((entry) => {
-      if (entry.status !== "resolved" || !entry.gameplayId || !isValidQuantity(entry.quantity)) {
-        if (nextRole === "guest" && entry.printingHint) {
-          const { printingHint: _ignored, ...rest } = entry;
-          return rest;
-        }
-        return entry;
-      }
-      const card = catalog.getByGameplayId(entry.gameplayId);
-      if (!card) return entry;
       if (nextRole === "guest") {
         const { printingHint: _ignored, ...rest } = entry;
+        if (entry.status !== "resolved" || !entry.gameplayId || !isValidQuantity(entry.quantity)) {
+          return rest;
+        }
+        const card = catalog.getByGameplayId(entry.gameplayId);
+        if (!card) return rest;
         return {
           ...rest,
           printingIds: buildResolvedPrintings(card, entry.quantity, "guest", undefined, catalog),
         };
       }
+
+      // Upgrading to Account: restore printing hint from the original pasted line when still in session.
+      const restoredHint = entry.printingHint ?? (restoreHints ? extractRawLinePrintingHint(entry.rawLine) : undefined);
+      const withHint: ImportReviewEntry = restoredHint ? { ...entry, printingHint: restoredHint } : entry;
+
+      if (entry.status !== "resolved" || !entry.gameplayId || !isValidQuantity(entry.quantity)) {
+        return withHint;
+      }
+      const card = catalog.getByGameplayId(entry.gameplayId);
+      if (!card) return withHint;
       return {
-        ...entry,
-        printingIds: buildResolvedPrintings(card, entry.quantity, "account", entry.printingHint, catalog),
+        ...withHint,
+        printingIds: buildResolvedPrintings(card, entry.quantity, "account", restoredHint, catalog),
       };
     }),
   };
