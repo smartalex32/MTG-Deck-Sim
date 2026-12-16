@@ -4,7 +4,7 @@ The workspace and tabletop share Gemini’s Obsidian Felt & Burnished Brass pale
 
 ## Workspace
 
-The first screen opens a manual Commander sample table with a selected preset. The card fan shows the local card art used at the table. Decks lists the two pinned Standard fixtures, and Simulations shows sample analysis or an imported local Forge report. Navigation uses a desktop sidebar, tablet header, and compact phone tabs.
+The first screen opens a manual Commander sample table with a selected preset. The card fan shows the local card art used at the table. Decks includes Commander pasted-list import, line-by-line review/repair, per-copy **Card printing** selection (or **Guest** default art), **House-rule deck** notices, and immutable **Game deck copy** readiness alongside the two pinned Standard fixtures. Simulations shows sample analysis or an imported local Forge report. Navigation uses a desktop sidebar, tablet header, and compact phone tabs.
 
 ## Tabletop
 

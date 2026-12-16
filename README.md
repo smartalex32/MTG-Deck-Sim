@@ -6,11 +6,12 @@ A Magic: The Gathering workspace for deck analysis and local manual Commander pl
 
 **DeckLab is in development.** The web workspace includes a playtest dashboard and a manual Commander tabletop. Both run in the browser from the same static build.
 
-- **Dashboard.** Explore the sample matchup suite and its decklist. Import a local Forge `report.json` to see real outcomes, turns, telemetry, warnings, and individual games. The browser reads the file locally, calculates metrics from its game records, and clears it when the page reloads.
+- **Dashboard.** Explore the sample matchup suite and the two pinned Standard fixtures. Import a local Forge `report.json` to see real outcomes, turns, telemetry, warnings, and individual games. The browser reads the file locally, calculates metrics from its game records, and clears it when the page reloads.
+- **Commander Deck drafts (In development).** Paste plain-text Commander decklists into the Decks workspace, preview every line without silent drops, repair unknown or ambiguous cards against a local fixture catalog, surface non-blocking **House-rule deck** construction warnings, choose per-copy or bulk **Card printing**s for signed-in drafts (or enforce deterministic default art in **Guest** paste mode), autosave locally on this device, export plain text, and capture an immutable **Game deck copy** at readiness.
 - **Tabletop.** Try sample Commander games, including team and Pinnacle presets. Scout seats, manage cards and zones, adjust life, and resolve effects manually. State lives in one browser tab and resets on reload.
 - **Forge CLI.** Run seeded isolated or batched games and emit JSON reports with deck provenance, outcomes, performance, and optional telemetry. Forge remains a separate Java process.
 
-Private multiplayer, deck-library persistence, and browser-launched Forge jobs are future work. See the [Commander planning map](https://github.com/smartalex32/MTG-Deck-Sim/issues/4).
+Private multiplayer, live external card-catalog synchronization, account-backed **Deck library** persistence, loading captured **Game deck copy** snapshots into the tabletop, and browser-launched Forge jobs are future work. See the [Commander planning map](https://github.com/smartalex32/MTG-Deck-Sim/issues/4).
 
 ## Running DeckLab
 

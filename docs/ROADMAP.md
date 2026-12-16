@@ -68,8 +68,8 @@ Turn the validated simulation spike into the first usable deck-analysis workspac
 
 ### Progress
 
-- **In development — browser workspace:** The responsive dashboard and manual Commander tabletop share one static build. The dashboard includes representative matchup data, the fixture decklist, and local Forge report import with outcome, telemetry, and per-game views.
-- **Current limitation:** Forge execution remains in the CLI. The browser experience has no backing API, job queue, account service, or persisted multiplayer games.
+- **In development — browser workspace:** The responsive dashboard and manual Commander tabletop share one static build. The workspace includes Commander pasted-decklist import/review/repair into locally autosaved **Deck draft**s (with **House-rule deck** warnings, per-copy **Card printing**s, **Guest** default-art enforcement, and immutable **Game deck copy** capture using an offline fixture catalog), representative matchup data, pinned fixture decklists, and local Forge report import with outcome, telemetry, and per-game views.
+- **Current limitation:** Forge execution remains in the CLI. The browser experience has no backing API, job queue, live card-catalog provider sync, account service, or persisted multiplayer games.
 
 ### Original simulation track — future work
 
