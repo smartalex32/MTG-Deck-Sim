@@ -1,3 +1,4 @@
+import { GamesView } from "./workspace/GamesView.tsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { LabView } from "./dashboard/LabView.tsx";
 import type { LabSource } from "./dashboard/lab-model.ts";
@@ -312,13 +313,7 @@ function App() {
           />
         )}
         {(view === "decks" || view === "import") && <DecksView onInspectFixture={setSelectedDeck} />}
-        {view === "games" && (
-          <section className="workspace-panel" aria-labelledby="games-title">
-            <div className="section-title"><h2 id="games-title">Multiplayer games</h2><span className="status-pill"><span aria-hidden="true">◌</span>Planned multiplayer</span></div>
-            <p className="setting-note">Shared tables are not built yet. Use the local sample table from Home or Table in the meantime.</p>
-            <a className="button primary" href={tabletopUrl}>Open tabletop <Icon name="arrow" /></a>
-          </section>
-        )}
+        {view === "games" && <GamesView />}
         {view === "system" && <SystemView depth={workspace.depth} density={workspace.density} role={workspace.role} onDepth={(depth) => dispatch({ type: "setDepth", depth })} onDensity={(density) => dispatch({ type: "setDensity", density })} onRole={(role) => dispatch({ type: "setRole", role })} />}
         {view === "lab" && (
           <LabView

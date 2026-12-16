@@ -2074,3 +2074,69 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Games lobby (#39) */
+.games-lobby { display: grid; gap: 14px; min-width: 0; }
+.lobby-tagline { margin: 4px 0 0; font-weight: 700; color: var(--t1); }
+.lobby-view-toggle { margin-top: 10px; }
+.lobby-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.lobby-seats { grid-column: 1 / -1; }
+.lobby-preset-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0; }
+.lobby-preset { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--ln2); border-radius: 8px; background: var(--i1); color: var(--t1); text-align: left; }
+.lobby-preset span { color: var(--t2); font-size: .74rem; }
+.lobby-preset[aria-pressed="true"] { border-color: var(--v); box-shadow: inset 0 0 0 1px var(--v); }
+.lobby-stepper { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.lobby-stepper button { min-width: 44px; min-height: 44px; border: 1px solid var(--ln2); border-radius: 8px; background: var(--i1); color: var(--t1); font-size: 1.1rem; }
+.lobby-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.lobby-rules label, .lobby-deck-pick, .lobby-step label { display: grid; gap: 4px; font-size: .75rem; color: var(--t2); }
+.lobby-rules input, .lobby-deck-pick select, .lobby-step textarea { min-height: 40px; padding: 6px 8px; border: 1px solid var(--ln2); border-radius: 6px; background: var(--i1); color: var(--t1); font: inherit; }
+.lobby-lumen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 0; padding: 8px 10px; border: 1px solid rgba(241, 196, 109, .5); border-radius: 8px; background: rgba(241, 196, 109, .1); color: var(--t1); font-size: .8rem; }
+.lobby-lumen strong { color: var(--l); }
+.lobby-lumen button { min-height: 36px; border: 1px solid var(--ln2); border-radius: 6px; background: var(--i1); color: var(--t1); padding: 4px 10px; }
+.lobby-seating { width: 100%; max-width: 420px; height: auto; display: block; margin: 0 auto; }
+.lobby-table { fill: var(--i2); stroke: var(--ln2); stroke-width: .3; }
+.lobby-seat { cursor: pointer; outline: none; }
+.lobby-seat circle { fill: var(--i1); stroke: var(--t2); stroke-width: .5; }
+.lobby-seat text { fill: var(--t1); font-size: 3px; font-weight: 700; pointer-events: none; }
+.lobby-seat .lobby-seat-name { font-size: 2.2px; font-weight: 500; fill: var(--t2); }
+.lobby-seat.is-open circle { stroke-dasharray: 1.2 1; }
+.lobby-seat:focus-visible circle, .lobby-seat[aria-pressed="true"] circle { stroke: var(--v); stroke-width: 1; }
+.lobby-seat.lobby-rel-neighbor circle, .lobby-seat.lobby-rel-teammate circle { stroke: var(--v); stroke-width: .9; }
+.lobby-seat.lobby-rel-opponent circle, .lobby-seat.lobby-rel-opposing circle { stroke: var(--r); stroke-width: .9; }
+.lobby-link { stroke-width: .6; fill: none; }
+.lobby-link-neighbor, .lobby-link-teammate { stroke: var(--v); }
+.lobby-link-opponent, .lobby-link-opposing { stroke: var(--r); stroke-dasharray: 1.4 1; }
+.lobby-spectator rect { fill: var(--i2); stroke: var(--ln2); stroke-width: .3; stroke-dasharray: .8 .6; }
+.lobby-spectator text { fill: var(--t2); font-size: 2px; }
+.lobby-relations { margin: 8px 0; font-weight: 600; font-size: .82rem; }
+.lobby-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0; padding: 0; list-style: none; font-size: .74rem; color: var(--t2); }
+.lobby-legend .rel-neighbor, .lobby-legend .rel-teammate { color: var(--v); }
+.lobby-legend .rel-opponent, .lobby-legend .rel-opposing { color: var(--r); }
+.lobby-seat-list { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.lobby-seat-row { display: grid; gap: 6px; padding: 10px; border: 1px solid var(--ln); border-radius: 8px; background: var(--i1); }
+.lobby-seat-row.status-stale { border-color: rgba(241, 196, 109, .6); }
+.lobby-seat-row.status-ready { border-color: rgba(95, 208, 177, .5); }
+.lobby-seat-main, .lobby-seat-actions, .lobby-actions, .lobby-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lobby-seat-actions .button, .lobby-actions .button { min-height: 40px; }
+.lobby-status { margin-left: auto; font-size: .78rem; color: var(--t2); }
+.lobby-tag { padding: 1px 8px; border: 1px solid var(--ln2); border-radius: 999px; font-size: .7rem; color: var(--t2); }
+.lobby-blockers { margin: 0; padding: 8px 10px 8px 24px; border: 1px solid rgba(240, 132, 121, .5); border-radius: 8px; color: var(--r); font-size: .78rem; }
+.lobby-warn { margin: 4px 0; padding: 8px 10px; border: 1px solid rgba(241, 196, 109, .5); border-radius: 8px; color: var(--l); font-size: .8rem; }
+.lobby-code-row code { padding: 6px 10px; border: 1px dashed var(--ln2); border-radius: 6px; background: var(--i2); color: var(--t1); overflow-wrap: anywhere; }
+.lobby-placeholder { padding: 2px 8px; border-radius: 999px; background: var(--i3); color: var(--t2); font-size: .68rem; font-weight: 700; }
+.lobby-qr { width: 96px; height: 96px; margin: 10px 0; padding: 6px; border-radius: 6px; background: #f4f1e8; fill: #1c1a16; opacity: .85; }
+.lobby-start { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.lobby-giant { display: flex; flex-wrap: wrap; gap: 4px; }
+.lobby-mobile-wrap { display: grid; place-items: center; }
+.lobby-phone { width: min(100%, 360px); min-height: 420px; display: grid; align-content: start; gap: 12px; padding: 16px; border: 1px solid var(--ln2); border-radius: 24px; background: var(--i1); }
+.lobby-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 0; padding: 0; list-style: none; text-align: center; font-size: .74rem; color: var(--t2); }
+.lobby-steps li { padding: 6px 0; border-bottom: 2px solid var(--ln2); }
+.lobby-steps li.done { border-color: var(--v); }
+.lobby-steps li[aria-current="step"] { color: var(--t1); border-color: var(--v); font-weight: 700; }
+.lobby-step, .lobby-held { display: grid; gap: 10px; }
+.lobby-held .button, .lobby-step .button { width: 100%; min-height: 44px; }
+@media (max-width: 760px) {
+  .lobby-grid { grid-template-columns: minmax(0, 1fr); }
+  .lobby-rules { grid-template-columns: minmax(0, 1fr); }
+  .lobby-status { margin-left: 0; width: 100%; }
+}
