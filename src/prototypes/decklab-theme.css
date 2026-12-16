@@ -63,11 +63,22 @@
   --font-display: Fraunces, Georgia, serif;
   --font-sans: Manrope, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  /* motion: strong custom curves (never ease-in for UI) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --press-scale: 0.97;
 }
 
 .tnum, table, .num { font-variant-numeric: tabular-nums; }
 :focus-visible { outline: 2px solid var(--s); outline-offset: 3px; }
 ::selection { color: var(--vd); background: var(--v); }
+/* Reduced motion means gentler, not none: movement and position changes become
+   instant, while opacity and colour fades that aid comprehension are kept. */
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
+    animation-name: none !important;
+    scroll-behavior: auto !important;
+  }
 }

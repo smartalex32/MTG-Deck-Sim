@@ -45,7 +45,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   touch-action: manipulation;
   transition: background .14s, border-color .14s, color .14s;
 }
-#visual-tabletop button:hover:not(:disabled) { border-color: var(--v); background: var(--i3); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop button:hover:not(:disabled) { border-color: var(--v); background: var(--i3); } }
 #visual-tabletop button:disabled { opacity: .42; cursor: not-allowed; }
 #visual-tabletop button:focus-visible,
 #visual-tabletop a:focus-visible,
@@ -63,9 +63,9 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 #visual-tabletop ::placeholder { color: var(--t3); opacity: 1; }
 
 #visual-tabletop .btn-primary { background: var(--v); border-color: var(--v); color: var(--vd); font-weight: 700; }
-#visual-tabletop .btn-primary:hover:not(:disabled) { background: #7de0c5; border-color: #7de0c5; color: var(--vd); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .btn-primary:hover:not(:disabled) { background: #7de0c5; border-color: #7de0c5; color: var(--vd); } }
 #visual-tabletop .btn-danger { background: rgba(240, 132, 121, .14); border-color: rgba(240, 132, 121, .55); color: var(--r); }
-#visual-tabletop .btn-danger:hover:not(:disabled) { background: rgba(240, 132, 121, .24); border-color: var(--r); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .btn-danger:hover:not(:disabled) { background: rgba(240, 132, 121, .24); border-color: var(--r); } }
 #visual-tabletop .btn-ghost { background: transparent; border-color: var(--ln); color: var(--t2); }
 #visual-tabletop .btn-sm { font-size: 11px; padding: 5px 9px; }
 #visual-tabletop .inline-btn { font-size: 11px; padding: 4px 9px; margin-left: 8px; }
@@ -74,7 +74,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 .cl-text { color: var(--l); }
 .muted-text { color: var(--t3); }
 .mono { font-family: var(--font-mono); }
-.eyebrow { text-transform: uppercase; font: 700 10px/1 var(--mono); letter-spacing: .1em; color: var(--v); }
+.eyebrow { text-transform: uppercase; font: 700 10px/1 var(--font-mono); letter-spacing: .1em; color: var(--v); }
 .hint-touch { display: none; }
 .hand-label > .hand-nav { display: none; gap: 6px; margin-left: auto; }
 @media (hover: none) { .hint-fine { display: none; } .hint-touch { display: inline; } }
@@ -99,7 +99,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   border-radius: 6px;
   white-space: nowrap;
 }
-#visual-tabletop .seg button:hover:not(:disabled) { color: var(--t1); background: var(--i3); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .seg button:hover:not(:disabled) { color: var(--t1); background: var(--i3); } }
 #visual-tabletop .seg button.on { background: var(--v); color: var(--vd); }
 
 .pill {
@@ -109,7 +109,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  font: 700 10px/1 var(--sans);
+  font: 700 11px/1 var(--font-sans);
   letter-spacing: .02em;
   white-space: nowrap;
 }
@@ -149,7 +149,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   white-space: nowrap;
   background: var(--i1);
 }
-#visual-tabletop .back-link:hover { color: var(--v); border-color: var(--v); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .back-link:hover { color: var(--v); border-color: var(--v); } }
 .back-link > span:first-child { font-size: 18px; line-height: 1; margin-top: -2px; }
 .v-brand { display: flex; align-items: center; gap: 8px; min-width: 0; letter-spacing: 0; font-family: var(--font-sans); }
 .brand-logo {
@@ -226,7 +226,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   border-color: var(--ln) !important;
   background: var(--i1);
 }
-#visual-tabletop .v-header-right > .util-btn:hover { color: var(--t1) !important; border-color: var(--v) !important; }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .v-header-right > .util-btn:hover { color: var(--t1) !important; border-color: var(--v) !important; } }
 
 .demo-settings { position: relative; }
 .demo-settings summary {
@@ -267,7 +267,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 .demo-settings .toolbar label { color: var(--t2); font-size: 11px; flex: 1 1 130px; }
 .demo-settings .toolbar button { background: var(--i3); color: var(--t1); border-color: var(--ln2); padding: 7px 12px; }
 #demo-controls .art-credit { display: block; margin-top: 12px; color: var(--t3); font-size: 10px; text-decoration: none; }
-#demo-controls .art-credit:hover { color: var(--v); }
+@media (hover: hover) and (pointer: fine) { #demo-controls .art-credit:hover { color: var(--v); } }
 
 /* ---- Mode Bar ---- */
 .tmodes {
@@ -296,7 +296,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   white-space: nowrap;
   flex: none;
 }
-#visual-tabletop .tmode-btn:hover { background: var(--i3); color: var(--t1); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .tmode-btn:hover { background: var(--i3); color: var(--t1); } }
 #visual-tabletop .tmode-btn.on {
   background: var(--i3);
   color: var(--t1);
@@ -426,7 +426,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   text-align: left;
   position: relative;
 }
-#visual-tabletop .sc:hover { background: var(--i3); border-color: var(--ln2); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .sc:hover { background: var(--i3); border-color: var(--ln2); } }
 #visual-tabletop .sc.on { border-color: var(--s); box-shadow: 0 0 0 2px rgba(132, 187, 255, .24); }
 #visual-tabletop .sc.home::after {
   content: "HOME";
@@ -745,7 +745,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 .pin-diagram { display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .pin-svg { width: 100%; max-width: 420px; height: auto; background: var(--i0); border: 1px solid var(--ln); border-radius: 12px; }
 .pin-node { cursor: pointer; }
-.pin-node:hover circle { stroke-width: 4; }
+@media (hover: hover) and (pointer: fine) { .pin-node:hover circle { stroke-width: 4; } }
 .pin-legend { display: flex; gap: 14px; font-size: 11px; color: var(--t2); flex-wrap: wrap; justify-content: center; }
 .leg-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
 .leg-self { background: var(--v); }
@@ -819,7 +819,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   break-inside: avoid;
   font-size: 12px;
 }
-.tutor-row:hover { background: var(--i2); }
+@media (hover: hover) and (pointer: fine) { .tutor-row:hover { background: var(--i2); } }
 .tutor-row.is-chosen { background: rgba(95, 208, 177, .12); }
 .tutor-check input { width: 15px; height: 15px; accent-color: var(--v); cursor: pointer; }
 .tutor-thumb { width: 26px; height: 20px; border-radius: 3px; object-fit: cover; flex: none; }
@@ -1080,8 +1080,8 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
   text-align: left;
   border-radius: 8px;
 }
-#visual-tabletop .palette-item.is-active,
-#visual-tabletop .palette-item:hover { background: var(--i3); }
+#visual-tabletop .palette-item.is-active{ background: var(--i3); }
+@media (hover: hover) and (pointer: fine) { #visual-tabletop .palette-item:hover{ background: var(--i3); } }
 .palette-group { font: 700 10px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .06em; color: var(--v); flex: none; }
 .palette-label { font-size: 13px; color: var(--t1); flex: 1; text-align: right; }
 .palette-empty { padding: 20px 12px; text-align: center; font-size: 12.5px; color: var(--t2); }
@@ -1102,7 +1102,7 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
 .tools-open .workspace .panel { background: var(--i1); border-color: var(--ln); }
 .tools-open .workspace .panel-head { background: var(--i2); color: var(--t1); border-bottom-color: var(--ln); }
 .tools-open .workspace button { background: var(--i3); color: var(--t1); border-color: var(--ln2); }
-.tools-open .workspace button:hover:not(:disabled) { background: var(--i4); border-color: var(--v); }
+@media (hover: hover) and (pointer: fine) { .tools-open .workspace button:hover:not(:disabled) { background: var(--i4); border-color: var(--v); } }
 .tools-open .workspace button.primary { background: var(--v); border-color: var(--v); color: var(--vd); font-weight: 700; }
 .tools-open .workspace button.danger { color: var(--r); border-color: rgba(240, 132, 121, .5); }
 .tools-open .workspace input, .tools-open .workspace select, .tools-open .workspace textarea { background: var(--i0); color: var(--t1); border-color: var(--ln2); }
@@ -1312,4 +1312,57 @@ body { background: var(--i0); color: var(--t1); font-family: var(--font-sans); -
     border-radius: 0;
   }
   .tools-open .close-tools { position: fixed; right: 8px; top: calc(8px + env(safe-area-inset-top)); min-height: var(--tap-min); z-index: 96; }
+}
+
+/* ==== Visual polish pass ==================================================
+   Desktop: the table fits the viewport (hand and actions never fall below the
+   fold). Press feedback, pointer-only hover, readable minimum type. ======== */
+@media (min-width: 1024px) and (min-height: 600px) {
+  #visual-tabletop { height: 100dvh; min-height: 0; overflow: hidden; }
+  #visual-tabletop .visual-layout { grid-template-rows: minmax(0, 1fr); }
+  #visual-tabletop .board-stage { height: auto; min-height: 0; overflow: hidden; }
+  #visual-tabletop .table-rail { height: auto; max-height: none; min-height: 0; }
+  :root { --hand-card: clamp(84px, 12vh, 140px); }
+  #visual-tabletop .bottom-dock { height: auto; min-height: 0; margin-top: 0; }
+  #visual-tabletop .battle-surface:not(.compact) { padding-bottom: 12px; }
+  #visual-tabletop .zone-spine { bottom: 14px; }
+}
+
+/* Empty preview slot: quiet outline instead of a big filled box. */
+#visual-tabletop .preview-slot:not(:has(.hover-zoom:not([hidden]))) { background: transparent; border: 1px dashed var(--ln); }
+.preview-placeholder { font: 600 12px/1.4 var(--font-sans); color: var(--t3); }
+
+/* Press feedback on every tabletop button (transform only, strong ease-out). */
+#visual-tabletop button { transition: transform 160ms var(--ease-out), background-color .14s ease, border-color .14s ease, color .14s ease; }
+#visual-tabletop button:not(:disabled):active { transform: scale(var(--press-scale)); }
+#visual-tabletop .vcard:active { transform: rotate(var(--tilt, 0deg)) scale(.98); }
+
+/* HOME tag sits on the chip's top edge so it never collides with chip text. */
+#visual-tabletop .sc.home::after {
+  top: -7px; right: 8px; bottom: auto;
+  padding: 2px 5px; border: 1px solid var(--v); border-radius: 4px;
+  background: var(--i0); font-size: 9px;
+}
+#visual-tabletop .scout-chips { padding-top: 8px; }
+
+/* Land Bar: cards centre in their slots so spacing reads evenly. */
+.land-grid .grid-cell { justify-content: center; }
+
+/* Phones: ⌘K has no keyboard to pair with, so the toolbar fits in one row. */
+@media (max-width: 900px) {
+  #visual-tabletop .v-header-right > .kbtn { display: none; }
+  #visual-tabletop .v-header-right { gap: 6px; }
+}
+
+/* Readable floor: the compact breakpoints shrank labels to 5–9px; keep 10px. */
+@media (max-width: 1100px) {
+  #visual-tabletop .zone-label, #visual-tabletop .rail-heading .v-eyebrow, #visual-tabletop .rail-heading > span + span,
+  #visual-tabletop .player-identity span, #visual-tabletop .common-actions > button, #visual-tabletop .hand-label span,
+  #visual-tabletop .hand-label strong, #visual-tabletop .seat-info em, #visual-tabletop .seat-info b, #visual-tabletop .table-event,
+  #visual-tabletop .v-header-right > button, #visual-tabletop .combat-heading > span, #visual-tabletop .board-context > span,
+  #visual-tabletop .visual-alert { font-size: 10px; letter-spacing: .02em; }
+}
+/* iOS zooms the page when a focused field is under 16px. */
+@media (max-width: 900px) and (pointer: coarse) {
+  #visual-tabletop input, #visual-tabletop select, #visual-tabletop textarea { font-size: 16px; }
 }

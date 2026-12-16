@@ -662,24 +662,6 @@ export function ImportReview({
               <span className="import-eyebrow">Step 1 · Paste-first import</span>
               <h3 id="import-workspace-title">Paste a decklist</h3>
             </div>
-            <div className="import-role-seg" role="group" aria-label="Import preview role">
-              <button
-                type="button"
-                className={!guestMode ? "is-active" : ""}
-                aria-pressed={!guestMode}
-                onClick={() => onRoleChange("account")}
-              >
-                Account
-              </button>
-              <button
-                type="button"
-                className={guestMode ? "is-active" : ""}
-                aria-pressed={guestMode}
-                onClick={() => onRoleChange("guest")}
-              >
-                Guest
-              </button>
-            </div>
           </div>
 
           <div className="import-name-row">
@@ -712,7 +694,7 @@ export function ImportReview({
                 setActiveFilter("all");
               }}
             >
-              Load sample Commander list
+              Sample list
             </button>
             <button
               type="button"
@@ -723,7 +705,7 @@ export function ImportReview({
                 setActiveFilter("all");
               }}
             >
-              Load repair walkthrough
+              Repair walkthrough
             </button>
             {hasPaste && (
               <button

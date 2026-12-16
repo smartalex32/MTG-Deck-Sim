@@ -216,8 +216,9 @@ export function DeckInsights(props: DeckInsightsProps) {
     <aside className="deck-history deck-insights d2" aria-label="Deck insights">
       <div className="ins-head">
         <h3>Deck insights</h3>
-        <span className="context-tag">Fixture catalog</span>
+        <small className="ins-muted">Fixture catalog</small>
       </div>
+      {!draft ? <p className="ins-muted">Curve, goldfish hands, roles and revisions appear when a deck is open.</p> : <>
       <div className="ins-tabs" role="tablist" aria-label="Deck insights sections">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" id={`ins-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="ins-panel" className={tab === t.id ? "ins-tab on" : "ins-tab"} onClick={() => setTab(t.id)}>
@@ -238,6 +239,7 @@ export function DeckInsights(props: DeckInsightsProps) {
           <GoldfishTab draft={draft} catalog={catalog} random={random} />
         )}
       </div>
+      </>}
     </aside>
   );
 }
