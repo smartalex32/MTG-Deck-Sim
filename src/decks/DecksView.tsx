@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { resolveLocalCardArt } from "./art-map.ts";
 import { fixtureCatalog } from "./fixture-catalog.ts";
 import {
   acceptDeckImport,
@@ -8,12 +9,16 @@ import {
   repairDraftUnresolvedEntry,
   repairImportEntry,
   reviewPastedDecklist,
+  setDraftBulkPrinting,
+  setDraftCopyPrinting,
   setPreviewEntryCommander,
   type ConstructionWarning,
   type DeckDraft,
+  type DeckDraftCard,
   type ImportPreview,
   type ImportRepairResolution,
   type ImportReviewEntry,
+  type ImportRole,
 } from "./import.ts";
 import { createBrowserDraftStorage } from "./storage.ts";
 import { DeckFixtureList } from "./SampleFixtures.tsx";
@@ -184,11 +189,124 @@ function EntryRepairControls({
   );
 }
 
+function DraftCardRow({
+  card,
+  role,
+  onChangeCopyPrinting,
+  onChangeBulkPrinting,
+}: {
+  card: DeckDraftCard;
+  role: ImportRole;
+  onChangeCopyPrinting: (gameplayId: string, copyId: string, printingId: string) => void;
+  onChangeBulkPrinting: (gameplayId: string, printingId: string) => void;
+}) {
+  const catalogCard = fixtureCatalog.getByGameplayId(card.gameplayId);
+  const printings = catalogCard?.printings ?? [];
+  const defaultPrinting = catalogCard ? fixtureCatalog.getDefaultPrinting(card.gameplayId) : undefined;
+  const firstPrintingId = role === "guest" ? defaultPrinting?.printingId : card.copies[0]?.printingId;
+  const displayPrinting =
+    printings.find((item) => item.printingId === firstPrintingId) ?? defaultPrinting;
+  const artUrl =
+    displayPrinting?.imageAvailability === "available"
+      ? resolveLocalCardArt(displayPrinting.artKey)
+      : null;
+
+  const printingCounts = new Map<string, number>();
+  for (const copy of card.copies) {
+    const effectiveId = role === "guest" ? (defaultPrinting?.printingId ?? copy.printingId) : copy.printingId;
+    printingCounts.set(effectiveId, (printingCounts.get(effectiveId) ?? 0) + 1);
+  }
+  const hasMixedPrintings = printingCounts.size > 1;
+  const printingSummary = [...printingCounts.entries()]
+    .map(([printingId, count]) => {
+      const label = printings.find((item) => item.printingId === printingId)?.label ?? printingId;
+      return `${count}× ${label}`;
+    })
+    .join(", ");
+
+  return (
+    <li className="draft-card-item">
+      <div className="draft-card-summary">
+        {artUrl ? (
+          <img className="draft-card-thumb" src={artUrl} alt={card.name} width="48" height="67" />
+        ) : (
+          <div className="art-placeholder" role="img" aria-label={`${card.name} artwork unavailable`}>
+            <span>{card.name}</span>
+            <small>No art</small>
+          </div>
+        )}
+        <div className="draft-card-meta">
+          <strong>
+            {card.copies.length}× {card.name}
+          </strong>
+          <small>
+            {card.commander ? "Commander" : card.section}
+            {displayPrinting?.artist ? ` · Art: ${displayPrinting.artist}` : ""}
+          </small>
+          <small className="printing-summary">
+            {role === "guest" ? `Default art (Guest): ${displayPrinting?.label ?? "Default"}` : `Printings: ${printingSummary}`}
+          </small>
+        </div>
+      </div>
+
+      {role === "account" && printings.length > 1 && (
+        <div className="printing-controls">
+          <div className="bulk-printing-row">
+            <label htmlFor={`bulk-print-${card.gameplayId}-${card.section}`}>Apply printing to all copies</label>
+            <select
+              id={`bulk-print-${card.gameplayId}-${card.section}`}
+              value={hasMixedPrintings ? "" : firstPrintingId ?? ""}
+              onChange={(event) => {
+                if (event.target.value) onChangeBulkPrinting(card.gameplayId, event.target.value);
+              }}
+            >
+              {hasMixedPrintings && <option value="">Mixed printings ({printingCounts.size})</option>}
+              {printings.map((printing) => (
+                <option key={printing.printingId} value={printing.printingId}>
+                  {printing.label}
+                  {printing.imageAvailability === "missing" ? " (image unavailable)" : ""}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {card.copies.length > 1 && (
+            <details className="per-copy-details" open={hasMixedPrintings || card.copies.length <= 3}>
+              <summary>Per-copy Card printing choices ({card.copies.length})</summary>
+              <ul className="copy-printing-list">
+                {card.copies.map((copy, index) => (
+                  <li key={copy.copyId} className="copy-printing-row">
+                    <label htmlFor={`copy-print-${copy.copyId}`}>Copy {index + 1}</label>
+                    <select
+                      id={`copy-print-${copy.copyId}`}
+                      value={copy.printingId}
+                      onChange={(event) => onChangeCopyPrinting(card.gameplayId, copy.copyId, event.target.value)}
+                    >
+                      {printings.map((printing) => (
+                        <option key={printing.printingId} value={printing.printingId}>
+                          {printing.label}
+                          {printing.imageAvailability === "missing" ? " (image unavailable)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 /** Dedicated Decks workspace view boundary for Commander Deck drafts and sample fixtures. */
 export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckFixture) => void }) {
   const storage = useMemo(() => createBrowserDraftStorage(), []);
   const [drafts, setDrafts] = useState<readonly DeckDraft[]>(() => storage.loadDrafts());
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(() => storage.loadDrafts()[0]?.id ?? null);
+  const [guestDraft, setGuestDraft] = useState<DeckDraft | null>(null);
+  const [importRole, setImportRole] = useState<ImportRole>("account");
   const [deckName, setDeckName] = useState("My Commander Draft");
   const [rawPaste, setRawPaste] = useState("");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
@@ -199,16 +317,32 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     storage.saveDrafts(drafts);
   }, [drafts, storage]);
 
-  const activeDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
+  const activeAccountDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
+  const activeDraft = importRole === "guest" ? guestDraft : activeAccountDraft;
   const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, fixtureCatalog) : null;
   const previewWarnings = preview ? evaluatePreviewWarnings(preview, fixtureCatalog) : [];
+
+  function handleRoleChange(nextRole: ImportRole) {
+    setImportRole(nextRole);
+    setExportedText(null);
+    if (rawPaste.trim()) {
+      setPreview(reviewPastedDecklist(rawPaste, fixtureCatalog, { role: nextRole }));
+    } else {
+      setPreview(null);
+    }
+    setStatusMessage(
+      nextRole === "guest"
+        ? "Guest mode active: pasted printing hints are ignored and default card art is enforced."
+        : "Signed-in draft mode active: per-copy Card printings and local autosave enabled.",
+    );
+  }
 
   function handleReview() {
     if (!rawPaste.trim()) {
       setStatusMessage("Paste a Commander decklist before reviewing.");
       return;
     }
-    const nextPreview = reviewPastedDecklist(rawPaste, fixtureCatalog, { role: "account" });
+    const nextPreview = reviewPastedDecklist(rawPaste, fixtureCatalog, { role: importRole });
     setPreview(nextPreview);
     const resolved = nextPreview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length;
     const unresolved = nextPreview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length;
@@ -218,7 +352,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   function handleLoadSample() {
     setDeckName("Thrasios & Tymna Sample");
     setRawPaste(sampleCommanderPaste);
-    const nextPreview = reviewPastedDecklist(sampleCommanderPaste, fixtureCatalog, { role: "account" });
+    const nextPreview = reviewPastedDecklist(sampleCommanderPaste, fixtureCatalog, { role: importRole });
     setPreview(nextPreview);
     setStatusMessage("Loaded sample Commander list into the import preview.");
   }
@@ -229,24 +363,39 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   }
 
   function handleRepairDraft(draftId: string, entryId: string, resolution: ImportRepairResolution) {
-    setDrafts((current) =>
-      current.map((draft) =>
-        draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, fixtureCatalog) : draft,
-      ),
-    );
-    setStatusMessage(resolution.action === "remove" ? "Removed unresolved entry from Deck draft." : "Repaired Deck draft entry.");
+    if (importRole === "guest") {
+      setGuestDraft((current) =>
+        current && current.id === draftId ? repairDraftUnresolvedEntry(current, entryId, resolution, fixtureCatalog) : current,
+      );
+    } else {
+      setDrafts((current) =>
+        current.map((draft) =>
+          draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, fixtureCatalog) : draft,
+        ),
+      );
+    }
+    setStatusMessage(resolution.action === "remove" ? "Removed unresolved entry." : "Repaired entry.");
   }
 
   function handleAcceptDraft() {
     if (!preview) return;
     const accepted = acceptDeckImport(preview, fixtureCatalog, {
       name: deckName,
-      role: "account",
+      role: importRole,
     });
-    setDrafts((current) => [accepted, ...current]);
-    setSelectedDraftId(accepted.id);
     setPreview(null);
     setExportedText(null);
+    if (importRole === "guest") {
+      setGuestDraft(accepted);
+      setStatusMessage(
+        accepted.unresolvedEntries.length > 0
+          ? `Guest list loaded with ${accepted.unresolvedEntries.length} unresolved entry(s). Repair before readiness.`
+          : `Guest list "${accepted.name}" loaded with deterministic default art.`,
+      );
+      return;
+    }
+    setDrafts((current) => [accepted, ...current]);
+    setSelectedDraftId(accepted.id);
     setStatusMessage(
       accepted.unresolvedEntries.length > 0
         ? `Saved unfinished Deck draft "${accepted.name}" with ${accepted.unresolvedEntries.length} unresolved entry(s).`
@@ -255,6 +404,12 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   }
 
   function handleRenameDraft(id: string, nextName: string) {
+    if (importRole === "guest") {
+      setGuestDraft((current) =>
+        current && current.id === id ? { ...current, name: nextName, updatedAt: new Date().toISOString() } : current,
+      );
+      return;
+    }
     setDrafts((current) =>
       current.map((draft) =>
         draft.id === id
@@ -272,6 +427,30 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     });
     setExportedText(null);
     setStatusMessage("Removed Deck draft from this device.");
+  }
+
+  function handleChangeCopyPrinting(gameplayId: string, copyId: string, printingId: string) {
+    if (!activeDraft || activeDraft.role === "guest") return;
+    setDrafts((current) =>
+      current.map((draft) =>
+        draft.id === activeDraft.id
+          ? setDraftCopyPrinting(draft, gameplayId, copyId, printingId, fixtureCatalog)
+          : draft,
+      ),
+    );
+    setStatusMessage("Updated Card printing for selected copy.");
+  }
+
+  function handleChangeBulkPrinting(gameplayId: string, printingId: string) {
+    if (!activeDraft || activeDraft.role === "guest") return;
+    setDrafts((current) =>
+      current.map((draft) =>
+        draft.id === activeDraft.id
+          ? setDraftBulkPrinting(draft, gameplayId, printingId, fixtureCatalog)
+          : draft,
+      ),
+    );
+    setStatusMessage("Applied Card printing to all copies of that card.");
   }
 
   function handleExportDraft(draft: DeckDraft) {
@@ -296,10 +475,34 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
         <div className="section-title">
           <div>
             <h2 id="commander-drafts-title">Commander Deck drafts</h2>
-            <p>Paste a decklist from Moxfield, Archidekt, Arena, or MTGO, review every line, and autosave locally.</p>
+            <p>Paste a decklist from Moxfield, Archidekt, Arena, or MTGO, review every line, and prepare for play.</p>
           </div>
           <span className="context-tag">In development</span>
         </div>
+
+        <div className="role-switcher" role="group" aria-label="Import player role">
+          <button
+            type="button"
+            className={importRole === "account" ? "button primary" : "button"}
+            aria-pressed={importRole === "account"}
+            onClick={() => handleRoleChange("account")}
+          >
+            Signed-in Deck draft
+          </button>
+          <button
+            type="button"
+            className={importRole === "guest" ? "button primary" : "button"}
+            aria-pressed={importRole === "guest"}
+            onClick={() => handleRoleChange("guest")}
+          >
+            Guest paste (default art)
+          </button>
+        </div>
+        <p className="role-note">
+          {importRole === "guest"
+            ? "Guest lists always bind deterministic default card art, ignore pasted printing hints, and stay in this session without saving to a persistent Deck library."
+            : "Signed-in drafts autosave locally and preserve per-copy Card printing choices."}
+        </p>
 
         <div className="import-form">
           <div className="import-field-row">
@@ -351,7 +554,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 </p>
               </div>
               <button type="button" className="button primary" onClick={handleAcceptDraft}>
-                Accept into Deck draft
+                {importRole === "guest" ? "Use Guest decklist" : "Accept into Deck draft"}
               </button>
             </div>
 
@@ -361,75 +564,80 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
               <p className="import-empty">No card lines found in pasted text.</p>
             ) : (
               <ul className="preview-line-list">
-                {preview.entries.map((entry) => (
-                  <li
-                    key={entry.entryId}
-                    className={`preview-line status-${entry.status} ${entry.removed ? "is-removed" : ""}`}
-                  >
-                    <div className="preview-line-row">
-                      <div className="preview-line-main">
-                        <span className="line-number">L{entry.lineNumber}</span>
-                        <div className="preview-line-body">
-                          <strong>
-                            {entry.quantity !== null ? `${entry.quantity}× ` : ""}
-                            {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
-                          </strong>
-                          <small>
-                            Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
-                          </small>
-                          {entry.reason && !entry.removed && <p className="entry-reason">{entry.reason}</p>}
+                {preview.entries.map((entry) => {
+                  const previewCard = entry.gameplayId ? fixtureCatalog.getByGameplayId(entry.gameplayId) : undefined;
+                  const firstPrinting = previewCard?.printings.find((p) => p.printingId === entry.printingIds[0]);
+                  return (
+                    <li
+                      key={entry.entryId}
+                      className={`preview-line status-${entry.status} ${entry.removed ? "is-removed" : ""}`}
+                    >
+                      <div className="preview-line-row">
+                        <div className="preview-line-main">
+                          <span className="line-number">L{entry.lineNumber}</span>
+                          <div className="preview-line-body">
+                            <strong>
+                              {entry.quantity !== null ? `${entry.quantity}× ` : ""}
+                              {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
+                            </strong>
+                            <small>
+                              Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
+                              {firstPrinting ? ` · Printing: ${firstPrinting.label}` : ""}
+                            </small>
+                            {entry.reason && !entry.removed && <p className="entry-reason">{entry.reason}</p>}
+                          </div>
+                        </div>
+                        <div className="preview-line-controls">
+                          <span className={`context-tag status-badge-${entry.removed ? "removed" : entry.status}`}>
+                            {entry.removed ? "removed" : entry.status}
+                          </span>
+                          {entry.status === "resolved" && !entry.removed && (
+                            <>
+                              <button
+                                type="button"
+                                className="button small-button"
+                                aria-pressed={entry.commander}
+                                onClick={() =>
+                                  setPreview((current) =>
+                                    current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null,
+                                  )
+                                }
+                              >
+                                {entry.commander ? "Commander ✓" : "Set commander"}
+                              </button>
+                              <button
+                                type="button"
+                                className="button small-button"
+                                onClick={() => handleRepairPreview(entry.entryId, { action: "remove" })}
+                              >
+                                Remove
+                              </button>
+                            </>
+                          )}
+                          {entry.status === "resolved" && entry.removed && (
+                            <button
+                              type="button"
+                              className="button small-button"
+                              onClick={() => handleRepairPreview(entry.entryId, { action: "restore" })}
+                            >
+                              Restore
+                            </button>
+                          )}
                         </div>
                       </div>
-                      <div className="preview-line-controls">
-                        <span className={`context-tag status-badge-${entry.removed ? "removed" : entry.status}`}>
-                          {entry.removed ? "removed" : entry.status}
-                        </span>
-                        {entry.status === "resolved" && !entry.removed && (
-                          <>
-                            <button
-                              type="button"
-                              className="button small-button"
-                              aria-pressed={entry.commander}
-                              onClick={() =>
-                                setPreview((current) =>
-                                  current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null,
-                                )
-                              }
-                            >
-                              {entry.commander ? "Commander ✓" : "Set commander"}
-                            </button>
-                            <button
-                              type="button"
-                              className="button small-button"
-                              onClick={() => handleRepairPreview(entry.entryId, { action: "remove" })}
-                            >
-                              Remove
-                            </button>
-                          </>
-                        )}
-                        {entry.status === "resolved" && entry.removed && (
-                          <button
-                            type="button"
-                            className="button small-button"
-                            onClick={() => handleRepairPreview(entry.entryId, { action: "restore" })}
-                          >
-                            Restore
-                          </button>
-                        )}
-                      </div>
-                    </div>
 
-                    {(entry.status !== "resolved" || entry.removed) && entry.status !== "resolved" && (
-                      <EntryRepairControls entry={entry} allowRestore={true} onRepair={handleRepairPreview} />
-                    )}
-                  </li>
-                ))}
+                      {entry.status !== "resolved" && (
+                        <EntryRepairControls entry={entry} allowRestore={true} onRepair={handleRepairPreview} />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>
         )}
 
-        {drafts.length > 0 && (
+        {importRole === "account" && drafts.length > 0 && (
           <section className="saved-drafts-section" aria-labelledby="saved-drafts-title">
             <div className="section-title">
               <h3 id="saved-drafts-title">Saved Deck drafts ({drafts.length})</h3>
@@ -438,7 +646,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             <ul className="draft-selector-list">
               {drafts.map((draft) => {
                 const total = draft.cards.reduce((sum, card) => sum + card.copies.length, 0);
-                const selected = draft.id === activeDraft?.id;
+                const selected = draft.id === activeAccountDraft?.id;
                 return (
                   <li key={draft.id} className={selected ? "draft-item selected" : "draft-item"}>
                     <button
@@ -475,7 +683,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             <div className="draft-header-bar">
               <div className="import-field-row">
                 <label htmlFor="active-draft-name" id="active-draft-title">
-                  Active Deck draft name
+                  {activeDraft.role === "guest" ? "Guest decklist name" : "Active Deck draft name"}
                 </label>
                 <input
                   id="active-draft-name"
@@ -511,7 +719,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             {activeDraft.unresolvedEntries.length > 0 && (
               <div className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
                 <h4 id="draft-unresolved-title">
-                  Unresolved entries in draft ({activeDraft.unresolvedEntries.length})
+                  Unresolved entries ({activeDraft.unresolvedEntries.length})
                 </h4>
                 <ul className="preview-line-list">
                   {activeDraft.unresolvedEntries.map((entry) => (
@@ -557,14 +765,13 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
 
             <ul className="draft-card-list">
               {activeDraft.cards.map((card) => (
-                <li key={`${card.gameplayId}-${card.commander ? "cmd" : card.section}`}>
-                  <div>
-                    <strong>
-                      {card.copies.length}× {card.name}
-                    </strong>
-                    <small>{card.commander ? "Commander" : card.section}</small>
-                  </div>
-                </li>
+                <DraftCardRow
+                  key={`${card.gameplayId}-${card.commander ? "cmd" : card.section}`}
+                  card={card}
+                  role={activeDraft.role}
+                  onChangeCopyPrinting={handleChangeCopyPrinting}
+                  onChangeBulkPrinting={handleChangeBulkPrinting}
+                />
               ))}
             </ul>
           </section>

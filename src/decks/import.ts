@@ -644,6 +644,84 @@ export function repairDraftUnresolvedEntry(
   };
 }
 
+function validatePrintingChange(
+  draft: DeckDraft,
+  gameplayId: string,
+  printingId: string,
+  catalog: CardCatalog,
+): void {
+  if (draft.role === "guest") {
+    throw new Error("Guests always play with default card art and cannot change Card printings.");
+  }
+  const card = catalog.getByGameplayId(gameplayId);
+  if (!card) {
+    throw new Error(`Unknown card "${gameplayId}".`);
+  }
+  if (!card.printings.some((printing) => printing.printingId === printingId)) {
+    throw new Error(`Printing "${printingId}" is not available for "${card.name}".`);
+  }
+}
+
+/** Updates the Card printing for a single copy in a signed-in Deck draft without altering gameplay identity. */
+export function setDraftCopyPrinting(
+  draft: DeckDraft,
+  gameplayId: string,
+  copyId: string,
+  printingId: string,
+  catalog: CardCatalog,
+  now = new Date().toISOString(),
+): DeckDraft {
+  validatePrintingChange(draft, gameplayId, printingId, catalog);
+  let matched = false;
+  const nextCards = draft.cards.map((card) => {
+    if (card.gameplayId !== gameplayId) return card;
+    return {
+      ...card,
+      copies: card.copies.map((copy) => {
+        if (copy.copyId !== copyId) return copy;
+        matched = true;
+        return { ...copy, printingId };
+      }),
+    };
+  });
+  if (!matched) {
+    throw new Error(`Copy "${copyId}" for card "${gameplayId}" was not found in the Deck draft.`);
+  }
+  return {
+    ...draft,
+    updatedAt: now,
+    cards: nextCards,
+  };
+}
+
+/** Applies one Card printing across every copy of a card in a signed-in Deck draft. */
+export function setDraftBulkPrinting(
+  draft: DeckDraft,
+  gameplayId: string,
+  printingId: string,
+  catalog: CardCatalog,
+  now = new Date().toISOString(),
+): DeckDraft {
+  validatePrintingChange(draft, gameplayId, printingId, catalog);
+  let matched = false;
+  const nextCards = draft.cards.map((card) => {
+    if (card.gameplayId !== gameplayId) return card;
+    matched = true;
+    return {
+      ...card,
+      copies: card.copies.map((copy) => ({ ...copy, printingId })),
+    };
+  });
+  if (!matched) {
+    throw new Error(`Card "${gameplayId}" was not found in the Deck draft.`);
+  }
+  return {
+    ...draft,
+    updatedAt: now,
+    cards: nextCards,
+  };
+}
+
 interface EvaluableCardEntry {
   readonly gameplayId: string;
   readonly name: string;
@@ -821,7 +899,7 @@ export function acceptDeckImport(
   for (const entry of preview.entries) {
     if (entry.removed) continue;
     if (entry.status !== "resolved" || !entry.gameplayId || !entry.quantity || entry.quantity < 1) {
-      unresolvedEntries.push(entry);
+      unresolvedEntries.push(role === "guest" ? { ...entry, printingHint: undefined } : entry);
       continue;
     }
 

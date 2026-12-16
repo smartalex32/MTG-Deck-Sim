@@ -10,6 +10,8 @@ import {
   repairDraftUnresolvedEntry,
   repairImportEntry,
   reviewPastedDecklist,
+  setDraftBulkPrinting,
+  setDraftCopyPrinting,
   setPreviewEntryCommander,
 } from "../src/decks/import.ts";
 import { createBrowserDraftStorage } from "../src/decks/storage.ts";
@@ -358,4 +360,105 @@ test("Commander construction warnings flag House-rule decks without blocking rea
   assert.equal(noCmdReadiness.ready, true);
   assert.equal(noCmdReadiness.isHouseRuleDeck, true);
   assert.equal(noCmdReadiness.warnings.some((warning) => warning.code === "missing_commander"), true);
+});
+
+test("signed-in per-copy and bulk Card printing changes preserve gameplay identity while Guests always receive default art", () => {
+  const pasted = [
+    "Commander",
+    "1 Zndrsplt, Eye of Wisdom // Zndrsplt, Eye of Wisdom",
+    "1 Okaun, Eye of Chaos",
+    "Mainboard",
+    "1 Forest (M21) 272",
+    "1 Forest (NEO) 291",
+    "1 Forest (BAD) 999",
+    "1 Sol Ring (CMM) 410 *F*",
+  ].join("\n");
+
+  // Signed-in draft retains validated printings and falls back safely on invalid set/collector hints.
+  const accountPreview = reviewPastedDecklist(pasted, fixtureCatalog, { role: "account" });
+  let accountDraft = acceptDeckImport(accountPreview, fixtureCatalog, {
+    id: "printing-draft",
+    name: "Printing Draft",
+    role: "account",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+
+  // Reversible card keeps face-normalized gameplayId when rootOracleId is null.
+  const zndrspltRecord = fixtureCatalog.getByGameplayId("faces:oracle-face-zndrsplt-a+oracle-face-zndrsplt-b");
+  assert.ok(zndrspltRecord);
+  assert.equal(zndrspltRecord.rootOracleId, null);
+  assert.equal(accountDraft.cards[0].gameplayId, zndrspltRecord.gameplayId);
+
+  const forest = accountDraft.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(forest);
+  assert.equal(forest.copies.length, 3);
+  assert.equal(forest.copies[0].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b"); // M21 #272
+  assert.equal(forest.copies[1].printingId, "aea5c36b-c107-4daf-bedb-507b4cd64724"); // NEO #291
+  assert.equal(forest.copies[2].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b"); // fallback default
+
+  // Per-copy update changes only one copy while keeping one gameplay card entry.
+  accountDraft = setDraftCopyPrinting(
+    accountDraft,
+    "oracle-forest",
+    forest.copies[0].copyId,
+    "aea5c36b-c107-4daf-bedb-507b4cd64724",
+    fixtureCatalog,
+  );
+  const updatedForest = accountDraft.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(updatedForest);
+  assert.equal(updatedForest.copies[0].printingId, "aea5c36b-c107-4daf-bedb-507b4cd64724");
+  assert.equal(updatedForest.copies[2].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b");
+
+  // Bulk update applies across all copies without altering gameplay identity.
+  accountDraft = setDraftBulkPrinting(
+    accountDraft,
+    "oracle-forest",
+    "aea5c36b-c107-4daf-bedb-507b4cd64724",
+    fixtureCatalog,
+  );
+  const bulkForest = accountDraft.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(bulkForest);
+  assert.ok(bulkForest.copies.every((copy) => copy.printingId === "aea5c36b-c107-4daf-bedb-507b4cd64724"));
+
+  // Unavailable image metadata is explicitly reported on secondary Sol Ring CMM #410 printing.
+  const cmmSolRing = fixtureCatalog.resolvePrinting("oracle-sol-ring", { setCode: "CMM", collectorNumber: "410" });
+  assert.equal(cmmSolRing.imageAvailability, "missing");
+  assert.equal(cmmSolRing.artKey, null);
+
+  // Guest paste ignores all set/collector/foil hints and blocks printing modification.
+  const guestPreview = reviewPastedDecklist(pasted, fixtureCatalog, { role: "guest" });
+  assert.ok(guestPreview.entries.every((entry) => entry.printingHint === undefined));
+  const guestDraft = acceptDeckImport(guestPreview, fixtureCatalog, {
+    id: "guest-printing-draft",
+    name: "Guest Draft",
+    role: "guest",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+  const guestForest = guestDraft.cards.find((card) => card.gameplayId === "oracle-forest");
+  const guestSolRing = guestDraft.cards.find((card) => card.gameplayId === "oracle-sol-ring");
+  assert.ok(guestForest && guestSolRing);
+  assert.ok(guestForest.copies.every((copy) => copy.printingId === "3279314f-d639-4489-b2ab-3621bb3ca64b"));
+  assert.equal(guestSolRing.copies[0].printingId, "8ee443cc-e17a-493b-9c93-1f9e141a30e4");
+
+  assert.throws(
+    () =>
+      setDraftCopyPrinting(
+        guestDraft,
+        "oracle-forest",
+        guestForest.copies[0].copyId,
+        "aea5c36b-c107-4daf-bedb-507b4cd64724",
+        fixtureCatalog,
+      ),
+    /Guests always play with default card art/,
+  );
+  assert.throws(
+    () =>
+      setDraftBulkPrinting(
+        guestDraft,
+        "oracle-forest",
+        "aea5c36b-c107-4daf-bedb-507b4cd64724",
+        fixtureCatalog,
+      ),
+    /Guests always play with default card art/,
+  );
 });

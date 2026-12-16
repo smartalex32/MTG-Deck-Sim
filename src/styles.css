@@ -277,13 +277,65 @@ small { font-size: .78rem; }
 .draft-select-button small { color: var(--ink-muted); }
 .draft-header-bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 10px; }
 .draft-header-bar .import-field-row { flex: 1 1 240px; }
-.draft-card-list li {
+.draft-card-list li.draft-card-item {
+  display: grid;
+  gap: 10px;
   padding: 10px 12px;
   border: 1px solid var(--line-subtle);
   border-radius: 8px;
   background: var(--bg-mat);
 }
 .draft-card-list small { display: block; color: var(--ink-muted); }
+.role-switcher { display: flex; flex-wrap: wrap; gap: 8px; }
+.role-note { color: var(--ink-secondary); font-size: .85rem; }
+.draft-card-summary { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.draft-card-thumb {
+  width: 48px;
+  height: 67px;
+  object-fit: cover;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  flex: none;
+}
+.art-placeholder {
+  width: 48px;
+  height: 67px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px dashed var(--line);
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  color: var(--ink-secondary);
+  text-align: center;
+  font-size: .62rem;
+  line-height: 1.15;
+  overflow: hidden;
+}
+.art-placeholder span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.art-placeholder small { font-size: .56rem; color: var(--ink-muted); }
+.draft-card-meta { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.printing-summary { color: var(--ink-secondary); }
+.printing-controls { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-subtle); }
+.bulk-printing-row, .copy-printing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.bulk-printing-row label, .copy-printing-row label { font-size: .82rem; color: var(--ink-secondary); font-weight: 700; }
+.bulk-printing-row select, .copy-printing-row select { min-width: 0; flex: 1 1 200px; max-width: 320px; }
+.per-copy-details summary { cursor: pointer; font-size: .82rem; font-weight: 700; color: var(--accent-brass-bright); padding-block: 4px; }
+.copy-printing-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .export-box { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-elevated); }
 .import-empty { color: var(--ink-secondary); }
 
