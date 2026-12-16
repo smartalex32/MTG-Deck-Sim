@@ -80,6 +80,12 @@ export type ReadinessBlocker =
       readonly message: string;
     }
   | {
+      readonly code: "missing_catalog_card";
+      readonly gameplayId: string;
+      readonly name: string;
+      readonly message: string;
+    }
+  | {
       readonly code: "empty_deck";
       readonly message: string;
     };
@@ -147,11 +153,20 @@ function isCommentLine(line: string): boolean {
   return line.startsWith("//") || line.startsWith("#");
 }
 
+let generatedIdCounter = 0;
+
+function nextGeneratedId(prefix: string): string {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  if (uuid) return `${prefix}-${uuid}`;
+  generatedIdCounter += 1;
+  return `${prefix}-${Date.now()}-${generatedIdCounter}`;
+}
+
 function stripTrailingMarkers(text: string): {
   readonly body: string;
   readonly commanderTag: boolean;
 } {
-  let body = text.trim();
+  let body = text.trim().replace(/[ \t]+/g, " ");
   let commanderTag = false;
 
   while (true) {
@@ -214,7 +229,7 @@ export function reviewPastedDecklist(
   options?: { readonly role?: ImportRole },
 ): ImportPreview {
   const role: ImportRole = options?.role ?? "account";
-  const lines = rawText.replace(/\r\n/g, "\n").split("\n");
+  const lines = rawText.split(/\r\n|\r|\n/);
   const entries: ImportReviewEntry[] = [];
   let currentSection: DeckSection = "mainboard";
   let entryCounter = 0;
@@ -392,6 +407,40 @@ export function reviewPastedDecklist(
   }
 
   return { role, entries };
+}
+
+/** Rebinds an existing ImportPreview to a new player role while preserving repairs, removals, and commander choices. */
+export function changePreviewRole(
+  preview: ImportPreview,
+  nextRole: ImportRole,
+  catalog: CardCatalog,
+): ImportPreview {
+  if (preview.role === nextRole) return preview;
+  return {
+    role: nextRole,
+    entries: preview.entries.map((entry) => {
+      if (entry.status !== "resolved" || !entry.gameplayId || !isValidQuantity(entry.quantity)) {
+        if (nextRole === "guest" && entry.printingHint) {
+          const { printingHint: _ignored, ...rest } = entry;
+          return rest;
+        }
+        return entry;
+      }
+      const card = catalog.getByGameplayId(entry.gameplayId);
+      if (!card) return entry;
+      if (nextRole === "guest") {
+        const { printingHint: _ignored, ...rest } = entry;
+        return {
+          ...rest,
+          printingIds: buildResolvedPrintings(card, entry.quantity, "guest", undefined, catalog),
+        };
+      }
+      return {
+        ...entry,
+        printingIds: buildResolvedPrintings(card, entry.quantity, "account", entry.printingHint, catalog),
+      };
+    }),
+  };
 }
 
 /** Toggles commander assignment on a single import preview entry. */
@@ -850,7 +899,7 @@ export function createGameDeckCopy(
   }
 
   const capturedAt = options?.now ?? new Date().toISOString();
-  const copyId = options?.copyId ?? `game-copy-${draft.id}-${Date.now()}`;
+  const copyId = options?.copyId ?? nextGeneratedId(`game-copy-${draft.id}`);
 
   const cards: GameDeckCopyCard[] = draft.cards.map((card) => {
     const defaultPrintingId = catalog.getDefaultPrinting(card.gameplayId).printingId;
@@ -1000,15 +1049,26 @@ export function evaluateCommanderWarnings(
 export function evaluateDeckReadiness(draft: DeckDraft, catalog: CardCatalog): DeckReadiness {
   const blockers: ReadinessBlocker[] = [];
   for (const entry of draft.unresolvedEntries) {
-    if (entry.removed || entry.status === "resolved") continue;
+    if (entry.removed) continue;
     blockers.push({
       code: "unresolved_entry",
       entryId: entry.entryId,
       lineNumber: entry.lineNumber,
       rawLine: entry.rawLine,
-      status: entry.status,
+      status: entry.status === "resolved" ? "invalid" : entry.status,
       message: entry.reason ?? `Line ${entry.lineNumber} ("${entry.rawLine}") is unresolved.`,
     });
+  }
+
+  for (const card of draft.cards) {
+    if (!catalog.getByGameplayId(card.gameplayId)) {
+      blockers.push({
+        code: "missing_catalog_card",
+        gameplayId: card.gameplayId,
+        name: card.name,
+        message: `Card "${card.name}" (${card.gameplayId}) is not in the active catalog.`,
+      });
+    }
   }
 
   const totalCopies = draft.cards.reduce((sum, card) => sum + card.copies.length, 0);
@@ -1043,7 +1103,7 @@ export function acceptDeckImport(
   const role: ImportRole = options.role ?? preview.role;
   const deckName = options.name.trim() || "Untitled Commander Draft";
   const now = options.now ?? new Date().toISOString();
-  const id = options.id ?? `draft-${Date.now()}`;
+  const id = options.id ?? nextGeneratedId("draft");
 
   const grouped = new Map<
     string,

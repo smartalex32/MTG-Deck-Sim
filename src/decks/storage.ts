@@ -2,13 +2,25 @@ import type { DeckDraft } from "./import.ts";
 
 const storageKey = "decklab.commander.drafts.v1";
 
+const validSections = new Set(["commander", "mainboard", "sideboard", "maybeboard"]);
+const validUnresolvedStatuses = new Set(["ambiguous", "unknown", "invalid"]);
+
 export interface DeckDraftStorage {
   loadDrafts(): readonly DeckDraft[];
-  saveDrafts(drafts: readonly DeckDraft[]): void;
+  saveDrafts(drafts: readonly DeckDraft[]): boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidCandidate(candidate: unknown): boolean {
+  return (
+    isRecord(candidate) &&
+    typeof candidate.gameplayId === "string" &&
+    typeof candidate.name === "string" &&
+    Array.isArray(candidate.printings)
+  );
 }
 
 function isValidUnresolvedEntry(entry: unknown): boolean {
@@ -16,13 +28,22 @@ function isValidUnresolvedEntry(entry: unknown): boolean {
     isRecord(entry) &&
     typeof entry.entryId === "string" &&
     typeof entry.lineNumber === "number" &&
+    Number.isSafeInteger(entry.lineNumber) &&
+    entry.lineNumber >= 1 &&
     typeof entry.rawLine === "string" &&
     typeof entry.section === "string" &&
+    validSections.has(entry.section) &&
+    (entry.quantity === null ||
+      (typeof entry.quantity === "number" && Number.isSafeInteger(entry.quantity) && entry.quantity >= 1)) &&
+    typeof entry.cardQuery === "string" &&
     typeof entry.commander === "boolean" &&
     typeof entry.status === "string" &&
+    validUnresolvedStatuses.has(entry.status) &&
     typeof entry.removed === "boolean" &&
     Array.isArray(entry.printingIds) &&
-    Array.isArray(entry.candidates)
+    entry.printingIds.every((id) => typeof id === "string") &&
+    Array.isArray(entry.candidates) &&
+    entry.candidates.every(isValidCandidate)
   );
 }
 
@@ -41,6 +62,7 @@ function isValidDraft(value: unknown): value is DeckDraft {
       typeof card.name === "string" &&
       typeof card.commander === "boolean" &&
       typeof card.section === "string" &&
+      validSections.has(card.section) &&
       Array.isArray(card.copies) &&
       card.copies.every(
         (copy) =>
@@ -70,13 +92,14 @@ export function createBrowserDraftStorage(
       }
     },
 
-    saveDrafts(drafts: readonly DeckDraft[]): void {
-      if (!storage) return;
+    saveDrafts(drafts: readonly DeckDraft[]): boolean {
+      if (!storage) return true;
       try {
         const accountDrafts = drafts.filter((draft) => draft.role === "account");
         storage.setItem(storageKey, JSON.stringify(accountDrafts));
+        return true;
       } catch {
-        // Ignore storage quota / privacy-mode failures gracefully.
+        return false;
       }
     },
   };

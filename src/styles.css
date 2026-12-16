@@ -302,7 +302,7 @@ small { font-size: .78rem; }
 .draft-card-list small { display: block; color: var(--ink-muted); }
 .role-switcher { display: flex; flex-wrap: wrap; gap: 8px; }
 .role-note { color: var(--ink-secondary); font-size: .85rem; }
-.draft-card-summary { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.draft-card-summary { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; min-width: 0; }
 .draft-card-thumb {
   width: 48px;
   height: 67px;
@@ -336,7 +336,7 @@ small { font-size: .78rem; }
   overflow: hidden;
 }
 .art-placeholder small { font-size: .56rem; color: var(--ink-muted); }
-.draft-card-meta { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.draft-card-meta { display: grid; gap: 2px; min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; }
 .printing-summary { color: var(--ink-secondary); }
 .printing-controls { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--line-subtle); }
 .bulk-printing-row, .copy-printing-row {
@@ -488,4 +488,5 @@ body:has(.deck-dialog[open]) { overflow: hidden; }
   .deck-dialog { width: 100%; max-width: none; max-height: min(90dvh, 740px); margin: auto 0 0; border-radius: 12px 12px 0 0; }
   .deck-columns { grid-template-columns: 1fr; padding-bottom: max(22px, env(safe-area-inset-bottom)); }
   .repair-controls-grid { grid-template-columns: minmax(0, 1fr); }
+  .draft-card-actions { flex: 1 1 100%; margin-left: 0; }
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { fixtureCatalog } from "../src/decks/fixture-catalog.ts";
 import {
   acceptDeckImport,
+  changePreviewRole,
   createGameDeckCopy,
   evaluateCommanderWarnings,
   evaluateDeckReadiness,
@@ -573,4 +574,97 @@ test("createGameDeckCopy captures an immutable snapshot isolated from later Deck
   const guestForest = guestCopy.cards.find((card) => card.gameplayId === "oracle-forest");
   assert.ok(guestForest);
   assert.equal(guestForest.copies[0].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b");
+});
+
+test("review regressions: role switching preserves repairs, storage validates enums/quota, and CR/missing catalog/reversible lookups work", () => {
+  // Lone \r line endings split cleanly.
+  const crPreview = reviewPastedDecklist("Commander\r1 Aesi, Tyrant of Gyre Strait\rMainboard\r1 Llanowar\r1 Forest (NEO) 291", fixtureCatalog);
+  assert.equal(crPreview.entries.length, 3);
+  assert.equal(crPreview.entries[1].status, "ambiguous");
+
+  // Repairs, removals, and commander toggles survive switching role to Guest, while hints/printings revert to default.
+  let repaired = repairImportEntry(
+    crPreview,
+    crPreview.entries[1].entryId,
+    { action: "resolve", gameplayId: "oracle-llanowar-elves" },
+    fixtureCatalog,
+  );
+  repaired = setPreviewEntryCommander(repaired, repaired.entries[1].entryId, true);
+  const switchedToGuest = changePreviewRole(repaired, "guest", fixtureCatalog);
+  assert.equal(switchedToGuest.role, "guest");
+  assert.equal(switchedToGuest.entries[1].status, "resolved");
+  assert.equal(switchedToGuest.entries[1].commander, true);
+  assert.equal(switchedToGuest.entries[2].printingHint, undefined);
+  assert.equal(switchedToGuest.entries[2].printingIds[0], "3279314f-d639-4489-b2ab-3621bb3ca64b");
+
+  // Guest in-draft repair ignores printing hints and binds deterministic default printing.
+  let guestDraft = acceptDeckImport(
+    reviewPastedDecklist("Commander\n1 Aesi, Tyrant of Gyre Strait\nMainboard\n1 Unknown (NEO) 291", fixtureCatalog, {
+      role: "guest",
+    }),
+    fixtureCatalog,
+    { id: "guest-repair", name: "Guest Repair", role: "guest", now: "2026-12-16T00:00:00.000Z" },
+  );
+  guestDraft = repairDraftUnresolvedEntry(
+    guestDraft,
+    guestDraft.unresolvedEntries[0].entryId,
+    { action: "resolve", gameplayId: "oracle-forest" },
+    fixtureCatalog,
+  );
+  const repairedForest = guestDraft.cards.find((card) => card.gameplayId === "oracle-forest");
+  assert.ok(repairedForest);
+  assert.equal(repairedForest.copies[0].printingId, "3279314f-d639-4489-b2ab-3621bb3ca64b");
+
+  // Storage rejects invalid enum section/status/candidate payloads and surfaces quota write errors cleanly.
+  const validDraft = acceptDeckImport(
+    reviewPastedDecklist("Commander\n1 Aesi, Tyrant of Gyre Strait\nMainboard\n1 Unknown Card", fixtureCatalog),
+    fixtureCatalog,
+    { id: "s-1", name: "Valid Draft", now: "2026-12-16T00:00:00.000Z" },
+  );
+  const badSection = { ...validDraft, id: "s-bad-sec", cards: [{ ...validDraft.cards[0], section: "invalid_zone" }] };
+  const badStatus = {
+    ...validDraft,
+    id: "s-bad-status",
+    unresolvedEntries: [{ ...validDraft.unresolvedEntries[0], status: "resolved" }],
+  };
+  const payload = JSON.stringify([validDraft, badSection, badStatus]);
+  const strictStorage = createBrowserDraftStorage({
+    getItem: () => payload,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+  });
+  const loaded = strictStorage.loadDrafts();
+  assert.deepEqual(
+    loaded.map((d) => d.id),
+    ["s-1"],
+  );
+  assert.equal(strictStorage.saveDrafts(loaded), false);
+
+  // Draft referencing a card missing from the active catalog blocks readiness instead of throwing during capture.
+  const staleCardDraft = {
+    ...validDraft,
+    unresolvedEntries: [],
+    cards: [
+      {
+        gameplayId: "oracle-deleted-from-catalog",
+        name: "Vanished Card",
+        commander: false,
+        section: "mainboard" as const,
+        copies: [{ copyId: "copy-1", printingId: "gone-1" }],
+      },
+    ],
+  };
+  const missingReadiness = evaluateDeckReadiness(staleCardDraft, fixtureCatalog);
+  assert.equal(missingReadiness.ready, false);
+  assert.equal(missingReadiness.blockers[0].code, "missing_catalog_card");
+  assert.throws(() => createGameDeckCopy(staleCardDraft, fixtureCatalog), /not in the active catalog/);
+
+  // Reversible card resolves exactly by alias and returns ambiguous on partial query.
+  const aliasLookup = fixtureCatalog.lookupByName("Zndrsplt, Eye of Wisdom");
+  assert.equal(aliasLookup.status, "exact");
+  assert.equal(aliasLookup.card.layout, "reversible_card");
+  const partialLookup = fixtureCatalog.lookupByName("Zndrsplt");
+  assert.equal(partialLookup.status, "ambiguous");
+  assert.equal(partialLookup.candidates.length, 1);
 });

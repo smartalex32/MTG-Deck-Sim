@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveLocalCardArt } from "./art-map.ts";
 import { fixtureCatalog } from "./fixture-catalog.ts";
 import {
   acceptDeckImport,
+  changePreviewRole,
   createGameDeckCopy,
   evaluateDeckReadiness,
   evaluatePreviewWarnings,
@@ -237,7 +238,7 @@ function DraftCardRow({
     <li className="draft-card-item">
       <div className="draft-card-summary">
         {artUrl ? (
-          <img className="draft-card-thumb" src={artUrl} alt={card.name} width="48" height="67" />
+          <img className="draft-card-thumb" src={artUrl} alt="" width="48" height="67" />
         ) : (
           <div className="art-placeholder" role="img" aria-label={`${card.name} artwork unavailable`}>
             <span>{card.name}</span>
@@ -338,8 +339,11 @@ function DraftCardRow({
 /** Dedicated Decks workspace view boundary for Commander Deck drafts and sample fixtures. */
 export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckFixture) => void }) {
   const storage = useMemo(() => createBrowserDraftStorage(), []);
-  const [drafts, setDrafts] = useState<readonly DeckDraft[]>(() => storage.loadDrafts());
-  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(() => storage.loadDrafts()[0]?.id ?? null);
+  const initialDrafts = useMemo(() => storage.loadDrafts(), [storage]);
+  const [drafts, setDrafts] = useState<readonly DeckDraft[]>(initialDrafts);
+  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(() => initialDrafts[0]?.id ?? null);
+  const hasUserMutatedDrafts = useRef(false);
+  const [saveError, setSaveError] = useState(false);
   const [guestDraft, setGuestDraft] = useState<DeckDraft | null>(null);
   const [capturedCopies, setCapturedCopies] = useState<
     Record<string, { readonly copy: GameDeckCopy; readonly sourceDraft: DeckDraft }>
@@ -352,7 +356,12 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const [statusMessage, setStatusMessage] = useState("");
 
   useEffect(() => {
-    storage.saveDrafts(drafts);
+    if (!hasUserMutatedDrafts.current) return;
+    const saved = storage.saveDrafts(drafts);
+    setSaveError(!saved);
+    if (!saved) {
+      setStatusMessage("Local autosave failed — browser storage may be full or restricted.");
+    }
   }, [drafts, storage]);
 
   const activeAccountDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
@@ -365,11 +374,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   function handleRoleChange(nextRole: ImportRole) {
     setImportRole(nextRole);
     setExportedText(null);
-    if (rawPaste.trim()) {
-      setPreview(reviewPastedDecklist(rawPaste, fixtureCatalog, { role: nextRole }));
-    } else {
-      setPreview(null);
-    }
+    setPreview((current) => (current ? changePreviewRole(current, nextRole, fixtureCatalog) : null));
     setStatusMessage(
       nextRole === "guest"
         ? "Guest mode active: pasted printing hints are ignored and default card art is enforced."
@@ -408,6 +413,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
         current && current.id === draftId ? repairDraftUnresolvedEntry(current, entryId, resolution, fixtureCatalog) : current,
       );
     } else {
+      hasUserMutatedDrafts.current = true;
       setDrafts((current) =>
         current.map((draft) =>
           draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, fixtureCatalog) : draft,
@@ -434,6 +440,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
       );
       return;
     }
+    hasUserMutatedDrafts.current = true;
     setDrafts((current) => [accepted, ...current]);
     setSelectedDraftId(accepted.id);
     setStatusMessage(
@@ -450,6 +457,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
       );
       return;
     }
+    hasUserMutatedDrafts.current = true;
     setDrafts((current) =>
       current.map((draft) =>
         draft.id === id
@@ -460,11 +468,12 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   }
 
   function handleDeleteDraft(id: string) {
-    setDrafts((current) => {
-      const remaining = current.filter((draft) => draft.id !== id);
-      if (selectedDraftId === id) setSelectedDraftId(remaining[0]?.id ?? null);
-      return remaining;
-    });
+    const remaining = drafts.filter((draft) => draft.id !== id);
+    hasUserMutatedDrafts.current = true;
+    setDrafts(remaining);
+    if (selectedDraftId === id) {
+      setSelectedDraftId(remaining[0]?.id ?? null);
+    }
     setCapturedCopies((current) => {
       const { [id]: _removed, ...rest } = current;
       return rest;
@@ -473,34 +482,55 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
     setStatusMessage("Removed Deck draft from this device.");
   }
 
-  function updateActiveDraft(updater: (draft: DeckDraft) => DeckDraft) {
-    if (!activeDraft) return;
-    if (importRole === "guest") {
-      setGuestDraft((current) => (current && current.id === activeDraft.id ? updater(current) : current));
+  function commitUpdatedDraft(nextDraft: DeckDraft) {
+    if (nextDraft.role === "guest") {
+      setGuestDraft(nextDraft);
       return;
     }
-    setDrafts((current) => current.map((draft) => (draft.id === activeDraft.id ? updater(draft) : draft)));
+    hasUserMutatedDrafts.current = true;
+    setDrafts((current) => current.map((draft) => (draft.id === nextDraft.id ? nextDraft : draft)));
   }
 
   function handleChangeQuantity(gameplayId: string, section: DeckSection, commander: boolean, nextQty: number) {
-    updateActiveDraft((draft) =>
-      setDraftCardQuantity(draft, gameplayId, section, commander, nextQty, fixtureCatalog),
-    );
-    setStatusMessage(nextQty === 0 ? "Removed card from Deck draft." : `Updated card quantity to ${nextQty}.`);
+    if (!activeDraft) return;
+    try {
+      const nextDraft = setDraftCardQuantity(
+        activeDraft,
+        gameplayId,
+        section,
+        commander,
+        nextQty,
+        fixtureCatalog,
+      );
+      commitUpdatedDraft(nextDraft);
+      setStatusMessage(nextQty === 0 ? "Removed card from Deck draft." : `Updated card quantity to ${nextQty}.`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Could not update card quantity.");
+    }
   }
 
   function handleToggleDraftCommander(gameplayId: string, section: DeckSection, currentCommander: boolean) {
-    updateActiveDraft((draft) =>
-      setDraftCardCommander(draft, gameplayId, section, currentCommander, !currentCommander),
+    if (!activeDraft) return;
+    const nextDraft = setDraftCardCommander(
+      activeDraft,
+      gameplayId,
+      section,
+      currentCommander,
+      !currentCommander,
     );
+    commitUpdatedDraft(nextDraft);
     setStatusMessage(!currentCommander ? "Marked card as commander." : "Moved card out of commander slot.");
   }
 
   function handleCaptureGameDeckCopy() {
     if (!activeDraft || !activeReadiness?.ready) return;
-    const copy = createGameDeckCopy(activeDraft, fixtureCatalog);
-    setCapturedCopies((current) => ({ ...current, [activeDraft.id]: { copy, sourceDraft: activeDraft } }));
-    setStatusMessage(`Captured immutable Game deck copy for "${activeDraft.name}".`);
+    try {
+      const copy = createGameDeckCopy(activeDraft, fixtureCatalog);
+      setCapturedCopies((current) => ({ ...current, [activeDraft.id]: { copy, sourceDraft: activeDraft } }));
+      setStatusMessage(`Captured immutable Game deck copy for "${activeDraft.name}".`);
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Could not capture Game deck copy.");
+    }
   }
 
   function handleUnreadyGameDeckCopy(draftId: string) {
@@ -513,26 +543,24 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
 
   function handleChangeCopyPrinting(gameplayId: string, copyId: string, printingId: string) {
     if (!activeDraft || activeDraft.role === "guest") return;
-    setDrafts((current) =>
-      current.map((draft) =>
-        draft.id === activeDraft.id
-          ? setDraftCopyPrinting(draft, gameplayId, copyId, printingId, fixtureCatalog)
-          : draft,
-      ),
-    );
-    setStatusMessage("Updated Card printing for selected copy.");
+    try {
+      const nextDraft = setDraftCopyPrinting(activeDraft, gameplayId, copyId, printingId, fixtureCatalog);
+      commitUpdatedDraft(nextDraft);
+      setStatusMessage("Updated Card printing for selected copy.");
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Could not update Card printing.");
+    }
   }
 
   function handleChangeBulkPrinting(gameplayId: string, printingId: string) {
     if (!activeDraft || activeDraft.role === "guest") return;
-    setDrafts((current) =>
-      current.map((draft) =>
-        draft.id === activeDraft.id
-          ? setDraftBulkPrinting(draft, gameplayId, printingId, fixtureCatalog)
-          : draft,
-      ),
-    );
-    setStatusMessage("Applied Card printing to all copies of that card.");
+    try {
+      const nextDraft = setDraftBulkPrinting(activeDraft, gameplayId, printingId, fixtureCatalog);
+      commitUpdatedDraft(nextDraft);
+      setStatusMessage("Applied Card printing to all copies of that card.");
+    } catch (error) {
+      setStatusMessage(error instanceof Error ? error.message : "Could not update Card printings.");
+    }
   }
 
   function handleExportDraft(draft: DeckDraft) {
@@ -723,7 +751,9 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
           <section className="saved-drafts-section" aria-labelledby="saved-drafts-title">
             <div className="section-title">
               <h3 id="saved-drafts-title">Saved Deck drafts ({drafts.length})</h3>
-              <span className="context-tag">Autosaved locally</span>
+              <span className={saveError ? "context-tag status-badge-invalid" : "context-tag"}>
+                {saveError ? "Autosave failed" : "Autosaved locally"}
+              </span>
             </div>
             <ul className="draft-selector-list">
               {drafts.map((draft) => {
@@ -779,7 +809,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
               </button>
             </div>
 
-            <div className={activeReadiness.ready ? "readiness-banner is-ready" : "readiness-banner is-blocked"} role="status">
+            <div className={activeReadiness.ready ? "readiness-banner is-ready" : "readiness-banner is-blocked"}>
               <div className="readiness-header">
                 <strong>
                   {activeReadiness.ready
@@ -798,7 +828,15 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
               {activeReadiness.blockers.length > 0 && (
                 <ul>
                   {activeReadiness.blockers.map((blocker, index) => (
-                    <li key={blocker.code === "unresolved_entry" ? blocker.entryId : `empty-${index}`}>
+                    <li
+                      key={
+                        blocker.code === "unresolved_entry"
+                          ? blocker.entryId
+                          : blocker.code === "missing_catalog_card"
+                            ? `missing-${blocker.gameplayId}`
+                            : `empty-${index}`
+                      }
+                    >
                       {blocker.message}
                     </li>
                   ))}
@@ -845,7 +883,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
             <HouseRuleWarningsBanner warnings={activeReadiness.warnings} />
 
             {activeDraft.unresolvedEntries.length > 0 && (
-              <div className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
+              <section className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
                 <h4 id="draft-unresolved-title">
                   Unresolved entries ({activeDraft.unresolvedEntries.length})
                 </h4>
@@ -876,7 +914,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                     </li>
                   ))}
                 </ul>
-              </div>
+              </section>
             )}
 
             {exportedText !== null && (
