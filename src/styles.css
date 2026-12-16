@@ -240,7 +240,18 @@ small { font-size: .78rem; }
 }
 .readiness-banner.is-blocked { border-color: #87504c; }
 .readiness-banner.is-ready { border-color: #3c654d; }
-.readiness-banner ul { margin: 0; padding-left: 18px; color: var(--ink-secondary); font-size: .86rem; }
+.readiness-banner ul, .house-rule-banner ul { margin: 0; padding-left: 18px; color: var(--ink-secondary); font-size: .86rem; }
+.house-rule-banner {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #9d753f;
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+.house-rule-banner p { color: var(--ink-secondary); font-size: .84rem; }
+.house-rule-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.house-rule-tag { color: var(--accent-amber); border-color: #9d753f; }
 .draft-unresolved-section { display: grid; gap: 8px; }
 .draft-unresolved-section h4 { margin: 0; font-size: .95rem; }
 .draft-item {

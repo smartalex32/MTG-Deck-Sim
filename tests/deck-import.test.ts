@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import { fixtureCatalog } from "../src/decks/fixture-catalog.ts";
 import {
   acceptDeckImport,
+  evaluateCommanderWarnings,
   evaluateDeckReadiness,
+  evaluatePreviewWarnings,
   exportDeckDraftText,
   repairDraftUnresolvedEntry,
   repairImportEntry,
@@ -266,4 +268,94 @@ test("unfinished drafts retain unresolved entries across autosave and block read
   const emptyReadiness = evaluateDeckReadiness(emptyAfterRemove, fixtureCatalog);
   assert.equal(emptyReadiness.ready, false);
   assert.equal(emptyReadiness.blockers[0].code, "empty_deck");
+});
+
+test("Commander construction warnings flag House-rule decks without blocking readiness", () => {
+  const valid100 = [
+    "Commander",
+    "1 Aesi, Tyrant of Gyre Strait",
+    "Mainboard",
+    "1 Sol Ring",
+    "1 Arcane Signet",
+    "1 Command Tower",
+    "1 Cultivate",
+    "1 Rampant Growth",
+    "1 Counterspell",
+    "1 Elvish Mystic",
+    "1 Llanowar Elves",
+    "1 Evolving Wilds",
+    "90 Forest",
+  ].join("\n");
+
+  const validDraft = acceptDeckImport(reviewPastedDecklist(valid100, fixtureCatalog), fixtureCatalog, {
+    id: "valid-100",
+    name: "Valid Aesi 100",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+  const validReadiness = evaluateDeckReadiness(validDraft, fixtureCatalog);
+  assert.equal(validReadiness.ready, true);
+  assert.equal(validReadiness.isHouseRuleDeck, false);
+  assert.equal(validReadiness.warnings.length, 0);
+
+  // Exercise every warning category + multi-commander color identity + mixed-art basic vs duplicate non-basic.
+  const houseRuleList = [
+    "Commander",
+    "1 Thrasios, Triton Hero",
+    "1 Tymna the Weaver",
+    "Mainboard",
+    "1 Sol Ring (FRC) 21",
+    "1 Sol Ring (CMM) 410",
+    "1 Swords to Plowshares", // W -> allowed by Tymna
+    "1 Llanowar Wastes", // B/G -> allowed by Thrasios + Tymna
+    "1 Lightning Bolt", // R -> outside {W,U,B,G}
+    "1 Hullbreacher", // banned
+    "10 Forest (M21) 272",
+    "10 Forest (NEO) 291", // mixed-art basic land -> NOT a duplicate warning
+    "5 Relentless Rats", // allowAnyQuantity -> NOT a duplicate warning
+  ].join("\n");
+
+  const preview = reviewPastedDecklist(houseRuleList, fixtureCatalog);
+  const previewWarnings = evaluatePreviewWarnings(preview, fixtureCatalog);
+  assert.equal(previewWarnings.some((warning) => warning.code === "deck_size"), true);
+
+  const houseRuleDraft = acceptDeckImport(preview, fixtureCatalog, {
+    id: "house-rule",
+    name: "House Rule Partners",
+    now: "2026-12-16T00:00:00.000Z",
+  });
+  const warnings = evaluateCommanderWarnings(houseRuleDraft, fixtureCatalog);
+  const codes = new Set(warnings.map((warning) => warning.code));
+
+  assert.equal(codes.has("deck_size"), true);
+  assert.equal(codes.has("singleton_duplicate"), true);
+  assert.equal(codes.has("color_identity"), true);
+  assert.equal(codes.has("format_legality"), true);
+  assert.equal(codes.has("missing_commander"), false);
+
+  // Confirm duplicate caught specifically on Sol Ring (mixed printings), NOT Forest or Relentless Rats.
+  const dupWarnings = warnings.filter((warning) => warning.code === "singleton_duplicate");
+  assert.equal(dupWarnings.length, 1);
+  assert.equal(dupWarnings[0].gameplayId, "oracle-sol-ring");
+
+  // Confirm multi-commander union (W/U/B/G) permits Swords to Plowshares and Llanowar Wastes, only flagging Lightning Bolt.
+  const colorWarnings = warnings.filter((warning) => warning.code === "color_identity");
+  assert.equal(colorWarnings.length, 1);
+  assert.equal(colorWarnings[0].gameplayId, "oracle-lightning-bolt");
+
+  // Confirm House-rule deck warnings never block readiness when identities are resolved.
+  const readiness = evaluateDeckReadiness(houseRuleDraft, fixtureCatalog);
+  assert.equal(readiness.ready, true);
+  assert.equal(readiness.isHouseRuleDeck, true);
+  assert.ok(readiness.warnings.length >= 4);
+
+  // Missing commander warning triggers when no commander is assigned.
+  const noCommanderDraft = acceptDeckImport(
+    reviewPastedDecklist("Mainboard\n100 Forest", fixtureCatalog),
+    fixtureCatalog,
+    { id: "no-cmd", name: "Forest Pile", now: "2026-12-16T00:00:00.000Z" },
+  );
+  const noCmdReadiness = evaluateDeckReadiness(noCommanderDraft, fixtureCatalog);
+  assert.equal(noCmdReadiness.ready, true);
+  assert.equal(noCmdReadiness.isHouseRuleDeck, true);
+  assert.equal(noCmdReadiness.warnings.some((warning) => warning.code === "missing_commander"), true);
 });

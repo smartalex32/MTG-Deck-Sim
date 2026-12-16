@@ -1,4 +1,4 @@
-import type { CardCatalog, CardRecord, PrintingHint } from "./catalog.ts";
+import type { CardCatalog, CardRecord, ManaColor, PrintingHint } from "./catalog.ts";
 
 export type ImportRole = "account" | "guest";
 
@@ -644,8 +644,121 @@ export function repairDraftUnresolvedEntry(
   };
 }
 
+interface EvaluableCardEntry {
+  readonly gameplayId: string;
+  readonly name: string;
+  readonly commander: boolean;
+  readonly section: DeckSection;
+  readonly count: number;
+}
+
+function evaluateCardsWarnings(
+  entries: readonly EvaluableCardEntry[],
+  catalog: CardCatalog,
+): readonly ConstructionWarning[] {
+  const warnings: ConstructionWarning[] = [];
+  const deckEntries = entries.filter((entry) => entry.commander || entry.section === "mainboard");
+  const commanders = deckEntries.filter((entry) => entry.commander);
+
+  if (commanders.length === 0) {
+    warnings.push({
+      code: "missing_commander",
+      message: "No commander is designated. Assign at least one commander or play as a House-rule deck.",
+    });
+  }
+
+  const totalCount = deckEntries.reduce((sum, entry) => sum + entry.count, 0);
+  if (totalCount !== 100) {
+    warnings.push({
+      code: "deck_size",
+      message: `Commander deck has ${totalCount} cards instead of 100 (including commander(s)).`,
+    });
+  }
+
+  const countsByGameplayId = new Map<string, number>();
+  for (const entry of deckEntries) {
+    countsByGameplayId.set(entry.gameplayId, (countsByGameplayId.get(entry.gameplayId) ?? 0) + entry.count);
+  }
+
+  const allowedColors = new Set<ManaColor>();
+  for (const commanderEntry of commanders) {
+    const record = catalog.getByGameplayId(commanderEntry.gameplayId);
+    if (!record) continue;
+    for (const color of record.colorIdentity) {
+      allowedColors.add(color);
+    }
+  }
+
+  for (const [gameplayId, count] of countsByGameplayId) {
+    const record = catalog.getByGameplayId(gameplayId);
+    if (!record) continue;
+
+    if (count > 1 && !record.isBasicLand && !record.allowAnyQuantity) {
+      warnings.push({
+        code: "singleton_duplicate",
+        gameplayId,
+        message: `"${record.name}" appears ${count} times; Commander is normally singleton.`,
+      });
+    }
+
+    if (commanders.length > 0 && record.colorIdentity.some((color) => !allowedColors.has(color))) {
+      warnings.push({
+        code: "color_identity",
+        gameplayId,
+        message: `"${record.name}" (${record.colorIdentity.join("")}) is outside your commander(s)' color identity.`,
+      });
+    }
+
+    if (record.commanderLegality !== "legal") {
+      warnings.push({
+        code: "format_legality",
+        gameplayId,
+        message: `"${record.name}" is ${record.commanderLegality === "banned" ? "banned" : "not legal"} in standard Commander.`,
+      });
+    }
+  }
+
+  return warnings;
+}
+
+/** Evaluates non-blocking Commander deck-construction warnings on an import preview's resolved cards. */
+export function evaluatePreviewWarnings(
+  preview: ImportPreview,
+  catalog: CardCatalog,
+): readonly ConstructionWarning[] {
+  const evaluable: EvaluableCardEntry[] = [];
+  for (const entry of preview.entries) {
+    if (entry.removed || entry.status !== "resolved" || !entry.gameplayId || !isValidQuantity(entry.quantity)) {
+      continue;
+    }
+    evaluable.push({
+      gameplayId: entry.gameplayId,
+      name: entry.resolvedName ?? entry.cardQuery,
+      commander: entry.commander,
+      section: entry.commander ? "commander" : entry.section,
+      count: entry.quantity,
+    });
+  }
+  return evaluateCardsWarnings(evaluable, catalog);
+}
+
+/** Evaluates non-blocking Commander deck-construction warnings on a Deck draft. */
+export function evaluateCommanderWarnings(
+  draft: DeckDraft,
+  catalog: CardCatalog,
+): readonly ConstructionWarning[] {
+  const evaluable: EvaluableCardEntry[] = draft.cards.map((card) => ({
+    gameplayId: card.gameplayId,
+    name: card.name,
+    commander: card.commander,
+    section: card.section,
+    count: card.copies.length,
+  }));
+  return evaluateCardsWarnings(evaluable, catalog);
+}
+
 /** Evaluates whether a Deck draft is ready to capture as a Game deck copy. */
-export function evaluateDeckReadiness(draft: DeckDraft, _catalog: CardCatalog): DeckReadiness {
+export function evaluateDeckReadiness(draft: DeckDraft, catalog: CardCatalog): DeckReadiness {
   const blockers: ReadinessBlocker[] = [];
   for (const entry of draft.unresolvedEntries) {
     if (entry.removed || entry.status === "resolved") continue;
@@ -667,11 +780,13 @@ export function evaluateDeckReadiness(draft: DeckDraft, _catalog: CardCatalog): 
     });
   }
 
+  const warnings = evaluateCommanderWarnings(draft, catalog);
+
   return {
     ready: blockers.length === 0,
     blockers,
-    warnings: [],
-    isHouseRuleDeck: false,
+    warnings,
+    isHouseRuleDeck: warnings.length > 0,
   };
 }
 

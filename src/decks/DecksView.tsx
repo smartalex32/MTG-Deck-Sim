@@ -3,11 +3,13 @@ import { fixtureCatalog } from "./fixture-catalog.ts";
 import {
   acceptDeckImport,
   evaluateDeckReadiness,
+  evaluatePreviewWarnings,
   exportDeckDraftText,
   repairDraftUnresolvedEntry,
   repairImportEntry,
   reviewPastedDecklist,
   setPreviewEntryCommander,
+  type ConstructionWarning,
   type DeckDraft,
   type ImportPreview,
   type ImportRepairResolution,
@@ -33,6 +35,24 @@ Mainboard
 8 Forest (NEO) 291
 8 Island (MDD) 294
 4 Plains`;
+
+function HouseRuleWarningsBanner({ warnings }: { warnings: readonly ConstructionWarning[] }) {
+  if (warnings.length === 0) return null;
+  return (
+    <div className="house-rule-banner" role="note" aria-label="House-rule deck construction warnings">
+      <div className="house-rule-header">
+        <span className="context-tag house-rule-tag">House-rule deck</span>
+        <strong>Construction warnings (non-blocking)</strong>
+      </div>
+      <p>These Commander construction notes do not block saving this Deck draft or marking it ready for play.</p>
+      <ul>
+        {warnings.map((warning, index) => (
+          <li key={`${warning.code}-${warning.gameplayId ?? index}`}>{warning.message}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function EntryRepairControls({
   entry,
@@ -181,6 +201,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
 
   const activeDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
   const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, fixtureCatalog) : null;
+  const previewWarnings = preview ? evaluatePreviewWarnings(preview, fixtureCatalog) : [];
 
   function handleReview() {
     if (!rawPaste.trim()) {
@@ -334,6 +355,8 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
               </button>
             </div>
 
+            <HouseRuleWarningsBanner warnings={previewWarnings} />
+
             {preview.entries.length === 0 ? (
               <p className="import-empty">No card lines found in pasted text.</p>
             ) : (
@@ -482,6 +505,8 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                 </ul>
               )}
             </div>
+
+            <HouseRuleWarningsBanner warnings={activeReadiness.warnings} />
 
             {activeDraft.unresolvedEntries.length > 0 && (
               <div className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
