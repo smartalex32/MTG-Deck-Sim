@@ -16,13 +16,14 @@
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
-    "vite": "8.2.4",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "vite": "8.2.4"
   },
   "devDependencies": {
-    "typescript": "latest",
+    "@types/node": "^26.6.12",
     "@types/react": "latest",
-    "@types/react-dom": "latest"
+    "@types/react-dom": "latest",
+    "typescript": "latest"
   }
 }

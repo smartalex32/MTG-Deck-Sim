@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from "react";
-import landfall from "../fixtures/mono-green-landfall.dck?raw";
-import dimir from "../fixtures/dimir-midrange.dck?raw";
 import aesiArt from "./prototypes/tabletop-art/aesi.jpg";
 import yurikoArt from "./prototypes/tabletop-art/yuriko.jpg";
 import muldrothaArt from "./prototypes/tabletop-art/muldrotha.jpg";
-import forestArt from "./prototypes/tabletop-art/forest.jpg";
-import islandArt from "./prototypes/tabletop-art/island.jpg";
 import { ReportView } from "./dashboard/ReportView.tsx";
 import { maxReportBytes, parseReport, type ImportedReport } from "./dashboard/report.ts";
-import { readFixtureDeck, sampleMatchups, sampleResults } from "./dashboard/sample.ts";
+import { sampleMatchups, sampleResults } from "./dashboard/sample.ts";
+import { DecksView } from "./decks/DecksView.tsx";
+import { DeckDialog, DeckFixtureList } from "./decks/SampleFixtures.tsx";
+import type { DeckFixture } from "./decks/sample-fixtures.ts";
 
 const presets = [
   { id: "commander", name: "Commander · 4 seats" },
@@ -18,14 +17,8 @@ const presets = [
   { id: "pinnacle", name: "Pinnacle · 5 fixed seats" },
 ];
 
-const deckFixtures = [
-  { name: "Mono-Green Landfall", art: forestArt, type: "Landfall", cards: readFixtureDeck(landfall) },
-  { name: "Dimir Midrange", art: islandArt, type: "Midrange", cards: readFixtureDeck(dimir) },
-];
-
-type DeckFixture = (typeof deckFixtures)[number];
 type View = "workspace" | "decks" | "simulations";
-type IconName = View | "tabletop" | "arrow" | "upload" | "close";
+type IconName = View | "tabletop" | "arrow" | "upload";
 const viewNames: Record<View, string> = { workspace: "Workspace", decks: "Decks", simulations: "Simulations" };
 const paths: Record<IconName, ReactNode> = {
   workspace: <><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 9v12"/></>,
@@ -34,7 +27,6 @@ const paths: Record<IconName, ReactNode> = {
   simulations: <><path d="M4 4v16h16M8 14l4-4 3 2 5-6"/><path d="M16 6h4v4"/></>,
   arrow: <path d="M4 12h15m-6-6 6 6-6 6"/>,
   upload: <><path d="M12 16V4m-5 5 5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></>,
-  close: <path d="m6 6 12 12M18 6 6 18"/>,
 };
 
 function Icon({ name }: { name: IconName }) {
@@ -149,7 +141,7 @@ function App() {
             <div className="workspace-row">
               <section className="workspace-panel" aria-labelledby="fixtures-title">
                 <div className="section-title"><h2 id="fixtures-title">Sample decklists</h2><a href="#decks" className="action-link">All decks <Icon name="arrow" /></a></div>
-                <DeckList onInspect={setSelectedDeck} />
+                <DeckFixtureList onInspect={setSelectedDeck} />
               </section>
               <section className="workspace-panel report-promo" aria-labelledby="preview-title">
                 <div className="section-title"><h2 id="preview-title">Playtest analysis</h2><span className="context-tag">{imported ? "Imported report" : "Sample data"}</span></div>
@@ -162,12 +154,7 @@ function App() {
             </div>
           </>
         )}
-        {view === "decks" && (
-          <section className="workspace-panel decks-view" aria-labelledby="deck-view-title">
-            <div className="section-title"><div><h2 id="deck-view-title">Sample decklists</h2><p>Standard fixtures included with the Forge CLI.</p></div></div>
-            <DeckList onInspect={setSelectedDeck} />
-          </section>
-        )}
+        {view === "decks" && <DecksView onInspectFixture={setSelectedDeck} />}
         {view === "simulations" && (
           <div className="analysis-view">
             <div className="analysis-source">
@@ -184,36 +171,6 @@ function App() {
       </main>
       {selectedDeck && <DeckDialog deck={selectedDeck} onClose={() => setSelectedDeck(null)} />}
     </div>
-  );
-}
-
-function DeckList({ onInspect }: { onInspect: (deck: DeckFixture) => void }) {
-  return <ul className="deck-list">{deckFixtures.map((deck) => (
-    <li key={deck.name}>
-      <img src={deck.art} alt="" width="48" height="54" />
-      <div><h3>{deck.name}</h3><p>Standard <span aria-hidden="true">·</span> {deck.type}</p></div>
-      <button className="button deck-button" aria-label={`View decklist for ${deck.name}`} type="button" onClick={() => onInspect(deck)}>View decklist</button>
-    </li>
-  ))}</ul>;
-}
-
-function DeckDialog({ deck, onClose }: { deck: DeckFixture; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const element = dialog.current;
-    if (element && !element.open) element.showModal();
-  }, []);
-  const sections = [["Main deck", deck.cards.main], ["Sideboard", deck.cards.sideboard]] as const;
-
-  return (
-    <dialog className="deck-dialog" ref={dialog} aria-labelledby="deck-title" onClose={onClose}>
-      <header className="deck-dialog-header"><div><p>Pinned CLI fixture</p><h2 id="deck-title">{deck.name}</h2></div><form method="dialog"><button className="button icon-button" aria-label="Close decklist"><Icon name="close" /></button></form></header>
-      <div className="deck-columns">{sections.map(([label, cards]) => (
-        <section key={label}><h3>{label} <span>{cards.reduce((total, card) => total + card.quantity, 0)}</span></h3>
-          {cards.length ? <ul>{cards.map((card) => <li key={card.name}><b>{card.quantity}</b> {card.name}</li>)}</ul> : <p>No cards</p>}
-        </section>
-      ))}</div>
-    </dialog>
   );
 }
 
