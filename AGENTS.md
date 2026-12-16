@@ -47,12 +47,12 @@ Before delegating:
 
 ### Issue tracker
 
-Track issues and specs in GitHub Issues. Before tracker work, read `docs/agents/issue-tracker.md`.
+Issues and specs live in GitHub Issues (`smartalex32/MTG-Deck-Sim`) via the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
-Use the five canonical triage labels. Before triaging, read `docs/agents/triage-labels.md`.
+Uses the five default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
-Use a single-context glossary and ADR layout. Before exploring the codebase, read `docs/agents/domain.md`.
+Single-context layout (`GLOSSARY.md` + `docs/adr/`, with existing ADRs in `docs/decisions/`). See `docs/agents/domain.md`.
