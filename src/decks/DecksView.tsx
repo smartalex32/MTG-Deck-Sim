@@ -342,7 +342,8 @@ function newId(prefix: string): string {
 interface CapturedEntry {
   readonly copy: GameDeckCopy;
   readonly sourceDraft: DeckDraft;
-  readonly revision: number;
+  /** Deck revision captured from; null for Guest drafts, which keep no revisions. */
+  readonly revision: number | null;
 }
 
 /** Decks workspace: Deck library & builder with local Deck revisions and Card printing picker. */
@@ -371,7 +372,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   const [searchQuery, setSearchQuery] = useState("");
 
   const links = useMemo(
-    () => Object.entries(capturedCopies).map(([draftId, entry]) => ({ draftId, revision: entry.revision })),
+    () => Object.entries(capturedCopies).flatMap(([draftId, entry]) => (entry.revision === null ? [] : [{ draftId, revision: entry.revision }])),
     [capturedCopies],
   );
 
@@ -647,11 +648,11 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
   }
 
   function handleCaptureGameDeckCopy() {
-    if (!activeDraft || !activeReadiness?.ready || activeRevision === null) return;
+    if (!activeDraft || !activeReadiness?.ready) return;
     try {
       const copy = createGameDeckCopy(activeDraft, fixtureCatalog);
       setCapturedCopies((current) => ({ ...current, [activeDraft.id]: { copy, sourceDraft: activeDraft, revision: activeRevision } }));
-      setStatusMessage(`Captured immutable Game deck copy from r${activeRevision}.`);
+      setStatusMessage(activeRevision === null ? `Captured immutable Game deck copy for "${activeDraft.name}".` : `Captured immutable Game deck copy from r${activeRevision}.`);
     } catch (error) {
       setStatusMessage(error instanceof Error ? error.message : "Could not capture Game deck copy.");
     }
@@ -682,7 +683,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
 
   const total = activeDraft ? deckCardTotal(activeDraft) : 0;
   const staleness =
-    activeDraft && activeCaptured ? gameDeckCopyStaleness({ draftId: activeDraft.id, revision: activeCaptured.revision }, activeHistory) : null;
+    activeDraft && activeCaptured && activeCaptured.revision !== null ? gameDeckCopyStaleness({ draftId: activeDraft.id, revision: activeCaptured.revision }, activeHistory) : null;
   const visibleCards = activeDraft?.cards.filter((card) => matchesTypeFilter(card, typeFilter, fixtureCatalog)) ?? [];
 
   return (
@@ -796,7 +797,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                         <small>
                           {entry.totalCards}/100 · {entry.unresolvedCount} unresolved
                           {history ? ` · r${latestRevision(history).revision}` : ""}
-                          {captured ? ` · 🔒 Game copy r${captured.revision}` : ""}
+                          {captured ? ` · 🔒 Game copy${captured.revision === null ? "" : ` r${captured.revision}`}` : ""}
                         </small>
                         <small>{entry.ready ? "Ready" : "Draft"}{entry.houseRule ? " · House-rule deck" : ""}</small>
                       </span>
@@ -854,7 +855,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                       ) : (
                         <span className="context-tag">Tab only · not saved</span>
                       )}
-                      {activeCaptured && <span className="context-tag copy-locked-tag">Game deck copy · r{activeCaptured.revision}</span>}
+                      {activeCaptured && <span className="context-tag copy-locked-tag">Game deck copy{activeCaptured.revision !== null && ` · r${activeCaptured.revision}`}</span>}
                       {guestMode && <span className="context-tag">Default art locked</span>}
                     </div>
                   </div>
@@ -883,7 +884,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                         ? "All card identities resolved — ready for Game deck copy"
                         : `Readiness blocked (${activeReadiness.blockers.length} issue${activeReadiness.blockers.length === 1 ? "" : "s"})`}
                     </strong>
-                    <button type="button" className="button primary" disabled={!activeReadiness.ready || activeRevision === null} onClick={handleCaptureGameDeckCopy}>
+                    <button type="button" className="button primary" disabled={!activeReadiness.ready} onClick={handleCaptureGameDeckCopy}>
                       {activeCaptured ? "Re-capture Game deck copy" : "Ready · Capture Game deck copy"}
                     </button>
                   </div>
@@ -903,7 +904,7 @@ export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckF
                     <div className="section-title">
                       <div>
                         <div className="house-rule-header">
-                          <span className="context-tag copy-locked-tag">Game deck copy · Locked · r{activeCaptured.revision}</span>
+                          <span className="context-tag copy-locked-tag">Game deck copy · Locked{activeCaptured.revision !== null && ` · r${activeCaptured.revision}`}</span>
                           {activeCaptured.copy.isHouseRuleDeck && <span className="context-tag house-rule-tag">House-rule deck</span>}
                           {activeCaptured.copy.role === "guest" && <span className="context-tag">Default art (Guest)</span>}
                         </div>

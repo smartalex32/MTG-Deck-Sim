@@ -310,7 +310,8 @@ export function reduceLobby(state: LobbyState, action: LobbyAction): LobbyState 
       return { ...state, joiningLocked: !state.joiningLocked };
     case "removeParticipant": {
       const target = state.seats[action.seat];
-      if (!target || target.kind === "open" || action.seat === state.organizerSeat) return { ...state, notice: "The Organizer can't be removed. Hand off first." };
+      if (!target || target.kind === "open") return state;
+      if (action.seat === state.organizerSeat) return { ...state, notice: "The Organizer can't be removed. Hand off first." };
       return { ...state, seats: mapSeat(state, action.seat, (s) => ({ ...s, kind: "open", name: "Open seat", readiness: "not_ready", copyRevision: null, copy: null, blockers: [], draftRevision: 1 })), notice: null };
     }
     case "handoffOrganizer": {
