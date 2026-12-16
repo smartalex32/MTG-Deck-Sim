@@ -913,3 +913,6 @@ export function createFixtureCatalog(cards: readonly CardRecord[] = fixtureCards
 }
 
 export const fixtureCatalog = createFixtureCatalog();
+
+/** Alias used by workspace views. */
+export const fixtureCardCatalog = fixtureCatalog;

@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#0e1216">
-<title>DeckLab · Commander tabletop prototype</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><meta name="theme-color" content="#0a0d12">
+<title>DeckLab · Manual Commander tabletop</title>
 <link rel="stylesheet" href="decklab-theme.css">
 <link rel="stylesheet" href="tabletop-visual.css">
 <style>
@@ -22,28 +22,76 @@
 <script>
 // QUESTION: Can generic manual actions, player-specific views and explicit cleanup represent the agreed Commander variants? Logic stays separate from the page.
 const Tabletop = (() => {
- const presets={commander:{name:'Commander · 4 seats',n:4,life:40,poison:10},six:{name:'Commander · 6 seats',n:6,life:40,poison:10},two:{name:'2HG Commander · 4 seats',n:4,life:60,poison:15,teamSize:2},three:{name:'3HG Commander · 6 seats',n:6,life:60,poison:20,teamSize:3},pinnacle:{name:'Pinnacle · 5 fixed seats',n:5,life:40,poison:10}};
+ const VR=globalThis.DeckLabVariantRules;
+ const presets={
+  commander:{name:'Commander · 4 seats',n:4,life:VR?VR.PRESETS.ffa.life:40,poison:VR?VR.PRESETS.ffa.poison:10,commanderDamage:VR?VR.PRESETS.ffa.commanderDamage:21,variantId:'ffa'},
+  six:{name:'Commander · 6 seats',n:6,life:VR?VR.PRESETS.ffa.life:40,poison:VR?VR.PRESETS.ffa.poison:10,commanderDamage:VR?VR.PRESETS.ffa.commanderDamage:21,variantId:'ffa'},
+  two:{name:'2HG Commander · 4 seats',n:4,life:VR?VR.PRESETS['2hg'].life:60,poison:VR?VR.PRESETS['2hg'].poison:15,commanderDamage:VR?VR.PRESETS['2hg'].commanderDamage:21,teamSize:2,variantId:'2hg'},
+  three:{name:'3HG Commander · 6 seats',n:6,life:VR?VR.PRESETS['3hg'].life:60,poison:VR?VR.PRESETS['3hg'].poison:20,commanderDamage:VR?VR.PRESETS['3hg'].commanderDamage:21,teamSize:3,variantId:'3hg'},
+  pinnacle:{name:'Pinnacle · 5 fixed seats',n:5,life:VR?VR.PRESETS.pin.life:40,poison:VR?VR.PRESETS.pin.poison:10,commanderDamage:VR?VR.PRESETS.pin.commanderDamage:21,variantId:'pin'}
+ };
  const tokenTypes=globalThis.TabletopTokenCatalog||[{name:'Treasure',kind:'artifact'},{name:'Food',kind:'artifact'},{name:'Clue',kind:'artifact'},{name:'Blood',kind:'artifact'},{name:'Soldier',kind:'creature'},{name:'Zombie',kind:'creature'},{name:'Goblin',kind:'creature'},{name:'Spirit',kind:'creature'},{name:'Creature token',kind:'creature'}];
  const counterTypes=globalThis.TabletopCounterCatalog||['+1/+1','-1/-1','Charge','Loyalty','Shield','Stun','Lore','Time'];
  const names=['Alex','Blair','Casey','Devon','Ellis','Frankie'];
  const commanders=['Aesi, Tyrant of Gyre Strait','Giada, Font of Hope','Krenko, Mob Boss','Muldrotha, the Gravetide',"Yuriko, the Tiger’s Shadow",'Wilhelt, the Rotcleaver'];
+ const cardBaseStats={
+  'Aesi, Tyrant of Gyre Strait':[5,5],
+  'Giada, Font of Hope':[2,2],
+  'Krenko, Mob Boss':[3,3],
+  'Muldrotha, the Gravetide':[6,6],
+  'Yuriko, the Tiger’s Shadow':[1,3],
+  "Yuriko, the Tiger's Shadow":[1,3],
+  'Wilhelt, the Rotcleaver':[3,3],
+  'Thrasios, Triton Hero':[1,3],
+  'Tymna the Weaver':[2,2],
+  'Llanowar Elves':[1,1],
+  'Elvish Mystic':[1,1]
+ };
  const zones=['battlefield','hand','library','graveyard','exile','command','stack'];
- function seed(preset='commander'){
-  const p=presets[preset],players=Array.from({length:p.n},(_,i)=>({id:String.fromCharCode(65+i),name:names[i],team:p.teamSize?(i<p.teamSize?'Sun':'Moon'):null,life:p.life,poison:0,mana:0,counters:{},status:'active',connected:true}));
+ function timestampNow(index){const base=9*60+10+index;const h=Math.floor(base/60)%24,m=base%60;return `${h}:${String(m).padStart(2,'0')}`;}
+ function seed(preset='commander',seatCount){
+  const p=presets[preset]||presets.commander;
+  const variantId=p.variantId||'ffa';
+  const count=variantId==='ffa'&&seatCount!==undefined?(VR?VR.validateFfaSeats(seatCount):Math.max(2,Math.min(6,Number(seatCount)||p.n))):p.n;
+  const players=Array.from({length:count},(_,i)=>{
+   const teamIdx=VR?VR.getTeamIndex(variantId,i):(p.teamSize?(i<p.teamSize?0:1):-1);
+   const team=teamIdx>=0?(VR?VR.getTeamName(teamIdx):(teamIdx===0?'Sun':'Moon')):null;
+   return {id:String.fromCharCode(65+i),name:names[i],seatIndex:i,team,life:p.life,poison:0,mana:0,counters:{},status:'active',connected:true};
+  });
   const cards=[];
   players.forEach((x,i)=>{for(let j=0;j<100;j++){
    const name=j===0?commanders[i]:j===1||j===4?'Forest':j===2?'Sol Ring':j===3?'Llanowar Elves':j===5?'Arcane Signet':j===6?'Counterspell':j===7?'Cultivate':['Forest','Island','Evolving Wilds','Elvish Mystic','Rampant Growth'][j%5];
-   cards.push({id:x.id+'-'+j,name,owner:x.id,controller:x.id,zone:j===0?'command':j<5?'battlefield':j<8?'hand':'library',commander:j===0,kind:name==='Sol Ring'||name==='Arcane Signet'?'artifact':/Forest|Island|Wilds/.test(name)?'land':'creature',print:j===4?'Sunlit':'Woodland',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:false});
+   const stats=cardBaseStats[name];
+   const kind=name==='Sol Ring'||name==='Arcane Signet'?'artifact':/Forest|Island|Wilds/.test(name)?'land':/Counterspell|Cultivate|Rampant/.test(name)?'spell':'creature';
+   cards.push({id:x.id+'-'+j,name,owner:x.id,controller:x.id,zone:j===0?'command':j<5?'battlefield':j<8?'hand':'library',commander:j===0,kind,print:j===4?'Sunlit':'Woodland',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:false,...(stats?{basePower:stats[0],baseToughness:stats[1],power:stats[0],toughness:stats[1]}:{})});
   }});
-  const originalOpponents=Object.fromEntries(players.map((x,i)=>[x.id,players.filter((_,j)=>j!==(i+1)%p.n&&j!==(i+p.n-1)%p.n&&j!==i).map(y=>y.id)]));
-  return {preset,players,cards,organizer:'A',teams:p.teamSize?{Sun:{life:p.life,poison:0},Moon:{life:p.life,poison:0}}:{},originalOpponents,commanderCatalog:cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner})),damage:{},casts:{},delegations:[],pending:null,looks:[],stack:[],logs:[{text:'Sample decks loaded. Construction warnings are allowed; all card identities are resolved.',privateTo:null}],draftRevision:3,gameRevision:3,result:null,turn:p.teamSize?'Sun':'A',phase:0,rng:97,next:1,zoneArrivalNext:0};
+  const originalSeatIds=players.map(x=>x.id);
+  const originalOpponents=Object.fromEntries(players.map((x,i)=>[x.id,variantId==='pin'&&VR?[...VR.getPinnacleRelationships(originalSeatIds,x.id).opponents]:players.filter((_,j)=>j!==(i+1)%count&&j!==(i+count-1)%count&&j!==i).map(y=>y.id)]));
+  const initialLog='Sample decks loaded. Local single-tab demo — resets on reload. Manual resolution only.';
+  return {preset:presets[preset]?preset:'commander',seatCount:count,players,originalSeatIds,cards,organizer:'A',teams:p.teamSize?{Sun:{life:p.life,poison:0},Moon:{life:p.life,poison:0}}:{},originalOpponents,commanderCatalog:cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner})),damage:{},casts:{},delegations:[],delegationCaps:[],pending:null,looks:[],stack:[],logs:[{id:'log-0',timestamp:timestampNow(0),publicText:initialLog,privateText:initialLog,spectatorText:initialLog,text:initialLog,privateTo:null,detail:''}],draftRevision:3,gameRevision:3,result:null,turn:p.teamSize?'Sun':'A',turnNumber:1,priority:'A',phase:3,rng:97,next:1,zoneArrivalNext:0};
  }
  const player=(s,id)=>s.players.find(p=>p.id===id);
  const active=(s,id)=>player(s,id)?.status==='active'&&player(s,id)?.connected;
  const recipient=(s,id)=>player(s,id)?.team||id;
- const allowed=(s,actor,c)=>active(s,actor)&&(c.controller===actor||s.delegations.some(d=>d.from===c.controller&&d.to===actor));
+ const hasDelegatedCap=(s,from,to,cap)=>{
+  if(s.delegations.some(d=>d.from===from&&d.to===to))return !cap||(VR?VR.isDelegationCapabilityAllowed(cap):true);
+  const grant=(s.delegationCaps||[]).find(d=>d.from===from&&d.to===to);
+  if(!grant||!grant.capabilities.length)return false;
+  return cap?grant.capabilities.includes(cap)&&(VR?VR.isDelegationCapabilityAllowed(cap):true):true;
+ };
+ const allowed=(s,actor,c,cap)=>active(s,actor)&&(c.controller===actor||hasDelegatedCap(s,c.controller,actor,cap));
+ const actorDisplay=(s,actor,ownerId)=>{
+  const who=player(s,actor),target=ownerId&&ownerId!==actor?player(s,ownerId):null;
+  if(target&&who)return VR?VR.formatDelegatedActor(who.name,target.name):`${who.name} for ${target.name}`;
+  return who?who.name:actor;
+ };
  const zoneMoveAllowed=(s,actor,c)=>!!c&&active(s,actor)&&['graveyard','exile'].includes(c.zone)&&canSee(s,actor,c);
- function handAccess(s,viewer,owner){const v=player(s,viewer),o=player(s,owner);return active(s,viewer)&&(viewer===owner||(v?.team&&v.team===o?.team&&o.status==='active'));}
+ function handAccess(s,viewer,owner){
+  const v=player(s,viewer),o=player(s,owner);
+  if(!active(s,viewer)||!v||!o)return false;
+  if(VR)return VR.canViewTeammateHand(presets[s.preset]?.variantId||s.preset,v,o);
+  return viewer===owner||(v.team&&v.team===o.team&&o.status==='active');
+ }
  function canSee(s,viewer,c){
   if(c.revealed.includes('all'))return true;
   if(!active(s,viewer))return !c.down&&!['hand','library'].includes(c.zone);
@@ -121,15 +169,87 @@ const Tabletop = (() => {
   }
   return '';
  }
- function log(s,text,privateTo=null,detail=''){s.logs.push({text,privateTo,detail});}
- function logs(s,viewer){return s.logs.slice(-18).reverse().map(l=>l.text+(l.privateTo&&handAccess(s,viewer,l.privateTo)?' '+l.detail:''));}
- function candidates(s){if(s.preset!=='pinnacle')return [];return s.players.filter(p=>p.status==='active'&&s.originalOpponents[p.id].every(id=>player(s,id).status!=='active')).map(p=>p.id);}
- function thresholds(s){const p=presets[s.preset],out=[];const groups=p.teamSize?Object.entries(s.teams):s.players.filter(x=>x.status==='active').map(x=>[x.id,x]);for(const [id,x] of groups){if(x.life<=0)out.push(id+' has no life remaining');if(x.poison>=p.poison)out.push(id+' reached '+p.poison+' poison');}for(const [source,targets] of Object.entries(s.damage))for(const [id,n] of Object.entries(targets))if(n>=21)out.push(id+' has '+n+' commander damage from '+(s.commanderCatalog.find(c=>c.id===source)?.name||source));return out;}
- function applyConfirmed(s,a){
-  if(a.type==='life'||a.type==='poison'){const p=player(s,a.target),x=p.team?s.teams[p.team]:p;x[a.type]+=a.amount;log(s,p.team?p.team+' team '+a.type+' is now '+x[a.type]+'.':p.name+' '+a.type+' is now '+x[a.type]+'.');}
-   if(a.type==='playercounter'){const p=player(s,a.target);p.counters[a.name||'Energy']=Math.max(0,(p.counters[a.name||'Energy']||0)+a.amount);log(s,p.name+' recorded '+(a.name||'Energy')+': '+p.counters[a.name||'Energy']+'.');}
-   if(a.type==='control'){const c=s.cards.find(c=>c.id===a.card);c.controller=a.target;log(s,'A card is now controlled by '+player(s,a.target).name+'; owner remains '+c.owner+'.');}
-  if(a.type==='commander'){const key=recipient(s,a.target);s.damage[a.source]??={};s.damage[a.source][key]=Math.max(0,(s.damage[a.source][key]||0)+a.amount);log(s,key+' commander damage updated to '+s.damage[a.source][key]+'.');}
+ function log(s,text,privateTo=null,detail='',spectatorText=null){
+  const publicText=text;
+  const privateText=privateTo&&detail?`${text} ${detail}`:publicText;
+  const specText=spectatorText||publicText;
+  s.logs.push({id:'log-'+s.logs.length,timestamp:timestampNow(s.logs.length),text:publicText,publicText,privateText,spectatorText:specText,privateTo,detail});
+ }
+ function filteredLogs(s,viewer,role='me',limit=28){
+  const effectiveRole=!active(s,viewer)?'spectator':role;
+  return s.logs.slice(-limit).reverse().map(l=>{
+   const entry={id:l.id,timestamp:l.timestamp,publicText:l.publicText||l.text||'',privateText:l.privateText||(l.privateTo&&l.detail?`${l.text} ${l.detail}`:null),spectatorText:l.spectatorText||l.publicText||l.text||'',privateTo:l.privateTo||null};
+   if(VR){
+    // Active Giant teammates can see each other's hand draws in 'me' view only if handAccess holds; otherwise filter strictly by viewerSeatId.
+    const seatMatch=entry.privateTo&&effectiveRole==='me'&&handAccess(s,viewer,entry.privateTo)?entry.privateTo:viewer;
+    return VR.filterActionLogEntry(entry,effectiveRole,seatMatch);
+   }
+   return {id:entry.id,timestamp:entry.timestamp,text:effectiveRole==='me'&&entry.privateTo&&handAccess(s,viewer,entry.privateTo)?(entry.privateText||entry.publicText):entry.publicText,viewerRole:effectiveRole,redacted:false,privateVisible:false};
+  });
+ }
+ function logs(s,viewer){return filteredLogs(s,viewer,'me',18).map(l=>l.text);}
+ function pinnacleEvaluation(s){
+  if(s.preset!=='pinnacle'||!VR)return null;
+  const seatIds=s.originalSeatIds||s.players.map(p=>p.id);
+  return VR.evaluatePinnacleOutcome(seatIds,s.players.map(p=>({id:p.id,eliminated:p.status!=='active'})));
+ }
+ function candidates(s){
+  if(s.preset!=='pinnacle')return [];
+  const evalResult=pinnacleEvaluation(s);
+  if(evalResult)return [...evalResult.winners];
+  return s.players.filter(p=>p.status==='active'&&s.originalOpponents[p.id].every(id=>player(s,id).status!=='active')).map(p=>p.id);
+ }
+ function thresholdNotices(s){
+  const p=presets[s.preset],variantId=p.variantId||'ffa';
+  if(VR){
+   const targets=p.teamSize?Object.entries(s.teams).map(([teamName,totals])=>{
+    const cd={};
+    for(const [srcId,tMap] of Object.entries(s.damage)){
+     if(tMap[teamName]){cd[srcId]={name:s.commanderCatalog.find(c=>c.id===srcId)?.name||srcId,damage:tMap[teamName]};}
+    }
+    return {id:teamName,label:`Team ${teamName}`,poison:totals.poison,commanderDamage:cd};
+   }):s.players.filter(x=>x.status==='active').map(x=>{
+    const cd={};
+    for(const [srcId,tMap] of Object.entries(s.damage)){
+     if(tMap[x.id]){cd[srcId]={name:s.commanderCatalog.find(c=>c.id===srcId)?.name||srcId,damage:tMap[x.id]};}
+    }
+    return {id:x.id,label:x.name,poison:x.poison,commanderDamage:cd};
+   });
+   return VR.evaluateThresholdNotices(variantId,targets);
+  }
+  return [];
+ }
+ function thresholds(s){
+  const p=presets[s.preset],out=[];
+  const groups=p.teamSize?Object.entries(s.teams):s.players.filter(x=>x.status==='active').map(x=>[x.id,x]);
+  for(const [id,x] of groups){if(x.life<=0)out.push((p.teamSize?'Team '+id:x.name)+' has no life remaining. Confirm manually; DeckLab never eliminates a player automatically.');}
+  for(const n of thresholdNotices(s)){if(n.severity==='threshold')out.push(n.message);}
+  return out;
+ }
+ function applyConfirmed(s,a,actorLabel){
+  const whoPrefix=actorLabel?actorLabel+' · ':'';
+  if(a.type==='life'||a.type==='poison'){const p=player(s,a.target),x=p.team?s.teams[p.team]:p;x[a.type]=a.type==='poison'?Math.max(0,x[a.type]+a.amount):x[a.type]+a.amount;log(s,whoPrefix+(p.team?p.team+' team '+a.type+' is now '+x[a.type]+'.':p.name+' '+a.type+' is now '+x[a.type]+'.'));}
+  if(a.type==='playercounter'){const p=player(s,a.target);p.counters[a.name||'Energy']=Math.max(0,(p.counters[a.name||'Energy']||0)+a.amount);log(s,whoPrefix+p.name+' recorded '+(a.name||'Energy')+': '+p.counters[a.name||'Energy']+'.');}
+  if(a.type==='control'){const c=s.cards.find(c=>c.id===a.card);c.controller=a.target;log(s,whoPrefix+'A card is now controlled by '+player(s,a.target).name+'; owner remains '+c.owner+'.');}
+  if(a.type==='commander'){const key=recipient(s,a.target);s.damage[a.source]??={};s.damage[a.source][key]=Math.max(0,(s.damage[a.source][key]||0)+a.amount);const cmdName=s.commanderCatalog.find(c=>c.id===a.source)?.name||a.source;const targetName=player(s,a.target)?.team?'Team '+key:(player(s,a.target)?.name||key);log(s,whoPrefix+targetName+' commander damage from '+cmdName+' updated to '+s.damage[a.source][key]+'.');}
+ }
+ function performCleanup(s,target,isFallback){
+  const cleaned=VR?VR.selectEliminationCleanupCards(s.cards,target.id):s.cards.filter(card=>card.owner===target.id).map(card=>({cardId:card.id,zone:card.zone,owner:card.owner,controller:card.controller,concealed:['hand','library'].includes(card.zone)||card.down,label:['hand','library'].includes(card.zone)||card.down?'Hidden card':card.name}));
+  const foreignCount=cleaned.filter(item=>item.controller!==target.id).length;
+  const hiddenCount=cleaned.filter(item=>item.concealed).length;
+  s.cards=s.cards.filter(card=>card.owner!==target.id);
+  target.status='eliminated';
+  s.looks=s.looks.filter(x=>x!==target.id);
+  s.delegations=s.delegations.filter(d=>d.from!==target.id&&d.to!==target.id);
+  s.delegationCaps=(s.delegationCaps||[]).filter(d=>d.from!==target.id&&d.to!==target.id);
+  const summary=`Removed ${cleaned.length} owned card${cleaned.length===1?'':'s'}${foreignCount?` (incl. ${foreignCount} controlled by others)`:''}${hiddenCount?`; ${hiddenCount} hidden card${hiddenCount===1?'':'s'} removed unidentified`:''}.`;
+  if(isFallback){
+   const orgName=player(s,s.organizer)?.name||'Organizer';
+   log(s,`Organizer (${orgName}) ran logged fallback cleanup for ${target.name}. ${summary} No hidden cards peeked; saved decks unchanged.`);
+  }else{
+   log(s,`${target.name} completed Elimination cleanup and is now a read-only Spectator. ${summary} Saved decks unchanged.`);
+  }
+  return cleaned;
  }
  function reduce(old,a){
   const s=structuredClone(old),actor=a.actor||'A',who=player(s,actor),isOrg=actor===s.organizer;
@@ -140,15 +260,22 @@ const Tabletop = (() => {
    if(!active(s,actor)||!s.pending)return fail('There is no request for this active player.');
    const p=s.pending;if(p.confirm!==actor&&(!p.team||player(s,actor).team!==p.team))return fail('Switch to the affected player to confirm.');
    if(p.action.card&&!s.cards.some(c=>c.id===p.action.card)){s.pending=null;return ok('That object was removed. The obsolete request was cleared.');}
-   if(p.action.type==='delegate'){s.delegations.push({from:p.action.from,to:p.action.to});log(s,p.action.from+' delegated card actions to '+p.action.to+'; hidden information was not shared.');}else applyConfirmed(s,p.action);
+   if(p.action.type==='delegate'){s.delegations.push({from:p.action.from,to:p.action.to});log(s,player(s,p.action.from).name+' delegated card actions to '+player(s,p.action.to).name+'; hidden information was not shared.');}else applyConfirmed(s,p.action);
    s.pending=null;return ok('The affected player confirmed the change.');
   }
   if(a.type==='cleanup'){
    const target=player(s,a.target);if(!target||target.status!=='cleanup')return fail('This player is not waiting for cleanup.');
    if(actor!==target.id&&!(isOrg&&!target.connected))return fail('The card owner removes their cards. Organizer fallback requires the owner to be unavailable.');
-   s.cards=s.cards.filter(card=>card.owner!==target.id);target.status='eliminated';s.looks=s.looks.filter(x=>x!==target.id);s.delegations=s.delegations.filter(d=>d.from!==target.id&&d.to!==target.id);
-   log(s,target.name+' removed all owned cards from the active game'+(actor!==target.id?' · logged organizer fallback.':'.')+' Saved decks are unchanged.');
-   return ok('Owner-based cleanup complete, including owned cards controlled by others.');
+   performCleanup(s,target,actor!==target.id);
+   return ok('Owner-based cleanup complete, including owned cards controlled by others. Hidden cards left unidentified.');
+  }
+  if(a.type==='cleanup-self'){
+   const target=player(s,a.target||actor);if(!target)return fail('Choose a player.');
+   if(target.status==='eliminated')return fail('Elimination cleanup is already complete for this seat.');
+   const isFallback=actor!==target.id;
+   if(isFallback&&!(isOrg&&!target.connected))return fail('Only the owner may remove their cards, or the Organizer as a logged fallback when the owner is unavailable.');
+   performCleanup(s,target,isFallback);
+   return ok(isFallback?'Logged Organizer fallback cleanup complete — no hidden cards peeked.':'All your owned cards were removed (including cards others controlled). You are now a read-only Spectator.');
   }
   if(a.type==='connection'){
    if(!isOrg&&actor!==a.target)return fail('Only this player or the organizer can change this demo connection state.');
@@ -157,14 +284,117 @@ const Tabletop = (() => {
   if(a.type==='repair'){
    if(!isOrg||!a.reason?.trim())return fail('Organizer repair needs a visible reason.');
    if(!c||!['battlefield','graveyard','exile','command'].includes(c.zone)||!a.target)return fail('Choose a public-zone object and its new controller.');
-   c.controller=a.target;log(s,'Organizer corrected a public object controller to '+a.target+' · '+a.reason);return ok('Public-state correction logged; no hidden cards revealed.');
+   c.controller=a.target;log(s,'Organizer corrected a public object controller to '+player(s,a.target).name+' · '+a.reason);return ok('Public-state correction logged; no hidden cards revealed.');
   }
   if(a.type==='simultaneous'){
    if(!isOrg)return fail('This agreed table ruling is recorded by the organizer.');
    a.targets.forEach(id=>{const p=player(s,id);if(p.status==='active')p.status='cleanup';});log(s,'Table confirmed simultaneous eliminations: '+a.targets.join(', ')+'. Each owner must remove their cards.');return ok('Simultaneous event recorded. Qualifying results still need confirmation.');
   }
+  if(a.type==='pinnacle-demo-elim'){
+   if(s.preset!=='pinnacle')return fail('Pinnacle demo controls apply only to Pinnacle.');
+   const target=player(s,a.target);if(!target)return fail('Choose a Pinnacle seat.');
+   if(target.status!=='active')return fail(target.name+' is already eliminated.');
+   s.cards=s.cards.filter(card=>card.owner!==target.id);
+   target.status='eliminated';
+   s.looks=s.looks.filter(x=>x!==target.id);
+   log(s,`Demo: marked ${target.name} eliminated (${a.reason||'local demo state'}). Elimination by any cause counts; confirm outcomes manually.`);
+   return ok(`Demo: marked ${target.name} eliminated. Check Pinnacle qualification manually.`);
+  }
+  if(a.type==='pinnacle-demo-reset'){
+   if(s.preset!=='pinnacle')return fail('Pinnacle demo controls apply only to Pinnacle.');
+   const fresh=seed('pinnacle');
+   fresh.logs=[...s.logs,{id:'log-'+s.logs.length,timestamp:timestampNow(s.logs.length),text:'Demo: reset Pinnacle ring to 5 active seats.',publicText:'Demo: reset Pinnacle ring to 5 active seats.',privateText:'Demo: reset Pinnacle ring to 5 active seats.',spectatorText:'Demo: reset Pinnacle ring to 5 active seats.',privateTo:null,detail:''}];
+   return {state:fresh,notice:'Pinnacle demo seats reset to 5 active seats.',changed:true};
+  }
   if(a.type==='end-search'){if(!s.looks.includes(actor))return fail('You are not viewing your library.');s.looks=s.looks.filter(id=>id!==actor);log(s,who.name+' finished viewing their library.');return ok('Library viewing finished. Card identities are hidden again.');}
+  if(a.type==='delegate-toggle'){
+   if(!active(s,actor))return fail('Only an active seat can change Delegated control.');
+   const cap=String(a.capability||'');
+   if(VR&&!VR.isDelegationCapabilityAllowed(cap))return fail('“View my hand” is never delegable.');
+   const delegate=player(s,a.to);if(!delegate||delegate.id===actor)return fail('Choose another seat to delegate to.');
+   s.delegationCaps=s.delegationCaps||[];
+   let grant=s.delegationCaps.find(d=>d.from===actor&&d.to===delegate.id);
+   if(!grant){grant={from:actor,to:delegate.id,capabilities:[]};s.delegationCaps.push(grant);}
+   const has=grant.capabilities.includes(cap);
+   if(has)grant.capabilities=grant.capabilities.filter(x=>x!==cap);
+   else grant.capabilities.push(cap);
+   log(s,`${who.name} ${has?'revoked':'granted'} Delegated control (${cap.replace(/_/g,' ')}) ${has?'from':'to'} ${delegate.name}. Ownership and control are unchanged; hand stays private.`);
+   return ok(`Delegated control updated for ${delegate.name}. Hand visibility is never delegated.`);
+  }
+  if(a.type==='delegated-action'){
+   if(!active(s,actor))return fail('Only an active seat can perform a delegated action.');
+   const fromPlayer=player(s,a.from);
+   const cap=String(a.capability||'pass_priority');
+   if(!fromPlayer||fromPlayer.id===actor)return fail('Choose a granting player.');
+   if(!hasDelegatedCap(s,fromPlayer.id,actor,cap))return fail(`${fromPlayer.name} has not delegated ${cap.replace(/_/g,' ')} to ${who.name}.`);
+   const label=actorDisplay(s,actor,fromPlayer.id);
+   if(cap==='untap_draw'){
+    s.cards.filter(x=>x.zone==='battlefield'&&x.controller===fromPlayer.id).forEach(x=>{x.tapped=false;});
+    log(s,`${label} untapped ${fromPlayer.name}’s permanents · Delegated control.`);
+    return ok(`Logged as “${label}”. Ownership and control unchanged.`);
+   }
+   if(cap==='pass_priority'){
+    const actives=s.players.filter(p=>p.status==='active');
+    const idx=actives.findIndex(p=>p.id===s.priority);
+    const nextSeat=actives[(idx+1+actives.length)%actives.length];
+    if(nextSeat)s.priority=nextSeat.id;
+    log(s,`${label} passed priority${nextSeat?' to '+nextSeat.name:''} · Delegated control.`);
+    return ok(`Logged as “${label}”. Priority passed manually.`);
+   }
+   log(s,`${label} recorded ${cap.replace(/_/g,' ')} · Delegated control.`);
+   return ok(`Logged as “${label}”. Ownership and control unchanged.`);
+  }
   if(!active(s,actor))return fail('This seat is read-only. Pending owners may only complete cleanup.');
+  if(a.type==='life-direct'||a.type==='poison-direct'){
+   const kind=a.type==='life-direct'?'life':'poison';
+   const target=player(s,a.target);if(!target)return fail('Choose a player.');
+   const bucket=target.team?s.teams[target.team]:target;
+   bucket[kind]=kind==='poison'?Math.max(0,bucket[kind]+a.amount):bucket[kind]+a.amount;
+   const label=target.team?`Team ${target.team}`:target.name;
+   log(s,`${who.name} updated ${label} ${kind} to ${bucket[kind]}.`);
+   return ok(`${label} ${kind} is now ${bucket[kind]}. Threshold notices never eliminate automatically.`);
+  }
+  if(a.type==='commander-direct'){
+   const key=a.team?a.team:recipient(s,a.target);
+   s.damage[a.source]??={};
+   s.damage[a.source][key]=Math.max(0,(s.damage[a.source][key]||0)+a.amount);
+   const cmdName=s.commanderCatalog.find(x=>x.id===a.source)?.name||a.source;
+   const targetLabel=a.team?`Team ${a.team}`:(player(s,a.target)?.team?`Team ${key}`:player(s,a.target)?.name||key);
+   log(s,`${who.name} set ${targetLabel} commander damage from ${cmdName} to ${s.damage[a.source][key]}.`);
+   return ok(`${targetLabel} commander damage from ${cmdName}: ${s.damage[a.source][key]}.`);
+  }
+  if(a.type==='untap-all'){
+   const targetId=a.target&&a.target!==actor&&hasDelegatedCap(s,a.target,actor,'untap_draw')?a.target:actor;
+   const label=actorDisplay(s,actor,targetId);
+   let count=0;
+   for(const card of s.cards){if(card.zone==='battlefield'&&card.controller===targetId&&card.tapped){card.tapped=false;count++;}}
+   log(s,`${label} untapped ${count} permanent${count===1?'':'s'}.`);
+   return ok(count?`Untapped ${count} permanent${count===1?'':'s'}.`:'No tapped permanents to untap.');
+  }
+  if(a.type==='pass-priority'){
+   const actives=s.players.filter(p=>p.status==='active');
+   const idx=actives.findIndex(p=>p.id===(s.priority||actor));
+   const nextSeat=actives[(idx+1+actives.length)%actives.length];
+   if(nextSeat)s.priority=nextSeat.id;
+   log(s,`${who.name} passed priority${nextSeat?' to '+nextSeat.name:''}.`);
+   return ok(`Priority passed${nextSeat?' to '+nextSeat.name:''} (manual).`);
+  }
+  if(a.type==='resolve-top'){
+   if(s.stack.length){
+    const top=s.stack.pop();
+    log(s,`${who.name} resolved “${top.text}” (manual). Apply effects with table controls.`);
+    return ok(`Resolved “${top.text}” — apply its effects manually.`);
+   }
+   const stackCards=s.cards.filter(x=>x.zone==='stack');
+   if(stackCards.length){
+    const topCard=stackCards[stackCards.length-1];
+    arrive(s,topCard,topCard.kind==='spell'?'graveyard':'battlefield');
+    if(topCard.zone==='battlefield'){placeCard(s,actor,topCard,{type:'move',zone:'battlefield'});}
+    log(s,`${who.name} resolved ${topCard.name} from the Stack (manual). Apply effects with table controls.`);
+    return ok(`Resolved ${topCard.name} — apply its effects manually.`);
+   }
+   return fail('The Stack is empty.');
+  }
   if(['life','poison','commander','control','playercounter'].includes(a.type)){
    const target=player(s,a.target);if(!target)return fail('Choose a player.');
    if(a.type==='control'&&(!c||!allowed(s,actor,c)))return fail('Only its controller or a delegated player can offer this card.');
@@ -172,7 +402,7 @@ const Tabletop = (() => {
    if(!same){if(s.pending)return fail('Resolve the current confirmation first.');s.pending={confirm:target.id,team:a.type==='control'?null:target.team,action:a};log(s,who.name+' requested a '+a.type+' change; the affected player must confirm.');return ok('Request sent. Switch to the affected seat and confirm.');}
    applyConfirmed(s,a);return ok('Recorded manually. Threshold notices do not eliminate anyone automatically.');
   }
-  if(a.type==='delegate'){if(s.pending)return fail('Resolve the current request first.');s.pending={confirm:a.from,team:null,action:{type:'delegate',from:a.from,to:actor}};log(s,actor+' requested delegated card actions from '+a.from+'.');return ok('Switch to '+a.from+' to grant permission.');}
+  if(a.type==='delegate'){if(s.pending)return fail('Resolve the current request first.');s.pending={confirm:a.from,team:null,action:{type:'delegate',from:a.from,to:actor}};log(s,who.name+' requested delegated card actions from '+player(s,a.from).name+'.');return ok('Switch to '+player(s,a.from).name+' to grant permission.');}
   if(a.type==='eliminate'){who.status='cleanup';log(s,who.name+' confirmed individual elimination: '+a.reason+'. Teammates remain in the game.');return ok('Remove all your owned cards now, before becoming a spectator.');}
   if(a.type==='defeat'){
    if(!who.team)return fail('Choose a Giant preset for team defeat.');s.players.filter(p=>p.team===who.team&&p.status==='active').forEach(p=>p.status='cleanup');log(s,who.team+' confirmed team defeat; each owner must complete cleanup.');return ok('Team defeat recorded manually.');
@@ -184,7 +414,7 @@ const Tabletop = (() => {
    for(const card of chosen){
     if(a.type==='draw'){card.zone='hand';card.controller=actor;appendHand(s,card);}else{card.controller=actor;arrive(s,card,'graveyard');}
    }
-   if(a.type==='draw')log(s,who.name+' drew '+chosen.length+' card'+(chosen.length===1?'':'s')+'.',actor,chosen.map(c=>c.name).join(', '));
+   if(a.type==='draw')log(s,who.name+' drew '+chosen.length+' card'+(chosen.length===1?'':'s')+'.',actor,'('+chosen.map(c=>c.name).join(', ')+')',who.name+' drew '+chosen.length+' card'+(chosen.length===1?'':'s')+' (identity hidden).');
    else log(s,who.name+' milled '+chosen.length+' card'+(chosen.length===1?'':'s')+': '+chosen.map(c=>c.name).join(', ')+'.');
    return ok((a.type==='draw'?'Drew ':'Milled ')+chosen.length+' card'+(chosen.length===1?'':'s')+'. Drawing does not expose hidden cards.');
   }
@@ -213,26 +443,32 @@ const Tabletop = (() => {
     if(destination==='hand'){card.zone='hand';card.controller=actor;appendHand(s,card);}
     else arrive(s,card,destination);
    }
-   s.looks=s.looks.filter(id=>id!==actor);
-   log(s,who.name+' finished viewing their library and moved '+chosen.length+' card'+(chosen.length===1?'':'s')+'.');
-   return ok('Tutor completed. The table was notified that library viewing finished; shuffle manually if needed.');
+   const isHiddenDest=['hand','top','bottom'].includes(destination);
+   if(!a.keepOpen)s.looks=s.looks.filter(id=>id!==actor);
+   const chosenNames=chosen.map(x=>x.name).join(', ');
+   if(isHiddenDest){
+    log(s,`${who.name} searched their library and moved ${chosen.length} hidden card${chosen.length===1?'':'s'} to ${destination}.`,actor,`(${chosenNames})`,`${who.name} searched their library and moved ${chosen.length} card${chosen.length===1?'':'s'} (identity hidden).`);
+   }else{
+    log(s,`${who.name} searched their library and moved ${chosenNames} to ${destination}.`);
+   }
+   return ok('Tutor completed. Remember to shuffle your library when finished.');
   }
   if(a.type==='mulligan'){s.cards.filter(c=>c.owner===actor&&c.zone==='hand').forEach(c=>{c.zone='library';forget(c);c.revealed=[];delete c.handOrder;});Object.assign(s,reduce(s,{type:'shuffle',actor}).state);const draw=s.cards.filter(c=>c.owner===actor&&c.zone==='library').slice(0,7);draw.forEach(c=>{c.zone='hand';appendHand(s,c);});log(s,who.name+' took a manual mulligan.');return ok('Seven sample cards drawn. Bottom cards manually for the agreed mulligan.');}
   if(a.type==='token'){
    const count=countOf(a.count??1,1,100);if(count===null)return fail('Choose a whole-token count from 1 to 100.');
    const preset=a.preset?tokenTypes.find(t=>t.id===a.preset):null;if(a.preset&&!preset)return fail('Choose a token from the catalog.');
    const name=preset?.name||String(a.name??'').trim()||'Creature token',kind=preset?.kind||a.kind||'creature';if(!['artifact','creature','enchantment','land','planeswalker'].includes(kind))return fail('Choose a permanent token type.');
-   for(let i=0;i<count;i++)s.cards.push({id:'token-'+s.next++,name,owner:actor,controller:actor,zone:'battlefield',commander:false,kind,print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true,...(preset?{tokenPreset:preset.id,typeLine:preset.typeLine,power:preset.power,toughness:preset.toughness,colors:preset.colors,rulesText:preset.rulesText,loyalty:preset.loyalty}:{})});
+   for(let i=0;i<count;i++)s.cards.push({id:'token-'+s.next++,name,owner:actor,controller:actor,zone:'battlefield',commander:false,kind,print:'Token',tapped:false,down:false,back:false,phased:false,counters:{},damage:0,note:'',attached:null,attack:null,block:null,revealed:[],token:true,...(preset?{tokenPreset:preset.id,typeLine:preset.typeLine,power:preset.power,toughness:preset.toughness,basePower:preset.power,baseToughness:preset.toughness,colors:preset.colors,rulesText:preset.rulesText,loyalty:preset.loyalty}:{})});
    log(s,who.name+' created '+count+' '+name+' token'+(count===1?'':'s')+'.');return ok(count+' distinct owned token'+(count===1?' was':'s were')+' created.');
   }
-  if(a.type==='phase-marker'){s.phase=Number.isInteger(a.phase)&&a.phase>=0&&a.phase<7?a.phase:(s.phase+1)%7;log(s,who.name+' advanced the phase marker. Perform turn actions manually.');return ok('Phase marker advanced; no automatic untapping, draw or cleanup.');}
-  if(a.type==='next-turn'){const ids=presets[s.preset].teamSize?Object.keys(s.teams).filter(t=>s.players.some(p=>p.team===t&&p.status==='active')):s.players.filter(p=>p.status==='active').map(p=>p.id);s.turn=ids[(ids.indexOf(s.turn)+1)%ids.length];s.phase=0;log(s,who.name+' moved the turn marker to '+s.turn+'.');return ok('Turn marker advanced; no automatic rules actions.');}
+  if(a.type==='phase-marker'){s.phase=Number.isInteger(a.phase)&&a.phase>=0&&a.phase<7?a.phase:(s.phase+1)%7;log(s,who.name+' set phase to '+['Untap','Upkeep','Draw','Main 1','Combat','Main 2','End'][s.phase]+'. Perform turn actions manually.');return ok('Phase marker updated; no automatic untapping, draw or cleanup.');}
+  if(a.type==='next-turn'){const ids=presets[s.preset].teamSize?Object.keys(s.teams).filter(t=>s.players.some(p=>p.team===t&&p.status==='active')):s.players.filter(p=>p.status==='active').map(p=>p.id);const nextIdx=(ids.indexOf(s.turn)+1)%ids.length;s.turn=ids[nextIdx];s.phase=0;s.turnNumber=(s.turnNumber||1)+1;s.priority=presets[s.preset].teamSize?(s.players.find(p=>p.team===s.turn&&p.status==='active')?.id||s.priority):s.turn;log(s,who.name+' moved the turn marker to '+(presets[s.preset].teamSize?'Team '+s.turn:(player(s,s.turn)?.name||s.turn))+' (Turn '+s.turnNumber+').');return ok('Turn marker advanced; no automatic rules actions.');}
   if(a.type==='roll'||a.type==='coin'){s.rng=(s.rng*1664525+1013904223)>>>0;const n=a.type==='roll'?Math.floor(s.rng/4294967296*20)+1:(s.rng%2?'Heads':'Tails');log(s,who.name+' recorded a demo '+(a.type==='roll'?'d20 roll: ':'coin flip: ')+n+'.');return ok('Demo result: '+n+' · sample generator, not a real game service.');}
   if(a.type==='mana'){who.mana=Math.max(0,who.mana+a.amount);log(s,who.name+' updated their own mana to '+who.mana+'.');return ok('Mana remains individual, even in Giant games.');}
   if(a.type==='draft'){s.draftRevision++;log(s,who.name+' edited their saved draft. Game starting copies remain at revision '+s.gameRevision+'.');return ok('Draft revision changed; the starting game list and printings did not.');}
-  if(a.type==='stack'){s.stack.push({id:s.next++,actor,text:a.text||'Manual spell / ability · choose targets and resolve together'});log(s,who.name+' added a public stack entry.');return ok('Stack annotation added. No rule or effect was resolved automatically.');}
-  if(a.type==='resolve'){s.stack=s.stack.filter(x=>x.id!==Number(a.entry));log(s,who.name+' marked a stack entry resolved. Apply its effects manually.');return ok('Entry removed; the table applies the effect with manual controls.');}
-  if(a.type==='result'){if(s.preset!=='pinnacle')return fail('Use the Pinnacle walkthrough for qualification.');const x=candidates(s);if(!x.length)return fail('No active player currently qualifies.');s.result=x.length>1?'Draw':player(s,x[0]).name+' wins';log(s,'The table confirmed: '+s.result+'.');return ok('Agreed result recorded.');}
+  if(a.type==='stack'){s.stack.push({id:s.next++,actor,kind:a.kind||'Spell',target:a.target||'',cardName:a.cardName||'',text:a.text||'Manual spell / ability · choose targets and resolve together'});log(s,who.name+' added a public stack entry: '+(a.text||'Manual spell / ability')+'.');return ok('Stack annotation added. No rule or effect was resolved automatically.');}
+  if(a.type==='resolve'){const entry=s.stack.find(x=>x.id===Number(a.entry));s.stack=s.stack.filter(x=>x.id!==Number(a.entry));log(s,who.name+' resolved '+(entry?`“${entry.text}”`:'a stack entry')+' (manual). Apply effects manually.');return ok('Entry removed; the table applies the effect with manual controls.');}
+  if(a.type==='result'){if(s.preset!=='pinnacle')return fail('Use the Pinnacle walkthrough for qualification.');const x=candidates(s);if(!x.length)return fail('No active player currently qualifies.');s.result=x.length>1?'Draw (simultaneous qualification: '+x.map(id=>player(s,id).name).join(' + ')+')':player(s,x[0]).name+' wins';log(s,'The table confirmed manually: '+s.result+'.');return ok('Agreed result recorded.');}
   if(a.type==='zone-move'){
    if(!zoneMoveAllowed(s,actor,c))return fail('Choose a visible graveyard or exile card as an active player.');
    const from=c.zone,opposite=from==='graveyard'?'exile':'graveyard',name=c.down&&!c.revealed.includes('all')?'a face-down card':c.name;
@@ -245,10 +481,13 @@ const Tabletop = (() => {
     const error=placeCard(s,actor,c,{type:'move',zone:'battlefield'});if(error)return fail(error);
    }else{arrive(s,c,a.zone);if(a.zone==='hand')appendHand(s,c);}
    const destination=a.zone==='battlefield'?who.name+'’s battlefield':player(s,c.owner).name+'’s '+a.zone;
-   log(s,who.name+' moved '+name+' from '+player(s,c.owner).name+'’s '+from+' to '+destination+'; owner remains '+c.owner+'.');
+   log(s,who.name+' moved '+name+' from '+player(s,c.owner).name+'’s '+from+' to '+destination+'; owner remains '+player(s,c.owner).name+'.');
    return ok('Moved to '+destination+'. Ownership is unchanged.');
   }
-  if(!c||!allowed(s,actor,c))return fail('Only the current controller or an explicitly delegated player can change this card.');
+  const requiredCap=a.type==='tap'?'tap_permanents':a.type==='counter'?'manage_counters':a.type==='attack'?'declare_attackers':a.type==='block'?'declare_blockers':null;
+  if(!c||!allowed(s,actor,c,requiredCap))return fail('Only the current controller or an explicitly delegated player can change this card.');
+  const cardActor=actorDisplay(s,actor,c.controller);
+  const delegatedTag=c.controller!==actor?' · Delegated control':'';
   if(a.type==='reorder'){
    if(c.zone!=='hand'||actor!==c.owner)return fail('Only the hand’s owner can reorder it.');
    const cards=handCards(s,c.owner).filter(x=>x.id!==c.id),index=a.before?cards.findIndex(x=>x.id===a.before):cards.length;
@@ -260,7 +499,7 @@ const Tabletop = (() => {
    if(a.type==='arrange'&&c.zone!=='battlefield')return fail('Organization applies to cards already on the battlefield.');
    if(a.lane&&!['main','lands'].includes(a.lane))return fail('Choose the battlefield or land bar.');
    const error=placeCard(s,actor,c,a);if(error)return fail(error);
-   log(s,who.name+(a.type==='arrange'?' arranged a battlefield card.':' moved a card to battlefield.'));
+   log(s,cardActor+(a.type==='arrange'?' arranged a battlefield card.':' played '+c.name+' to the battlefield.')+delegatedTag);
    return ok('Card placed on the grid. Ownership, control and card types are unchanged.');
   }
   if(a.type==='move'){
@@ -271,7 +510,8 @@ const Tabletop = (() => {
    c.tapped=false;c.attack=null;c.block=null;
    delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;
    if(a.zone==='hand')appendHand(s,c);else delete c.handOrder;
-   log(s,who.name+' moved a card to '+a.zone+'.');
+   const hiddenMove=a.zone==='hand'||a.zone==='library'||c.down;
+   log(s,cardActor+' moved '+(hiddenMove?'a card':c.name)+' to '+a.zone+'.'+delegatedTag,hiddenMove?c.owner:null,hiddenMove?'('+c.name+')':'');
   }
   if(a.type==='top'||a.type==='bottom'){c.zone='library';forget(c);c.revealed=[];delete c.handOrder;delete c.layoutLane;delete c.layoutSlot;delete c.layoutPile;s.cards=s.cards.filter(x=>x.id!==c.id);if(a.type==='top')s.cards.unshift(c);else s.cards.push(c);}
   if(a.type==='tap')c.tapped=!c.tapped;
@@ -288,17 +528,19 @@ const Tabletop = (() => {
    const audience=a.to==='all'?s.players.filter(p=>active(s,p.id)).map(p=>p.id):a.to==='team'?s.players.filter(p=>p.team&&p.team===who.team&&p.status==='active').map(p=>p.id):a.to==='none'?[]:[a.to];
    c.revealed=a.to==='all'?['all']:audience;
    if(audience.length)c.knownTo=[...new Set([...(c.knownTo||[]),...audience])];
-   log(s,who.name+' changed a card reveal audience to '+a.to+'.');
+   const audLabel=a.to==='all'?'everyone':a.to==='team'?'active teammates':a.to==='none'?'nobody':(player(s,a.to)?.name||a.to);
+   if(a.to==='all'){log(s,`${cardActor} revealed ${c.name} to everyone.`+delegatedTag);}
+   else{log(s,`${cardActor} revealed a card to ${audLabel}.`+delegatedTag,c.owner,`(${c.name})`,`${cardActor} revealed a card privately to ${audLabel}.`);}
   }
   if(a.type==='attach')c.attached=a.to||null;
   if(a.type==='attack')c.attack=a.to;
   if(a.type==='block')c.block=a.to||null;
-  if(a.type==='cast'){if(!c.commander)return fail('Select a commander.');s.casts[c.id]=(s.casts[c.id]||0)+1;c.zone='stack';log(s,who.name+' recorded command-zone cast '+s.casts[c.id]+'.');}
+  if(a.type==='cast'){if(!c.commander)return fail('Select a commander.');s.casts[c.id]=(s.casts[c.id]||0)+1;c.zone='stack';log(s,cardActor+' recorded command-zone cast '+s.casts[c.id]+' ('+c.name+').'+delegatedTag);}
   if(a.type==='copy'){const copy=structuredClone(c);copy.id='copy-'+s.next++;copy.name='Copy of '+c.name;copy.owner=actor;copy.controller=actor;copy.commander=false;copy.token=true;copy.revealed=[];copy.counters={};copy.damage=0;copy.tapped=false;copy.phased=false;copy.attached=null;copy.attack=null;copy.block=null;s.cards.push(copy);}
-  if(!['move','reveal','cast'].includes(a.type))log(s,who.name+' changed a card: '+a.type+'.');
+  if(!['move','reveal','cast'].includes(a.type))log(s,cardActor+' '+(a.type==='tap'?(c.tapped?'tapped ':'untapped ')+c.name:a.type==='counter'?'updated '+a.name+' counters on '+c.name:'changed '+c.name+': '+a.type)+'.'+delegatedTag);
   return ok('Manual card action recorded.');
  }
- return {presets,zones,tokenTypes,counterTypes,seed,player,active,recipient,allowed,zoneMoveAllowed,handAccess,canSee,viewCard,logs,candidates,thresholds,handCards,zoneCards,battleLane,stackKey,boardLayout,reduce};
+ return {presets,zones,tokenTypes,counterTypes,seed,player,active,recipient,allowed,hasDelegatedCap,actorDisplay,zoneMoveAllowed,handAccess,canSee,viewCard,logs,filteredLogs,pinnacleEvaluation,candidates,thresholds,thresholdNotices,handCards,zoneCards,battleLane,stackKey,boardLayout,reduce};
 })();
 </script>
 <script>
@@ -360,7 +602,7 @@ const scenarios=[
   {label:'Inspect Tymna’s separate cast count',actor:'A',select:'A-8'}]}
 ];
 function doAction(a){const before=state,result=T.reduce(state,{...a,actor:viewer});notice=result.notice;if(result.changed){history.push({state:before,actor:viewer});if(history.length>30)history.shift();state=result.state;}if(selected&&!state.cards.some(c=>c.id===selected))selected=null;render();return result;}
-function startScenario(i){scenarioIndex=i;step=0;zoneView=null;history=[];const scenario=scenarios[i];state=T.seed(scenario.preset);viewer='A';selected='A-3';if(scenario.fixture==='ownership'){state.cards.find(c=>c.id==='A-3').controller='B';state.cards.find(c=>c.id==='B-2').controller='A';}if(scenario.fixture==='partners'){const first=state.cards.find(c=>c.id==='A-0'),second=state.cards.find(c=>c.id==='A-8');first.name='Thrasios, Triton Hero';second.name='Tymna the Weaver';second.zone='command';second.commander=true;state.commanderCatalog=state.cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner}));}notice=scenario.description;render();}
+function startScenario(i){scenarioIndex=i;step=0;zoneView=null;history=[];const scenario=scenarios[i];state=T.seed(scenario.preset);viewer='A';selected='A-3';if(scenario.fixture==='ownership'){state.cards.find(c=>c.id==='A-3').controller='B';state.cards.find(c=>c.id==='B-2').controller='A';}if(scenario.fixture==='partners'){const first=state.cards.find(c=>c.id==='A-0'),second=state.cards.find(c=>c.id==='A-8');first.name='Thrasios, Triton Hero';first.basePower=1;first.baseToughness=3;first.power=1;first.toughness=3;second.name='Tymna the Weaver';second.basePower=2;second.baseToughness=2;second.power=2;second.toughness=2;second.zone='command';second.commander=true;state.commanderCatalog=state.cards.filter(c=>c.commander).map(c=>({id:c.id,name:c.name,owner:c.owner}));}notice=scenario.description;render();}
 function cardHtml(c){const v=T.viewCard(state,viewer,c),count=Object.values(v.counters).reduce((a,b)=>a+b,0);return `<button class="card ${v.visible?'':'back'} ${v.tapped?'tapped':''} ${selected===v.id?'selected':''}" data-do="select" data-id="${v.id}" data-kind="${v.kind||''}" data-print="${esc(v.print)}" title="${esc(v.visible?v.name:'Hidden card')}" aria-label="Inspect ${esc(v.name)}"><span>${esc(v.name)}</span>${v.visible?'<span class="art"></span>':''}<span class="byline">${v.visible?esc(v.commander?'Commander':v.token?'Token':v.print):'Face down'} · ${v.owner} → ${v.controller}</span>${count?`<span class="chip">+${count}</span>`:''}${v.phased?'<span class="chip">Phased</span>':''}</button>`;}
 function zoneButtons(p){return ['hand','library','graveyard','exile','command'].map(z=>`<button data-do="zone" data-owner="${p.id}" data-zone="${z}">${z[0].toUpperCase()+z.slice(1)} ${state.cards.filter(c=>c.owner===p.id&&c.zone===z).length}</button>`).join('');}
 function seatHtml(p,team=false){const own=state.cards.filter(c=>c.zone==='battlefield'&&c.controller===p.id);const dead=state.cards.filter(c=>c.zone==='battlefield'&&c.controller===p.id&&p.status==='eliminated');return `<article class="seat ${viewer===p.id?'viewer':''} ${p.status!=='active'?'out':''}"><div class="seat-head"><div class="seat-name">${p.id} · ${p.name}<small>${p.status==='active'?(p.connected?'Active':'Disconnected'):p.status==='cleanup'?'Eliminated · cleanup pending':'Eliminated · public view'}${p.id===state.organizer?' · organizer':''}</small></div>${team?`<span class="status">Mana ${p.mana}</span>`:`<div class="life">${p.life}<small style="font:9px system-ui"> life</small></div>`}</div><div class="cards">${own.map(cardHtml).join('')||'<span class="status">No controlled permanents</span>'}</div>${dead.length?'<div class="help" style="padding:0 10px 8px">Surviving foreign-owned objects need manual control cleanup.</div>':''}<div class="zone-row">${zoneButtons(p)}</div>${state.preset==='pinnacle'?`<div class="help" style="padding:0 10px 8px">Original opponents: <b>${state.originalOpponents[p.id].join(' + ')}</b> · poison ${p.poison}</div>`:''}</article>`;}
@@ -380,7 +622,7 @@ function renderTable(){
  else html+=`<div class="board-grid ${p.n>=5?'six':''}">${state.players.map(x=>seatHtml(x)).join('')}</div>`;
  html+=`</div></div><div class="board-caption">Owner → controller is printed on each card. Click a card for manual actions. Card art and deck contents are sample stand-ins; mixed Forest printings illustrate per-copy choices.</div>`;
  if(zoneView){const owner=T.player(state,zoneView.owner),cards=state.cards.filter(c=>c.owner===owner.id&&c.zone===zoneView.zone);const can=zoneView.zone==='hand'?T.handAccess(state,viewer,owner.id):zoneView.zone==='library'?viewer===owner.id&&state.looks.includes(viewer)&&T.active(state,viewer):true;html+=`<div class="panel"><div class="panel-head"><span>${owner.name} · ${zoneView.zone} · ${cards.length} cards</span>${button('Close','close-zone',false,'small')}</div><div class="panel-body"><div class="help">${can?'Visible to this viewing seat.':'Identities hidden from this seat. Counts remain public.'}${zoneView.zone==='library'?' Use Search your library to inspect your own cards.':''}</div><div class="zone-cards">${cards.slice(0,can?100:7).map(cardHtml).join('')||'<div class="empty">This zone is empty.</div>'}</div></div></div>`;}
- html+=`<div class="panel"><div class="panel-head">Free play <span class="status">Actions by ${me?.name||'spectator'}</span></div><div class="panel-body"><div class="row">${button('Draw','draw',!T.active(state,viewer))}${button('Mill top card','mill',!T.active(state,viewer))}${button('Search your library','search',!T.active(state,viewer))}${button('Shuffle','shuffle',!T.active(state,viewer))}${button('Mulligan','mulligan',!T.active(state,viewer))}${button('Create token','token',!T.active(state,viewer))}${button('+1 mana','mana',!T.active(state,viewer))}${button('Roll d20','roll',!T.active(state,viewer))}${button('Flip coin','coin',!T.active(state,viewer))}</div><div class="field-row"><label>Token name<input id="token-name" list="token-types" placeholder="Find a token or enter a custom name…"></label></div><div class="section-label">Player or team totals</div><div class="field-row"><label>Affected player<select id="total-target">${options()}</select></label>${button('−1 life','life-minus',!T.active(state,viewer))}${button('+1 life','life-plus',!T.active(state,viewer))}${button('+1 poison','poison',!T.active(state,viewer))}</div><div class="field-row"><input id="playercounter-name" list="counter-types" aria-label="Player counter or designation" value="Energy">${button('−1 counter','playercounter-minus',!T.active(state,viewer))}${button('+1 counter','playercounter-plus',!T.active(state,viewer))}</div><div class="field-row"><label>Commander source<select id="damage-source">${state.commanderCatalog.map(x=>`<option value="${x.id}">${x.owner} · ${esc(x.name)}</option>`).join('')}</select></label>${button('+1 commander damage','commander',!T.active(state,viewer))}</div><div class="row" style="margin-top:10px">${button('I am eliminated','eliminate',!T.active(state,viewer),'danger')}${button('Confirm team defeat','defeat',!T.active(state,viewer)||!me?.team,'danger')}${button(me?.connected?'Simulate my disconnect':'Reconnect my seat','connection-'+viewer,!me)}</div><div class="help">Another player’s totals require their confirmation. Teammates may update shared totals. Reaching a limit only shows a notice. Elimination is a manual declaration.</div></div></div>`;
+ html+=`<div class="panel"><div class="panel-head">Free play <span class="status">Actions by ${me?.name||'spectator'}</span></div><div class="panel-body"><div class="row">${button('Draw','draw',!T.active(state,viewer))}${button('Mill top card','mill',!T.active(state,viewer))}${button('Search your library','search',!T.active(state,viewer))}${button('Shuffle','shuffle',!T.active(state,viewer))}${button('Mulligan','mulligan',!T.active(state,viewer))}${button('Create token','token',!T.active(state,viewer))}${button('+1 mana','mana',!T.active(state,viewer))}${button('Roll d20','roll',!T.active(state,viewer))}${button('Flip coin','coin',!T.active(state,viewer))}</div><div class="field-row"><label>Token name<input id="token-name" list="token-types" placeholder="Find a token or enter a custom name…"></label></div><div class="section-label">Player or team totals</div><div class="field-row"><label>Affected player<select id="total-target">${options()}</select></label>${button('−1 life','life-minus',!T.active(state,viewer))}${button('+1 life','life-plus',!T.active(state,viewer))}${button('+1 poison','poison',!T.active(state,viewer))}</div><div class="field-row"><input id="playercounter-name" list="counter-types" aria-label="Player counter or designation" value="Energy">${button('−1 counter','playercounter-minus',!T.active(state,viewer))}${button('+1 counter','playercounter-plus',!T.active(state,viewer))}</div><div class="field-row"><label>Commander source<select id="damage-source">${state.commanderCatalog.map(x=>`<option value="${x.id}">${x.owner} · ${esc(x.name)}</option>`).join('')}</select></label>${button('+1 commander damage','commander',!T.active(state,viewer))}</div><div class="row" style="margin-top:10px">${button('I am eliminated','eliminate',!T.active(state,viewer),'danger')}${button('Confirm team defeat','defeat',!T.active(state,viewer)||!me?.team,'danger')}${button(me?.connected?'Demo: mark my seat disconnected':'Reconnect my seat','connection-'+viewer,!me)}</div><div class="help">Another player’s totals require their confirmation. Teammates may update shared totals. Reaching a limit only shows a notice. Elimination is a manual declaration.</div></div></div>`;
  html+=`<div class="panel"><div class="panel-head">Stack & targets <span class="status">Manual resolution</span></div><div class="panel-body"><div class="zone-cards">${state.cards.filter(c=>c.zone==='stack').map(cardHtml).join('')}</div><div class="field-row"><input id="stack-text" aria-label="Stack entry text" placeholder="Spell / ability, modes and targets">${button('Add entry','stack',!T.active(state,viewer))}</div>${[...state.stack].reverse().map(x=>`<div class="stack-entry">${button('Resolved','resolve-'+x.id,!T.active(state,viewer),'small')}<b>${x.actor}</b> · ${esc(x.text)}</div>`).join('')||'<p class="help">Record triggers, spells, choices or shortcuts here. Removing an entry does not apply its effect.</p>'}</div></div>`;
  html+=`<div class="panel"><div class="panel-head">Relevant state <span class="status">Visible, not raw hidden data</span></div><div class="panel-body"><div class="state-grid"><div class="state-item"><b>Saved draft</b>Revision ${state.draftRevision}<br>${button('Edit library draft','draft',!T.active(state,viewer),'small')}</div><div class="state-item"><b>Game starting copy</b>Revision ${state.gameRevision}<br>100 cards / original seat<br>Printing choices fixed</div><div class="state-item"><b>Permission grants</b>${state.delegations.map(x=>x.from+' → '+x.to).join(', ')||'None'}<br>Hands not included</div></div><div class="section-label">Commander damage by source → recipient</div><div class="counter-list">${Object.entries(state.damage).flatMap(([source,targets])=>Object.entries(targets).map(([id,n])=>`${esc(source)} → ${esc(id)}: <b>${n}</b>`)).join('<br>')||'No damage recorded.'}</div><div class="section-label">Public statuses and private counts</div><div class="state-grid">${state.players.map(x=>`<div class="state-item"><b>${x.id} · ${x.name}</b>${x.status} · ${x.connected?'connected':'disconnected'}<br>Hand ${state.cards.filter(c=>c.owner===x.id&&c.zone==='hand').length} · Library ${state.cards.filter(c=>c.owner===x.id&&c.zone==='library').length}<br>Mana ${x.mana} · poison ${x.poison}${Object.entries(x.counters).map(([n,v])=>' · '+esc(n)+' '+v).join('')}<br>Owned objects: ${state.cards.filter(c=>c.owner===x.id).length}</div>`).join('')}</div></div></div>`;
  html+=`<div class="panel"><div class="panel-head">Action log <span class="status">Filtered for ${me?.name||'spectator'}</span></div><div class="panel-body log">${T.logs(state,viewer).map((x,i)=>`<div class="log-item"><span>${state.logs.length-i}</span> · ${esc(x)}</div>`).join('')}</div></div>`;

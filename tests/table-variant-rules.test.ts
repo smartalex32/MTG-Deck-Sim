@@ -369,3 +369,140 @@ test("action log filtering enforces Me, Table, and Spectator privacy boundaries"
   assert.equal(filterActionLogEntry(unscopedEntry, "table", "A").text, "Alex drew a card.");
   assert.equal(filterActionLogEntry(unscopedEntry, "spectator", "A").text, "Alex drew a card.");
 });
+
+test("tabletop mode availability exposes all eight modes and gates variant-specific modes by preset", () => {
+  assert.equal(DeckLabVariantRules.TABLETOP_MODES.length, 8);
+  assert.deepEqual(
+    DeckLabVariantRules.getAvailableTabletopModes("ffa").map((m) => m.id),
+    ["board", "stack", "tutor", "fan", "cmd", "elim"]
+  );
+  assert.deepEqual(
+    DeckLabVariantRules.getAvailableTabletopModes("2hg").map((m) => m.id),
+    ["board", "team", "stack", "tutor", "fan", "cmd", "elim"]
+  );
+  assert.deepEqual(
+    DeckLabVariantRules.getAvailableTabletopModes("3hg").map((m) => m.id),
+    ["board", "team", "stack", "tutor", "fan", "cmd", "elim"]
+  );
+  assert.deepEqual(
+    DeckLabVariantRules.getAvailableTabletopModes("pinnacle").map((m) => m.id),
+    ["board", "pin", "stack", "tutor", "fan", "cmd", "elim"]
+  );
+
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("ffa", "team"), "board");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("ffa", "pin"), "board");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("2hg", "team"), "team");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("2hg", "pin"), "board");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("pinnacle", "pin"), "pin");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("pinnacle", "team"), "board");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("ffa", "cmd"), "cmd");
+  assert.equal(DeckLabVariantRules.resolveTabletopMode("ffa", "unknown"), "board");
+});
+
+test("launch parameter parser honors preset aliases, FFA seat validation, Depth override, and stored Depth fallback", () => {
+  const fromQuery = DeckLabVariantRules.parseTabletopLaunchParams("?preset=commander&seats=5&depth=1&mode=cmd", 3);
+  assert.deepEqual(fromQuery, {
+    presetId: "ffa",
+    tabletopPresetId: "commander",
+    seats: 5,
+    depth: 1,
+    mode: "cmd",
+    walkthroughs: false,
+  });
+
+  // Stored depth is honored when query param omits depth or passes an invalid value.
+  const fromStored = DeckLabVariantRules.parseTabletopLaunchParams("?preset=six&depth=99", 3);
+  assert.deepEqual(fromStored, {
+    presetId: "ffa",
+    tabletopPresetId: "six",
+    seats: 6,
+    depth: 3,
+    mode: "board",
+    walkthroughs: false,
+  });
+
+  // Invalid seats fall back cleanly; fixed presets ignore seats param.
+  const invalidFfa = DeckLabVariantRules.parseTabletopLaunchParams("?preset=commander&seats=99&walkthroughs=1", null);
+  assert.equal(invalidFfa.seats, 4);
+  assert.equal(invalidFfa.depth, 2);
+  assert.equal(invalidFfa.walkthroughs, true);
+
+  const pinnacle = DeckLabVariantRules.parseTabletopLaunchParams("?preset=pinnacle&seats=2&mode=pin", 2);
+  assert.equal(pinnacle.presetId, "pin");
+  assert.equal(pinnacle.tabletopPresetId, "pinnacle");
+  assert.equal(pinnacle.seats, 5);
+  assert.equal(pinnacle.mode, "pin");
+
+  const giant = DeckLabVariantRules.parseTabletopLaunchParams("?preset=three&mode=team", 1);
+  assert.equal(giant.presetId, "3hg");
+  assert.equal(giant.tabletopPresetId, "three");
+  assert.equal(giant.seats, 6);
+  assert.equal(giant.depth, 1);
+  assert.equal(giant.mode, "team");
+});
+
+test("power/toughness calculation totals base stats, counters, and modifiers with trend", () => {
+  assert.equal(DeckLabVariantRules.computeCardPowerToughness({ name: "Sol Ring" }), null);
+
+  const buffed = DeckLabVariantRules.computeCardPowerToughness({
+    basePower: 5,
+    baseToughness: 5,
+    counters: { "+1/+1": 3, Trample: 1 },
+  });
+  assert.deepEqual(buffed, {
+    basePower: 5,
+    baseToughness: 5,
+    power: 8,
+    toughness: 8,
+    deltaPower: 3,
+    deltaToughness: 3,
+    trend: "up",
+  });
+
+  const debuffed = DeckLabVariantRules.computeCardPowerToughness({
+    power: 6,
+    toughness: 6,
+    counters: { "-1/-1": 2 },
+    powerMod: -2,
+    toughnessMod: -2,
+  });
+  assert.deepEqual(debuffed, {
+    basePower: 6,
+    baseToughness: 6,
+    power: 2,
+    toughness: 2,
+    deltaPower: -4,
+    deltaToughness: -4,
+    trend: "down",
+  });
+
+  const neutral = DeckLabVariantRules.computeCardPowerToughness({
+    power: 1,
+    toughness: 3,
+    counters: { "+1/+1": 1, "-1/-1": 1 },
+  });
+  assert.equal(neutral?.power, 1);
+  assert.equal(neutral?.toughness, 3);
+  assert.equal(neutral?.trend, "neutral");
+});
+
+test("delegated actor formatting and command palette filtering follow shared vocabulary", () => {
+  assert.equal(DeckLabVariantRules.formatDelegatedActor("Blair", "Alex"), "Blair for Alex");
+  assert.equal(DeckLabVariantRules.formatDelegatedActor("  Mira ", " You "), "Mira for You");
+
+  const commands = [
+    { id: "m1", group: "Tabletop modes", label: "Pinnacle Ring" },
+    { id: "m2", group: "Tabletop modes", label: "Commander Damage" },
+    { id: "w1", group: "Workspace", label: "Return to workspace Home" },
+  ];
+  assert.equal(DeckLabVariantRules.filterTableCommands(commands, "").length, 3);
+  assert.deepEqual(
+    DeckLabVariantRules.filterTableCommands(commands, "pinnacle").map((c) => c.id),
+    ["m1"]
+  );
+  assert.deepEqual(
+    DeckLabVariantRules.filterTableCommands(commands, "WORKSPACE").map((c) => c.id),
+    ["w1"]
+  );
+  assert.deepEqual(DeckLabVariantRules.filterTableCommands(commands, "nonexistent"), []);
+});

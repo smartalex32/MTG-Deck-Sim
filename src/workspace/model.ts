@@ -37,10 +37,24 @@ export function resolveDestinationFromHash(hash: string): WorkspaceDestination {
   return HASH_ALIASES[key] ?? "home";
 }
 
-export function buildTabletopHref({ preset, seats, depth }: { preset: string; seats?: number; depth?: DepthLevel }): string {
+export function buildTabletopHref({
+  preset,
+  seats,
+  depth,
+  mode,
+  walkthroughs,
+}: {
+  preset: string;
+  seats?: number;
+  depth?: DepthLevel;
+  mode?: string;
+  walkthroughs?: boolean;
+}): string {
   const params = new URLSearchParams({ preset });
   if (seats !== undefined) params.set("seats", String(seats));
   params.set("depth", String(depth ?? DEFAULT_DEPTH));
+  if (mode) params.set("mode", mode);
+  if (walkthroughs) params.set("walkthroughs", "1");
   return `tabletop/?${params.toString()}`;
 }
 
@@ -117,7 +131,9 @@ const region = (id: string, destination: WorkspaceDestination, minDepth: DepthLe
 
 export const WORKSPACE_REGIONS: readonly WorkspaceRegion[] = [
   region("home.launch", "home", 1, true),
+  region("home.saved-games", "home", 1),
   region("home.decks", "home", 1, true),
+  region("home.deep-control", "home", 1),
   region("home.analysis", "home", 2),
   region("home.diagnostics", "home", 3),
   region("decks.import", "decks", 1, true),

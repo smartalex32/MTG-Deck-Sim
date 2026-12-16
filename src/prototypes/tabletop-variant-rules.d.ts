@@ -156,11 +156,68 @@ export interface FilteredActionLogEntry {
   readonly timestamp?: string | number;
 }
 
+export type TabletopModeId =
+  | "board"
+  | "team"
+  | "pin"
+  | "stack"
+  | "tutor"
+  | "fan"
+  | "cmd"
+  | "elim";
+
+export interface TabletopModeDescriptor {
+  readonly id: TabletopModeId;
+  readonly label: string;
+  readonly variantOnly: "giant" | "pin" | null;
+}
+
+export type TabletopDepthLevel = 1 | 2 | 3;
+
+export interface TabletopLaunchParams {
+  readonly presetId: VariantPresetId;
+  readonly tabletopPresetId: "commander" | "six" | "two" | "three" | "pinnacle";
+  readonly seats: number;
+  readonly depth: TabletopDepthLevel;
+  readonly mode: TabletopModeId;
+  readonly walkthroughs: boolean;
+}
+
+export interface CardPowerToughnessInput {
+  readonly name?: string;
+  readonly basePower?: number | string | null;
+  readonly baseToughness?: number | string | null;
+  readonly power?: number | string | null;
+  readonly toughness?: number | string | null;
+  readonly powerMod?: number;
+  readonly toughnessMod?: number;
+  readonly counters?: Readonly<Record<string, number>>;
+}
+
+export interface ComputedPowerToughness {
+  readonly basePower: number;
+  readonly baseToughness: number;
+  readonly power: number;
+  readonly toughness: number;
+  readonly deltaPower: number;
+  readonly deltaToughness: number;
+  readonly trend: "up" | "down" | "neutral";
+}
+
+export interface TableCommandDescriptor {
+  readonly id: string;
+  readonly group: string;
+  readonly label: string;
+  readonly keywords?: string;
+}
+
 export interface DeckLabVariantRulesApi {
   readonly PRESETS: VariantPresetMap;
   readonly PRESET_ORDER: readonly VariantPresetId[];
   readonly TEAM_NAMES: readonly TeamName[];
   readonly DELEGATABLE_CAPABILITIES: readonly string[];
+  readonly TABLETOP_MODES: readonly TabletopModeDescriptor[];
+  readonly DEPTH_LEVELS: readonly TabletopDepthLevel[];
   normalizePresetId(id: VariantPresetInput | null | undefined): VariantPresetId;
   getPreset(id: VariantPresetInput | null | undefined): VariantPreset;
   validateFfaSeats(seats: unknown): number;
@@ -193,6 +250,13 @@ export interface DeckLabVariantRulesApi {
     viewerRole: ActionLogViewerRole,
     viewerSeatId?: string | null
   ): FilteredActionLogEntry;
+  getAvailableTabletopModes(presetId: VariantPresetInput | null | undefined): readonly TabletopModeDescriptor[];
+  resolveTabletopMode(presetId: VariantPresetInput | null | undefined, requestedMode: string | null | undefined): TabletopModeId;
+  normalizeDepthLevel(value: unknown, fallback?: TabletopDepthLevel): TabletopDepthLevel;
+  parseTabletopLaunchParams(search: string | null | undefined, storedDepth?: unknown): TabletopLaunchParams;
+  computeCardPowerToughness(card: CardPowerToughnessInput | null | undefined): ComputedPowerToughness | null;
+  formatDelegatedActor(delegateName: string, ownerName: string): string;
+  filterTableCommands<T extends TableCommandDescriptor>(commands: readonly T[], query: string | null | undefined): readonly T[];
 }
 
 declare global {

@@ -103,6 +103,19 @@
 
   const DELEGATABLE_CAPABILITY_SET = new Set(DELEGATABLE_CAPABILITIES);
 
+  const TABLETOP_MODES = Object.freeze([
+    Object.freeze({ id: 'board', label: 'Personal Board', variantOnly: null }),
+    Object.freeze({ id: 'team', label: 'Team Battlefield', variantOnly: 'giant' }),
+    Object.freeze({ id: 'pin', label: 'Pinnacle Ring', variantOnly: 'pin' }),
+    Object.freeze({ id: 'stack', label: 'Stack', variantOnly: null }),
+    Object.freeze({ id: 'tutor', label: 'Private Tutor', variantOnly: null }),
+    Object.freeze({ id: 'fan', label: 'Graveyard / Exile', variantOnly: null }),
+    Object.freeze({ id: 'cmd', label: 'Commander Damage', variantOnly: null }),
+    Object.freeze({ id: 'elim', label: 'Elimination & Permissions', variantOnly: null }),
+  ]);
+
+  const DEPTH_LEVELS = Object.freeze([1, 2, 3]);
+
   function normalizePresetId(id) {
     if (typeof id !== 'string') return 'ffa';
     const key = id.trim().toLowerCase();
@@ -485,11 +498,160 @@
     return Object.freeze(result);
   }
 
+  function getAvailableTabletopModes(presetId) {
+    const normalized = normalizePresetId(presetId);
+    const hasTeams = getTeamCount(normalized) > 0;
+    return Object.freeze(
+      TABLETOP_MODES.filter((mode) => {
+        if (mode.variantOnly === 'giant') return hasTeams;
+        if (mode.variantOnly === 'pin') return normalized === 'pin';
+        return true;
+      })
+    );
+  }
+
+  function resolveTabletopMode(presetId, requestedMode) {
+    if (typeof requestedMode !== 'string') return 'board';
+    const key = requestedMode.trim().toLowerCase();
+    const available = getAvailableTabletopModes(presetId);
+    return available.some((mode) => mode.id === key) ? key : 'board';
+  }
+
+  function normalizeDepthLevel(value, fallback) {
+    const fallbackDepth = DEPTH_LEVELS.includes(fallback) ? fallback : 2;
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
+      return fallbackDepth;
+    }
+    const n = Number(value);
+    return Number.isInteger(n) && DEPTH_LEVELS.includes(n) ? n : fallbackDepth;
+  }
+
+  function parseTabletopLaunchParams(search, storedDepth) {
+    let params = null;
+    try {
+      const raw = typeof search === 'string' ? search : '';
+      params = new URLSearchParams(raw.startsWith('?') ? raw.slice(1) : raw);
+    } catch {
+      params = new URLSearchParams();
+    }
+
+    const rawPreset = params.get('preset');
+    const rawPresetKey = typeof rawPreset === 'string' ? rawPreset.trim().toLowerCase() : '';
+    const presetId = normalizePresetId(rawPreset);
+    const preset = PRESETS[presetId];
+
+    let seats = preset.defaultSeats;
+    if (presetId === 'ffa') {
+      const rawSeats = params.get('seats');
+      if (rawSeats !== null && rawSeats !== '') {
+        const parsed = Number(rawSeats);
+        if (Number.isInteger(parsed) && parsed >= preset.minSeats && parsed <= preset.maxSeats) {
+          seats = parsed;
+        } else {
+          seats = rawPresetKey === 'six' ? 6 : preset.defaultSeats;
+        }
+      } else if (rawPresetKey === 'six') {
+        seats = 6;
+      }
+    }
+
+    const tabletopPresetId =
+      presetId === 'ffa' && seats === 6 ? 'six' : preset.tabletopPresetId;
+    const baseDepth = normalizeDepthLevel(storedDepth, 2);
+    const depth = normalizeDepthLevel(params.get('depth'), baseDepth);
+    const mode = resolveTabletopMode(presetId, params.get('mode'));
+    const walkthroughs = params.get('walkthroughs') === '1';
+
+    return Object.freeze({
+      presetId,
+      tabletopPresetId,
+      seats,
+      depth,
+      mode,
+      walkthroughs,
+    });
+  }
+
+  function computeCardPowerToughness(card) {
+    if (!card || typeof card !== 'object') return null;
+    const rawPower = card.basePower !== undefined ? card.basePower : card.power;
+    const rawToughness = card.baseToughness !== undefined ? card.baseToughness : card.toughness;
+    if (rawPower === undefined || rawPower === null || rawToughness === undefined || rawToughness === null) {
+      return null;
+    }
+    if (typeof rawPower === 'boolean' || typeof rawToughness === 'boolean') return null;
+    if (rawPower === '' || rawToughness === '') return null;
+    const basePower = Number(rawPower);
+    const baseToughness = Number(rawToughness);
+    if (!Number.isFinite(basePower) || !Number.isFinite(baseToughness)) return null;
+
+    let deltaPower = Number.isFinite(Number(card.powerMod)) ? Number(card.powerMod) : 0;
+    let deltaToughness = Number.isFinite(Number(card.toughnessMod)) ? Number(card.toughnessMod) : 0;
+
+    if (card.counters && typeof card.counters === 'object') {
+      for (const name of Object.keys(card.counters)) {
+        const count = Number(card.counters[name]);
+        if (!Number.isFinite(count) || count === 0) continue;
+        const match = /^([+-]?\d+)\/([+-]?\d+)$/.exec(name.trim());
+        if (!match) continue;
+        deltaPower += Number(match[1]) * count;
+        deltaToughness += Number(match[2]) * count;
+      }
+    }
+
+    const power = basePower + deltaPower;
+    const toughness = baseToughness + deltaToughness;
+    const netDelta = deltaPower + deltaToughness;
+    const trend =
+      deltaPower > 0 || deltaToughness > 0
+        ? deltaPower < 0 || deltaToughness < 0
+          ? netDelta > 0
+            ? 'up'
+            : netDelta < 0
+              ? 'down'
+              : 'neutral'
+          : 'up'
+        : deltaPower < 0 || deltaToughness < 0
+          ? 'down'
+          : 'neutral';
+
+    return Object.freeze({
+      basePower,
+      baseToughness,
+      power,
+      toughness,
+      deltaPower,
+      deltaToughness,
+      trend,
+    });
+  }
+
+  function formatDelegatedActor(delegateName, ownerName) {
+    const delegate = typeof delegateName === 'string' && delegateName.trim() ? delegateName.trim() : 'Delegate';
+    const owner = typeof ownerName === 'string' && ownerName.trim() ? ownerName.trim() : 'Player';
+    return `${delegate} for ${owner}`;
+  }
+
+  function filterTableCommands(commands, query) {
+    if (!Array.isArray(commands)) return Object.freeze([]);
+    const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!q) return Object.freeze(commands.slice());
+    return Object.freeze(
+      commands.filter((cmd) => {
+        if (!cmd || typeof cmd !== 'object') return false;
+        const hay = `${cmd.group || ''} ${cmd.label || ''} ${cmd.keywords || ''}`.toLowerCase();
+        return hay.includes(q);
+      })
+    );
+  }
+
   globalThis.DeckLabVariantRules = Object.freeze({
     PRESETS,
     PRESET_ORDER,
     TEAM_NAMES,
     DELEGATABLE_CAPABILITIES,
+    TABLETOP_MODES,
+    DEPTH_LEVELS,
     normalizePresetId,
     getPreset,
     validateFfaSeats,
@@ -504,5 +666,12 @@
     isDelegationCapabilityAllowed,
     canViewTeammateHand,
     filterActionLogEntry,
+    getAvailableTabletopModes,
+    resolveTabletopMode,
+    normalizeDepthLevel,
+    parseTabletopLaunchParams,
+    computeCardPowerToughness,
+    formatDelegatedActor,
+    filterTableCommands,
   });
 })();
