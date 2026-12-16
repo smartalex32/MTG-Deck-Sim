@@ -1,18 +1,325 @@
+import { useEffect, useMemo, useState } from "react";
+import { fixtureCatalog } from "./fixture-catalog.ts";
+import {
+  acceptDeckImport,
+  exportDeckDraftText,
+  reviewPastedDecklist,
+  setPreviewEntryCommander,
+  type DeckDraft,
+  type ImportPreview,
+} from "./import.ts";
+import { createBrowserDraftStorage } from "./storage.ts";
 import { DeckFixtureList } from "./SampleFixtures.tsx";
 import type { DeckFixture } from "./sample-fixtures.ts";
 
-/** Dedicated Decks workspace view boundary. */
+const sampleCommanderPaste = `Commander
+1 Thrasios, Triton Hero (C16) 46
+1 Tymna the Weaver (C16) 48
+
+Mainboard
+1 Sol Ring (FRC) 21
+1 Arcane Signet
+1 Command Tower
+1 Cultivate
+1 Rampant Growth
+1 Swords to Plowshares
+1 Counterspell
+10 Forest (M21) 272
+8 Forest (NEO) 291
+8 Island (MDD) 294
+4 Plains`;
+
+/** Dedicated Decks workspace view boundary for Commander Deck drafts and sample fixtures. */
 export function DecksView({ onInspectFixture }: { onInspectFixture: (deck: DeckFixture) => void }) {
+  const storage = useMemo(() => createBrowserDraftStorage(), []);
+  const [drafts, setDrafts] = useState<readonly DeckDraft[]>(() => storage.loadDrafts());
+  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(() => storage.loadDrafts()[0]?.id ?? null);
+  const [deckName, setDeckName] = useState("My Commander Draft");
+  const [rawPaste, setRawPaste] = useState("");
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [exportedText, setExportedText] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState("");
+
+  useEffect(() => {
+    storage.saveDrafts(drafts);
+  }, [drafts, storage]);
+
+  const activeDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
+
+  function handleReview() {
+    if (!rawPaste.trim()) {
+      setStatusMessage("Paste a Commander decklist before reviewing.");
+      return;
+    }
+    const nextPreview = reviewPastedDecklist(rawPaste, fixtureCatalog, { role: "account" });
+    setPreview(nextPreview);
+    const resolved = nextPreview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length;
+    const unresolved = nextPreview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length;
+    setStatusMessage(`Reviewed ${nextPreview.entries.length} lines: ${resolved} resolved, ${unresolved} unresolved.`);
+  }
+
+  function handleLoadSample() {
+    setDeckName("Thrasios & Tymna Sample");
+    setRawPaste(sampleCommanderPaste);
+    const nextPreview = reviewPastedDecklist(sampleCommanderPaste, fixtureCatalog, { role: "account" });
+    setPreview(nextPreview);
+    setStatusMessage("Loaded sample Commander list into the import preview.");
+  }
+
+  function handleAcceptDraft() {
+    if (!preview) return;
+    const accepted = acceptDeckImport(preview, fixtureCatalog, {
+      name: deckName,
+      role: "account",
+    });
+    setDrafts((current) => [accepted, ...current]);
+    setSelectedDraftId(accepted.id);
+    setPreview(null);
+    setExportedText(null);
+    setStatusMessage(`Saved "${accepted.name}" as a local Deck draft.`);
+  }
+
+  function handleRenameDraft(id: string, nextName: string) {
+    setDrafts((current) =>
+      current.map((draft) =>
+        draft.id === id
+          ? { ...draft, name: nextName, updatedAt: new Date().toISOString() }
+          : draft,
+      ),
+    );
+  }
+
+  function handleDeleteDraft(id: string) {
+    setDrafts((current) => {
+      const remaining = current.filter((draft) => draft.id !== id);
+      if (selectedDraftId === id) setSelectedDraftId(remaining[0]?.id ?? null);
+      return remaining;
+    });
+    setExportedText(null);
+    setStatusMessage("Removed Deck draft from this device.");
+  }
+
+  function handleExportDraft(draft: DeckDraft) {
+    const text = exportDeckDraftText(draft, fixtureCatalog);
+    setExportedText(text);
+    setStatusMessage(`Exported plain-text decklist for "${draft.name}".`);
+  }
+
+  async function handleCopyExport() {
+    if (!exportedText || typeof navigator === "undefined" || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(exportedText);
+      setStatusMessage("Copied exported decklist to clipboard.");
+    } catch {
+      setStatusMessage("Copy failed; select the exported text directly.");
+    }
+  }
+
   return (
-    <section className="workspace-panel decks-view" aria-labelledby="deck-view-title">
-      <div className="section-title">
-        <div>
-          <h2 id="deck-view-title">Sample decklists</h2>
-          <p>Standard fixtures included with the Forge CLI.</p>
+    <div className="decks-stack">
+      <section className="workspace-panel commander-import-panel" aria-labelledby="commander-drafts-title">
+        <div className="section-title">
+          <div>
+            <h2 id="commander-drafts-title">Commander Deck drafts</h2>
+            <p>Paste a decklist from Moxfield, Archidekt, Arena, or MTGO, review every line, and autosave locally.</p>
+          </div>
+          <span className="context-tag">In development</span>
         </div>
-        <span className="context-tag">In development</span>
-      </div>
-      <DeckFixtureList onInspect={onInspectFixture} />
-    </section>
+
+        <div className="import-form">
+          <div className="import-field-row">
+            <label htmlFor="draft-name">Deck name</label>
+            <input
+              id="draft-name"
+              type="text"
+              value={deckName}
+              onChange={(event) => setDeckName(event.target.value)}
+              placeholder="Name this Deck draft"
+            />
+          </div>
+          <div className="import-field-row">
+            <label htmlFor="decklist-paste">Paste plain-text decklist</label>
+            <textarea
+              id="decklist-paste"
+              rows={7}
+              value={rawPaste}
+              onChange={(event) => setRawPaste(event.target.value)}
+              placeholder={"Commander\n1 Aesi, Tyrant of Gyre Strait\n\nMainboard\n1 Sol Ring\n10 Forest (M21) 272"}
+            />
+          </div>
+          <div className="import-actions">
+            <button type="button" className="button primary" onClick={handleReview}>
+              Review decklist
+            </button>
+            <button type="button" className="button" onClick={handleLoadSample}>
+              Load sample Commander list
+            </button>
+          </div>
+        </div>
+
+        {statusMessage && (
+          <p className="import-notice" role="status" aria-live="polite">
+            {statusMessage}
+          </p>
+        )}
+
+        {preview && (
+          <section className="review-preview" aria-labelledby="review-preview-title">
+            <div className="section-title">
+              <div>
+                <h3 id="review-preview-title">Import preview</h3>
+                <p>
+                  {preview.entries.length} pasted lines ·{" "}
+                  {preview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length} resolved ·{" "}
+                  {preview.entries.filter((entry) => entry.commander && !entry.removed).length} commander(s)
+                </p>
+              </div>
+              <button type="button" className="button primary" onClick={handleAcceptDraft}>
+                Accept into Deck draft
+              </button>
+            </div>
+
+            {preview.entries.length === 0 ? (
+              <p className="import-empty">No card lines found in pasted text.</p>
+            ) : (
+              <ul className="preview-line-list">
+                {preview.entries.map((entry) => (
+                  <li key={entry.entryId} className={`preview-line status-${entry.status}`}>
+                    <div className="preview-line-main">
+                      <span className="line-number">L{entry.lineNumber}</span>
+                      <div className="preview-line-body">
+                        <strong>
+                          {entry.quantity !== null ? `${entry.quantity}× ` : ""}
+                          {entry.resolvedName ?? (entry.cardQuery || entry.rawLine)}
+                        </strong>
+                        <small>
+                          Raw: <code>{entry.rawLine}</code> · Section: {entry.section}
+                        </small>
+                        {entry.reason && <p className="entry-reason">{entry.reason}</p>}
+                      </div>
+                    </div>
+                    <div className="preview-line-controls">
+                      <span className={`context-tag status-badge-${entry.status}`}>{entry.status}</span>
+                      {entry.status === "resolved" && (
+                        <button
+                          type="button"
+                          className="button small-button"
+                          aria-pressed={entry.commander}
+                          onClick={() =>
+                            setPreview((current) =>
+                              current ? setPreviewEntryCommander(current, entry.entryId, !entry.commander) : null,
+                            )
+                          }
+                        >
+                          {entry.commander ? "Commander ✓" : "Set commander"}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {drafts.length > 0 && (
+          <section className="saved-drafts-section" aria-labelledby="saved-drafts-title">
+            <div className="section-title">
+              <h3 id="saved-drafts-title">Saved Deck drafts ({drafts.length})</h3>
+              <span className="context-tag">Autosaved locally</span>
+            </div>
+            <ul className="draft-selector-list">
+              {drafts.map((draft) => {
+                const total = draft.cards.reduce((sum, card) => sum + card.copies.length, 0);
+                const selected = draft.id === activeDraft?.id;
+                return (
+                  <li key={draft.id} className={selected ? "draft-item selected" : "draft-item"}>
+                    <button
+                      type="button"
+                      className="draft-select-button"
+                      aria-current={selected ? "true" : undefined}
+                      onClick={() => {
+                        setSelectedDraftId(draft.id);
+                        setExportedText(null);
+                      }}
+                    >
+                      <strong>{draft.name}</strong>
+                      <small>
+                        {total} cards · {draft.unresolvedEntries.length} unresolved
+                      </small>
+                    </button>
+                    <button
+                      type="button"
+                      className="button small-button"
+                      aria-label={`Delete draft ${draft.name}`}
+                      onClick={() => handleDeleteDraft(draft.id)}
+                    >
+                      Delete
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {activeDraft && (
+          <section className="active-draft-panel" aria-labelledby="active-draft-title">
+            <div className="draft-header-bar">
+              <div className="import-field-row">
+                <label htmlFor="active-draft-name" id="active-draft-title">
+                  Active Deck draft name
+                </label>
+                <input
+                  id="active-draft-name"
+                  type="text"
+                  value={activeDraft.name}
+                  onChange={(event) => handleRenameDraft(activeDraft.id, event.target.value)}
+                />
+              </div>
+              <button type="button" className="button" onClick={() => handleExportDraft(activeDraft)}>
+                Export text
+              </button>
+            </div>
+
+            {exportedText !== null && (
+              <div className="export-box">
+                <div className="section-title">
+                  <label htmlFor="exported-deck-text">Plain-text export</label>
+                  <button type="button" className="button small-button" onClick={handleCopyExport}>
+                    Copy text
+                  </button>
+                </div>
+                <textarea id="exported-deck-text" rows={6} readOnly value={exportedText} />
+              </div>
+            )}
+
+            <ul className="draft-card-list">
+              {activeDraft.cards.map((card) => (
+                <li key={`${card.gameplayId}-${card.commander ? "cmd" : card.section}`}>
+                  <div>
+                    <strong>
+                      {card.copies.length}× {card.name}
+                    </strong>
+                    <small>{card.commander ? "Commander" : card.section}</small>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </section>
+
+      <section className="workspace-panel decks-view" aria-labelledby="deck-view-title">
+        <div className="section-title">
+          <div>
+            <h2 id="deck-view-title">Sample decklists</h2>
+            <p>Standard fixtures included with the Forge CLI.</p>
+          </div>
+          <span className="context-tag">In development</span>
+        </div>
+        <DeckFixtureList onInspect={onInspectFixture} />
+      </section>
+    </div>
   );
 }
