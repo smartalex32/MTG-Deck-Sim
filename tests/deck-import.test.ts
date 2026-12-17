@@ -161,7 +161,9 @@ test("repairImportEntry resolves ambiguous, unknown, and invalid-quantity entrie
   assert.equal(preview.entries[3].status, "invalid");
   assert.equal(preview.entries[4].status, "invalid");
   assert.equal(preview.entries[5].status, "invalid");
-  assert.equal(preview.entries[6].status, "invalid");
+  // A bare card name with no quantity reads as one copy.
+  assert.equal(preview.entries[6].status, "resolved");
+  assert.equal(preview.entries[6].quantity, 1);
 
   // Resolving an invalid-quantity line without supplying a valid quantity keeps it invalid.
   const stillInvalid = repairImportEntry(

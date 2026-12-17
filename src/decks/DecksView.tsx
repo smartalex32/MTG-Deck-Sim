@@ -36,12 +36,10 @@ import {
   effectiveArtKey,
   filterLibrary,
   libraryFilterCounts,
-  matchesTypeFilter,
   printingAssignment,
   printingCounts,
   setDraftPrintingCounts,
   type LibraryFilter,
-  type TypeFilter,
 } from "./library.ts";
 import {
   applySnapshot,
@@ -56,7 +54,9 @@ import {
   type DeckRevisionStore,
 } from "./revisions.ts";
 import type { ManaColor } from "./catalog.ts";
+import { DeckCardList, ManaCost } from "./DeckCardList.tsx";
 import { DeckInsights } from "./DeckInsights.tsx";
+import { moveDraftCard, type GroupMode } from "./deck-groups.ts";
 import { ImportReview } from "./ImportReview.tsx";
 
 const sampleCommanderPaste = `// Thrasios & Tymna — Value Pile
@@ -125,99 +125,56 @@ function EntryRepairControls({
     );
   }
 
+  const resolveTo = (gameplayId: string) =>
+    validQty !== null && onRepair(entry.entryId, { action: "resolve", gameplayId, quantity: validQty, commander: entry.commander });
+  const matches = [
+    ...(entry.status === "ambiguous" ? entry.candidates : []),
+    ...searchMatches.filter((match) => entry.status !== "ambiguous" || !entry.candidates.some((candidate) => candidate.gameplayId === match.gameplayId)),
+  ];
+
   return (
-    <div className="repair-panel">
-      {entry.candidates.length > 0 && entry.status === "ambiguous" && (
-        <div className="repair-candidates">
-          <span>Select match:</span>
-          <div className="repair-chip-list">
-            {entry.candidates.map((candidate) => (
-              <button
-                key={candidate.gameplayId}
-                type="button"
-                className="button small-button"
-                disabled={validQty === null}
-                onClick={() =>
-                  validQty !== null &&
-                  onRepair(entry.entryId, {
-                    action: "resolve",
-                    gameplayId: candidate.gameplayId,
-                    quantity: validQty,
-                    commander: entry.commander,
-                  })
-                }
-              >
-                {candidate.name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="repair-controls-grid">
-        <div className="import-field-row">
-          <label htmlFor={`repair-qty-${entry.entryId}`}>Qty (1–999)</label>
-          <input
-            id={`repair-qty-${entry.entryId}`}
-            type="number"
-            min={1}
-            max={999}
-            value={quantityValue}
-            onChange={(event) => setQuantityValue(event.target.value)}
-          />
-        </div>
-        <div className="import-field-row">
-          <label htmlFor={`repair-search-${entry.entryId}`}>Search card catalog</label>
-          <input
-            id={`repair-search-${entry.entryId}`}
-            type="search"
-            value={searchQuery}
-            onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Type card name to match…"
-          />
-        </div>
+    <div className="dk-repair">
+      <div className="dk-repair-inputs">
+        <label className="visually-hidden" htmlFor={`repair-qty-${entry.entryId}`}>Quantity</label>
+        <input
+          id={`repair-qty-${entry.entryId}`}
+          className="dk-repair-qty"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={999}
+          value={quantityValue}
+          onChange={(event) => setQuantityValue(event.target.value)}
+        />
+        <label className="visually-hidden" htmlFor={`repair-search-${entry.entryId}`}>Search for the card</label>
+        <input
+          id={`repair-search-${entry.entryId}`}
+          type="search"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.target.value)}
+          placeholder="Search card name…"
+        />
       </div>
-
-      {validQty === null && <p className="entry-reason">Enter a whole quantity from 1 to 999 to apply a fix.</p>}
-
-      {searchMatches.length > 0 && (
-        <div className="repair-chip-list" aria-label={`Catalog matches for line ${entry.lineNumber}`}>
-          {searchMatches.map((candidate) => (
-            <button
-              key={candidate.gameplayId}
-              type="button"
-              className="button small-button"
-              disabled={validQty === null}
-              onClick={() =>
-                validQty !== null &&
-                onRepair(entry.entryId, {
-                  action: "resolve",
-                  gameplayId: candidate.gameplayId,
-                  quantity: validQty,
-                  commander: entry.commander,
-                })
-              }
-            >
-              Use {candidate.name}
-            </button>
+      {validQty === null && <p className="dk-issue-reason">Enter a quantity from 1 to 999.</p>}
+      {matches.length > 0 ? (
+        <ul className="dk-repair-matches" aria-label={`Card matches for line ${entry.lineNumber}`}>
+          {matches.slice(0, 6).map((candidate) => (
+            <li key={candidate.gameplayId}>
+              <button type="button" disabled={validQty === null} aria-label={`Use ${candidate.name}`} onClick={() => resolveTo(candidate.gameplayId)}>
+                <span className="dk-name">{candidate.name}</span>
+                <ManaCost symbols={candidate.mana?.manaSymbols} />
+              </button>
+            </li>
           ))}
-        </div>
+        </ul>
+      ) : (
+        <p className="dk-issue-reason">No matches yet. Edit the name to search.</p>
       )}
-
-      <div className="repair-actions-row">
-        <button
-          type="button"
-          className="button small-button"
-          aria-pressed={entry.commander}
-          onClick={() => onRepair(entry.entryId, { action: "update", commander: !entry.commander })}
-        >
-          {entry.commander ? "Commander ✓" : "Mark commander"}
+      <div className="dk-inline-actions">
+        <button type="button" className="dk-btn" aria-pressed={entry.commander} onClick={() => onRepair(entry.entryId, { action: "update", commander: !entry.commander })}>
+          {entry.commander ? "★ Commander" : "☆ Commander"}
         </button>
-        <button
-          type="button"
-          className="button small-button"
-          onClick={() => onRepair(entry.entryId, { action: "remove" })}
-        >
+        <button type="button" className="dk-btn dk-btn-danger" onClick={() => onRepair(entry.entryId, { action: "remove" })}>
           Remove line
         </button>
       </div>
@@ -321,12 +278,12 @@ function PrintingPicker({
   );
 }
 
-const typeFilters: ReadonlyArray<readonly [TypeFilter, string]> = [
-  ["all", "All"],
-  ["creatures", "Creatures"],
-  ["ramp", "Ramp"],
-  ["interaction", "Interaction"],
-  ["lands", "Lands"],
+const GROUP_MODE_KEY = "decklab.deck-group-mode.v1";
+const ISSUE_PREVIEW = 5;
+const groupModes: ReadonlyArray<readonly [GroupMode, string]> = [
+  ["type", "Type"],
+  ["mana", "Mana value"],
+  ["role", "Role"],
 ];
 const libraryFilters: ReadonlyArray<readonly [LibraryFilter, string]> = [
   ["all", "All"],
@@ -334,7 +291,6 @@ const libraryFilters: ReadonlyArray<readonly [LibraryFilter, string]> = [
   ["ready", "Ready"],
   ["house-rule", "House-rule deck"],
 ];
-const sectionOrder: readonly DeckSection[] = ["commander", "mainboard", "sideboard", "maybeboard"];
 
 function newId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -366,7 +322,24 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   const [exportedText, setExportedText] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState("");
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>("all");
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [groupMode, setGroupMode] = useState<GroupMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(GROUP_MODE_KEY);
+      return saved === "mana" || saved === "role" ? saved : "type";
+    } catch {
+      return "type";
+    }
+  });
+  function changeGroupMode(mode: GroupMode) {
+    setGroupMode(mode);
+    try {
+      window.localStorage.setItem(GROUP_MODE_KEY, mode);
+    } catch {
+      // Remembering the grouping is a convenience only.
+    }
+  }
+  const menuRef = useRef<HTMLDetailsElement>(null);
+  const [showAllIssues, setShowAllIssues] = useState(false);
   const [showImport, setShowImportState] = useState(importRequested);
   // #import opens the import mode; leaving it returns the URL to #decks.
   useEffect(() => { if (importRequested) setShowImportState(true); }, [importRequested]);
@@ -694,7 +667,9 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   }
 
   function handleAddCard(gameplayId: string) {
-    run((draft) => addCardToDraft(draft, gameplayId, cardCatalog), "Added card to Deck draft.");
+    const name = cardCatalog.getByGameplayId(gameplayId)?.name ?? "card";
+    run((draft) => addCardToDraft(draft, gameplayId, cardCatalog), `Added ${name}.`);
+    setSearchQuery("");
   }
 
   function handleApplyPrintingCounts(gameplayId: string, counts: Record<string, number>) {
@@ -776,14 +751,13 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   const total = activeDraft ? deckCardTotal(activeDraft) : 0;
   const staleness =
     activeDraft && activeCaptured && activeCaptured.revision !== null ? gameDeckCopyStaleness({ draftId: activeDraft.id, revision: activeCaptured.revision }, activeHistory) : null;
-  const visibleCards = activeDraft?.cards.filter((card) => matchesTypeFilter(card, typeFilter, cardCatalog)) ?? [];
 
   return (
     <div className="decks-stack decks-atlas">
       <section className="deck-lab" aria-labelledby="commander-drafts-title">
         <div className="view-toolbar">
           <h2 id="commander-drafts-title" className="sr-only">Deck library &amp; builder</h2>
-          <p className="lobby-tagline">Paste a list, build with the fixture catalog, and capture a Game deck copy for play.</p>
+          <p className="lobby-tagline">Paste a list from Archidekt, Moxfield, or anywhere, then tune it here.</p>
           <div className="segmented role-switcher" role="group" aria-label="Import player role">
             <button type="button" aria-pressed={!guestMode} onClick={() => handleRoleChange("account")}>Signed-in</button>
             <button type="button" aria-pressed={guestMode} onClick={() => handleRoleChange("guest")}>Guest preview</button>
@@ -829,7 +803,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                 <button type="button" className="button small-button" disabled={guestMode} onClick={handleBlank}>Blank</button>
               </div>
             </div>
-            {libraryEntries.length > 0 && <div className="chip-row" role="group" aria-label="Filter Deck library">
+            {libraryEntries.length > 3 && <div className="chip-row" role="group" aria-label="Filter Deck library">
               {libraryFilters.map(([key, label]) => (
                 <button key={key} type="button" className="chip" aria-pressed={libraryFilter === key} onClick={() => setLibraryFilter(key)}>
                   {label} <span>{filterCounts[key]}</span>
@@ -837,29 +811,10 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
               ))}
             </div>}
 
-            <div className="library-pinned">
-              <h3>Pinned Forge fixtures</h3>
-              <ul className="deck-list deck-list-pinned">
-                {deckFixtures.map((fixture) => (
-                  <li key={fixture.name}>
-                    <img src={fixture.art} alt="" width="40" height="45" />
-                    <div>
-                      <h4>{fixture.name}</h4>
-                      <p>Standard · {fixture.type}</p>
-                    </div>
-                    <button type="button" className="button small-button" aria-label={`View decklist for ${fixture.name}`} onClick={() => onInspectFixture(fixture)}>
-                      View
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
             <ul className="draft-selector-list">
               {visibleEntries.map((entry) => {
                 const selected = entry.id === activeDraft?.id;
                 const captured = capturedCopies[entry.id];
-                const history = revisions[entry.id];
                 return (
                   <li key={entry.id} className={selected ? "draft-item selected" : "draft-item"}>
                     <button
@@ -875,31 +830,44 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                     >
                       <span className="library-art">
                         {entry.commanderArtKeys.slice(0, 2).map((key, index) => (
-                          <ArtThumb key={index} artKey={key} label={entry.commanderNames[index] ?? "Commander"} size={32} />
+                          <ArtThumb key={index} artKey={key} label={entry.commanderNames[index] ?? "Commander"} size={28} />
                         ))}
-                        {entry.commanderArtKeys.length === 0 && <ArtThumb artKey={null} label="No commander" size={32} />}
+                        {entry.commanderArtKeys.length === 0 && <ArtThumb artKey={null} label="No commander" size={28} />}
                       </span>
                       <span className="library-meta">
                         <strong>{entry.name}</strong>
                         <small>
-                          {entry.totalCards}/100 · {entry.unresolvedCount} unresolved
-                          {history ? ` · r${latestRevision(history).revision}` : ""}
-                          {captured ? ` · Game copy${captured.revision === null ? "" : ` r${captured.revision}`}` : ""}
+                          {entry.totalCards}/100
+                          {entry.unresolvedCount > 0 ? ` · ${entry.unresolvedCount} to fix` : ""}
+                          {entry.ready ? " · Ready" : ""}
+                          {captured ? " · Game copy" : ""}
                         </small>
-                        <small>{entry.ready ? "Ready" : "Draft"}{entry.houseRule ? " · House-rule deck" : ""}</small>
                       </span>
                     </button>
-                    {!guestMode && (
-                      <button type="button" className="button small-button" aria-label={`Delete draft ${entry.name}`} onClick={() => handleDeleteDraft(entry.id)}>
-                        Delete
-                      </button>
-                    )}
                   </li>
                 );
               })}
-              {libraryEntries.length === 0 && <li className="library-empty">No drafts yet. Import a pasted list or start a blank deck.</li>}
-              {libraryEntries.length > 0 && visibleEntries.length === 0 && <li className="library-empty">No drafts match this filter.</li>}
+              {libraryEntries.length === 0 && <li className="library-empty">No decks yet. Import a pasted list or start a blank deck.</li>}
+              {libraryEntries.length > 0 && visibleEntries.length === 0 && <li className="library-empty">No decks match this filter.</li>}
             </ul>
+
+            <details className="library-pinned">
+              <summary>Forge sample decks <span>{deckFixtures.length}</span></summary>
+              <ul className="deck-list deck-list-pinned">
+                {deckFixtures.map((fixture) => (
+                  <li key={fixture.name}>
+                    <img src={fixture.art} alt="" width="28" height="32" />
+                    <div>
+                      <h4>{fixture.name}</h4>
+                      <p>Standard · {fixture.type}</p>
+                    </div>
+                    <button type="button" className="button small-button" aria-label={`View decklist for ${fixture.name}`} onClick={() => onInspectFixture(fixture)}>
+                      View
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
 
             {guestMode && (
               <div className="guest-upsell">
@@ -924,123 +892,111 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
             ) : (
               <>
                 <button type="button" className="button small-button mobile-back" onClick={() => setMobilePane("list")}>← Library</button>
-                <header className="builder-header">
+                <header className="dk-head">
                   <span className="commander-badges">
                     {activeDraft.cards.filter((card) => card.commander).map((card) => (
-                      <ArtThumb key={card.gameplayId} artKey={effectiveArtKey(activeDraft.role, card, cardCatalog)} label={card.name} size={44} />
+                      <ArtThumb key={card.gameplayId} artKey={effectiveArtKey(activeDraft.role, card, cardCatalog)} label={card.name} size={40} />
                     ))}
                   </span>
-                  <div className="builder-title">
+                  <div className="dk-title">
                     <label htmlFor="active-draft-name" className="visually-hidden" id="active-draft-title">
                       {guestMode ? "Guest decklist name" : "Active Deck draft name"}
                     </label>
                     <input id="active-draft-name" type="text" value={activeDraft.name} onChange={(event) => handleRenameDraft(activeDraft.id, event.target.value)} />
-                    <div className="builder-meta">
+                    <div className="dk-meta">
                       <ColorPips colors={combinedColorIdentity(activeDraft, cardCatalog)} />
-                      <span className={total === 100 ? "context-tag" : "context-tag house-rule-tag"}>{total}/100</span>
+                      <span className={total === 100 ? "dk-count is-full" : "dk-count"}>{total}/100</span>
                       {activeRevision !== null ? (
                         <>
-                          <span className={saveError ? "context-tag status-badge-invalid" : "context-tag"}>
-                            {saveError ? "Autosave failed" : `Local autosave · ${new Date(activeDraft.updatedAt).toLocaleTimeString()}`}
+                          <span className={saveError ? "dk-meta-bad" : undefined}>
+                            {saveError ? "Autosave failed" : `Saved ${new Date(activeDraft.updatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`}
                           </span>
-                          <span className="context-tag revision-pill">r{activeRevision}</span>
+                          <span className="revision-pill">r{activeRevision}</span>
                         </>
                       ) : (
-                        <span className="context-tag">Tab only · not saved</span>
+                        <span>Tab only · not saved</span>
                       )}
-                      {activeCaptured && <span className="context-tag copy-locked-tag">Game deck copy{activeCaptured.revision !== null && ` · r${activeCaptured.revision}`}</span>}
-                      {guestMode && <span className="context-tag">Default art locked</span>}
+                      {activeCaptured && <span className="dk-locked">Game copy{activeCaptured.revision !== null && ` r${activeCaptured.revision}`}</span>}
+                      {guestMode && <span>Default art</span>}
                     </div>
                   </div>
-                  <div className="builder-actions">
-                    <button type="button" className="button small-button" disabled={guestMode} onClick={handleDuplicate}>Duplicate</button>
-                    <button type="button" className="button small-button" disabled={guestMode} onClick={handleBlank}>Blank</button>
-                    <button type="button" className="button small-button" onClick={() => handleExportDraft(activeDraft)}>Export text</button>
+                  <div className="dk-head-actions">
+                    <button type="button" className="button primary small-button" disabled={!activeReadiness.ready} onClick={handleCaptureGameDeckCopy}>
+                      {activeCaptured ? "Re-capture" : "Capture for play"}
+                    </button>
+                    <details className="dk-menu" ref={menuRef}>
+                      <summary className="button small-button" aria-label="More deck actions">⋯</summary>
+                      <div className="dk-menu-list" onClick={() => menuRef.current?.removeAttribute("open")}>
+                        <button type="button" onClick={() => handleExportDraft(activeDraft)}>Export text</button>
+                        <button type="button" disabled={guestMode} onClick={handleDuplicate}>Duplicate</button>
+                        <button type="button" disabled={guestMode} onClick={handleBlank}>New blank deck</button>
+                        {activeCaptured && <button type="button" onClick={() => handleUnreadyGameDeckCopy(activeDraft.id)}>Unready Game copy</button>}
+                        {!guestMode && (
+                          <button
+                            type="button"
+                            className="dk-danger"
+                            aria-label={`Delete draft ${activeDraft.name}`}
+                            onClick={() => {
+                              if (window.confirm(`Delete "${activeDraft.name}" from this device?`)) handleDeleteDraft(activeDraft.id);
+                            }}
+                          >
+                            Delete deck
+                          </button>
+                        )}
+                      </div>
+                    </details>
                   </div>
                 </header>
 
-                {activeReadiness.warnings.length > 0 && (
-                  <ul className="warning-chips" aria-label="House-rule deck construction warnings (non-blocking)">
-                    <li className="context-tag house-rule-tag">House-rule deck</li>
-                    {activeReadiness.warnings.map((warning, index) => (
-                      <li key={`${warning.code}-${warning.gameplayId ?? index}`} className="warning-chip" title={warning.message}>
-                        {warning.message}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <div className={activeReadiness.ready ? "readiness-banner is-ready" : "readiness-banner is-blocked"}>
-                  <div className="readiness-header">
-                    <strong>
-                      {activeReadiness.ready
-                        ? "All card identities resolved — ready for Game deck copy"
-                        : `Readiness blocked (${activeReadiness.blockers.length} issue${activeReadiness.blockers.length === 1 ? "" : "s"})`}
-                    </strong>
-                    <button type="button" className="button primary" disabled={!activeReadiness.ready} onClick={handleCaptureGameDeckCopy}>
-                      {activeCaptured ? "Re-capture Game deck copy" : "Ready · Capture Game deck copy"}
-                    </button>
-                  </div>
-                  {activeReadiness.blockers.length > 0 && (
-                    <ul>
-                      {activeReadiness.blockers.map((blocker, index) => (
-                        <li key={blocker.code === "unresolved_entry" ? blocker.entryId : blocker.code === "missing_catalog_card" ? `missing-${blocker.gameplayId}` : `empty-${index}`}>
-                          {blocker.message}
-                        </li>
-                      ))}
-                    </ul>
+                <div className={activeReadiness.ready ? "dk-status is-ready" : "dk-status is-blocked"}>
+                  <strong>
+                    {activeReadiness.ready
+                      ? "✓ Ready to play"
+                      : activeDraft.unresolvedEntries.length > 0
+                        ? `${activeDraft.unresolvedEntries.length} line${activeDraft.unresolvedEntries.length === 1 ? "" : "s"} need${activeDraft.unresolvedEntries.length === 1 ? "s" : ""} a card`
+                        : activeReadiness.blockers.map((blocker) => blocker.message).join(" ")}
+                  </strong>
+                  {lookingUp && <span className="dk-status-note">Looking up cards…</span>}
+                  {staleness?.state === "stale" && (
+                    <span className="dk-status-note" role="status">
+                      Game copy is from r{staleness.capturedRevision}; the deck is now r{staleness.currentRevision}.
+                    </span>
+                  )}
+                  {activeReadiness.warnings.length > 0 && (
+                    <details className="dk-warn">
+                      <summary>House-rule deck · {activeReadiness.warnings.length}</summary>
+                      <ul aria-label="House-rule deck construction warnings (non-blocking)">
+                        {activeReadiness.warnings.map((warning, index) => (
+                          <li key={`${warning.code}-${warning.gameplayId ?? index}`}>{warning.message}</li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                 </div>
 
-                {activeCaptured && (
-                  <section className="captured-copy-panel" aria-labelledby="captured-copy-title">
-                    <div className="section-title">
-                      <div>
-                        <div className="house-rule-header">
-                          <span className="context-tag copy-locked-tag">Game deck copy · Locked{activeCaptured.revision !== null && ` · r${activeCaptured.revision}`}</span>
-                          {activeCaptured.copy.isHouseRuleDeck && <span className="context-tag house-rule-tag">House-rule deck</span>}
-                          {activeCaptured.copy.role === "guest" && <span className="context-tag">Default art (Guest)</span>}
-                        </div>
-                        <h4 id="captured-copy-title">{activeCaptured.copy.sourceDraftName}</h4>
-                        <small>
-                          {activeCaptured.copy.totalCards} cards · {activeCaptured.copy.commanders.map((cmd) => cmd.name).join(" / ") || "No commander"} · Captured{" "}
-                          {new Date(activeCaptured.copy.capturedAt).toLocaleTimeString()}
-                        </small>
-                      </div>
-                      <button type="button" className="button" onClick={() => handleUnreadyGameDeckCopy(activeDraft.id)}>Unready</button>
-                    </div>
-                    {staleness?.state === "stale" && (
-                      <p className="copy-stale-note" role="status">
-                        Stale: the copy was captured at r{staleness.capturedRevision} but this draft is now r{staleness.currentRevision}. The captured copy is unchanged — re-capture to update it.
-                      </p>
-                    )}
-                  </section>
-                )}
-
                 {activeDraft.unresolvedEntries.length > 0 && (
-                  <section className="draft-unresolved-section" aria-labelledby="draft-unresolved-title">
-                    <h4 id="draft-unresolved-title">Unresolved entries ({activeDraft.unresolvedEntries.length})</h4>
-                    <ul className="preview-line-list">
-                      {activeDraft.unresolvedEntries.map((entry) => (
-                        <li key={entry.entryId} className={`preview-line status-${entry.status}`}>
-                          <div className="preview-line-row">
-                            <div className="preview-line-main">
-                              <span className="line-number">L{entry.lineNumber}</span>
-                              <div className="preview-line-body">
-                                <strong>
-                                  {entry.quantity !== null ? `${entry.quantity}× ` : ""}
-                                  {entry.cardQuery || entry.rawLine}
-                                </strong>
-                                <small>Raw: <code>{entry.rawLine}</code> · Section: {entry.section}</small>
-                                {entry.reason && <p className="entry-reason">{entry.reason}</p>}
-                              </div>
-                            </div>
-                            <span className={`context-tag status-badge-${entry.status}`}>{entry.status}</span>
-                          </div>
-                          <EntryRepairControls entry={entry} allowRestore={false} onRepair={(entryId, resolution) => handleRepairDraft(activeDraft.id, entryId, resolution)} />
+                  <section className="dk-issues" aria-labelledby="draft-unresolved-title">
+                    <h4 id="draft-unresolved-title" className="dk-group-head">Needs a card <span>{activeDraft.unresolvedEntries.length}</span></h4>
+                    <ul>
+                      {(showAllIssues ? activeDraft.unresolvedEntries : activeDraft.unresolvedEntries.slice(0, ISSUE_PREVIEW)).map((entry) => (
+                        <li key={entry.entryId} className={`dk-issue status-${entry.status}`}>
+                          <details>
+                            <summary>
+                              <span className="dk-qty">{entry.quantity ?? "?"}</span>
+                              <span className="dk-name">{entry.cardQuery || entry.rawLine}</span>
+                              <span className={`dk-issue-tag status-badge-${entry.status}`}>{entry.status}</span>
+                            </summary>
+                            {entry.reason && <p className="dk-issue-reason">{entry.reason}</p>}
+                            <EntryRepairControls entry={entry} allowRestore={false} onRepair={(entryId, resolution) => handleRepairDraft(activeDraft.id, entryId, resolution)} />
+                          </details>
                         </li>
                       ))}
                     </ul>
+                    {activeDraft.unresolvedEntries.length > ISSUE_PREVIEW && (
+                      <button type="button" className="dk-btn dk-more" onClick={() => setShowAllIssues((current) => !current)}>
+                        {showAllIssues ? "Show fewer" : `Show all ${activeDraft.unresolvedEntries.length}`}
+                      </button>
+                    )}
                   </section>
                 )}
 
@@ -1048,69 +1004,65 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                   <div className="export-box">
                     <div className="section-title">
                       <label htmlFor="exported-deck-text">Plain-text export</label>
-                      <button type="button" className="button small-button" onClick={handleCopyExport}>Copy text</button>
+                      <span className="dk-inline-actions">
+                        <button type="button" className="button small-button" onClick={handleCopyExport}>Copy</button>
+                        <button type="button" className="button small-button" onClick={() => setExportedText(null)}>Close</button>
+                      </span>
                     </div>
                     <textarea id="exported-deck-text" rows={6} readOnly value={exportedText} />
                   </div>
                 )}
 
-                <div className="builder-search">
-                  <label htmlFor="catalog-search">Add from fixture catalog</label>
-                  <input id="catalog-search" type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search card name…" />
-                  {searchMatches.length > 0 && (
-                    <ul className="search-results">
-                      {searchMatches.map((card) => (
-                        <li key={card.gameplayId}>
-                          <span>{card.name} <small>{card.typeLine}</small></span>
-                          <button type="button" className="button small-button" aria-label={`Add ${card.name}`} onClick={() => handleAddCard(card.gameplayId)}>Add</button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="chip-row" role="group" aria-label="Filter cards by type or role">
-                  {typeFilters.map(([key, label]) => (
-                    <button key={key} type="button" className="chip" aria-pressed={typeFilter === key} onClick={() => setTypeFilter(key)}>{label}</button>
-                  ))}
-                </div>
-
-                {activeDraft.cards.length === 0 && <p className="library-empty">This draft is empty. Search the catalog above to add cards.</p>}
-                {sectionOrder.map((section) => {
-                  const rows = visibleCards.filter((card) => (card.commander ? "commander" : card.section) === section);
-                  if (rows.length === 0) return null;
-                  return (
-                    <section key={section} className="builder-group" aria-label={`${section} cards`}>
-                      <h4>{section} <span>{rows.reduce((sum, card) => sum + card.copies.length, 0)}</span></h4>
-                      <ul className="draft-card-list">
-                        {rows.map((card) => {
-                          const key = `${card.gameplayId}-${card.commander ? "cmd" : card.section}`;
-                          const distinct = new Set(card.copies.map((copy) => copy.printingId)).size;
-                          return (
-                            <li key={key} className="draft-card-item builder-row">
-                              <ArtThumb artKey={effectiveArtKey(activeDraft.role, card, cardCatalog)} label={card.name} size={36} />
-                              <div className="draft-card-meta">
-                                <strong>{card.copies.length}× {card.name}</strong>
-                                <small>{card.commander ? "Commander" : card.section}</small>
-                              </div>
-                              <div className="draft-card-actions">
-                                <button type="button" className="button small-button" aria-label={`Decrease quantity of ${card.name}`} onClick={() => handleChangeQuantity(card.gameplayId, card.section, card.commander, card.copies.length - 1)}>−</button>
-                                <button type="button" className="button small-button" aria-label={`Increase quantity of ${card.name}`} onClick={() => handleChangeQuantity(card.gameplayId, card.section, card.commander, card.copies.length + 1)}>+</button>
-                                <button type="button" className="button small-button" aria-pressed={card.commander} onClick={() => handleToggleDraftCommander(card.gameplayId, card.section, card.commander)}>
-                                  {card.commander ? "Commander ✓" : "Commander"}
-                                </button>
-                                <button type="button" className="button small-button" aria-label={`Card printing for ${card.name}`} aria-expanded={printingTarget === card.gameplayId} onClick={() => setPrintingTarget(printingTarget === card.gameplayId ? null : card.gameplayId)}>
-                                  {guestMode ? "Default art" : `Printing${distinct > 1 ? ` (${distinct})` : ""}`}
-                                </button>
-                                <button type="button" className="button small-button" aria-label={`Remove ${card.name}`} onClick={() => handleChangeQuantity(card.gameplayId, card.section, card.commander, 0)}>Remove</button>
-                              </div>
-                            </li>
-                          );
-                        })}
+                <div className="dk-toolbar">
+                  <div className="dk-add">
+                    <label htmlFor="catalog-search" className="visually-hidden">Add a card</label>
+                    <input
+                      id="catalog-search"
+                      type="search"
+                      value={searchQuery}
+                      autoComplete="off"
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" && searchMatches[0]) handleAddCard(searchMatches[0].gameplayId);
+                        if (event.key === "Escape") setSearchQuery("");
+                      }}
+                      placeholder="Add a card…"
+                    />
+                    {searchMatches.length > 0 && (
+                      <ul className="dk-add-results">
+                        {searchMatches.map((card) => (
+                          <li key={card.gameplayId}>
+                            <button type="button" aria-label={`Add ${card.name}`} onClick={() => handleAddCard(card.gameplayId)}>
+                              <span className="dk-name">{card.name}</span>
+                              <ManaCost symbols={card.mana?.manaSymbols} />
+                              <small>{card.typeLine}</small>
+                            </button>
+                          </li>
+                        ))}
                       </ul>
-                    </section>
-                  );
-                })}
+                    )}
+                  </div>
+                  <div className="segmented dk-group-mode" role="group" aria-label="Group cards by">
+                    {groupModes.map(([mode, label]) => (
+                      <button key={mode} type="button" aria-pressed={groupMode === mode} onClick={() => changeGroupMode(mode)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeDraft.cards.length === 0 && <p className="library-empty">This deck is empty. Add cards with the search above.</p>}
+                <DeckCardList
+                  draft={activeDraft}
+                  catalog={cardCatalog}
+                  groupMode={groupMode}
+                  guest={guestMode}
+                  printingTarget={printingTarget}
+                  onQuantity={(card, next) => handleChangeQuantity(card.gameplayId, card.section, card.commander, Math.max(0, next))}
+                  onToggleCommander={(card) => handleToggleDraftCommander(card.gameplayId, card.section, card.commander)}
+                  onMove={(card, toSection) =>
+                    run((draft) => moveDraftCard(draft, card.gameplayId, card.section, card.commander, toSection), `Moved ${card.name} to ${toSection === "mainboard" ? "the main deck" : toSection}.`)
+                  }
+                  onPrinting={(card) => setPrintingTarget(printingTarget === card.gameplayId ? null : card.gameplayId)}
+                />
 
                 {printingCard && (
                   <PrintingPicker

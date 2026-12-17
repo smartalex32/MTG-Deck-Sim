@@ -184,3 +184,11 @@ export async function fetchScryfallCards(
 
   return { records: [...records.values()], notFound };
 }
+
+/**
+ * Card image URL for a card name. Scryfall's /cards/named?format=image redirects to the
+ * image on its CDN; only request it on demand (hover, tap), never for a whole list.
+ */
+export function scryfallImageUrl(name: string, version: "small" | "normal" = "normal"): string {
+  return `${SCRYFALL_API}/cards/named?exact=${encodeURIComponent(name)}&format=image&version=${version}`;
+}
