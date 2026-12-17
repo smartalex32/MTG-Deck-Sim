@@ -81,8 +81,10 @@ function App() {
     [workspace.role, view, imported],
   );
 
-  const openPalette = useCallback(() => {
-    paletteReturnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const openPalette = useCallback((event?: { currentTarget?: EventTarget | null }) => {
+    // A tapped button isn't focused on iOS Safari; prefer the clicked element over activeElement.
+    const trigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : document.activeElement;
+    paletteReturnFocus.current = trigger instanceof HTMLElement ? trigger : null;
     setPaletteState((state) => reducePaletteState(state, { type: "open" }, paletteCommands));
   }, [paletteCommands]);
 
