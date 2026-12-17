@@ -79,10 +79,10 @@ export interface ImportLineAccounting {
 }
 
 const sectionAliases: ReadonlyArray<readonly [RegExp, DeckSection]> = [
-  [/^(?:commanders?|commander\s+zone)$/i, "commander"],
-  [/^(?:deck|main|mainboard|maindeck|main\s+deck)$/i, "mainboard"],
-  [/^sideboard$/i, "sideboard"],
-  [/^(?:maybeboard|considering)$/i, "maybeboard"],
+  [/^(?:commanders?|command\s+zone|commanders?\s*(?:&|and)\s*companions?)$/i, "commander"],
+  [/^(?:deck|main|mainboard|main\s+board|maindeck|main\s+deck|library|decklist)$/i, "mainboard"],
+  [/^(?:sideboard|side\s+board|side|sb|companions?)$/i, "sideboard"],
+  [/^(?:maybeboard|maybe\s+board|maybe|considering|tokens?(?:\s*(?:&|and)\s*extras)?)$/i, "maybeboard"],
 ];
 
 const sectionLabels: Readonly<Record<DeckSection, string>> = {
@@ -92,19 +92,60 @@ const sectionLabels: Readonly<Record<DeckSection, string>> = {
   maybeboard: "Maybeboard",
 };
 
+/** A trailing card count on a header: "Creatures (30)", "Lands [36]", "Ramp: 10", "Sideboard - 5". */
+const headerCountSuffix = /\s*(?:\(\s*\d+\s*\)|\[\s*\d+\s*\]|[-–—:]\s*\d+)\s*$/;
+
+/** Strips header decoration: leading //, #, ##, surrounding [brackets], trailing colon, and a trailing count. */
+function cleanHeaderText(line: string): { readonly text: string; readonly hadCount: boolean; readonly hadColon: boolean } {
+  let text = line.trim().replace(/^\/\/+\s*/, "").replace(/^#+\s*/, "").trim();
+  const hadCount = headerCountSuffix.test(text);
+  text = text.replace(headerCountSuffix, "").trim();
+  const hadColon = /:$/.test(text);
+  text = text.replace(/:$/, "").replace(/^\[([^\]]+)\]$/, "$1").replace(/:$/, "").trim();
+  return { text, hadCount, hadColon };
+}
+
 export function parseSectionHeader(line: string): DeckSection | null {
-  const cleaned = line
-    .trim()
-    .replace(/^\/\/\s*/, "")
-    .replace(/^#\s*/, "")
-    .replace(/^\[([^\]]+)\]$/, "$1")
-    .replace(/:$/, "")
-    .trim();
-  if (!cleaned) return null;
+  const { text } = cleanHeaderText(line);
+  if (!text) return null;
   for (const [pattern, section] of sectionAliases) {
-    if (pattern.test(cleaned)) return section;
+    if (pattern.test(text)) return section;
   }
   return null;
+}
+
+/**
+ * Words that only appear in deck-builder category headers (Archidekt/Moxfield type and
+ * role groupings). A quantity-less line made entirely of these is a header, not a card.
+ * Singular words that are also real card names (e.g. "Counterspell") are deliberately absent.
+ */
+const categoryWords = new Set(
+  (
+    "creature creatures instant instants sorcery sorceries artifact artifacts enchantment enchantments " +
+    "planeswalker planeswalkers land lands battle battles kindred tribal legendary spell spells other others " +
+    "nonland non noncreature ramp mana rock rocks dork dorks draw card cards advantage removal interaction " +
+    "board wipe wipes wraths sweeper sweepers tutor tutors counterspells counters protection recursion " +
+    "graveyard win wincon wincons condition conditions con cons finisher finishers utility engine engines " +
+    "payoff payoffs synergy combo combos piece pieces misc miscellaneous uncategorized fixing fetch fetches " +
+    "dual duals basic basics nonbasic nonbasics value threat threats stax evasion anthem anthems pump burn " +
+    "targeted single mass about the and of a to"
+  ).split(" "),
+);
+
+/**
+ * Recognizes a deck-builder category header ("Creature (12)", "Ramp:", "## Lands", "Card Draw").
+ * Returns the header label, or null when the line should be read as a card or comment.
+ */
+export function parseCategoryHeader(line: string): string | null {
+  const core = line.trim();
+  if (!core || /^\d/.test(core)) return null;
+  const marked = /^(?:\/\/|#)/.test(core);
+  const { text, hadCount, hadColon } = cleanHeaderText(core);
+  if (!text || text.length > 48 || !/[a-z]/i.test(text)) return null;
+  // A counted or colon-terminated label is a header unless it is a marked comment sentence.
+  if ((hadCount || hadColon) && !(marked && text.split(/\s+/).length > 4)) return text;
+  const words = text.toLowerCase().split(/[\s,/&+\-–—]+/).filter(Boolean);
+  return words.length > 0 && words.every((word) => categoryWords.has(word)) ? text : null;
 }
 
 export function isCommentLine(line: string): boolean {
@@ -131,8 +172,8 @@ export function parseDecklistLine(
   lineNumber: number,
   currentSection: DeckSection,
 ): ParsedDecklistLine {
-  const leadMatch = /^([ \t]*)/.exec(rawLine);
-  const trailMatch = /([ \t]*)$/.exec(rawLine);
+  const leadMatch = /^([^\S\r\n]*)/.exec(rawLine);
+  const trailMatch = /([^\S\r\n]*)$/.exec(rawLine);
   const lead = leadMatch ? leadMatch[1] : "";
   const trail = trailMatch ? trailMatch[1] : "";
   const coreEnd = Math.max(lead.length, rawLine.length - trail.length);
@@ -179,6 +220,41 @@ export function parseDecklistLine(
     };
   }
 
+  if (!/[\p{L}\p{N}]/u.test(core)) {
+    return {
+      lineNumber,
+      rawLine,
+      kind: "comment",
+      section: currentSection,
+      tokens: wrap([tok("comment", core)]),
+      structureNote: "Separator · ignored",
+      quantity: null,
+      quantityError: null,
+      cardQuery: "",
+      commander: false,
+      hasPrintingHintTokens: false,
+    };
+  }
+
+  const categoryHeader = parseCategoryHeader(core);
+  if (categoryHeader) {
+    // Category groupings live inside the main deck; they also end a Commander block.
+    const nextSection: DeckSection = currentSection === "commander" ? "mainboard" : currentSection;
+    return {
+      lineNumber,
+      rawLine,
+      kind: "section_header",
+      section: nextSection,
+      tokens: wrap([tok("header", core)]),
+      structureNote: `Category header · ignored${nextSection !== currentSection ? ` · ends ${sectionLabels[currentSection]}` : ""}`,
+      quantity: null,
+      quantityError: null,
+      cardQuery: "",
+      commander: false,
+      hasPrintingHintTokens: false,
+    };
+  }
+
   if (isCommentLine(core)) {
     return {
       lineNumber,
@@ -201,7 +277,14 @@ export function parseDecklistLine(
   let quantity: number | null = null;
   let quantityError: string | null = null;
 
-  const badNumberPrefix = /^(-?\d+\.\d+|-\d+|0+)(x?)(?:([ \t]+)(.*))?$/i.exec(core);
+  // Markdown/list bullets ("- 1 Sol Ring", "• Sol Ring") are decoration.
+  const bullet = /^([-*•–]+[^\S\r\n]+)(?=\S)/.exec(remaining);
+  if (bullet) {
+    prefixTokens.push(tok("plain", bullet[1]));
+    remaining = remaining.slice(bullet[1].length);
+  }
+
+  const badNumberPrefix = /^(-?\d+\.\d+|-\d+|0+)(x?)(?:([^\S\r\n]+)(.*))?$/i.exec(remaining);
   if (badNumberPrefix) {
     prefixTokens.push(tok("invalid_quantity", `${badNumberPrefix[1]}${badNumberPrefix[2]}`));
     if (badNumberPrefix[3]) prefixTokens.push(tok("plain", badNumberPrefix[3]));
@@ -209,7 +292,7 @@ export function parseDecklistLine(
     quantity = null;
     quantityError = "Quantity must be a whole number from 1 to 999.";
   } else {
-    const qtyMatch = /^(\d+)(x?)([ \t]+)(.+)$/i.exec(core);
+    const qtyMatch = /^(\d+)([^\S\r\n]*x?)([^\S\r\n]+)(.+)$/i.exec(remaining);
     if (qtyMatch) {
       const parsedNum = Number(qtyMatch[1]);
       const validQty = Number.isSafeInteger(parsedNum) && parsedNum >= 1 && parsedNum <= 999;
@@ -222,9 +305,12 @@ export function parseDecklistLine(
         quantity = null;
         quantityError = "Quantity must be a whole number from 1 to 999.";
       }
-    } else {
+    } else if (/^\d+x?$/i.test(remaining)) {
       quantity = null;
-      quantityError = "Missing or invalid leading card quantity.";
+      quantityError = "Missing card name after quantity.";
+    } else {
+      // No leading number: a bare card name means one copy.
+      quantity = 1;
     }
   }
 
@@ -235,7 +321,7 @@ export function parseDecklistLine(
   while (remaining.length > 0) {
     let matched = false;
 
-    const cmdrStar = /^([\s\S]*?)([ \t]+)(\*(?:CMDR|Commander)\*)$/i.exec(remaining);
+    const cmdrStar = /^([\s\S]*?)([^\S\r\n]+)(\*(?:CMDR|Commander)\*)$/i.exec(remaining);
     if (cmdrStar && cmdrStar[1].length > 0) {
       commanderTag = true;
       suffixReversed.push({ ws: cmdrStar[2], token: tok("commander_tag", cmdrStar[3]) });
@@ -244,7 +330,7 @@ export function parseDecklistLine(
       continue;
     }
 
-    const cmdrHash = /^([\s\S]*?)([ \t]+)(#Commander)$/i.exec(remaining);
+    const cmdrHash = /^([\s\S]*?)([^\S\r\n]+)(#Commander)$/i.exec(remaining);
     if (cmdrHash && cmdrHash[1].length > 0) {
       commanderTag = true;
       suffixReversed.push({ ws: cmdrHash[2], token: tok("commander_tag", cmdrHash[3]) });
@@ -253,7 +339,7 @@ export function parseDecklistLine(
       continue;
     }
 
-    const foilStar = /^([\s\S]*?)([ \t]+)(\*(?:F|E|Foil|Etched)\*)$/i.exec(remaining);
+    const foilStar = /^([\s\S]*?)([^\S\r\n]+)(\*(?:F|E|Foil|Etched)\*)$/i.exec(remaining);
     if (foilStar && foilStar[1].length > 0) {
       suffixReversed.push({ ws: foilStar[2], token: tok("foil_hint", foilStar[3], true) });
       remaining = foilStar[1];
@@ -261,7 +347,7 @@ export function parseDecklistLine(
       continue;
     }
 
-    const caretTag = /^([\s\S]*?)([ \t]+)(\^[^^]+\^)$/.exec(remaining);
+    const caretTag = /^([\s\S]*?)([^\S\r\n]+)(\^[^^]+\^)$/.exec(remaining);
     if (caretTag && caretTag[1].length > 0) {
       suffixReversed.push({ ws: caretTag[2], token: tok("category_tag", caretTag[3]) });
       remaining = caretTag[1];
@@ -269,7 +355,7 @@ export function parseDecklistLine(
       continue;
     }
 
-    const bracketTag = /^([\s\S]*?)([ \t]+)(\[([^\]]+)\])$/.exec(remaining);
+    const bracketTag = /^([\s\S]*?)([^\S\r\n]+)(\[([^\]]+)\])$/.exec(remaining);
     if (bracketTag && bracketTag[1].length > 0) {
       const inner = bracketTag[4].trim();
       if (/^commander(?:\{[^}]*\})?$/i.test(inner)) {
@@ -295,7 +381,7 @@ export function parseDecklistLine(
   // Check parenthetical or bracketed set/collector hint at end of remaining body: (SET) 123 or [SET] 123
   let printingHint: PrintingHint | undefined;
   const setHintMatch =
-    /^(.+?)([ \t]+)((?:\(([A-Za-z0-9]{2,6})\)|\[([A-Z0-9]{2,6})\])(?:[ \t]+([A-Za-z0-9-]+))?)$/.exec(remaining);
+    /^(.+?)([^\S\r\n]+)((?:\(([A-Za-z0-9]{2,6})\)|\[([A-Z0-9]{2,6})\])(?:[^\S\r\n]+([A-Za-z0-9-]+))?)$/.exec(remaining);
   if (setHintMatch && setHintMatch[1].trim()) {
     const code = (setHintMatch[4] ?? setHintMatch[5] ?? "").toUpperCase();
     printingHint = {
@@ -329,7 +415,7 @@ export function parseDecklistLine(
   middleTokens.push(...suffixTokens);
 
   const tokens = wrap(middleTokens);
-  const cardQuery = remaining.trim().replace(/[ \t]+/g, " ");
+  const cardQuery = remaining.trim().replace(/[^\S\r\n]+/g, " ");
   const commander = currentSection === "commander" || commanderTag;
   const hasPrintingHintTokens = tokens.some((token) => token.isPrintingHint);
 
