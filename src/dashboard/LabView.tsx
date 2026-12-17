@@ -13,6 +13,7 @@ import {
   type LabMatchupRow,
   type LabSource,
 } from "./lab-model.ts";
+import { ForgeRunPanel } from "./ForgeRunPanel.tsx";
 import { shortSha256, type ImportedReportGroup } from "./report.ts";
 
 const PILL_BY_LABEL = new Map(STATUS_PILL_CATALOG.map((pill) => [pill.label, pill]));
@@ -294,6 +295,8 @@ export interface LabViewProps {
   onSourceChange: (source: LabSource) => void;
   onImportReports: (mode: "replace" | "append") => void;
   onClearImported: () => void;
+  /** Imports a report.json produced by a local Forge run. */
+  onForgeReport: (reportJson: string, label: string) => void;
 }
 
 export function LabView({
@@ -305,6 +308,7 @@ export function LabView({
   onSourceChange,
   onImportReports,
   onClearImported,
+  onForgeReport,
 }: LabViewProps) {
   const [selectedMatchupIndex, setSelectedMatchupIndex] = useState(0);
   const [gameFilter, setGameFilter] = useState<GameFilter>("all");
@@ -360,7 +364,7 @@ export function LabView({
   const sourceTabs: { key: LabSource; label: string; mobileLabel: string }[] = [
     { key: "sample", label: "Sample data", mobileLabel: "Sample" },
     { key: "import", label: "Imported local report.json", mobileLabel: "report.json" },
-    { key: "queue", label: "Forge batch queue", mobileLabel: "Queue" },
+    { key: "queue", label: "Run in Forge", mobileLabel: "Run" },
   ];
 
   const toggleWarningFilter = () => {
@@ -993,50 +997,8 @@ export function LabView({
         </>
       )}
 
-      {/* Read-only Forge Batch Queue Preview */}
-      {source === "queue" && (
-        <section className="lab-queue" aria-labelledby="lab-queue-title">
-          <div className="lab-queue-banner">
-            <StatusBadge label={vm.queuePreview.statusPill} />
-            <div>
-              <h3 id="lab-queue-title">{vm.queuePreview.headline}</h3>
-              <p>{vm.queuePreview.adrNote}</p>
-            </div>
-          </div>
-
-          <div className="lab-queue-grid">
-            {vm.queuePreview.batches.map((batch) => (
-              <article key={batch.id} className="workspace-panel lab-queue-card">
-                <div className="lab-card-head">
-                  <h4>{batch.title}</h4>
-                  <StatusBadge label={batch.statusPill} compact />
-                </div>
-                <p className="lab-mono lab-muted-sm">{batch.summary}</p>
-                <div className="lab-mtr lab-mtr-xs" aria-hidden="true">
-                  <i style={{ width: `${batch.progressPct}%` }} />
-                </div>
-                <p className="lab-muted-xs">{batch.statusText}</p>
-              </article>
-            ))}
-          </div>
-
-          <div className="workspace-panel lab-queue-guarantees">
-            <h4>Planned batch guarantees</h4>
-            <ul>
-              {vm.queuePreview.guarantees.map((item) => (
-                <li key={item}>{item}</li>
-              ))}
-            </ul>
-            <button
-              className="button lab-queue-switch-btn"
-              type="button"
-              onClick={() => onSourceChange("import")}
-            >
-              Use an imported report instead
-            </button>
-          </div>
-        </section>
-      )}
+      {/* Local Forge runner: two saved decks, head to head */}
+      {source === "queue" && <ForgeRunPanel onReport={onForgeReport} />}
 
       {/* Accessible CLI Help Disclosure */}
       <details className="cli-panel">

@@ -57,7 +57,7 @@ function withMetadata(card: CardRecord): CardRecord {
   return meta && !card.mana ? { ...card, mana: meta.mana, roles: meta.roles } : card;
 }
 
-const fixtureCards: readonly CardRecord[] = [
+export const fixtureCards: readonly CardRecord[] = [
   {
     gameplayId: "oracle-aesi",
     rootOracleId: "oracle-aesi",

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ImportedReport } from "../dashboard/report.ts";
 import { sampleMatchups, sampleResults } from "../dashboard/sample.ts";
 import { resolveLocalCardArt } from "../decks/art-map.ts";
-import { fixtureCardCatalog } from "../decks/fixture-catalog.ts";
+import { cardCatalog } from "../decks/live-catalog.ts";
 import { deckFixtures, type DeckFixture } from "../decks/sample-fixtures.ts";
 import { createBrowserDraftStorage } from "../decks/storage.ts";
 import { STATUS_PILL_CATALOG, getBrowserStorage, type DepthLevel, type RolePreview } from "./model.ts";
@@ -170,7 +170,7 @@ export function HomeView({
   }, []);
 
   const localDraftSummaries = useMemo(
-    () => summarizeLocalDeckDrafts(localDrafts, fixtureCardCatalog),
+    () => summarizeLocalDeckDrafts(localDrafts, cardCatalog),
     [localDrafts],
   );
 
