@@ -17,33 +17,87 @@ export interface RunGameInput {
   readonly hostTimeoutSeconds: number;
   readonly seed: number | null;
   readonly includeGameLog: boolean;
+  /** Forge game type; "commander" adds `-f Commander`. Defaults to constructed. */
+  readonly format?: ForgeFormat;
+}
+
+export type ForgeFormat = "constructed" | "commander";
+
+export interface ForgeUserEnvironment {
+  /** Environment overrides for the Forge process. */
+  readonly env: NodeJS.ProcessEnv;
+  /** JVM arguments placed before `-jar`. */
+  readonly jvmArgs: readonly string[];
+  /** Forge deck directories the input decks are copied into. */
+  readonly deckDirectories: readonly string[];
+}
+
+/**
+ * Points Forge's user directory at an isolated per-run folder. Forge resolves it from
+ * %APPDATA% on Windows and from user.home elsewhere (macOS: Library/Application Support/Forge,
+ * Linux: .forge). Decks go in both constructed and commander folders because `sim -f Commander`
+ * reads from the commander folder.
+ */
+export function forgeUserEnvironment(appData: string, platform: NodeJS.Platform = process.platform): ForgeUserEnvironment {
+  const userDir =
+    platform === "win32" ? join(appData, "Forge")
+      : platform === "darwin" ? join(appData, "Library", "Application Support", "Forge")
+        : join(appData, ".forge");
+  return {
+    env: platform === "win32" ? { APPDATA: appData } : {},
+    jvmArgs: platform === "win32" ? [] : [`-Duser.home=${appData}`, "-Dapple.awt.UIElement=true", "-Dfile.encoding=UTF-8"],
+    deckDirectories: [join(userDir, "decks", "constructed"), join(userDir, "decks", "commander")],
+  };
+}
+
+/** Builds the Forge `sim` argument list shared by isolated and batch runs. */
+export function forgeSimArgs(options: {
+  readonly forgeJar: string;
+  readonly jvmArgs: readonly string[];
+  readonly gameCount: number;
+  readonly engineClockSeconds: number;
+  readonly seed: number | null;
+  readonly includeGameLog: boolean;
+  readonly format?: ForgeFormat;
+}): string[] {
+  const args = [
+    ...options.jvmArgs,
+    "-jar", resolve(options.forgeJar), "sim",
+    "-d", "primary.dck", "opponent.dck",
+    "-n", String(options.gameCount),
+    "-c", String(options.engineClockSeconds),
+  ];
+  if (options.format === "commander") args.push("-f", "Commander");
+  if (options.seed !== null) args.push("-s", String(options.seed));
+  if (!options.includeGameLog) args.push("-q");
+  return args;
+}
+
+/** Copies both input decks into every Forge deck directory as primary.dck / opponent.dck. */
+export async function stageForgeDecks(user: ForgeUserEnvironment, primaryDeck: string, opponentDeck: string): Promise<void> {
+  await Promise.all(user.deckDirectories.map(async (directory) => {
+    await mkdir(directory, { recursive: true });
+    await Promise.all([
+      copyFile(resolve(primaryDeck), join(directory, "primary.dck")),
+      copyFile(resolve(opponentDeck), join(directory, "opponent.dck")),
+    ]);
+  }));
 }
 
 export async function runGame(input: RunGameInput): Promise<GameResult> {
   const gameDirectory = join(input.outputDirectory, "games", String(input.gameNumber).padStart(4, "0"));
   const forgeAppDataDirectory = join(gameDirectory, "forge-appdata");
-  const deckDirectory = join(forgeAppDataDirectory, "Forge", "decks", "constructed");
-  await mkdir(deckDirectory, { recursive: true });
+  const user = forgeUserEnvironment(forgeAppDataDirectory);
+  await stageForgeDecks(user, input.primaryDeck, input.opponentDeck);
 
-  const primaryPath = join(deckDirectory, "primary.dck");
-  const opponentPath = join(deckDirectory, "opponent.dck");
-  await Promise.all([copyFile(resolve(input.primaryDeck), primaryPath), copyFile(resolve(input.opponentDeck), opponentPath)]);
-
-  const args = [
-    "-jar", resolve(input.forgeJar), "sim",
-    "-d", "primary.dck", "opponent.dck",
-    "-n", "1",
-    "-c", String(input.engineClockSeconds),
-  ];
-  if (input.seed !== null) args.push("-s", String(input.seed));
-  if (!input.includeGameLog) args.push("-q");
+  const args = forgeSimArgs({ ...input, jvmArgs: user.jvmArgs, gameCount: 1 });
   const javaExecutable = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
   const executed = await executeForge(
     javaExecutable,
     args,
     dirname(resolve(input.forgeJar)),
     input.hostTimeoutSeconds * 1000,
-    { APPDATA: forgeAppDataDirectory },
+    user.env,
   );
   const stdoutPath = join(gameDirectory, "stdout.log");
   const stderrPath = join(gameDirectory, "stderr.log");

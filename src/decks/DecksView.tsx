@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { resolveLocalCardArt } from "./art-map.ts";
-import { fixtureCatalog } from "./fixture-catalog.ts";
+import { cardCatalog, draftLookupNames, liveCatalog, previewLookupNames, useCatalogVersion, useScryfallSearchFallback } from "./live-catalog.ts";
 import {
   acceptDeckImport,
   changePreviewRole,
@@ -107,7 +107,8 @@ function EntryRepairControls({
   const [quantityValue, setQuantityValue] = useState(String(entry.quantity ?? 1));
   const parsedQty = Number(quantityValue);
   const validQty = Number.isSafeInteger(parsedQty) && parsedQty >= 1 && parsedQty <= 999 ? parsedQty : null;
-  const searchMatches = useMemo(() => fixtureCatalog.search(searchQuery, 6), [searchQuery]);
+  const catalogVersion = useScryfallSearchFallback(searchQuery);
+  const searchMatches = useMemo(() => cardCatalog.search(searchQuery, 6), [searchQuery, catalogVersion]);
 
   if (entry.removed && allowRestore) {
     return (
@@ -260,7 +261,7 @@ function PrintingPicker({
   onBulk: (gameplayId: string, printingId: string) => void;
   onClose: () => void;
 }) {
-  const record = fixtureCatalog.getByGameplayId(card.gameplayId);
+  const record = cardCatalog.getByGameplayId(card.gameplayId);
   const printings = record?.printings ?? [];
   const [counts, setCounts] = useState<Record<string, number>>(() => printingCounts(card));
   const assignment = printingAssignment(card, counts);
@@ -376,6 +377,59 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   const [mobilePane, setMobilePane] = useState<"list" | "builder">("list");
   const [printingTarget, setPrintingTarget] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const catalogVersion = useCatalogVersion();
+  const searchCatalogVersion = useScryfallSearchFallback(searchQuery);
+  const [lookingUp, setLookingUp] = useState(false);
+  const reviewRequest = useRef(0);
+
+  // Drafts saved with unknown cards (or whose cached cards were cleared): look them up
+  // on Scryfall, then resolve every unresolved line the catalog can now match exactly.
+  useEffect(() => {
+    const pool = guestDraft ? [...drafts, guestDraft] : drafts;
+    const names = draftLookupNames(pool, liveCatalog);
+    if (names.length === 0) return;
+    let cancelled = false;
+    setLookingUp(true);
+    liveCatalog
+      .lookupMissing(names)
+      .then(({ added, notFound }) => {
+        if (cancelled) return;
+        if (added > 0) {
+          setStatusMessage(
+            `Found ${added} card${added === 1 ? "" : "s"} on Scryfall${notFound.length > 0 ? `; ${notFound.length} still unknown` : ""}.`,
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStatusMessage("Scryfall lookup failed — check your connection. Unknown cards stay unresolved.");
+      })
+      .finally(() => {
+        if (!cancelled) setLookingUp(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [drafts, guestDraft]);
+
+  // Once the catalog grows, auto-resolve unresolved draft lines that now match exactly.
+  useEffect(() => {
+    const resolveDraft = (draft: DeckDraft): DeckDraft => {
+      let next = draft;
+      for (const entry of draft.unresolvedEntries) {
+        if (entry.removed || (entry.status !== "unknown" && entry.status !== "ambiguous")) continue;
+        const lookup = cardCatalog.lookupByName(entry.cardQuery);
+        if (lookup.status !== "exact") continue;
+        next = repairDraftUnresolvedEntry(next, entry.entryId, { action: "resolve", gameplayId: lookup.card.gameplayId }, cardCatalog);
+      }
+      return next;
+    };
+    if (drafts.some((draft) => resolveDraft(draft) !== draft)) {
+      mutateAccount((current) => current.map(resolveDraft));
+    }
+    setGuestDraft((current) => (current ? resolveDraft(current) : current));
+    // Runs only when the catalog gains cards; drafts are read fresh inside the updater.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [catalogVersion]);
 
   const links = useMemo(
     () => Object.entries(capturedCopies).flatMap(([draftId, entry]) => (entry.revision === null ? [] : [{ draftId, revision: entry.revision }])),
@@ -407,17 +461,22 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   const guestMode = importRole === "guest";
   const activeAccountDraft = drafts.find((draft) => draft.id === selectedDraftId) ?? null;
   const activeDraft = guestMode ? guestDraft : activeAccountDraft;
-  const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, fixtureCatalog) : null;
+  const activeReadiness = activeDraft ? evaluateDeckReadiness(activeDraft, cardCatalog) : null;
   const activeCaptured = activeDraft ? capturedCopies[activeDraft.id] ?? null : null;
   const activeHistory = activeDraft && activeDraft.role === "account" ? revisions[activeDraft.id] : undefined;
   const activeRevision = activeHistory ? latestRevision(activeHistory).revision : null;
   const libraryEntries = useMemo(
-    () => (guestMode ? (guestDraft ? [guestDraft] : []) : drafts).map((draft) => buildLibraryEntry(draft, fixtureCatalog)),
-    [drafts, guestDraft, guestMode],
+    () => (guestMode ? (guestDraft ? [guestDraft] : []) : drafts).map((draft) => buildLibraryEntry(draft, cardCatalog)),
+    // catalogVersion: entries re-evaluate when Scryfall cards arrive.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drafts, guestDraft, guestMode, catalogVersion],
   );
   const visibleEntries = filterLibrary(libraryEntries, libraryFilter);
   const filterCounts = libraryFilterCounts(libraryEntries);
-  const searchMatches = useMemo(() => (searchQuery.trim() ? fixtureCatalog.search(searchQuery, 6) : []), [searchQuery]);
+  const searchMatches = useMemo(
+    () => (searchQuery.trim() ? cardCatalog.search(searchQuery, 6) : []),
+    [searchQuery, searchCatalogVersion],
+  );
   const printingCard = activeDraft?.cards.find((card) => card.gameplayId === printingTarget) ?? null;
 
   function mutateAccount(updater: (current: readonly DeckDraft[]) => readonly DeckDraft[]) {
@@ -430,7 +489,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
     setExportedText(null);
     setPrintingTarget(null);
     setPreview((current) =>
-      current ? changePreviewRole(current, nextRole, fixtureCatalog, { restoreHints: rawPaste.trim().length > 0 }) : null,
+      current ? changePreviewRole(current, nextRole, cardCatalog, { restoreHints: rawPaste.trim().length > 0 }) : null,
     );
     setStatusMessage(
       nextRole === "guest"
@@ -442,7 +501,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   function handleUpgradeGuestToAccount() {
     const hasOriginalPaste = rawPaste.trim().length > 0;
     const upgraded = preview
-      ? changePreviewRole(preview, "account", fixtureCatalog, { restoreHints: hasOriginalPaste })
+      ? changePreviewRole(preview, "account", cardCatalog, { restoreHints: hasOriginalPaste })
       : null;
     const restoredCount = upgraded
       ? upgraded.entries.filter((entry) => !entry.removed && entry.printingHint !== undefined).length
@@ -465,18 +524,45 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
       setStatusMessage("Paste a Commander decklist before reviewing.");
       return;
     }
-    const nextPreview = reviewPastedDecklist(source, fixtureCatalog, { role: importRole });
+    const request = ++reviewRequest.current;
+    const role = importRole;
+    const summarize = (next: ImportPreview, suffix = "") => {
+      const resolved = next.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length;
+      const unresolved = next.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length;
+      setStatusMessage(`Reviewed ${next.entries.length} card lines: ${resolved} resolved, ${unresolved} unresolved.${suffix}`);
+    };
+    const nextPreview = reviewPastedDecklist(source, cardCatalog, { role });
     setPreview(nextPreview);
-    const resolved = nextPreview.entries.filter((entry) => entry.status === "resolved" && !entry.removed).length;
-    const unresolved = nextPreview.entries.filter((entry) => entry.status !== "resolved" && !entry.removed).length;
-    setStatusMessage(`Reviewed ${nextPreview.entries.length} card lines: ${resolved} resolved, ${unresolved} unresolved.`);
+    const missing = previewLookupNames(nextPreview, liveCatalog);
+    if (missing.length === 0) {
+      summarize(nextPreview);
+      return;
+    }
+    setLookingUp(true);
+    setStatusMessage(`Looking up ${missing.length} card${missing.length === 1 ? "" : "s"} on Scryfall…`);
+    liveCatalog
+      .lookupMissing(missing)
+      .then(({ added }) => {
+        if (request !== reviewRequest.current) return;
+        // Re-review so new cards resolve; repairs made during the lookup are kept when the preview is unchanged.
+        const refreshed = added > 0 ? reviewPastedDecklist(source, cardCatalog, { role }) : nextPreview;
+        setPreview((current) => (current === nextPreview ? refreshed : current));
+        summarize(refreshed, added > 0 ? ` ${added} found on Scryfall.` : "");
+      })
+      .catch(() => {
+        if (request !== reviewRequest.current) return;
+        summarize(nextPreview, " Scryfall lookup failed — check your connection.");
+      })
+      .finally(() => {
+        if (request === reviewRequest.current) setLookingUp(false);
+      });
   }
 
   function handleLoadSample(kind: "clean" | "repair" = "clean") {
     const text = kind === "repair" ? sampleRepairPaste : sampleCommanderPaste;
     setDeckName(kind === "repair" ? "Thrasios & Tymna (Repair Demo)" : "Thrasios & Tymna Sample");
     setRawPaste(text);
-    setPreview(reviewPastedDecklist(text, fixtureCatalog, { role: importRole }));
+    setPreview(reviewPastedDecklist(text, cardCatalog, { role: importRole }));
     setStatusMessage(
       kind === "repair"
         ? "Loaded repair walkthrough sample with Ambiguous, Unknown, Invalid, and House-rule lines."
@@ -486,9 +572,9 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
 
   function handleCaptureFromImport() {
     if (!preview) return;
-    const accepted = acceptDeckImport(preview, fixtureCatalog, { name: deckName, role: importRole });
+    const accepted = acceptDeckImport(preview, cardCatalog, { name: deckName, role: importRole });
     try {
-      const copy = createGameDeckCopy(accepted, fixtureCatalog);
+      const copy = createGameDeckCopy(accepted, cardCatalog);
       setPreview(null);
       setExportedText(null);
       setShowImport(false);
@@ -510,18 +596,18 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   }
 
   function handleRepairPreview(entryId: string, resolution: ImportRepairResolution) {
-    setPreview((current) => (current ? repairImportEntry(current, entryId, resolution, fixtureCatalog) : null));
+    setPreview((current) => (current ? repairImportEntry(current, entryId, resolution, cardCatalog) : null));
     setStatusMessage(resolution.action === "remove" ? "Removed entry from import preview." : "Updated import preview entry.");
   }
 
   function handleRepairDraft(draftId: string, entryId: string, resolution: ImportRepairResolution) {
     if (guestMode) {
       setGuestDraft((current) =>
-        current && current.id === draftId ? repairDraftUnresolvedEntry(current, entryId, resolution, fixtureCatalog) : current,
+        current && current.id === draftId ? repairDraftUnresolvedEntry(current, entryId, resolution, cardCatalog) : current,
       );
     } else {
       mutateAccount((current) =>
-        current.map((draft) => (draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, fixtureCatalog) : draft)),
+        current.map((draft) => (draft.id === draftId ? repairDraftUnresolvedEntry(draft, entryId, resolution, cardCatalog) : draft)),
       );
     }
     setStatusMessage(resolution.action === "remove" ? "Removed unresolved entry." : "Repaired entry.");
@@ -529,7 +615,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
 
   function handleAcceptDraft() {
     if (!preview) return;
-    const accepted = acceptDeckImport(preview, fixtureCatalog, { name: deckName, role: importRole });
+    const accepted = acceptDeckImport(preview, cardCatalog, { name: deckName, role: importRole });
     setPreview(null);
     setExportedText(null);
     setShowImport(false);
@@ -595,7 +681,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
 
   function handleChangeQuantity(gameplayId: string, section: DeckSection, commander: boolean, nextQty: number) {
     run(
-      (draft) => setDraftCardQuantity(draft, gameplayId, section, commander, nextQty, fixtureCatalog),
+      (draft) => setDraftCardQuantity(draft, gameplayId, section, commander, nextQty, cardCatalog),
       nextQty === 0 ? "Removed card from Deck draft." : `Updated card quantity to ${nextQty}.`,
     );
   }
@@ -608,16 +694,16 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   }
 
   function handleAddCard(gameplayId: string) {
-    run((draft) => addCardToDraft(draft, gameplayId, fixtureCatalog), "Added card to Deck draft.");
+    run((draft) => addCardToDraft(draft, gameplayId, cardCatalog), "Added card to Deck draft.");
   }
 
   function handleApplyPrintingCounts(gameplayId: string, counts: Record<string, number>) {
-    run((draft) => setDraftPrintingCounts(draft, gameplayId, counts, fixtureCatalog), "Updated Card printings for each copy.");
+    run((draft) => setDraftPrintingCounts(draft, gameplayId, counts, cardCatalog), "Updated Card printings for each copy.");
     setPrintingTarget(null);
   }
 
   function handleBulkPrinting(gameplayId: string, printingId: string) {
-    run((draft) => setDraftBulkPrinting(draft, gameplayId, printingId, fixtureCatalog), "Applied Card printing to all copies of that card.");
+    run((draft) => setDraftBulkPrinting(draft, gameplayId, printingId, cardCatalog), "Applied Card printing to all copies of that card.");
     setPrintingTarget(null);
   }
 
@@ -656,7 +742,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   function handleCaptureGameDeckCopy() {
     if (!activeDraft || !activeReadiness?.ready) return;
     try {
-      const copy = createGameDeckCopy(activeDraft, fixtureCatalog);
+      const copy = createGameDeckCopy(activeDraft, cardCatalog);
       setCapturedCopies((current) => ({ ...current, [activeDraft.id]: { copy, sourceDraft: activeDraft, revision: activeRevision } }));
       setStatusMessage(activeRevision === null ? `Captured immutable Game deck copy for "${activeDraft.name}".` : `Captured immutable Game deck copy from r${activeRevision}.`);
     } catch (error) {
@@ -673,7 +759,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   }
 
   function handleExportDraft(draft: DeckDraft) {
-    setExportedText(exportDeckDraftText(draft, fixtureCatalog));
+    setExportedText(exportDeckDraftText(draft, cardCatalog));
     setStatusMessage(`Exported plain-text decklist for "${draft.name}".`);
   }
 
@@ -690,7 +776,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
   const total = activeDraft ? deckCardTotal(activeDraft) : 0;
   const staleness =
     activeDraft && activeCaptured && activeCaptured.revision !== null ? gameDeckCopyStaleness({ draftId: activeDraft.id, revision: activeCaptured.revision }, activeHistory) : null;
-  const visibleCards = activeDraft?.cards.filter((card) => matchesTypeFilter(card, typeFilter, fixtureCatalog)) ?? [];
+  const visibleCards = activeDraft?.cards.filter((card) => matchesTypeFilter(card, typeFilter, cardCatalog)) ?? [];
 
   return (
     <div className="decks-stack decks-atlas">
@@ -705,7 +791,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
         </div>
 
         {statusMessage && (
-          <p className="import-notice" role="status" aria-live="polite">
+          <p className="import-notice" role="status" aria-live="polite" aria-busy={lookingUp}>
             {statusMessage}
           </p>
         )}
@@ -716,7 +802,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
             deckName={deckName}
             rawPaste={rawPaste}
             preview={preview}
-            catalog={fixtureCatalog}
+            catalog={cardCatalog}
             onDeckNameChange={setDeckName}
             onRawPasteChange={setRawPaste}
             onRoleChange={handleRoleChange}
@@ -841,7 +927,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                 <header className="builder-header">
                   <span className="commander-badges">
                     {activeDraft.cards.filter((card) => card.commander).map((card) => (
-                      <ArtThumb key={card.gameplayId} artKey={effectiveArtKey(activeDraft.role, card, fixtureCatalog)} label={card.name} size={44} />
+                      <ArtThumb key={card.gameplayId} artKey={effectiveArtKey(activeDraft.role, card, cardCatalog)} label={card.name} size={44} />
                     ))}
                   </span>
                   <div className="builder-title">
@@ -850,7 +936,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                     </label>
                     <input id="active-draft-name" type="text" value={activeDraft.name} onChange={(event) => handleRenameDraft(activeDraft.id, event.target.value)} />
                     <div className="builder-meta">
-                      <ColorPips colors={combinedColorIdentity(activeDraft, fixtureCatalog)} />
+                      <ColorPips colors={combinedColorIdentity(activeDraft, cardCatalog)} />
                       <span className={total === 100 ? "context-tag" : "context-tag house-rule-tag"}>{total}/100</span>
                       {activeRevision !== null ? (
                         <>
@@ -1002,7 +1088,7 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
                           const distinct = new Set(card.copies.map((copy) => copy.printingId)).size;
                           return (
                             <li key={key} className="draft-card-item builder-row">
-                              <ArtThumb artKey={effectiveArtKey(activeDraft.role, card, fixtureCatalog)} label={card.name} size={36} />
+                              <ArtThumb artKey={effectiveArtKey(activeDraft.role, card, cardCatalog)} label={card.name} size={36} />
                               <div className="draft-card-meta">
                                 <strong>{card.copies.length}× {card.name}</strong>
                                 <small>{card.commander ? "Commander" : card.section}</small>
@@ -1042,14 +1128,14 @@ export function DecksView({ onInspectFixture, importRequested = false }: { onIns
 
           <DeckInsights
             draft={activeDraft}
-            catalog={fixtureCatalog}
+            catalog={cardCatalog}
             history={activeHistory}
             currentRevision={activeRevision}
             gameCopyRevision={activeCaptured?.revision ?? null}
             guest={guestMode}
             onRestore={handleRestoreRevision}
           />
-          <DeckInsights variant="sheet" draft={activeDraft} catalog={fixtureCatalog} currentRevision={activeRevision} gameCopyRevision={null} guest={guestMode} onRestore={handleRestoreRevision} />
+          <DeckInsights variant="sheet" draft={activeDraft} catalog={cardCatalog} currentRevision={activeRevision} gameCopyRevision={null} guest={guestMode} onRestore={handleRestoreRevision} />
         </div>
         )}
       </section>

@@ -185,6 +185,24 @@ function App() {
     }
   }
 
+  function importForgeRun(reportJson: string, label: string) {
+    const revision = ++importRevision.current;
+    setImportError("");
+    try {
+      const report = parseReport(reportJson);
+      const incoming = [{ fileName: `${label}.json`, report }];
+      // Stack runs that share the primary deck as matchups; otherwise start fresh.
+      const sameDeck = importedGroup !== null && importedGroup.primarySha256 !== null
+        && importedGroup.primarySha256 === (report.provenance.primaryDeckPin?.sha256 ?? null);
+      const nextGroup = groupImportedReports({ existing: importedGroup, incoming, mode: sameDeck ? "append" : "replace", revision });
+      setImportedGroup(nextGroup);
+      setAnalysisSource("import");
+      setLabSource("import");
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "The Forge run could not be loaded.");
+    }
+  }
+
   function clearImportedReports() {
     importRevision.current++;
     setReadingReport(false);
@@ -321,6 +339,7 @@ function App() {
             onSourceChange={handleLabSourceChange}
             onImportReports={triggerReportImport}
             onClearImported={clearImportedReports}
+            onForgeReport={importForgeRun}
           />
         )}
         </div>

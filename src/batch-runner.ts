@@ -1,8 +1,8 @@
-import { copyFile, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { parseForgeDiagnostics } from "./diagnostics.ts";
 import { splitForgeBatchOutput } from "./parser.ts";
-import { executeForge } from "./runner.ts";
+import { executeForge, forgeSimArgs, forgeUserEnvironment, stageForgeDecks, type ForgeFormat } from "./runner.ts";
 import { normalizeForgeLog } from "./telemetry.ts";
 import type { GameResult } from "./types.ts";
 
@@ -19,24 +19,20 @@ export interface RunBatchInput {
   readonly hostTimeoutSeconds: number;
   readonly seed: number | null;
   readonly includeGameLog: boolean;
+  readonly format?: ForgeFormat;
 }
 
 /** Runs multiple Forge games in one JVM and emits game-level artifacts from terminal result markers. */
 export async function runBatch(input: RunBatchInput): Promise<readonly GameResult[]> {
   const batchDirectory = join(input.outputDirectory, "batches", String(input.batchNumber).padStart(4, "0"));
   const appData = join(batchDirectory, "forge-appdata");
-  const deckDirectory = join(appData, "Forge", "decks", "constructed");
-  await mkdir(deckDirectory, { recursive: true });
-  await Promise.all([
-    copyFile(resolve(input.primaryDeck), join(deckDirectory, "primary.dck")),
-    copyFile(resolve(input.opponentDeck), join(deckDirectory, "opponent.dck")),
-  ]);
-  const args = ["-jar", resolve(input.forgeJar), "sim", "-d", "primary.dck", "opponent.dck", "-n", String(input.gameCount), "-c", String(input.engineClockSeconds)];
-  if (input.seed !== null) args.push("-s", String(input.seed));
-  if (!input.includeGameLog) args.push("-q");
+  const user = forgeUserEnvironment(appData);
+  await mkdir(batchDirectory, { recursive: true });
+  await stageForgeDecks(user, input.primaryDeck, input.opponentDeck);
+  const args = forgeSimArgs({ ...input, jvmArgs: user.jvmArgs, gameCount: input.gameCount });
   const java = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
   // The configured host timeout is a per-game budget; a batch has one JVM but many games.
-  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * input.gameCount * 1000, { APPDATA: appData });
+  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * input.gameCount * 1000, user.env);
   await Promise.all([writeFile(join(batchDirectory, "stdout.log"), executed.stdout), writeFile(join(batchDirectory, "stderr.log"), executed.stderr)]);
   const parsedGames = splitForgeBatchOutput(executed.stdout);
   const results: GameResult[] = [];

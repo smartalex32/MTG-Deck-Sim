@@ -2387,3 +2387,16 @@ body { overflow-wrap: break-word; }
 .lobby-deck-pick select { width: 100%; text-overflow: ellipsis; }
 /* Modal sheets: the page behind shouldn't scroll while one is open. */
 body:has(.sheet-backdrop) { overflow: hidden; }
+
+/* Lab · Run in Forge */
+.lab-run { display: grid; gap: 12px; }
+.lab-run h3 { margin: 0; }
+.lab-run-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.lab-run-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lab-run-grid select { width: 100%; }
+.lab-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.lab-run-warn { color: var(--r); }
+.lab-run-progress { display: grid; gap: 6px; }
+.lab-run-problems { margin: 0; padding-left: 1.2em; color: var(--t2); display: grid; gap: 4px; }
+.lab-run pre { overflow-x: auto; }
+@media (max-width: 640px) { .lab-run-grid { grid-template-columns: minmax(0, 1fr); } }
