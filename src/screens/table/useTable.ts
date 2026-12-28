@@ -5,7 +5,8 @@ import { attackTargets, cannotAttack, cannotBlock, defendingSeats } from "../../
 import { EXTRA_COST, type Effect } from "../../game/effects.ts";
 import { FREE_CAST_HINT, suggestedOutcome } from "../../game/engine.ts";
 import { castableFaces, castCost, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
-import { defOf, faceOf, publicName } from "../../game/table.ts";
+import { BARGAIN, sacrificeable } from "../../game/choices.ts";
+import { defOf, faceOf, permitFor, publicName } from "../../game/table.ts";
 import { faceInfo, isLandFace, isType } from "../../game/text.ts";
 import type { Action, AttackTarget, CardId, GameView, Seat, TargetRef } from "../../game/types.ts";
 import type { HostOps, RoomClient, RoomSnapshot } from "../../net/index.ts";
@@ -31,7 +32,7 @@ export type DialogState =
   | { readonly kind: "face"; readonly card: CardId; readonly faces: readonly number[]; pick(face: number): void }
   | { readonly kind: "number"; readonly title: string; readonly note?: string; readonly min: number; readonly max: number; readonly start: number; label(n: number): string; run(n: number): void }
   | { readonly kind: "text"; readonly title: string; readonly value: string; readonly placeholder: string; readonly label: string; run(text: string): void }
-  | { readonly kind: "pick"; readonly title: string; readonly cards: readonly CardId[]; readonly count: number; readonly label: string; readonly skip?: { label: string; run(): void }; run(cards: CardId[]): void }
+  | { readonly kind: "pick"; readonly title: string; readonly cards: readonly CardId[]; readonly count: number; /** Fewest to choose, when it need not be `count`. */ readonly min?: number; readonly label: string; readonly skip?: { label: string; run(): void }; run(cards: CardId[]): void }
   | { readonly kind: "confirm"; readonly title: string; readonly body: string; readonly label: string; /** Something to do first; the question stays open. */ readonly alt?: { label: string; run(): void }; run(): void }
   | { readonly kind: "tokens" | "shortcuts" | "table" };
 
@@ -104,7 +105,8 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
   useEffect(() => {
     setUi((now) => {
       const selected = [...now.selected].filter((id) => view.cards[id]?.zone === "battlefield");
-      const armed = now.armed && ["hand", "command"].includes(view.cards[now.armed]?.zone) ? now.armed : null;
+      const held = now.armed ? view.cards[now.armed] : undefined;
+      const armed = held && (["hand", "command"].includes(held.zone) || (me !== null && permitFor(view, me, held))) ? held.id : null;
       const open = me === null || !now.settled.size ? [] : decisions(view, me).filter(({ key }) => now.settled.has(key)).map(({ key }) => key);
       return selected.length === now.selected.size && armed === now.armed && open.length === now.settled.size ? now : { ...now, selected: new Set(selected), armed, settled: new Set(open) };
     });
@@ -142,11 +144,12 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (cards.length) set({ dialog: { kind: "pick", title: targeting.title, cards, count: 1, label: targeting.verb, run: (ids) => { set({ targeting: null }); targeting.finish(ids.map((id) => ({ kind: "card", id }))); } } });
     };
 
-    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; faceDown?: boolean } = {}): void => {
+    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; faceDown?: boolean; /** null = without it */ bargain?: CardId | null } = {}): void => {
       const { view: now, me: seat } = latest.current;
       const card = now.cards[id];
       const def = card && defOf(now, card);
       if (!def || seat === null) return;
+      const gift = permitFor(now, seat, card)?.free === true;
       set({ armed: null, dialog: null });
       if (options.faceDown) return void act({ type: "cast", card: id, faceDown: true, free: options.free });
       const lands = def.faces.flatMap((face, i) => (isLandFace(face) ? [i] : []));
@@ -160,7 +163,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       }
       const { name } = def.faces[face];
       const canPay = (x: number) => { const cost = castCost(now, card, face, x); return cost !== null && payment(now.players[seat], cost, manaSources(now, seat)) !== null; };
-      if (/\{X\}/.test(costText(now, card, face) ?? "") && options.x === undefined) {
+      if (/\{X\}/.test(costText(now, card, face) ?? "") && options.x === undefined && !gift) {
         let max = 0;
         while (max < 99 && canPay(max + 1)) max++;
         return set({ dialog: { kind: "number", title: `Choose X for ${name}`, note: `You can pay for X up to ${max}`, min: 0, max: 99, start: max, label: (x) => `Cast with X = ${x}`, run: (x) => play(id, { ...options, face, x }) } });
@@ -173,7 +176,11 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
         const most = Math.max(0, now.players[seat].life);
         return set({ dialog: { kind: "number", title: `Choose X for ${name}`, note: "You pay that much life", min: 0, max: most, start: Math.min(3, most), label: (x) => `Cast with X = ${x}`, run: (x) => play(id, { ...options, face, x }) } });
       }
-      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free });
+      const spare = options.bargain === undefined && faceInfo(def.faces[face], def).lines.some((line) => /^bargain\b/.test(line)) ? sacrificeable(now, seat, BARGAIN) : [];
+      if (spare.length) {
+        return set({ dialog: { kind: "pick", title: `Sacrifice something to bargain ${name}?`, cards: spare, count: 1, label: "Sacrifice and cast", skip: { label: "Cast without", run: () => play(id, { ...options, face, bargain: null }) }, run: ([bargain]) => play(id, { ...options, face, bargain }) } });
+      }
+      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free, ...(options.bargain && { bargain: options.bargain }) });
       const plan = castTargets(now, seat, def, face);
       if (plan) target({ title: `Choose a target for ${name}`, source: id, plan, skip: "Cast without target", verb: "Cast", finish: send });
       else send([]);

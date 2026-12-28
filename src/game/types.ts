@@ -56,6 +56,14 @@ export interface GameCard {
   /** Seats that may see this card although it is in a hidden zone or face down; EVERYONE when shown to the whole room. */
   revealedTo: Seat[];
   phasedOut: boolean;
+  /** Until end of turn: it has no abilities and this base size, "0/2". */
+  blank?: string;
+  /** Until end of turn: keywords it was given. */
+  gains?: string[];
+  /** Came back as an enchantment that is no creature, like Enduring Tenacity. */
+  uncreature?: boolean;
+  /** The card exiled with it, for Chrome Mox. */
+  linked?: CardId;
   note: string;
   /** Sort key inside its zone / battlefield row. */
   order: number;
@@ -76,6 +84,7 @@ export interface StackItem {
   readonly x?: number;
   /** Spell: where it was cast from. */
   readonly from?: Zone;
+  readonly bargained?: boolean;
   /** Ability: what its source was, in case it left. */
   readonly defId?: string;
   readonly face?: number;
@@ -168,6 +177,7 @@ export interface ResolvedItem {
   /** For a triggered ability: who "that player" is and how much "that much" is. */
   readonly player?: Seat;
   readonly amount?: number;
+  readonly bargained?: boolean;
   /** Actions this player has taken since. */
   done: number;
   /** The table already carried out everything it says. */
@@ -188,9 +198,33 @@ export interface GameEvent {
   /** The card it happened to, or the source of the damage, as it was then. */
   readonly card?: GameCard;
   readonly from?: Zone;
+  /** buried: it was a creature with its abilities until then. */
+  readonly died?: boolean;
   /** draws: cards this player had drawn this turn before, and whether the first is the regular one of their draw step. */
   readonly before?: number;
   readonly regular?: boolean;
+}
+
+/**
+ * What a "choose" question is about, and what no means:
+ * payLife: pay `count` life or it stays tapped. discardFor, sacrificeFor: give up `what` or it goes to the graveyard.
+ * imprint: exile `what` from hand with it. begin: start the game with it by exiling a card.
+ * offer: sacrifice `what`; then each opponent gets a "match": a permanent of a shared type, or `amount` life and a card for `player`.
+ * revive: creature cards with different mana values up to `amount`. regrow: `what` from the graveyard to hand.
+ * free: one of the opponents' cards with a void counter. castFound: cast `subject` for nothing, or put it into hand.
+ * retarget: a new target for the spell `subject`. seek: cards from the library of `player`, to go to `to`.
+ */
+export type ChoiceKind = "payLife" | "discardFor" | "sacrificeFor" | "imprint" | "begin" | "offer" | "match" | "revive" | "regrow" | "free" | "castFound" | "retarget" | "seek";
+
+/** A card someone may play although it is not in their hand. */
+export interface Permit {
+  readonly seat: Seat;
+  readonly card: CardId;
+  readonly free?: boolean;
+  /** Mana of any type pays for it. */
+  readonly anyMana?: boolean;
+  /** Last turn it counts; missing = for as long as the card stays in exile. */
+  readonly turn?: number;
 }
 
 /** Something a player still has to choose: how a triggered ability goes, or what to give up. Public. */
@@ -202,7 +236,12 @@ export interface Waiting {
    * trigger: use the ability, on something or not at all. discard, sacrifice: `count` cards.
    * punish: lose `count` life unless they sacrifice a nonland permanent or discard a card.
    */
-  readonly kind: "trigger" | "discard" | "sacrifice" | "punish";
+  readonly kind: "trigger" | "discard" | "sacrifice" | "punish" | "choose";
+  /** choose: which question it is. */
+  readonly how?: ChoiceKind;
+  /** seek: where the cards go. "cast": exiled, and cast for nothing when the spell was bargained. */
+  readonly to?: "top" | "cast" | "exile";
+  readonly bargained?: boolean;
   /** The card that asks. */
   readonly cardId: CardId | null;
   readonly defId: string;
@@ -258,6 +297,8 @@ export interface GameState {
   decided?: GameState["outcome"];
   /** Seat privately searching its library right now, shown to the table. */
   searching: Seat | null;
+  /** Whose library that is, when it is not their own. */
+  searchOf?: Seat;
   organizer: Seat;
   /** Public. Cleared when the phase changes. */
   resolved?: ResolvedItem | null;
@@ -271,6 +312,9 @@ export interface GameState {
   /** Seats that took the regular draw of this draw step. */
   drew?: Seat[];
   delayed?: Delayed[];
+  permits?: Permit[];
+  /** Seats that may play from their graveyard this turn, and whose cards are exiled instead of going there. */
+  fromGrave?: Seat[];
   rng: number;
 }
 
@@ -285,7 +329,7 @@ export type Action =
   | { type: "endTurn" }
   // casting and playing
   | { type: "playLand"; card: CardId; face?: number }
-  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; faceDown?: boolean }
+  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId }
   | { type: "activate"; card: CardId; text: string; targets?: TargetRef[]; x?: number; /** skip paying the cost written before the colon */ free?: boolean }
   | { type: "resolve"; item: string }
   | { type: "counterItem"; item: string }
@@ -300,6 +344,9 @@ export type Action =
   | { type: "counters"; card: CardId; name: string; delta: number }
   | { type: "damageCard"; card: CardId; amount: number }
   | { type: "pump"; card: CardId; power: number; toughness: number }
+  /** Until end of turn: creatures of this player lose all abilities and get a base size. */
+  | { type: "blank"; seat: Seat; power: number; toughness: number }
+  | { type: "grant"; cards: CardId[]; keywords: string[] }
   | { type: "attach"; card: CardId; to: CardId | null }
   | { type: "flip"; card: CardId; face?: number; faceDown?: boolean }
   | { type: "phase"; card: CardId; out: boolean }
@@ -321,7 +368,7 @@ export type Action =
   /** Answers something that waits for this player. `modes`: the bullets chosen. */
   | { type: "answerTrigger"; id: string; targets?: TargetRef[]; modes?: number[]; skip?: boolean }
   | { type: "shuffle" }
-  | { type: "search"; open: boolean }
+  | { type: "search"; open: boolean; /** another library, when a card lets you */ of?: Seat }
   /** Look at the top N (scry/surveil/look). Then `arrange` puts them back. */
   | { type: "lookTop"; count: number }
   | { type: "arrange"; top: CardId[]; bottom: CardId[]; graveyard: CardId[]; hand: CardId[] }
@@ -365,7 +412,7 @@ export interface PlayerView extends Omit<PlayerState, "library" | "hand"> {
   readonly handCount: number;
   /** Own hand in order; for others only cards this viewer has been shown. */
   readonly hand: CardId[];
-  /** Only while this viewer is searching or looking at the top of their own library. */
+  /** Only while this viewer is searching it, or looking at the top of their own. */
   readonly library: CardId[] | null;
 }
 

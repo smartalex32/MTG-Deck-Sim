@@ -191,6 +191,8 @@ interface FaceInfo {
   readonly attached: Boost | null;
   readonly statics: readonly (Boost & { readonly filter: CardFilter })[];
   readonly triggers: readonly Trigger[];
+  /** "~ gets +1/+1 for each artifact you control." */
+  readonly grows: { readonly power: number; readonly toughness: number; readonly per: string } | null;
   /** Last chapter of a Saga, 0 for everything else. */
   readonly chapters: number;
 }
@@ -204,7 +206,7 @@ export function faceInfo(face: CardFace, def?: CardDef): FaceInfo {
 }
 
 export function infoOf(table: Table, card: TableCard): FaceInfo {
-  return faceInfo(faceOf(table, card), defOf(table, card));
+  return faceInfo(faceOf(table, card), card.blank ? undefined : defOf(table, card));
 }
 
 export function isType(table: Table, card: TableCard, type: string): boolean {
@@ -290,6 +292,7 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
     unblockable: /(?:^|[.\n] ?)~ can't be blocked(?=\.|$|\n)/.test(active.join("\n")),
     attached: readAttached(active),
     statics: readStatics(active),
+    grows: readGrows(active),
     chapters: Math.max(0, ...triggers.flatMap((trigger) => (trigger.moment === "chapter" ? trigger.event.split(" ").map(Number) : []))),
   };
 }
@@ -335,6 +338,11 @@ function readStatics(lines: readonly string[]): (Boost & { filter: CardFilter })
     const filter = parseFilter(m[1]);
     return filter ? [{ ...readBoost(line.slice(m[1].length)), filter }] : [];
   });
+}
+
+function readGrows(lines: readonly string[]): FaceInfo["grows"] {
+  const m = lines.map((line) => line.match(/^~ gets ([+-]\d+)\/([+-]\d+) for each ([^.,]+)\.?$/)).find(Boolean);
+  return m ? { power: Number(m[1]), toughness: Number(m[2]), per: m[3] } : null;
 }
 
 const STEP_EVENTS: readonly [Moment, RegExp][] = [
@@ -499,6 +507,12 @@ function computePT(table: Table, card: TableCard): PowerToughness | null {
   if (power !== null) power += card.pumpP;
   if (toughness !== null) toughness += card.pumpT;
   if (card.zone !== "battlefield") return { power, toughness };
+  const { grows } = infoOf(table, card);
+  if (grows) {
+    const times = countPhrase(table, card.controller, grows.per, card.id) ?? 0;
+    if (power !== null) power += grows.power * times;
+    if (toughness !== null) toughness += grows.toughness * times;
+  }
   for (const { boost, times } of boostsOn(table, card)) {
     if (boost.base) {
       power = (power ?? 0) - (Number(face.power) || 0) + boost.base[0];
@@ -530,6 +544,7 @@ export function keywordsOf(table: Table, card: TableCard): ReadonlySet<string> {
     const boosts = card.zone === "battlefield" ? boostsOn(table, card) : [];
     const all = new Set(boosts.some(({ boost }) => boost.blank) ? [] : infoOf(table, card).keywords);
     for (const name in card.counters) all.add(name.toLowerCase());
+    for (const keyword of card.gains ?? []) all.add(keyword);
     for (const { boost } of boosts) for (const keyword of boost.keywords) all.add(keyword);
     return all;
   });

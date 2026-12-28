@@ -1,9 +1,10 @@
 // Card browsers: graveyards, exile, shown hands, the library search, and the top of the library.
 import { ArrowDownToLine, ArrowUpToLine, Hand, Search, Skull } from "lucide-react";
 import { useMemo, useState } from "react";
-import { publicName } from "../../../game/table.ts";
+import { choicesFor } from "../../../game/choices.ts";
+import { permitFor, publicName } from "../../../game/table.ts";
 import { matchesFilter } from "../../../game/text.ts";
-import type { CardId, GameView, Seat, Zone } from "../../../game/types.ts";
+import type { CardId, GameView, Seat, Waiting, Zone } from "../../../game/types.ts";
 import { plural } from "../../../format.ts";
 import { Button, CardImage, Dialog, Switch } from "../../../ui/index.tsx";
 import { readableFace } from "../faces.ts";
@@ -61,7 +62,7 @@ export function ZoneDialog({ seat, zone, onClose }: { seat: Seat; zone: "graveya
       <>
         <span className="tb-footnote num">{chosen.length} selected</span>
         {chosen.length === 1 && <Button variant="ghost" onClick={() => inspect(chosen[0])}>Open</Button>}
-        {chosen.length === 1 && zone !== "hand" && seat === me && <Button onClick={() => play(chosen[0])}>Cast</Button>}
+        {chosen.length === 1 && zone !== "hand" && (seat === me || permitFor(view, me, view.cards[chosen[0]])) && <Button onClick={() => play(chosen[0])}>Cast</Button>}
         {zone !== "hand" && <Button onClick={() => send("hand")}>Hand</Button>}
         <Button onClick={() => send("battlefield")}>Battlefield</Button>
         {zone !== "graveyard" && <Button onClick={() => send("graveyard")}>Graveyard</Button>}
@@ -120,6 +121,33 @@ export function LibrarySearch() {
         {hint && <Switch checked={fitting} onChange={setFitting}>Only what fits</Switch>}
       </div>
       {cards.length ? <Grid cards={cards} picked={picked} onPick={toggle} stacked /> : <p className="empty muted">No card matches</p>}
+    </Dialog>
+  );
+}
+
+/** The library a card like Scheming Symmetry or Opposition Agent lets you search. The card says where the finds go. */
+export function LibrarySeek({ item }: { item: Waiting }) {
+  const { view, act } = useTableApi();
+  const [query, setQuery] = useState("");
+  const { picked, toggle } = usePicked();
+  const owner = item.player ?? item.seat;
+  const options = useMemo(() => choicesFor(view, item), [view, item]);
+  const cards = options.filter((id) => matches(view, id, query));
+  const chosen = [...picked].filter((id) => options.includes(id));
+  const most = item.count ?? 1;
+  const pick = (id: CardId) => { if (!picked.has(id) && chosen.length >= most) toggle(chosen[0]); toggle(id); };
+  const answer = (ids: readonly CardId[]) => void act({ type: "answerTrigger", id: item.id, ...(ids.length ? { targets: ids.map((id) => ({ kind: "card" as const, id })) } : { skip: true }) });
+  const where = item.to === "top" ? "Put on top" : item.to === "exile" ? "Exile, to play later" : "Exile face down";
+  return (
+    <Dialog title={owner === item.seat ? "Search your library" : `Search ${view.players[owner].name}'s library`} onClose={() => void act({ type: "search", open: false })} width={980} footer={
+      <>
+        <span className="tb-footnote num">{most > 1 ? `Up to ${plural(most, "card")}` : "One card"}</span>
+        <span className="spacer" />
+        <Button variant="ghost" onClick={() => answer([])}>Find nothing</Button>
+        <Button variant="primary" disabled={!chosen.length} onClick={() => answer(chosen)}>{where}</Button>
+      </>}>
+      <div className="input-icon tb-filter"><Search /><input className="input" type="search" data-autofocus value={query} placeholder={`Filter ${options.length} cards by name, type or text`} aria-label="Filter cards" onChange={(event) => setQuery(event.target.value)} /></div>
+      {cards.length ? <Grid cards={cards} picked={picked} onPick={pick} stacked /> : <p className="empty muted">No card matches</p>}
     </Dialog>
   );
 }

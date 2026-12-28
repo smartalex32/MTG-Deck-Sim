@@ -1,13 +1,14 @@
 // What the cards ask for: effects of what just resolved, and triggers worth remembering.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { abilityEffect, ANY_CARD, ANY_SEAT, certainActions, effectLabel, effectsNow, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
-import { choicesFor, finishedSagas } from "../../game/engine.ts";
+import { choicesFor } from "../../game/choices.ts";
+import { finishedSagas } from "../../game/engine.ts";
 import { livingOpponents } from "../../game/presets.ts";
 import { defOf, publicName } from "../../game/table.ts";
 import { isType, triggers, type Moment, type Reminder } from "../../game/text.ts";
 import type { Action, CardDef, CardId, GameView, ResolvedItem, TargetRef, Waiting } from "../../game/types.ts";
 import { plural } from "../../format.ts";
-import { chipTargets } from "./targeting.ts";
+import { castTargets, chipTargets } from "./targeting.ts";
 import type { TableApi } from "./useTable.ts";
 
 export interface Prompt {
@@ -75,6 +76,9 @@ function newReminders(before: GameView, now: GameView, me: number): Found[] {
   const found: Found[] = [];
   const add = (moment: Moment, subject?: CardId) => {
     for (const reminder of triggers(now, moment, subject)) {
+      // Asked separately, or only for a card that was cast.
+      if (moment === "enters" && reminder.cardId === subject && (now.waiting?.some((item) => item.kind === "choose" && item.cardId === subject) || reminder.effect.includes("if you cast it"))) continue;
+      if (moment === "chapter" && now.rules.autoSteps && /this saga gains/i.test(reminder.text)) continue;
       const itself = reminder.cardId === subject && moment === "enters" && now.resolved?.cardId === subject;
       if (reminder.controller === me && !itself) found.push({ reminder, moment });
     }
@@ -100,6 +104,54 @@ function newReminders(before: GameView, now: GameView, me: number): Found[] {
   return found;
 }
 
+const LANDS = /\b(?:plains|island|swamp|mountain|forest)\b/;
+const capital = (word: string) => word[0].toUpperCase() + word.slice(1);
+
+/** The question a card like Mox Diamond, Braids or Beseech the Mirror puts to this player. */
+function choicePrompt(table: TableApi, item: Waiting, base: Omit<Prompt, "text" | "chips">, pick: (verb: string, cards: readonly CardId[], count: number) => () => void, answer: (more?: Partial<Extract<Action, { type: "answerTrigger" }>>) => void): Prompt {
+  const { view, act, set } = table;
+  const { how, count = 1, amount = 0, player } = item;
+  const name = view.defs[item.defId]?.faces[item.face]?.name ?? "this";
+  const options = how === "seek" ? [] : choicesFor(view, item);
+  const what = (item.what ?? "a card").replace(LANDS, capital);
+  const no = () => answer({ skip: true });
+  const some = (chip: { label: string; run: () => void }) => (options.length ? [chip] : []);
+  switch (how) {
+    case "payLife": return { ...base, text: "It enters tapped unless you pay.", chips: [{ label: `Pay ${count} life`, run: () => answer() }, { label: "Enter tapped", run: no }] };
+    case "discardFor": return { ...base, text: `Discard ${what} to keep it. Otherwise it goes to your graveyard.`, chips: [...some({ label: `Discard ${what}`, run: pick("Discard", options, 1) }), { label: "Let it go", run: no }] };
+    case "sacrificeFor": return { ...base, text: `Sacrifice ${what} to keep it. Otherwise it goes to your graveyard.`, chips: [...some({ label: `Sacrifice ${what}`, run: pick("Sacrifice", options, 1) }), { label: "Let it go", run: no }] };
+    case "imprint": return { ...base, text: `You may exile ${what} from your hand. ${name} then makes mana of its colors.`, chips: [...some({ label: "Exile a card", run: pick("Exile", options, 1) }), { label: "Exile nothing", run: no }] };
+    case "begin": return { ...base, text: "You may begin the game with it on the battlefield. It costs you a card from your hand.", chips: [{ label: "Begin with it", run: options.length ? pick("Exile", options, 1) : () => answer() }, { label: "Keep it in hand", run: no }] };
+    case "offer": return { ...base, text: `Sacrifice a permanent? Each opponent gives up one of the same kind, or loses ${amount} life and you draw a card.`, chips: [...some({ label: "Sacrifice a permanent", run: pick("Sacrifice", options, 1) }), { label: "Not this turn", run: no }] };
+    case "match": return { ...base, text: `Sacrifice ${/^[aeiou]/.test(what) ? "an" : "a"} ${what}, or lose ${amount} life and ${player === undefined ? "they draw" : `${view.players[player].name} draws`} a card.`, chips: [...some({ label: "Sacrifice a permanent", run: pick("Sacrifice", options, 1) }), { label: `Lose ${amount} life`, run: no }] };
+    case "revive": return { ...base, text: `Return creatures with mana value ${amount} or less, each with a different mana value.`, chips: some({ label: "Choose creatures", run: () => set({ dialog: { kind: "pick", title: "Return creatures with different mana values", cards: options, count: options.length, min: 1, label: "Return them", run: (ids) => answer({ targets: ids.map((id) => ({ kind: "card", id })) }) } }) }) };
+    case "regrow": return { ...base, text: `Return ${what} to your hand.`, chips: some({ label: "Return a card", run: pick("Return", options, 1) }) };
+    case "free": return { ...base, text: "Choose an exiled card to play this turn without paying.", chips: some({ label: "Choose a card", run: pick("Choose", options, 1) }) };
+    case "castFound": {
+      const card = item.subject ? view.cards[item.subject] : undefined;
+      const found = (card && defOf(view, card)?.name) ?? "the card";
+      return { ...base, text: `Cast ${found} without paying, or put it into your hand.`, chips: [...(card ? [{ label: `Cast ${found}`, run: () => table.play(card.id) }] : []), { label: "Put it into hand", run: no }] };
+    }
+    case "retarget": {
+      const spell = view.stack.find((each) => each.id === item.subject);
+      const card = spell?.cardId ? view.cards[spell.cardId] : undefined;
+      const def = card && defOf(view, card);
+      const plan = spell && def ? castTargets(view, spell.controller, def, card.face) : null;
+      const now = JSON.stringify(spell?.targets[0]);
+      return {
+        ...base, text: `Choose the new target of ${def?.faces[card!.face].name ?? "that spell"}.`,
+        chips: plan ? [{ label: "Choose a new target", run: () => table.target({ title: `Choose the new target of ${def!.faces[card!.face].name}`, source: null, plan: { ...plan, max: 1, fits: (target) => JSON.stringify(target) !== now && plan.fits(target) }, skip: null, verb: "Choose", finish: (targets) => answer({ targets }) }) }] : [],
+      };
+    }
+    case "seek": {
+      const other = player !== undefined && player !== item.seat ? view.players[player] : null;
+      const then = item.to === "top" ? "Find a card. It goes on top of your library." : item.to === "exile" ? "What you find is exiled, and you may play it." : "Find a card. It is exiled face down first.";
+      return { ...base, text: then, chips: [{ label: other ? `Search ${other.name}'s library` : "Search your library", run: () => void act({ type: "search", open: true, of: player ?? item.seat }) }] };
+    }
+    default: return { ...base, text: item.text, chips: [] };
+  }
+}
+
 /** Something the table wants this player to choose, as buttons. */
 function waitingPrompt(table: TableApi, item: Waiting): Prompt {
   const { view, act, set } = table;
@@ -112,6 +164,7 @@ function waitingPrompt(table: TableApi, item: Waiting): Prompt {
   const pick = (verb: string, cards: readonly CardId[], count: number) => () => set({
     dialog: { kind: "pick", title: `${verb} for ${name}`, cards, count, label: `${verb} ${count}`, run: (ids) => answer({ targets: ids.map((id) => ({ kind: "card", id })) }) },
   });
+  if (item.kind === "choose") return choicePrompt(table, item, base, pick, answer);
   if (item.kind !== "trigger") {
     const options = choicesFor(view, item);
     const count = Math.min(item.count ?? 1, options.length);

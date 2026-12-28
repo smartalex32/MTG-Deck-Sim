@@ -63,7 +63,11 @@ test("lands: soft limit, unconditional tapped entry, two-faced cards", () => {
   const shock = put(state, 0, C.shock, "hand");
   must(state, 0, { type: "playLand", card: shock.id });
   assert.match(last(state), /extra land/);
+  // Untapped for 2 life, once its player says so.
+  assert.equal(shock.tapped, true);
+  must(state, 0, { type: "answerTrigger", id: state.waiting![0].id });
   assert.equal(shock.tapped, false);
+  assert.equal(state.players[0].life, 18);
   const spellLand = put(state, 0, C.mdfc, "hand");
   must(state, 0, { type: "playLand", card: spellLand.id });
   assert.equal(spellLand.face, 1);

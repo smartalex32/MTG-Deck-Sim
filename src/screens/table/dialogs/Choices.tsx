@@ -86,7 +86,7 @@ export function PickDialog({ state, onClose }: { state: Of<"pick">; onClose: () 
     <Dialog title={state.title} onClose={onClose} width={860} footer={
       <>
         {state.skip && <Button variant="ghost" onClick={() => { onClose(); state.skip!.run(); }}>{state.skip.label}</Button>}
-        <Button variant="primary" disabled={picked.length !== state.count} onClick={() => { onClose(); state.run([...picked]); }}>{state.label}</Button>
+        <Button variant="primary" disabled={picked.length < (state.min ?? state.count)} onClick={() => { onClose(); state.run([...picked]); }}>{state.label}</Button>
       </>}>
       <div className="tb-cardgrid">
         {state.cards.map((id) => view.cards[id] && <button key={id} type="button" className={`tb-pick ${picked.includes(id) ? "on" : ""}`} aria-pressed={picked.includes(id)} onClick={() => toggle(id)}><CardImage face={readableFace(view, view.cards[id])} eager /></button>)}

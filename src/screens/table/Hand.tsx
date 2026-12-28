@@ -1,7 +1,8 @@
 // Your hand: a fan that rises towards you, or a swipeable row on phones.
-import { Crown } from "lucide-react";
+import { Crown, Sparkles } from "lucide-react";
 import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { castCost, commanderTax, castableFaces, isPlayable, manaSources, payment } from "../../game/mana.ts";
+import { permitted } from "../../game/table.ts";
 import type { CardId, GameView, Seat } from "../../game/types.ts";
 import { CardImage, useSize } from "../../ui/index.tsx";
 import { readableFace } from "./faces.ts";
@@ -21,7 +22,9 @@ export const Hand = memo(function Hand({ view, me, armed, aiming, flat }: { view
   const { width, height } = useSize(ref);
   const [over, setOver] = useState<CardId | null>(null);
   const { hand, command } = view.players[me];
-  const ids = [...command, ...hand];
+  // What may be played from exile or the graveyard lies next to the hand; from the graveyard only what can be played right now.
+  const extra = permitted(view, me).filter((id) => view.cards[id].zone === "exile" || isPlayable(view, me, id));
+  const ids = [...command, ...hand, ...extra];
 
   const w = flat ? Math.round(height / RATIO) : Math.max(84, Math.min(168, height * 1.02));
   const h = w * RATIO;
@@ -65,9 +68,10 @@ export const Hand = memo(function Hand({ view, me, armed, aiming, flat }: { view
         const tax = commanderTax(card);
         return (
           <div key={id} className={`tb-handcard ${playable ? "can" : ""} ${armed === id || aiming === id ? "armed" : ""} ${lifted === id ? "lifted" : ""}`} style={style(index, id)} data-ids={id} data-hand-card={id} role="button" tabIndex={0} aria-pressed={armed === id}
-            aria-label={`${face?.name ?? "Card"}${card.zone === "command" ? ", commander" : ""}${playable ? ", playable" : ""}${tax ? `, ${tax} tax` : ""}`}
+            aria-label={`${face?.name ?? "Card"}${card.zone === "command" ? ", commander" : ""}${playable ? ", playable" : ""}${tax ? `, ${tax} tax` : ""}${extra.includes(id) ? `, in ${card.zone}` : ""}`}
             onPointerMove={(event) => { if (event.pointerType === "mouse" && !event.buttons && (event.movementX || event.movementY)) setOver(id); }} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setOver(id); focusedAt.current = index; } }} onBlur={() => { setOver(null); focusedAt.current = -1; }}>
             <CardImage face={face} eager />
+            {extra.includes(id) && <span className="tb-crown"><Sparkles />{card.zone === "exile" ? "Exile" : "Graveyard"}</span>}
             {card.zone === "command" && <span className="tb-crown num"><Crown />{tax > 0 && `+${tax}`}</span>}
           </div>
         );

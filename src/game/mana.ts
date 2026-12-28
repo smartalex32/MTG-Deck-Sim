@@ -1,7 +1,8 @@
 // Mana: what a permanent can make, what a spell costs, and which sources to tap.
 import type { CardFace, ManaKind } from "../cards/types.ts";
 import { activeSeats } from "./presets.ts";
-import { cardAt, defOf, faceOf } from "./table.ts";
+import { counterName } from "./counter-names.ts";
+import { cardAt, defOf, faceOf, permitFor } from "./table.ts";
 import type { Table, TableCard, TablePlayer } from "./table.ts";
 import { addedLandTypes, countPhrase, faceInfo, infoOf, isSick, isType, matchesFilter, parseFilter, readNumber } from "./text.ts";
 import type { CardId, ManaPool, Seat } from "./types.ts";
@@ -130,6 +131,16 @@ function landHelp(table: Table, seat: Seat): LandHelp {
 
 function optionsNow(table: Table, card: TableCard, includeManual: boolean, help = landHelp(table, card.controller)): ManaOption[] {
   const out: ManaOption[] = [];
+  const { text } = infoOf(table, card);
+  const plain = { life: 0, sacrifice: false, filter: false };
+  // Chrome Mox: the colors of the card exiled with it.
+  if (text.includes("the exiled card's colors") && (card.linked || table.rules.autoSteps)) {
+    const exiled = cardAt(table, card.linked);
+    const mask = exiled?.zone === "exile" ? (defOf(table, exiled)?.colors ?? []).reduce((all, color) => all | BIT[color], 0) : 0;
+    return mask ? [{ ...plain, units: [mask] }] : [];
+  }
+  const instead = text.match(/if ~ has an? ([a-z]+) counter on it, instead add one mana of any color/);
+  if (instead && card.counters[counterName(instead[1])]) return [{ ...plain, units: [ANY_COLOR] }];
   for (const ability of manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana)) {
     if (ability.manual && !includeManual) continue;
     if (!ability.per) { out.push(ability); continue; }
@@ -241,26 +252,29 @@ export const plusGeneric = (cost: Cost, extra: number): Cost => (extra === 0 ? c
 export function costText(table: Table, card: TableCard, face: number): string | null {
   const printed = defOf(table, card)?.faces[face];
   if (!printed) return null;
-  const flashback = card.zone === "graveyard" && printed.oracleText.match(/Flashback(?: |—)((?:\{[^}]+\})+)/);
+  const flashback = card.zone === "graveyard" && !table.fromGrave?.includes(card.owner) && printed.oracleText.match(/Flashback(?: |—)((?:\{[^}]+\})+)/);
   return flashback ? flashback[1] : printed.manaCost || null;
 }
 
 /** Full cost to cast a card from where it is, commander tax included. */
 export function castCost(table: Table, card: TableCard, face = 0, x = 0): Cost | null {
   const text = costText(table, card, face);
+  const permit = card.zone === "exile" ? table.permits?.find((each) => each.card === card.id) : undefined;
+  if (permit?.free) return { generic: 0, pips: [] };
   if (text === null) return null;
-  const cost = plusGeneric(parseCost(text, x), commanderTax(card));
-  return { ...cost, generic: Math.max(0, cost.generic - discount(table, card, face)) };
+  const printed = plusGeneric(parseCost(text, x), commanderTax(card));
+  const cost = permit?.anyMana ? { generic: printed.generic, pips: printed.pips.map((pip) => ({ ...pip, mask: 63 })) } : printed;
+  return { ...cost, generic: Math.max(0, cost.generic - discount(table, card, face, permit?.seat ?? card.controller)) };
 }
 
 /** Generic mana saved by cards like Jet Medallion. */
-function discount(table: Table, card: TableCard, face: number): number {
+function discount(table: Table, card: TableCard, face: number, seat: Seat): number {
   let less = 0;
-  for (const id of table.players[card.controller].battlefield) {
+  for (const id of table.players[seat].battlefield) {
     const source = table.cards[id];
     const m = source.faceDown || source.phasedOut ? null : infoOf(table, source).text.match(/(?:^|\n)((?:[a-z-]+ )*)spells you cast cost \{(\d+)\} less to cast\.?(?=\n|$)/);
     const filter = m && parseFilter(m[1].trim() || "spell");
-    if (filter && matchesFilter(table, card.controller, { ...card, face }, filter, undefined, true)) less += Number(m![2]);
+    if (filter && matchesFilter(table, seat, { ...card, face }, filter, undefined, true)) less += Number(m![2]);
   }
   return less;
 }
@@ -420,14 +434,15 @@ export function instantSpeed(table: Table, card: TableCard, face: number): boole
 export function isPlayable(table: Table, seat: Seat, cardId: CardId): boolean {
   const card = cardAt(table, cardId);
   const player = table.players[seat];
-  if (!card || card.owner !== seat || player.eliminated || table.status !== "playing") return false;
+  const permit = card && permitFor(table, seat, card);
+  if (!card || (card.owner !== seat && !permit) || player.eliminated || table.status !== "playing") return false;
   const def = defOf(table, card);
   if (!def) return false;
   const flashback = card.zone === "graveyard" && infoOf(table, card).text.includes("flashback");
   const adventure = card.zone === "exile" && card.note === ADVENTURE_NOTE;
-  if (card.zone !== "hand" && card.zone !== "command" && !flashback && !adventure) return false;
+  if (card.zone !== "hand" && card.zone !== "command" && !flashback && !adventure && !permit) return false;
   const mainPhase = activeSeats(table).includes(seat) && (table.phase === "main1" || table.phase === "main2") && table.stack.length === 0;
-  if (card.zone === "hand" && mainPhase && player.landsPlayed < 1 && def.faces.some((face) => faceInfo(face, def).types.has("land"))) return true;
+  if ((card.zone === "hand" || permit) && mainPhase && player.landsPlayed < 1 && def.faces.some((face) => faceInfo(face, def).types.has("land"))) return true;
   let sources: ManaSource[] | null = null;
   for (const face of adventure ? [0] : castableFaces(table, card)) {
     if (!mainPhase && !instantSpeed(table, card, face)) continue;
