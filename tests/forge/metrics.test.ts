@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeGames } from "../src/metrics.ts";
-import type { GameResult } from "../src/types.ts";
+import { summarizeGames } from "../../src/forge/metrics.ts";
+import type { GameResult } from "../../src/forge/types.ts";
 
 function game(overrides: Partial<GameResult>): GameResult {
   return {

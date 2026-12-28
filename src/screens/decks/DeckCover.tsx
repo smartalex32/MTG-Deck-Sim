@@ -13,7 +13,7 @@ export function coverEntry(deck: Deck) {
   return deck.entries.find((entry) => entry.id === deck.coverEntryId) ?? deck.entries.find((entry) => entry.board === "commander") ?? deck.entries[0];
 }
 
-/** The commander's colour identity, or the colours of the cards. */
+/** The commander's color identity, or the colors of the cards. */
 export function deckColors(deck: Deck): Color[] {
   const leaders = deck.entries.filter((entry) => entry.board === "commander");
   const found = new Set((leaders.length ? leaders : deck.entries.filter((entry) => entry.board === "main")).flatMap((entry) => cardStore.lookup(entry)?.colorIdentity ?? []));

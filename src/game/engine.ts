@@ -10,13 +10,13 @@ import { activeSeats, defaultRules, groupOf, opponentsOf, PRESETS, teammatesOf, 
 import {
   addLog, changeController, clearCombat, cloneState, moveCard, nameOf, newCard, notice, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
 } from "./state.ts";
-import { battlefield, faceOf, publicName } from "./table.ts";
+import { activeHolds, battlefield, faceOf, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
 import { entersTapped, entersWith, faceInfo, hasKeyword, isLandFace, isSick, isType, matchesFilter, parseFilter, restrictions, selfNames, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, Seat, StackItem, TableRules, TargetRef, Zone,
 } from "./types.ts";
-import { PHASES } from "./types.ts";
+import { EVERYONE, PHASES } from "./types.ts";
 import { clean, parseAction } from "./validate.ts";
 
 export { toCardDef } from "./state.ts";
@@ -61,10 +61,11 @@ export function createGame(options: NewGame): GameState {
     const add = (entries: GameDeckCopy["main"], zone: "library" | "command") => {
       for (const { card, qty } of entries) {
         if (card.faces.length === 0 || card.id in Object.prototype) continue;
-        state.defs[card.id] ??= toCardDef(card);
+        // Kept per seat: sharing ids would tell a guest with a doctored list which cards another deck holds.
+        const defId = storeDef(state, { ...toCardDef(card), id: `${seat}:${card.id}` });
         const count = Math.min(room, Math.max(0, Math.floor(qty) || 0));
         room -= count;
-        for (let i = 0; i < count; i++) player[zone].push(newCard(state, card.id, seat, zone, { isCommander: zone === "command" }).id);
+        for (let i = 0; i < count; i++) player[zone].push(newCard(state, defId, seat, zone, { isCommander: zone === "command" }).id);
       }
     };
     add(deck.commanders, "command");
@@ -122,6 +123,11 @@ export function thresholdNotices(table: Table): ThresholdNotice[] {
   return out;
 }
 
+/** Who loses by this: a team shares its totals, but an empty library is one player's own. */
+export function losingSeats(table: Table, { seat, kind }: ThresholdNotice): Seat[] {
+  return kind === "library" ? [seat] : groupOf(table, seat).filter((other) => !table.players[other].eliminated);
+}
+
 /** This player's commanders that went to the graveyard or exile and may return to the command zone. */
 export function commanderReturnable(table: Table, seat: Seat): CardId[] {
   const { graveyard, exile } = table.players[seat];
@@ -132,6 +138,15 @@ export type Outcome = NonNullable<GameState["outcome"]>;
 
 /** The result the eliminations so far point to, or null while the game goes on. */
 export function suggestedOutcome(table: Table): Outcome | null {
+  if (table.decided) return table.decided;
+  const outcome = outcomeNow(table);
+  if (!outcome) return null;
+  // Whoever is at a losing total by now goes out in the same blow, however quickly each of them confirms it.
+  const falling = new Set(thresholdNotices(table).filter((n) => n.level === "lost").flatMap((n) => losingSeats(table, n)));
+  return falling.size === 0 ? outcome : outcomeNow({ ...table, players: table.players.map((p) => (falling.has(p.seat) ? { ...p, eliminated: true } : p)) });
+}
+
+function outcomeNow(table: Table): Outcome | null {
   const living = table.players.filter((p) => !p.eliminated);
   if (living.length === 0) return { kind: "draw", seats: [], text: "Everyone is out. The game is a draw" };
   let winners: Seat[];
@@ -212,9 +227,14 @@ function perform(state: GameState, seat: Seat, action: Action): void {
   const now: { action: Action; override: boolean }[] = [];
   for (const [other, part] of parts) {
     const player = state.players[other];
+    if (player.eliminated && !clearsAway(state, seat, part)) refuse(`${player.name} is out of the game. Their cards leave with them`);
     const shared = SHARED_TOTALS.has(action.type) && teammatesOf(state, seat).includes(other);
-    if (mayActFor(state, seat, other) || shared || player.eliminated || player.kind === "bot" || state.rules.consent === "trust") now.push({ action: part, override: false });
-    else if (!player.connected && seat === state.organizer) now.push({ action: part, override: true });
+    const trusted = state.rules.consent === "trust";
+    if (mayActFor(state, seat, other) || shared || player.eliminated || player.kind === "bot") now.push({ action: part, override: false });
+    else if (trusted || (!player.connected && seat === state.organizer)) {
+      if (!player.connected) keepSecrets(state, part);
+      now.push({ action: part, override: !trusted });
+    }
     else asked.push([other, part]);
   }
   if (asked.length > 0 || now.length > 1) {
@@ -234,6 +254,22 @@ function perform(state: GameState, seat: Seat, action: Action): void {
   }
 }
 
+/** What may still happen to cards of a player who is out: leaving the table, or going home. */
+function clearsAway(state: GameState, seat: Seat, action: Action): boolean {
+  if (action.type === "move") return action.cards.every((id) => state.cards[id].owner === seat || (action.to !== "battlefield" && !state.cards[id].faceDown));
+  if (action.type === "giveControl") return state.cards[action.card].owner === action.to;
+  return !("card" in action || "cards" in action);
+}
+
+/** Changes for someone who is away stick to what is public: they never turn up a hidden card. */
+function keepSecrets(state: GameState, action: Action): void {
+  const down = (id: CardId | null) => id !== null && state.cards[id]?.faceDown;
+  const reveals = action.type === "mill" || (action.type === "counterItem" && down(stackItem(state, action.item).cardId))
+    || ((action.type === "flip" || action.type === "giveControl") && down(action.card))
+    || (action.type === "move" && action.cards.some(down) && action.to !== "hand" && action.to !== "library" && !(action.to === "exile" && action.faceDown));
+  if (reveals) refuse("That would show a hidden card. Only its player can do it");
+}
+
 /** Which player each piece of this action touches. Pieces of other players may need their OK. */
 function splitByOwner(state: GameState, seat: Seat, action: Action): [Seat, Action][] {
   switch (action.type) {
@@ -250,8 +286,13 @@ function splitByOwner(state: GameState, seat: Seat, action: Action): [Seat, Acti
       const fixed = action.type === "move" && action.to === "battlefield" ? { ...action, controller: action.controller ?? seat } : action;
       return [...groups].map(([owner, cards]) => [owner, { ...fixed, cards }]);
     }
-    case "cast": case "activate": case "counters": case "damageCard": case "pump": case "attach": case "flip": case "phase": case "note": case "giveControl": case "playLand":
-      return [[visibleCard(state, seat, action.card).controller, action]];
+    case "cast": case "activate": case "counters": case "damageCard": case "pump": case "attach": case "flip": case "phase": case "note": case "giveControl": case "playLand": {
+      const card = visibleCard(state, seat, action.card);
+      // Whether these work depends on what the card is, so even a refusal would tell.
+      const depends = action.type === "cast" || action.type === "activate" || action.type === "playLand" || (action.type === "flip" && action.face !== undefined);
+      if (depends && !seesFace(card, seat)) refuse("You cannot see what that card is");
+      return [[card.controller, action]];
+    }
     case "counterItem": return [[stackItem(state, action.item).controller, action]];
     default: return [[seat, action]];
   }
@@ -291,7 +332,7 @@ function findCard(state: GameState, id: CardId): GameCard {
 
 /** The viewer is searching this library or was shown this card. */
 export const knowsCard = (state: GameState, seat: Seat, card: GameCard): boolean =>
-  card.revealedTo.includes(seat) || (card.zone === "library" && state.searching === seat);
+  shownTo(card, seat) || (card.zone === "library" && state.searching === seat);
 
 /** A card this seat may handle: public ones, their own hand, and library cards they are looking at. */
 function visibleCard(state: GameState, seat: Seat, id: CardId): GameCard {
@@ -591,7 +632,8 @@ function eliminate(ctx: Context, seat: Seat, reason: string): void {
   state.requests = state.requests.filter((r) => r.from !== seat && r.to !== seat);
   if (state.searching === seat) state.searching = null;
   if (state.resolved?.seat === seat) state.resolved = null;
-  for (const item of state.stack.filter((i) => i.controller === seat)) dropItem(state, item, "graveyard");
+  for (const item of state.stack.filter((i) => i.controller === seat)) dropItem(state, item, "graveyard", true);
+  for (const item of state.stack) Object.assign(item, { holds: item.holds.filter((s) => s !== seat), oks: item.oks.filter((s) => s !== seat) });
   for (const card of battlefield(state)) {
     if (card.controller === seat || (card.attacking && defenderOf(state, card.attacking) === seat && teammatesOf(state, seat).every((s) => state.players[s].eliminated))) {
       Object.assign(card, { attacking: null, blocking: null, blocked: false });
@@ -602,8 +644,10 @@ function eliminate(ctx: Context, seat: Seat, reason: string): void {
   for (const card of battlefield(state)) if (card.blocking && !state.cards[card.blocking]?.attacking) card.blocking = null;
   const kind = seat === ctx.seat ? "notice" : "override";
   addLog(state, ctx.seat, `${player.name} is out of the game${reason ? `: ${reason}` : ""}`, { kind });
+  // The first elimination that decides the game fixes its result; concessions during cleanup come too late.
+  state.decided = suggestedOutcome(state);
   if (state.status === "mulligan") return startIfReady(state);
-  if (suggestedOutcome(state)) return;
+  if (state.decided) return;
   const team = activeSeats(state);
   if (team.length > 0) {
     state.active = team[0];
@@ -626,10 +670,11 @@ function declare(state: GameState, outcome: Outcome): void {
   notice(state, outcome.text);
 }
 
-/** Takes an item off the stack; a spell's card goes to the given zone. */
-function dropItem(state: GameState, item: StackItem, to: Zone): void {
+/** Takes an item off the stack; a spell's card goes to the given zone. `secret`: a face-down one is exiled face down instead. */
+function dropItem(state: GameState, item: StackItem, to: Zone, secret = false): void {
   state.stack = state.stack.filter((other) => other.id !== item.id);
-  if (item.kind === "spell" && item.cardId && state.cards[item.cardId]) moveCard(state, state.cards[item.cardId], to);
+  const card = item.kind === "spell" && item.cardId ? state.cards[item.cardId] : undefined;
+  if (card) moveCard(state, card, secret && card.faceDown ? "exile" : to, { faceDown: secret && card.faceDown });
 }
 
 /** Defenders with nothing that could block are done at once. */
@@ -822,7 +867,7 @@ const HANDLERS: Handlers = {
     const item = stackItem(state, id);
     const organizer = ctx.seat === state.organizer;
     const away = !state.players[item.controller].connected;
-    const holding = item.holds.filter((seat) => !state.players[seat].eliminated);
+    const holding = activeHolds(state, item);
     if (!mayActFor(state, ctx.seat, item.controller) && !(organizer && (away || holding.length > 0))) refuse(`${nameOf(state, item.controller)} resolves this`);
     if (state.stack[state.stack.length - 1] !== item) refuse("Resolve the top of the stack first");
     if (holding.length > 0 && !organizer) refuse(`${names(state, holding)} asked to wait`);
@@ -1017,7 +1062,7 @@ const HANDLERS: Handlers = {
     const found = cards.map((id) => ownCard(ctx, id));
     if (found.length === 0) refuse("Choose a card first");
     if (found.some(isPublic)) refuse("Everyone can already see that card");
-    const seats = to === "all" ? state.players.map((p) => p.seat) : to;
+    const seats = to === "all" ? [...state.players.map((p) => p.seat), EVERYONE] : to;
     // An empty list takes the reveal back, but never what the player is looking at themselves.
     for (const card of found) card.revealedTo = seats.length ? [...new Set([...card.revealedTo, ...seats])] : card.revealedTo.filter((other) => other === seat);
     const known = found.map((card) => state.defs[card.defId].name).join(", ");
@@ -1080,7 +1125,7 @@ const HANDLERS: Handlers = {
     if (player.library.length === 0) refuse("Your library is empty");
     player.library.forEach((id, i) => {
       const card = state.cards[id];
-      const looking = card.revealedTo.includes(seat);
+      const looking = shownTo(card, seat);
       if (i < count && !looking) card.revealedTo = [...card.revealedTo, seat];
       else if (i >= count && looking) card.revealedTo = card.revealedTo.filter((other) => other !== seat);
     });
@@ -1089,7 +1134,7 @@ const HANDLERS: Handlers = {
   arrange(ctx, { top, bottom, graveyard, hand }) {
     const { state, seat } = ctx;
     const player = state.players[seat];
-    const looking = player.library.filter((id) => state.cards[id].revealedTo.includes(seat));
+    const looking = player.library.filter((id) => shownTo(state.cards[id], seat));
     const given = [...top, ...bottom, ...graveyard, ...hand];
     if (looking.length === 0) refuse("Look at the top of your library first");
     if (given.length !== looking.length || new Set(given).size !== given.length || !given.every((id) => looking.includes(id))) refuse("Place every card you looked at once");
@@ -1274,6 +1319,7 @@ const HANDLERS: Handlers = {
     if (!mayActFor(state, seat, request.to) && !away && !withdraws) refuse(`${nameOf(state, request.to)} answers this`);
     const override = !mayActFor(state, seat, request.to) && !withdraws;
     if (accept) {
+      if (override) keepSecrets(state, request.action);
       try {
         // Cards may have changed hands since: then it is no longer this player's to allow.
         if (splitByOwner(state, request.from, request.action).some(([owner]) => owner !== request.to)) refuse("Those cards changed hands");
@@ -1312,7 +1358,7 @@ const HANDLERS: Handlers = {
     }
     for (const card of Object.values(state.cards)) if (card.owner === seat && state.cards[card.id] === card) removeCard(state, card);
     // What they had borrowed goes home.
-    for (const id of [...player.battlefield]) changeController(state, state.cards[id], state.players[state.cards[id].owner].eliminated ? nextActive(state) : state.cards[id].owner);
+    for (const id of [...player.battlefield]) changeController(state, state.cards[id], state.cards[id].owner);
     state.stack = state.stack.filter((item) => item.cardId === null || state.cards[item.cardId] || item.controller !== seat);
     player.cleanupPending = false;
     if (state.combatStep) updateCombatStep(state);
@@ -1330,6 +1376,7 @@ const HANDLERS: Handlers = {
     if (seat !== state.organizer) refuse("Only the organizer can do that");
     if (!state.outcome) refuse("The game is still going");
     state.outcome = null;
+    state.decided = null;
     state.status = state.turn === 0 ? "mulligan" : "playing";
     say(ctx, `${nameOf(state, seat)} reopens the game`, { kind: "override" });
     startIfReady(state);
@@ -1360,17 +1407,18 @@ const RULE_NAMES: Record<keyof TableRules, string> = {
   autoSteps: "automatic steps", consent: "changes to other players",
 };
 
-/** Token definitions live apart from deck cards, so making a token never tells whether a card is in someone's deck. */
-function storeToken(state: GameState, def: CardDef): string {
+/** Keeps a definition and returns its id. Different content under a taken id gets an id of its own, so nobody can redefine another player's card. */
+function storeDef(state: GameState, def: CardDef): string {
   for (let i = 0; ; i++) {
-    const id = `token:${def.id}${i ? `:${i}` : ""}`;
-    const stored = { ...def, id };
-    const existing = Object.hasOwn(state.defs, id) ? state.defs[id] : undefined;
-    if (existing && JSON.stringify(existing) !== JSON.stringify(stored)) continue;
-    state.defs[id] ??= stored;
-    return id;
+    const stored = i ? { ...def, id: `${def.id}:${i}` } : def;
+    if (!Object.hasOwn(state.defs, stored.id)) state.defs[stored.id] = stored;
+    else if (JSON.stringify(state.defs[stored.id]) !== JSON.stringify(stored)) continue;
+    return stored.id;
   }
 }
+
+/** Token definitions live apart from deck cards, so making a token never tells whether a card is in someone's deck. */
+const storeToken = (state: GameState, def: CardDef): string => storeDef(state, { ...def, id: `token:${def.id}` });
 
 const MAX_CARDS = 5000;
 

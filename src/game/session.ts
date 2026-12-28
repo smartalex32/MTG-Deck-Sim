@@ -26,6 +26,7 @@ interface Step {
 const HISTORY = 30;
 /** Talk around the table: undo looks past these. */
 const PASSED_OVER = new Set<Action["type"]>(["chat", "respond", "delegate", "passOrganizer"]);
+const LEAVING = new Set<Action["type"]>(["concede", "eliminate", "removeMyCards"]);
 const RANDOM = new Set<Action["type"]>(["random", "shuffle", "mulligan", "mill"]);
 
 export function createSession(initial: GameState): Session {
@@ -41,11 +42,14 @@ export function createSession(initial: GameState): Session {
   const findUndo = (seat: Seat): number | string => {
     const player = state.players[seat];
     if (!player) return "You are not seated at this table";
+    if (player.eliminated && seat !== state.organizer) return "You are out of the game. The organizer can take that back";
     let index = history.length - 1;
     const isBot = (step: Step) => state.players[step.seat].kind === "bot";
     while (index >= 0 && (PASSED_OVER.has(history[index].type) || isBot(history[index]))) index--;
     if (index < 0) return "There is nothing to undo";
     if (history[index].seat !== seat && seat !== state.organizer) return `Only ${state.players[history[index].seat].name} or the organizer can undo that`;
+    // Taking back a mistaken elimination may cost the next player the card they just drew: the same one comes again.
+    if (seat === state.organizer && LEAVING.has(history[index].type)) return index;
     for (let i = index; i < history.length; i++) {
       const after = history[i + 1]?.before ?? state;
       if (history[i].seat !== seat && !isBot(history[i]) && RANDOM.has(history[i].type)) return "Something random happened since";

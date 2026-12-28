@@ -45,7 +45,7 @@ export function mergeSame(deck: Deck): Deck {
     const key = `${entry.printingId}|${entry.oracleId}|${entry.foil}|${entry.board}`;
     const first = merged.get(key);
     movedTo.set(entry.id, first?.id ?? entry.id);
-    const note = first?.note ?? entry.note;
+    const note = [...new Set([first?.note, entry.note].filter(Boolean))].join("\n") || undefined;
     merged.set(
       key,
       first
@@ -80,6 +80,7 @@ export interface AddOptions {
   readonly board?: Board;
   readonly categories?: readonly string[];
   readonly foil?: boolean;
+  readonly id?: string;
 }
 
 /** The finish this printing can really have, closest to the one asked for. */
@@ -88,9 +89,9 @@ function finishFor(card: CardData, foil: boolean): boolean {
   return card.finishes.length > 0 && !card.finishes.includes("nonfoil");
 }
 
-export function addCard(deck: Deck, card: CardData, { qty = 1, board = "main", categories = [], foil = false }: AddOptions = {}): Deck {
+export function addCard(deck: Deck, card: CardData, { qty = 1, board = "main", categories = [], foil = false, id = newId() }: AddOptions = {}): Deck {
   const entry: DeckEntry = {
-    id: newId(),
+    id,
     name: card.name,
     oracleId: card.oracleId,
     printingId: card.id,
@@ -194,10 +195,23 @@ export function duplicateDeck(deck: Deck, name = `${deck.name} copy`): Deck {
   return { ...deck, id: newId(), name, createdAt: now, updatedAt: now };
 }
 
+/** Adds everything in `from` to a deck. A deck that has a commander keeps it. */
+export function combineDecks(into: Deck, from: Deck): Deck {
+  const led = into.entries.some((entry) => entry.board === "commander");
+  const place = (board: Board) => (led && board === "commander" ? "main" : board);
+  const known = { ...into, categories: [...into.categories, ...from.categories.filter((category) => !into.categories.some((own) => sameCategory(own.name, category.name)))] };
+  return mergeSame({
+    ...withCategories(known, from.entries.flatMap((entry) => entry.categories)),
+    entries: [...into.entries, ...from.entries.map((entry) => ({ ...entry, id: newId(), board: place(entry.board) }))],
+    unresolved: [...into.unresolved, ...from.unresolved.map((line) => ({ ...line, id: newId(), board: place(line.board) }))],
+  });
+}
+
 export function resolveUnresolved(deck: Deck, lineId: string, card: CardData): Deck {
   const line = deck.unresolved.find((item) => item.id === lineId);
   if (!line) return deck;
-  return addCard(dropUnresolved(deck, lineId), card, { qty: line.qty, board: line.board, categories: line.categories });
+  // Two tabs can fix the same line. Keeping its id makes that one card, not two.
+  return addCard(dropUnresolved(deck, lineId), card, { id: lineId, qty: line.qty, board: line.board, categories: line.categories, foil: line.foil });
 }
 
 export function dropUnresolved(deck: Deck, lineId: string): Deck {

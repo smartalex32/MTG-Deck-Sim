@@ -189,3 +189,59 @@ test("speed: far below the budget", () => {
   for (let seed = 0; seed < 5; seed++) playGame(COMMANDER_DECKS.slice(0, 4), { seed, preset: "ffa" });
   assert.ok(duel < 150 && (performance.now() - middle) / 5 < 1000);
 });
+
+const strike = card({ name: "Lightning Strike", cost: "{1}{R}", type: "Instant", text: "Lightning Strike deals 3 damage to any target." });
+
+test("burn: goes to the face when nothing is worth killing, together when it finishes, and at low life", () => {
+  for (let seed = 1; seed <= 3; seed++) {
+    const { reason, winner, perSeat } = playGame([deck("Burn", [[C.mountain, 22], [strike, 38]]), deck("Idle", [[C.forest, 60]])], { seed, maxTurns: 24 });
+    assert.deepEqual([reason, winner, perSeat[0].cardsCast], ["win", 0, 7]);
+  }
+  const state = quiet();
+  state.players[0].hand = [];
+  state.players[0].landsPlayed = 1;
+  state.players[0].life = 2; // spells that cost no life stay castable
+  state.players[1].life = 6;
+  lands(state, 0, C.mountain, 4);
+  put(state, 0, strike, "hand"); put(state, 0, strike, "hand");
+  put(state, 1, C.angel); put(state, 1, C.centaur);
+  const cast = chooseAction(viewFor(state, 0), 0, half);
+  assert.deepEqual(cast?.type === "cast" && cast.targets, [{ kind: "seat", seat: 1 }], "two together are lethal");
+  state.players[1].life = 7;
+  const kill = chooseAction(viewFor(state, 0), 0, half);
+  assert.equal(kill?.type === "cast" && kill.targets?.[0].kind, "card", "otherwise it takes the creature");
+});
+
+test("a wide attack goes past a lone blocker, but not into a losing race", () => {
+  const state = quiet();
+  state.players[0].hand = [];
+  state.players[0].landsPlayed = 1;
+  for (let i = 0; i < 5; i++) put(state, 0, C.elf);
+  put(state, 1, C.centaur);
+  const attack = () => { const action = chooseAction(viewFor(state, 0), 0, half); return action?.type === "declareAttackers" ? action.attacks.length : 0; };
+  must(state, 0, { type: "setPhase", phase: "combat" });
+  assert.ok(attack() >= 4);
+  // Three more hitters that are tapped now swing back for the win.
+  for (let i = 0; i < 3; i++) put(state, 1, C.centaur, "battlefield", { tapped: true });
+  state.players[0].life = 6;
+  assert.ok(attack() < 4);
+});
+
+test("two blockers team up on what neither can stop alone", () => {
+  const state = table("duel", { kinds: ["human", "bot"] });
+  const wurm = put(state, 0, C.wurm);
+  put(state, 1, C.centaur); put(state, 1, C.centaur);
+  must(state, 0, { type: "declareAttackers", attacks: [{ card: wurm.id, target: { kind: "seat", seat: 1 } }] });
+  const block = chooseAction(viewFor(state, 1), 1, half);
+  assert.equal(block?.type === "declareBlockers" && block.blocks.length, 2);
+});
+
+test("bots count what X stands for", () => {
+  const state = quiet();
+  state.players[0].hand = [];
+  state.players[0].landsPlayed = 1;
+  put(state, 0, card({ name: "Boss", type: "Creature — Goblin", pt: "3/3", text: "{T}: Create X 1/1 red Goblin creature tokens, where X is the number of Goblins you control." }));
+  put(state, 0, C.goblin);
+  for (let i = 0; i < 3; i++) playBotStep(state, applyInPlace, half);
+  assert.equal(state.players[0].battlefield.length, 4);
+});

@@ -2,7 +2,7 @@
 import { isPrintingId } from "../cards/scryfall.ts";
 import type { Board, Deck, DeckEntry, UnresolvedLine } from "./types.ts";
 import { isObject } from "./json.ts";
-import { createDeck, mergeSame, newId } from "./model.ts";
+import { createDeck, mergeSame } from "./model.ts";
 
 export const LEGACY_KEY = "decklab.commander.drafts.v1";
 
@@ -10,7 +10,7 @@ const BOARD: Readonly<Record<string, Board>> = { commander: "commander", mainboa
 const objects = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
 const boardOf = (raw: Record<string, unknown>): Board => (raw.commander === true ? "commander" : (BOARD[String(raw.section)] ?? "main"));
 
-function convertCard(raw: Record<string, unknown>): (DeckEntry | UnresolvedLine)[] {
+function convertCard(raw: Record<string, unknown>, newId: () => string): (DeckEntry | UnresolvedLine)[] {
   const name = String(raw.name ?? "");
   const oracleId = /^scryfall-(.+)$/.exec(String(raw.gameplayId))?.[1];
   const base = { board: boardOf(raw), categories: [] };
@@ -22,7 +22,9 @@ function convertCard(raw: Record<string, unknown>): (DeckEntry | UnresolvedLine)
 }
 
 function convertDraft(raw: Record<string, unknown>): Deck {
-  const items = objects(raw.cards).flatMap(convertCard);
+  let count = 0;
+  const newId = () => `${String(raw.id)}-${(count += 1)}`;
+  const items = objects(raw.cards).flatMap((card) => convertCard(card, newId));
   const updatedAt = typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString();
   const lines = objects(raw.unresolvedEntries)
     .filter((entry) => entry.removed !== true)
@@ -44,11 +46,7 @@ function convertDraft(raw: Record<string, unknown>): Deck {
   });
 }
 
-/** Keeps the old deck ids, so converting twice gives the same decks. */
+/** Converting twice gives the same ids, so two tabs that both do it end up with one deck and not with double the cards. Throws when the text is not readable. */
 export function readLegacyDecks(json: string | null): Deck[] {
-  try {
-    return objects(JSON.parse(json ?? "[]")).filter((raw) => typeof raw.id === "string" && raw.id && Array.isArray(raw.cards)).map(convertDraft);
-  } catch {
-    return [];
-  }
+  return objects(JSON.parse(json ?? "[]")).filter((raw) => typeof raw.id === "string" && raw.id && Array.isArray(raw.cards)).map(convertDraft);
 }

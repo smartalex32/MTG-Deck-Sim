@@ -31,8 +31,8 @@ const COUNT = "(?:an?|one|two|three|four|five|six|seven|ten|x|\\d+|that many|car
 const PATTERNS: Readonly<Record<Role, readonly RegExp[]>> = {
   "Board wipe": [
     new RegExp(`(?:destroy|exile) (?:all|each) (?:[\\w-]+,? ){0,6}?${PERMANENT}(?! cards?)`),
-    /(?:all|each) (?:other |non\w+ |nontoken )*creatures? gets? -/,
-    /damage to each (?:other )?(?:[\w-]+ ){0,2}creature/,
+    /(?:all|each) (?:other |non\w+ |nontoken )*creatures? gets? -|creatures your opponents control get -\S+\/-/,
+    /damage (?:equal to its power )?to each (?:other )?(?:[\w-]+ ){0,2}creature/,
     /return (?:all|each) (?:[\w-]+,? ){0,4}(?:permanents?|creatures?)[^.]* to (?:their|its) owner/,
     /sacrifices? (?:all|the rest)\b/,
     /each player [^.]*sacrifices (?:\w+ )?(?:creatures|permanents)/,
@@ -58,10 +58,11 @@ const PATTERNS: Readonly<Record<Role, readonly RegExp[]>> = {
   Ramp: [
     new RegExp(`search your library for [^.]*\\b${LAND}\\b[^.]*onto the battlefield`),
     /put (?:an?|up to \w+) (?:[\w-]+ )?land cards? from [^.]*onto the battlefield/,
+    new RegExp(`search your library for [^.]*\\b${LAND}\\b cards?[^.]*into your hand`),
     /if it's a land card,[^.]*onto the battlefield/,
     /play (?:an|two|three|up to \w+) additional lands?/,
     /create [^.]*treasure token/,
-    /spells you cast (?:[\w' -]+ )?cost \{\d\} less/,
+    /spells you cast (?:[\w' -]+ )?cost \{\d\} less|spells of the chosen type cost \{\d\} less/,
     /whenever [^.]*tap[^.]* for mana,[^.]* adds?/,
   ],
   "Card draw": [
@@ -69,10 +70,12 @@ const PATTERNS: Readonly<Record<Role, readonly RegExp[]>> = {
     /(?:target player|each player)[^.]* draws/,
     /exile the top [^.]*of your library[^]*?you may (?:play|cast)/,
     /(?:look at|reveal) the top [^]*?(?:put|puts) [^.]*into your hand/,
+    /(?:cast|play) [^.]*from the top of your library/,
+    /exile the top card of your library face down\. put that card into your hand/,
   ],
   Recursion: [
     /return (?!this card)[^.]*cards? (?:with [^.]*)?(?:from|in) (?:your|a|target player's) graveyard/,
-    /put (?:target|all|a|any|up to)[^.]*cards? from (?:a|your|each player's) graveyards? onto/,
+    /put (?:target|all|a|any|up to)[^.]*cards? from (?:a|your|all|each player's) graveyards? onto/,
     /creature cards? in (?:your|a) graveyard[^]*(?:return|put) [^.]*(?:onto|to) the battlefield/,
     /(?:cast|play) (?!this)[^.]* from your graveyard/,
     /cards? in your graveyard (?:gains?|has|have) (?:flashback|escape|unearth)/,
@@ -82,18 +85,23 @@ const PATTERNS: Readonly<Record<Role, readonly RegExp[]>> = {
     /exile (?:target player's|target opponent's|each opponent's|all|each player's|that player's|any number of target players') graveyards?/,
     /exile (?:up to \w+ |any number of )?(?:target|all|each|another target)[^.]*cards? from (?!your)[^.]*graveyards?/,
     /exiles? (?:a|all) cards? from (?:their|a|all) graveyards?/,
-    /would be put into (?:a|an opponent's|their) graveyard[^.]*exile (?:it|that card) instead/,
+    /would be put into (?:a|an opponent's|their) graveyard[^.]*(?:exile (?:it|that card) instead|instead exile it)/,
     /(?:can't cast spells|cards|creature cards) (?:from|in) graveyards[^.]*(?:libraries|can't)/,
   ],
   "Token maker": [
     /\bcreate [^.]*creature tokens?/,
     /\bcreate [^.]*tokens? that(?:'s| are|'re) (?:a )?cop(?:y|ies)/,
+    /create[^.]* tokens[^.]*twice that many/,
     /\bpopulate\b|\bamass\b|\bfabricate\b|\bincubate\b/,
   ],
   Protection: [
     /(?:creatures?|permanents?|you|commanders?|it|they|target [^.]*|artifacts?|other [^.]*) (?:you control |each )?(?:gains?|have|has)\b[^.]*\b(?:hexproof|indestructible|protection from|shroud|ward)\b/,
     /(?:permanents?|creatures?) you control phase out|target [^.]*you control[^.]* phases? out/,
     /prevent all (?:combat )?damage/,
+    /(?:equipped|enchanted) creature [^.]*\bhas [^.]*\b(?:hexproof|indestructible|protection from|shroud|ward)\b/,
+    /can't attack you\b[^.]*unless|no more than \w+ creatures? can attack/,
+    /change the target of target [^.]*(?:spell|ability)|new targets for target [^.]*(?:spell|ability)/,
+    /your opponents can't cast (?:[\w-]+ )?spells|spells you control can't be countered/,
     /exile (?:up to one )?target (?:[\w-]+ )?(?:creature|permanent) you (?:control|own)[^]*return (?:it|that card|them)/,
   ],
   Sacrifice: [
@@ -104,9 +112,9 @@ const PATTERNS: Readonly<Record<Role, readonly RegExp[]>> = {
   Burn: [
     /damage divided [^.]*among [^.]*targets/,
     /damage[^.]* to (?:any (?:other )?target|(?:target|each|that) (?:player|opponent)|its controller|each of (?:your|their) opponents)/,
-    /(?:each|target) (?:opponent|player) loses (?:\w+) life/,
+    /(?:each|target) (?:opponent|player) loses (?:that much|\w+) life/,
   ],
-  Lifegain: [/(?<!controller )\byou gain (?:\w+ )+?life|gain life equal/],
+  Lifegain: [/(?<!controller )\byou gain (?:\w+ )+?life|gain life equal|creatures? [^.]*(?:has|have|gains?) [^.]*lifelink/],
 };
 
 const cache = new WeakMap<CardData, readonly Role[]>();

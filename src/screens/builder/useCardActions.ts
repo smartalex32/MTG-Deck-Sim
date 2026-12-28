@@ -11,7 +11,7 @@ const NONE: ReadonlySet<string> = new Set();
 
 /** Selection, keyboard and menus shared by every card on the page. */
 export function useCardActions(root: RefObject<HTMLElement | null>, options: {
-  deck: Deck; edit: Edit; openSheet: (sheet: { entry?: string; card?: CardData }) => void; openMenu: (id: string, anchor: MenuAnchor) => void; categorise: (ids: readonly string[]) => void;
+  deck: Deck; edit: Edit; openSheet: (sheet: { entry?: string; card?: CardData }) => void; openMenu: (id: string, anchor: MenuAnchor) => void; categorize: (ids: readonly string[]) => void;
 }) {
   const [selection, setSelection] = useState<ReadonlySet<string>>(NONE);
   const last = useRef<string | null>(null);
@@ -33,9 +33,12 @@ export function useCardActions(root: RefObject<HTMLElement | null>, options: {
     const actions: Actions = {
       edit: (change, message) => latest.current.edit(change, message),
       openEntry: (entry) => latest.current.openSheet({ entry }),
-      openCard: (card) => latest.current.openSheet({ card }),
+      openCard: (card) => {
+        const entry = latest.current.deck.entries.find((item) => item.oracleId === card.oracleId && item.board !== "maybe");
+        latest.current.openSheet(entry ? { entry: entry.id } : { card });
+      },
       menu: (id, anchor) => latest.current.openMenu(id, anchor),
-      categorise: (ids) => latest.current.categorise(ids),
+      categorize: (ids) => latest.current.categorize(ids),
       selectMany: (ids) => setSelection((old) => new Set([...old, ...ids])),
       select: (id, range) => {
         const order = tiles().map((tile) => tile.dataset.entry!);

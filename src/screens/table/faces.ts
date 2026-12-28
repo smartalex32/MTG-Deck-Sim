@@ -33,6 +33,9 @@ function look(def: CardDef) {
   }, () => { /* offline: the card keeps its text face */ });
 }
 
+/** Split and adventure cards show every part in one picture. */
+export const onePicture = (def: CardDef) => def.faces.length > 1 && def.faces.every((face, i) => i === 0 || !face.image);
+
 export function pictured(def: CardDef, index: number): CardFace {
   const face = def.faces[index] ?? def.faces[0];
   if (face.image) return face;

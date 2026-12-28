@@ -299,6 +299,10 @@ export function unresolvedLine(line: ParsedLine, miss: CardMiss | undefined): Un
     categories: line.categories,
     reason: line.error ? "invalid" : (miss?.reason ?? "unknown"),
     suggestions: miss?.suggestions ?? [],
+    ...(line.set && { set: line.set }),
+    ...(line.collectorNumber && { collectorNumber: line.collectorNumber }),
+    ...(line.printingId && { printingId: line.printingId }),
+    ...(line.foil && { foil: true }),
   };
 }
 
@@ -339,12 +343,13 @@ export async function buildDeck(parsed: ParsedDeck, store: CardStore, options: B
 export async function retryOffline(deck: Deck, store: CardStore): Promise<Deck> {
   const waiting = deck.unresolved.filter((line) => line.reason === "offline" && line.query.trim());
   if (!waiting.length) return deck;
-  const { matches, notFound } = await store.resolveNames(waiting.map((line) => ({ name: line.query })));
+  const lines = new Map(waiting.map((line): [UnresolvedLine, ParsedLine] => [line, { ...line, line: 0, name: line.query, foil: line.foil ?? false }]));
+  const found = await resolveLines([...lines.values()], store);
   let next = deck;
-  for (const line of waiting) {
-    const match = matches.find((item) => item.ref.name === line.query);
-    const miss = notFound.find((item) => item.ref.name === line.query);
-    if (match) next = resolveUnresolved(next, line.id, match.card);
+  for (const [line, parsed] of lines) {
+    const card = found.card(parsed);
+    const miss = found.miss(parsed);
+    if (card) next = resolveUnresolved(next, line.id, card);
     else if (miss && miss.reason !== "offline")
       next = { ...next, unresolved: next.unresolved.map((item) => (item.id === line.id ? { ...item, reason: miss.reason, suggestions: miss.suggestions } : item)) };
   }

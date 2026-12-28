@@ -3,12 +3,18 @@ import type { KvBackend } from "../cards/kv.ts";
 import { indexedDbKv, memoryKv } from "../cards/kv.ts";
 import { PRESETS } from "../game/presets.ts";
 import { parseSaved } from "../game/session.ts";
-import type { PresetId } from "../game/types.ts";
-import type { LobbyState, Room } from "./room.ts";
+import type { ConsentRequest, GameCard, GameState, LogEntry, PlayerState, PresetId, StackItem, TableRules } from "../game/types.ts";
+import { PHASES } from "../game/types.ts";
+import { viewFor } from "../game/view.ts";
+import { sha256 } from "./hash.ts";
+import type { Check, ShapeOf } from "./protocol.ts";
+import { bool, cardDef, has, int, isCode, isRecord, list, newCode, oneOf, opt, str } from "./protocol.ts";
+import type { LobbyChat, LobbyState, Room, RoomSeat } from "./room.ts";
+import { OLD_CODES } from "./room.ts";
 
 export interface SavedGame {
   readonly app: "decklab-game";
-  readonly schema: 1;
+  readonly schema: 2;
   readonly savedAt: string;
   readonly room: Room;
   /** What the session's serialize() returned. Null while still in the lobby. */
@@ -26,6 +32,128 @@ export interface SavedGameSummary {
   readonly savedAt: string;
 }
 
+export const summarize = (room: Room, state: GameState | null, savedAt: string): SavedGameSummary => ({
+  id: room.id,
+  code: room.codes[0],
+  preset: room.preset,
+  status: !state ? "lobby" : state.status === "finished" ? "finished" : "playing",
+  turn: state?.turn ?? 0,
+  players: room.seats.filter((seat) => seat.kind !== "open").map((seat) => ({ name: seat.name, deckName: seat.deck?.name ?? null, bot: seat.kind === "bot" })),
+  savedAt,
+});
+
+/* ---------- reading what was stored ---------- */
+
+const orNull = (check: Check): Check => (value) => value === null || check(value);
+const code: Check = (value) => typeof value === "string" && isCode(value);
+const date: Check = (value) => typeof value === "string" && !Number.isNaN(Date.parse(value));
+/** Whole ids only: the store finds games by how their key starts. */
+const id: Check = (value) => typeof value === "string" && /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/.test(value);
+const preset: Check = (value) => typeof value === "string" && Object.hasOwn(PRESETS, value);
+const key: Check = (value) => typeof value === "string" && /^[\da-f]{64}$/.test(value);
+const total = int(0, 1_000_000_000);
+
+const summaryShape: ShapeOf<SavedGameSummary> = {
+  id, code, preset, savedAt: date,
+  status: oneOf("lobby", "playing", "finished"),
+  turn: total,
+  players: list(has({ name: str(200), deckName: orNull(str(200)), bot: bool }), 6),
+};
+const rules: ShapeOf<TableRules> = {
+  life: total, poison: total, commanderDamage: total, startingHand: total, freeMulligan: bool, autoSteps: bool, consent: oneOf("ask", "trust"),
+};
+const cards = list(has({ card: has(cardDef), qty: int(1, 1_000) }), 5_000);
+const seat: ShapeOf<RoomSeat> = {
+  kind: oneOf("open", "human", "bot"),
+  name: str(200),
+  key: orNull(key),
+  deck: orNull(has({ deckId: str(80), name: str(200), commanders: cards, main: cards, side: cards, warnings: list(str(2_000), 1_000) })),
+  ready: bool,
+  standIn: orNull(oneOf("bot", "player")),
+};
+const chat: ShapeOf<LobbyChat> = { seat: orNull(int(0, 5)), name: str(200), text: str(1_000) };
+const roomShape: ShapeOf<Room> = {
+  id, preset, rules: has(rules),
+  codes: (value) => list(code, OLD_CODES + 1)(value) && (value as unknown[]).length > 0,
+  seats: list(has(seat), 6),
+  local: list(key, 6),
+  locked: bool,
+  gameId: orNull(str(80)),
+  fastBots: bool,
+  chat: list(has(chat), 50),
+};
+
+const any = str(10_000);
+const each = (check: Check): Check => (value) => isRecord(value) && Object.values(value).every(check);
+const number: Check = (value) => typeof value === "number";
+const ids = list(any, 10_000);
+
+/** The game itself, for this many players. A field of the wrong kind would only fail later, in the middle of a turn. */
+function stateShape(players: number): Record<string, Check> {
+  const seat = int(0, players - 1);
+  const seats = list(seat, players);
+  const card: ShapeOf<GameCard> = {
+    id: any, defId: any, owner: seat, controller: seat, zone: oneOf("library", "hand", "battlefield", "graveyard", "exile", "command", "stack"),
+    face: total, faceDown: bool, tapped: bool, counters: each(number), damage: number, sinceTurn: number, attachedTo: orNull(any), isCommander: bool, isToken: bool,
+    commanderCasts: number, attacking: orNull(has({ kind: oneOf("seat", "card") })), blocking: orNull(any), blocked: opt(bool), pumpP: number, pumpT: number,
+    revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, note: any, order: number,
+  };
+  const player: ShapeOf<PlayerState> = {
+    seat, name: any, kind: oneOf("human", "bot"), team: orNull(number), deckName: any, houseRule: bool, life: number, poison: number, counters: each(number), mana: each(number),
+    commanderDamage: each(number), landsPlayed: number, mulligans: number, kept: bool, eliminated: bool, drewEmpty: opt(bool), cleanupPending: bool, connected: bool, delegate: orNull(seat),
+    library: ids, hand: ids, graveyard: ids, exile: ids, command: ids, battlefield: ids,
+  };
+  const item: ShapeOf<StackItem> = {
+    id: any, kind: oneOf("spell", "ability"), controller: seat, cardId: orNull(any), text: any, targets: list(has({ kind: oneOf("card", "seat", "stack") }), 100),
+    x: opt(number), defId: opt(any), face: opt(total), holds: seats, oks: seats,
+  };
+  const request: ShapeOf<ConsentRequest> = { id: any, from: seat, to: seat, summary: any, action: has({ type: any }) };
+  const entry: ShapeOf<LogEntry> = {
+    seq: number, seat: orNull(seat), turn: number, text: any, kind: oneOf("action", "turn", "chat", "notice", "override"), visibleTo: orNull(seats), publicText: opt(any), cardId: opt(any),
+  };
+  const outcome = opt(orNull(has({ kind: oneOf("win", "draw"), seats, text: any })));
+  const state: ShapeOf<GameState> = {
+    schema: oneOf(1), id: any, preset, rules: has(rules), status: oneOf("mulligan", "playing", "finished"), revision: total, turn: total, active: seat, phase: oneOf(...PHASES),
+    combatStep: orNull(oneOf("attackers", "blockers", "damage")), blocksDone: seats, players: list(has(player), players), cards: each(has(card)),
+    // Tokens get longer ids than the cards people bring.
+    defs: each(has({ ...cardDef, id: any, oracleId: any })), stack: list(has(item), 10_000), requests: list(has(request), 1_000), log: list(has(entry), 100_000),
+    outcome, decided: outcome, searching: orNull(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any }))), drawnTurn: opt(number), rng: number,
+  };
+  return state;
+}
+
+/** Whether a game can be played on: right kinds of values, and everything it refers to exists. */
+function playable(state: GameState): boolean {
+  if (!has(stateShape(state.players.length))(state)) return false;
+  try {
+    return state.players.every(({ seat }, index) => seat === index && viewFor(state, seat)) && state.stack.every(({ kind, cardId }) => kind === "ability" || state.cards[cardId!]);
+  } catch {
+    return false;
+  }
+}
+
+/** Schema 1 kept the seats' secrets themselves instead of their hashes. */
+function upgrade(game: unknown): unknown {
+  if (!isRecord(game) || game.schema !== 1) return game;
+  const old = game as { room: { local: string[]; seats: { secret: string | null }[] } };
+  const seats = old.room.seats.map(({ secret, ...rest }) => ({ ...rest, key: secret && sha256(secret) }));
+  return { ...game, schema: 2, room: { ...old.room, seats, local: old.room.local.map(sha256) } };
+}
+
+/** Checks a save file from outside. Its summary is made anew, so the list shows what is really in it. */
+function readFile(file: unknown): SavedGame | null {
+  const { room, session, savedAt } = upgrade(file) as SavedGame;
+  if (!has(roomShape)(room) || !date(savedAt)) return null;
+  const { minSeats, maxSeats } = PRESETS[room.preset];
+  if (room.seats.length < minSeats || room.seats.length > maxSeats) return null;
+  if (!room.local.every((own) => room.seats.some((each) => each.key === own))) return null;
+  const state = session === null ? null : parseSaved(session);
+  if (session !== null && (!state || state.preset !== room.preset || state.players.length !== room.seats.length || !playable(state) || room.seats.some(({ kind }) => kind === "open"))) return null;
+  return { app: "decklab-game", schema: 2, savedAt, room, session, summary: summarize(room, state, savedAt) };
+}
+
+/* ---------- storage ---------- */
+
 export interface GameStore {
   list(): Promise<SavedGameSummary[]>;
   load(id: string): Promise<SavedGame | null>;
@@ -39,12 +167,13 @@ const INDEX = "index";
 export function gameStore(kv: Promise<KvBackend>): GameStore {
   return {
     async list() {
-      const all = (await (await kv).all(INDEX)) as SavedGameSummary[];
+      // One damaged entry must not hide the others.
+      const all = (await (await kv).all(INDEX)).filter(has(summaryShape)) as SavedGameSummary[];
       return all.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
     },
     async load(id) {
-      const [game] = (await (await kv).all(GAMES, id)) as SavedGame[];
-      return game ?? null;
+      const [game] = await (await kv).all(GAMES, id);
+      return (upgrade(game) as SavedGame | undefined) ?? null;
     },
     async save(game) {
       const key = game.room.id;
@@ -82,33 +211,31 @@ export function holdGame(id: string): Promise<(() => void) | null> {
 export const listSavedGames = (store = defaultStore()): Promise<SavedGameSummary[]> => store.list();
 export const deleteGame = (id: string, store = defaultStore()): Promise<void> => store.delete(id);
 
-/** The save file as text. It contains every hidden card and all seat links: keep it private. */
+/** The save file as text. It contains every hidden card: keep it private. */
 export async function exportGame(id: string, store = defaultStore()): Promise<string> {
   const game = await store.load(id);
   if (!game) throw new Error("That game is no longer saved here.");
   return JSON.stringify(game);
 }
 
-function isWhole({ room, session, summary }: SavedGame): boolean {
-  return (
-    typeof room?.id === "string" && room.id !== "" && Object.hasOwn(PRESETS, room.preset) && !!room.rules &&
-    [room.codes, room.seats, room.local, room.chat, summary?.players].every(Array.isArray) &&
-    summary.id === room.id && typeof summary.savedAt === "string" &&
-    (session === null || parseSaved(session) !== null)
-  );
-}
-
-/** Stores a save file and returns its game id for resumeGame. */
+/** Stores a save file and returns its game id for resumeGame. A game that is already here stays as it is. */
 export async function importGame(text: string, store = defaultStore()): Promise<string> {
+  let file: unknown;
   let game: SavedGame | null = null;
   try {
-    game = JSON.parse(text) as SavedGame;
+    file = JSON.parse(text);
+    if (isRecord(file) && file.app === "decklab-game") game = readFile(file);
   } catch {
     // Reported below.
   }
-  if (game?.app !== "decklab-game") throw new Error("This is not a DeckLab game file.");
-  if (game.schema !== 1) throw new Error("This game file is from a newer version of DeckLab.");
-  if (!isWhole(game)) throw new Error("This game file is damaged.");
+  if (!isRecord(file) || file.app !== "decklab-game") throw new Error("This is not a DeckLab game file.");
+  if (typeof file.schema === "number" && file.schema > 2) throw new Error("This game file is from a newer version of DeckLab.");
+  if (!game) throw new Error("This game file is damaged.");
+  if (await store.load(game.room.id)) {
+    // A code of its own, so both can be open. Players still find their seat under the old one.
+    const [id, code] = [crypto.randomUUID(), newCode()];
+    game = { ...game, room: { ...game.room, id, codes: [code, ...game.room.codes].slice(0, OLD_CODES + 1) }, summary: { ...game.summary, id, code } };
+  }
   await store.save(game);
   return game.room.id;
 }

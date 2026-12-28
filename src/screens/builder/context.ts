@@ -16,9 +16,16 @@ export interface Actions {
   /** Click on a card: selects while a selection is going on, otherwise opens it. */
   press: (id: string, event: { shiftKey: boolean; metaKey: boolean; ctrlKey: boolean }) => void;
   key: (id: string, event: React.KeyboardEvent<HTMLElement>) => void;
-  categorise: (ids: readonly string[]) => void;
+  categorize: (ids: readonly string[]) => void;
 }
-export interface Builder { deck: Deck; actions: Actions }
+export interface Builder {
+  deck: Deck; actions: Actions;
+  /** Keys of the groups that are folded away. */
+  collapsed: ReadonlySet<string>;
+  onCollapse: (key: string) => void;
+  /** Points the quick add field at a category. */
+  onAddTo: (category: string) => void;
+}
 
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => use(BuilderContext)!;

@@ -1,6 +1,6 @@
 import { COLORS, type CardData, type CardFace, type Color, type Legality, type ManaKind, type Rarity, type RelatedToken } from "./types.ts";
 import { colorsOf } from "./mana.ts";
-import { collapseName, isCloseName, nameKey } from "./names.ts";
+import { closestNames, collapseName, isCloseName, nameKey } from "./names.ts";
 
 const API = "https://api.scryfall.com";
 const BATCH = 75;
@@ -279,6 +279,14 @@ export function createScryfall(options: ScryfallOptions = {}) {
     return ((await response.json()) as { data: string[] }).data;
   }
 
+  let names: Promise<readonly string[]> | null = null;
+  /** Every card name, about 250 kB, asked for once and only when a name is not found. */
+  const allNames = () =>
+    (names ??= request("/catalog/card-names").then(async (response) => ((await response.json()) as { data?: string[] }).data ?? []).catch((error: unknown) => {
+      names = null;
+      throw error;
+    }));
+
   async function fetchByIds(ids: readonly string[], signal?: AbortSignal): Promise<{ cards: CardData[]; notFound: string[] }> {
     const unique = [...new Set(ids)];
     const cards: CardData[] = [];
@@ -353,11 +361,9 @@ export function createScryfall(options: ScryfallOptions = {}) {
             return;
           }
           reason = body.type === "ambiguous" ? "ambiguous" : "unknown";
-          // A misspelled ending is common, so fall back to what the first word can complete to.
-          suggestions = await autocomplete(ref.name, signal);
-          if (!suggestions.length) suggestions = await autocomplete(ref.name.trim().split(/[\s,]/)[0]!, signal);
+          suggestions = closestNames(collapseName(ref.name), await allNames().catch(() => []));
         });
-      if (!done.has(ref)) misses.push({ ref, reason: offline && !suggestions.length ? "offline" : reason, suggestions: suggestions.slice(0, 8) });
+      if (!done.has(ref)) misses.push({ ref, reason: offline && !suggestions.length ? "offline" : reason, suggestions });
     }
 
     await attempt(async () => {

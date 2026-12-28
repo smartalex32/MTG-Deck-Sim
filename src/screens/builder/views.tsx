@@ -7,8 +7,8 @@ import { Mana, useCardPreview, useMedia, useSize } from "../../ui/index.tsx";
 import { CardTile, describeEntry } from "./CardTile.tsx";
 import { useBuilder, type Actions } from "./context.ts";
 import { autoCategory, entryPrice, money } from "./edits.ts";
-import { GroupHead } from "./GroupHead.tsx";
-import { layoutColumns, type Group, type Item, type SortBy } from "./grouping.ts";
+import { GroupBody, GroupHead } from "./GroupHead.tsx";
+import { groupKey, placeGroups, type Group, type Item, type Placement, type SortBy } from "./grouping.ts";
 
 export interface ViewProps {
   groups: readonly Group[];
@@ -16,6 +16,8 @@ export interface ViewProps {
   selected: ReadonlySet<string>;
   highlight: ReadonlySet<string> | null;
   issues: ReadonlySet<string>;
+  /** Only some cards are shown for now. */
+  filtered: boolean;
 }
 const GAP = 16;
 const dropKey = (group: Group) => `${group.board}|${group.name}`;
@@ -29,7 +31,9 @@ function Tiles({ items, selected, highlight, issues, className }: { items: reado
   );
 }
 
-export function StacksView({ groups, size, ...rest }: ViewProps) {
+export function StacksView({ groups, size, filtered, ...rest }: ViewProps) {
+  const { collapsed } = useBuilder();
+  const placement = useRef<Placement>(undefined);
   const ref = useRef<HTMLDivElement>(null);
   const { width } = useSize(ref);
   const coarse = useMedia("(pointer: coarse)");
@@ -37,15 +41,18 @@ export function StacksView({ groups, size, ...rest }: ViewProps) {
   const cardWidth = (width - GAP * (columns - 1)) / columns;
   const cardHeight = cardWidth * (680 / 488);
   const strip = Math.max(cardWidth * 0.165, coarse ? 36 : 0);
-  const heightOf = (group: Group) => 60 + (group.items.length ? (group.items.length - 1) * strip + cardHeight : 64);
+  const heightOf = (group: Group) => 60 + (group.items.length && !collapsed.has(groupKey(group)) ? (group.items.length - 1) * strip + cardHeight : 64);
+  const placed = placeGroups(groups, columns, heightOf, filtered ? undefined : placement.current);
+  // A passing filter or cards that are still loading must not decide where groups stay.
+  if (width > 0 && !filtered && !groups.some((group) => group.name === "Loading")) placement.current = placed;
   return (
     <div ref={ref} className="db-stacks" style={{ "--strip": `${strip}px`, "--card-h": `${cardHeight}px` } as CSSProperties}>
-      {width > 0 && layoutColumns(groups, columns, heightOf).map((column, index) => (
+      {width > 0 && Array.from({ length: columns }, (_, index) => (
         <div key={index} className="db-column">
-          {column.map((group) => (
+          {groups.filter((group) => placed.at.get(groupKey(group)) === index).map((group) => (
             <section key={dropKey(group)} className="db-group" data-drop={dropKey(group)} aria-label={`${group.name}, ${group.count} cards`}>
               <GroupHead group={group} />
-              {group.items.length ? <Tiles className="db-stack" items={group.items} {...rest} /> : <p className="db-hint small">Drag cards here</p>}
+              <GroupBody group={group}><Tiles className="db-stack" items={group.items} {...rest} /></GroupBody>
             </section>
           ))}
         </div>
@@ -54,13 +61,13 @@ export function StacksView({ groups, size, ...rest }: ViewProps) {
   );
 }
 
-export function GridView({ groups, size, ...rest }: ViewProps) {
+export function GridView({ groups, size, filtered: _, ...rest }: ViewProps) {
   return (
     <div className="db-grids" style={{ "--card-w": `${size}px` } as CSSProperties}>
       {groups.map((group) => (
         <section key={dropKey(group)} className="db-group" data-drop={dropKey(group)} aria-label={`${group.name}, ${group.count} cards`}>
           <GroupHead group={group} />
-          {group.items.length ? <Tiles className="db-grid" items={group.items} {...rest} /> : <p className="db-hint small">Drag cards here</p>}
+          <GroupBody group={group}><Tiles className="db-grid" items={group.items} {...rest} /></GroupBody>
         </section>
       ))}
     </div>
@@ -88,11 +95,10 @@ export function ListView({ groups, selected, highlight, issues, sort, down, onSo
       {groups.map((group) => (
         <div key={dropKey(group)} role="rowgroup" className="db-group" data-drop={dropKey(group)} aria-label={group.name}>
           <GroupHead group={group} />
-          {group.items.map((item) => (
+          <GroupBody group={group}>{group.items.map((item) => (
             <Row key={item.entry.id} item={item} price={money(entryPrice(item.entry, item.card, currency), currency)} selected={selected.has(item.entry.id)}
               dim={highlight !== null && !highlight.has(item.entry.id)} issue={issues.has(item.entry.id)} actions={actions} bind={preview.bind} />
-          ))}
-          {!group.items.length && <p className="db-hint small">Drag cards here</p>}
+          ))}</GroupBody>
         </div>
       ))}
       {preview.node}
@@ -134,14 +140,14 @@ export function Stepper({ qty, name, onChange }: { qty: number; name: string; on
   );
 }
 
-export function TextView({ groups, selected, highlight }: ViewProps) {
+export function TextView({ groups, selected, highlight, issues }: ViewProps) {
   const { actions } = useBuilder();
   const preview = useCardPreview();
   const line = (entry: DeckEntry, item: Item) => (
-    <li key={entry.id} data-dim={(highlight !== null && !highlight.has(entry.id)) || undefined} data-selected={selected.has(entry.id) || undefined}
+    <li key={entry.id} data-issue={issues.has(entry.id) || undefined} data-dim={(highlight !== null && !highlight.has(entry.id)) || undefined} data-selected={selected.has(entry.id) || undefined}
       onContextMenu={(event) => { event.preventDefault(); actions.menu(entry.id, { x: event.clientX, y: event.clientY }); }}>
-      <button type="button" data-entry={entry.id} data-drag={entry.id} aria-label={describeEntry(entry)} {...preview.bind(item.card?.faces[0])} onClick={(event) => actions.press(entry.id, event)} onKeyDown={(event) => actions.key(entry.id, event)}>
-        <span className="num muted">{entry.qty}</span><span className="truncate">{entry.name}</span></button>
+      <button type="button" data-entry={entry.id} data-drag={entry.id} aria-label={`${describeEntry(entry)}${issues.has(entry.id) ? ", needs attention" : ""}`} {...preview.bind(item.card?.faces[0])} onClick={(event) => actions.press(entry.id, event)} onKeyDown={(event) => actions.key(entry.id, event)}>
+        <span className="num muted">{entry.qty}</span><span className="truncate">{entry.name}</span>{issues.has(entry.id) && <TriangleAlert className="db-warn" />}{item.card && <Mana cost={item.card.faces[0].manaCost} />}</button>
     </li>
   );
   return (
@@ -149,7 +155,7 @@ export function TextView({ groups, selected, highlight }: ViewProps) {
       {groups.map((group) => (
         <section key={dropKey(group)} className="db-group" data-drop={dropKey(group)} aria-label={`${group.name}, ${group.count} cards`}>
           <GroupHead group={group} />
-          {group.items.length ? <ul>{group.items.map((item) => line(item.entry, item))}</ul> : <p className="db-hint small">Drag cards here</p>}
+          <GroupBody group={group}><ul>{group.items.map((item) => line(item.entry, item))}</ul></GroupBody>
         </section>
       ))}
       {preview.node}

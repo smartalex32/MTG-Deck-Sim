@@ -17,20 +17,24 @@ export type ExportFormat = keyof typeof EXPORT_FORMATS;
 export interface ExportOptions {
   /** Include the maybeboard where the format has one. Default true. */
   readonly maybe?: boolean;
+  /** Plain text only: write lines without a card exactly as they came in, for editing. */
+  readonly raw?: boolean;
 }
 
-type Line = { readonly qty: number; readonly name: string; readonly entry?: DeckEntry; readonly card?: CardData; readonly categories: readonly string[] };
+type Line = { readonly qty: number; readonly name: string; readonly entry?: DeckEntry; readonly card?: CardData; readonly categories: readonly string[]; readonly raw?: string };
 
-const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+export const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+/** What stands for a line without a card while editing as text. */
+export const asTyped = (line: UnresolvedLine) => oneLine(line.raw) || (oneLine(line.query) && `${line.qty} ${oneLine(line.query)}`);
 const block = (title: string, lines: readonly string[]) => (lines.length ? [title, ...lines, ""] : []);
 
-export function exportDeck(deck: Deck, lookup: CardLookup, format: ExportFormat, { maybe = true }: ExportOptions = {}): string {
+export function exportDeck(deck: Deck, lookup: CardLookup, format: ExportFormat, { maybe = true, raw = false }: ExportOptions = {}): string {
   if (format === "decklab") return writeDeckFile(maybe ? deck : { ...deck, entries: deck.entries.filter((entry) => entry.board !== "maybe") });
 
   // Lines without a card go out as typed, so an export never loses anything.
   const on = (board: DeckEntry["board"]): Line[] => [
     ...deck.entries.filter((entry) => entry.board === board).map((entry) => ({ qty: entry.qty, name: entry.name, entry, card: lookup(entry), categories: entry.categories })),
-    ...deck.unresolved.filter((line) => line.board === board && oneLine(line.query)).map((line: UnresolvedLine) => ({ qty: line.qty, name: oneLine(line.query), categories: line.categories })),
+    ...deck.unresolved.filter((line) => line.board === board && (raw ? asTyped(line) : oneLine(line.query))).map((line: UnresolvedLine) => ({ qty: line.qty, name: oneLine(line.query), categories: line.categories, ...(raw && { raw: asTyped(line) }) })),
   ];
   const boards = { commander: on("commander"), main: on("main"), side: on("side"), maybe: maybe ? on("maybe") : [] };
   const plain = (line: Line) => `${line.qty} ${line.name}`;
@@ -46,7 +50,7 @@ export function exportDeck(deck: Deck, lookup: CardLookup, format: ExportFormat,
 
   switch (format) {
     case "text": {
-      const list = (lines: readonly Line[]) => totals(lines, (line) => line.name);
+      const list = (lines: readonly Line[]) => [...totals(lines.filter((line) => !line.raw), (line) => line.name), ...lines.flatMap((line) => line.raw ?? [])];
       return [...block("Commander", list(boards.commander)), ...block("Deck", list(boards.main)), ...block("Sideboard", list(boards.side)), ...block("Maybeboard", list(boards.maybe))].join("\n");
     }
     case "arena": {

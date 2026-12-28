@@ -75,3 +75,11 @@ test("fetch lands count as sources; colors the deck does not use stay out", () =
   const stats = deckStats(deck, (entry) => [wilds, foothills].find((item) => item.id === entry.printingId) ?? lookup(entry));
   assert.deepEqual(stats.colors.map((item) => [item.color, item.landSources]), [["U", 2], ["R", 4]]);
 });
+
+test("only lands count for color odds, and Command Tower stays in the commander's colors", () => {
+  const birds = { ...card("Grizzly Bears"), id: "birds", oracleId: "birds", producedMana: ["W", "U", "B", "R", "G"] as const };
+  const deck = addCard(build(["Krenko, Mob Boss", { board: "commander" }], ["Command Tower"], ["Mountain"], ["Counterspell"]), birds);
+  const stats = deckStats(deck, (entry) => (entry.printingId === "birds" ? birds : lookup(entry)));
+  assert.deepEqual(stats.colors.map((item) => [item.color, item.sources, item.landSources]), [["U", 1, 0], ["R", 3, 2], ["G", 1, 0]]);
+  assert.equal(stats.colors[0]!.byTurn[5]!.chance, 0);
+});

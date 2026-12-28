@@ -1,29 +1,41 @@
 // The corner that tells you what to do next: prompts, defenders, and the main button.
 import { X } from "lucide-react";
+import { useState } from "react";
 import { attackTargets } from "../../game/combat.ts";
 import { publicName } from "../../game/table.ts";
 import { Button, IconButton, RulesText } from "../../ui/index.tsx";
 import { readyAttackers, targetKey } from "./model.ts";
 import type { Step } from "./nextStep.ts";
 import type { Prompt } from "./prompts.ts";
-import { useTableApi } from "./useTable.ts";
+import { useTableApi, type TableApi } from "./useTable.ts";
 
-function PromptRow({ prompt }: { prompt: Prompt }) {
+/** On phones the text waits behind the name, so the prompt does not cover the cards. */
+function PromptRow({ prompt, brief }: { prompt: Prompt; brief: boolean }) {
+  const [open, setOpen] = useState(false);
+  const chips = prompt.chips.map((chip, i) => <Button key={i} onClick={chip.run}><RulesText text={chip.label} /></Button>);
+  const inline = brief && chips.length === 1;
   return (
     <div className="tb-prompt">
-      <div className="tb-prompt-head"><strong className="truncate">{prompt.card}</strong><IconButton label={`Dismiss ${prompt.card}`} onClick={prompt.dismiss}><X /></IconButton></div>
-      {prompt.text && <p><RulesText text={prompt.text} /></p>}
-      {prompt.chips.length > 0 && <div className="tb-chipsrow">{prompt.chips.map((chip, i) => <Button key={i} onClick={chip.run}><RulesText text={chip.label} /></Button>)}</div>}
+      <div className="tb-prompt-head">{brief && prompt.text ? <button type="button" className="tb-prompt-name truncate" aria-expanded={open} onClick={() => setOpen(!open)}>{prompt.card}</button> : <strong>{prompt.card}</strong>}{inline && chips}<IconButton label={`Dismiss ${prompt.card}`} onClick={prompt.dismiss}><X /></IconButton></div>
+      {prompt.text && (open || !brief) && <p><RulesText text={prompt.text} /></p>}
+      {chips.length > 0 && !inline && <div className="tb-chipsrow">{chips}</div>}
     </div>
   );
 }
 
-function AttackPlan() {
+/** What the button for all attackers would do now, or null when nobody can attack. */
+function attackAllLabel({ view, me, ui, aimNow }: TableApi): string | null {
+  const ready = readyAttackers(view, me!);
+  if (!ready.length) return null;
+  if (!ready.every((id) => ui.attacks.has(id))) return "Attack with all";
+  const aim = aimNow();
+  return aim && ready.some((id) => targetKey(ui.attacks.get(id)!) !== targetKey(aim)) ? `All at ${aim.kind === "seat" ? view.players[aim.seat].name : publicName(view, view.cards[aim.id])}` : "Clear attack";
+}
+
+function AttackPlan({ label }: { label: string }) {
   const table = useTableApi();
   const { view, me, ui, attackAll } = table;
   const targets = attackTargets(view, me!);
-  const ready = readyAttackers(view, me!);
-  if (!ready.length) return null;
   const aim = table.aimNow();
   const name = (target: (typeof targets)[number]) => (target.kind === "seat" ? view.players[target.seat].name : publicName(view, view.cards[target.id]));
   return (
@@ -37,25 +49,30 @@ function AttackPlan() {
           })}
         </div>
       )}
-      <Button onClick={attackAll}><span className="truncate">{!ready.every((id) => ui.attacks.has(id)) ? "Attack with all" : aim && ready.some((id) => targetKey(ui.attacks.get(id)!) !== targetKey(aim)) ? `All at ${name(aim)}` : "Clear attack"}</span></Button>
+      <Button onClick={attackAll}><span className="truncate">{label}</span></Button>
     </div>
   );
 }
 
-export function Actions({ step, prompts, lead }: { step: Step | null; prompts: readonly Prompt[]; lead: Prompt | null }) {
-  const { role, ui } = useTableApi();
+export function Actions({ step, prompts, lead, brief }: { step: Step | null; prompts: readonly Prompt[]; lead: Prompt | null; brief: boolean }) {
+  const table = useTableApi();
+  const { view, me, role, ui } = table;
+  const all = role === "attack" && !ui.targeting ? attackAllLabel(table) : null;
+  // With one defender there is nothing to aim, so phones keep it beside the main button.
+  const inline = brief && all !== null && attackTargets(view, me!).length < 2;
   return (
     <div className="tb-actions">
       <div className="tb-prompts scroll">
-        {prompts.map((prompt) => <PromptRow key={prompt.key} prompt={prompt} />)}
+        {prompts.map((prompt) => <PromptRow key={prompt.key} prompt={prompt} brief={brief} />)}
       </div>
-      {role === "attack" && !ui.targeting && <AttackPlan />}
+      {all && !inline && <AttackPlan label={all} />}
       {step && (
         <div className="tb-step">
-          {lead && <p className="tb-stepfor truncate">{lead.card}</p>}
+          {step.ask ? <p className="tb-ask" role="alert">{step.ask}</p> : lead && <div className="tb-stepfor"><p className="truncate">{lead.card}</p>{!brief && lead.text && <p className="tb-steptext"><RulesText text={lead.text} /></p>}</div>}
+          {inline && <Button className="tb-alt" onClick={table.attackAll}>{all}</Button>}
           {step.alts?.map((alt) => <Button key={alt.label} className="tb-alt" onClick={alt.run}>{alt.label}</Button>)}
           {step.run
-            ? <Button variant="primary" className="tb-main" onClick={step.run} aria-keyshortcuts="Space"><span><RulesText text={step.label} /></span></Button>
+            ? <Button variant={step.auto ? undefined : "primary"} className="tb-main" onClick={step.run} aria-keyshortcuts="Space"><span><RulesText text={step.label} /></span>{step.auto && <i key={view.stack.at(-1)?.id} className="tb-countdown" style={{ animationDuration: `${step.auto}ms` }} aria-hidden />}</Button>
             : <p className="tb-main tb-waiting" role="status">{step.label}</p>}
         </div>
       )}

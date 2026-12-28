@@ -6,6 +6,7 @@ import { PRESETS } from "../../game/presets.ts";
 import { Button } from "../../ui/index.tsx";
 import { AlreadyStarted, JoinPane, retryJoin, Stopped, Waiting } from "./JoinPane.tsx";
 import { Lobby } from "./Lobby.tsx";
+import { saveFile } from "../shared/files.ts";
 import { SavedGames } from "./SavedGames.tsx";
 import { SetupPane } from "./SetupPane.tsx";
 import { followGame, leaveTable } from "./setup.ts";
@@ -35,17 +36,18 @@ export default function PlayScreen({ deckId, joinCode, recoverySecret }: { deckI
     if (!lobby) return <Waiting text="Connecting" detail={error} onCancel={leaveTable} />;
     if (lobby.status === "lobby") return <Lobby room={room} snapshot={snapshot} />;
     if (joinCode && role === "spectator") return <AlreadyStarted snapshot={snapshot} />;
-    return <Start deckId={deckId} open={{ title: `${PRESETS[lobby.preset].label}${snapshot.view?.turn ? `, turn ${snapshot.view.turn}` : ""}`, over: lobby.status === "finished" }} />;
+    return <Start deckId={deckId} open={{ title: `${PRESETS[lobby.preset].label}${snapshot.view?.turn ? `, turn ${snapshot.view.turn}` : ""}`, over: lobby.status === "finished", save: snapshot.unsaved ? room.host?.exportSave : undefined }} />;
   }
 }
 
-function Start({ deckId, open }: { deckId?: string; open?: { title: string; over: boolean } }) {
+function Start({ deckId, open }: { deckId?: string; open?: { title: string; over: boolean; /** Set when this browser could not store the game. */ save?: () => string } }) {
   return (
     <>
       {open && (
         <div className="pl-notice">
-          <span><strong>{open.over ? "Your last game is finished." : "Your game is still open."}</strong> {open.title}</span>
+          <span><strong>{open.over ? "Your last game is finished." : "Your game is still open."}</strong> {open.title}{open.save && ". Not saved in this browser."}</span>
           <span className="spacer" />
+          {open.save && <Button onClick={() => saveFile("decklab-game.json", open.save!())}>Export game</Button>}
           <Button onClick={() => navigate({ name: "table" })}>Return to table</Button>
           <Button variant="ghost" onClick={closeRoom}>Close</Button>
         </div>

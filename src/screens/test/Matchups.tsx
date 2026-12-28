@@ -9,7 +9,7 @@ import { newSeed, simulate } from "./sim.ts";
 
 interface Prefs { readonly mode: Mode; readonly games: number; readonly opponents: Partial<Record<DeckKind, readonly string[]>> }
 const KEY = "decklab.gauntlet.v1";
-const FRESH: Prefs = { mode: "duel", games: 100, opponents: {} };
+const FRESH: Prefs = { mode: "pod", games: 100, opponents: {} };
 function readPrefs(): Prefs {
   try { return { ...FRESH, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return FRESH; }
 }
@@ -95,7 +95,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
         <div className="ts-controls">
           <div className="ts-options" inert={live !== null}>
             {kind === "commander" && <Segmented<Mode> label="Table size" value={mode} onChange={(value) => change({ mode: value })} options={[{ value: "duel", label: "One on one" }, { value: "pod", label: "Four players" }]} />}
-            <Segmented label="Games against each" value={String(prefs.games)} onChange={(value) => change({ games: Number(value) })} options={["20", "100", "500"].map((value) => ({ value, label: `${value} games` }))} />
+            <div className="ts-sample"><Segmented label={mode === "pod" ? "Games per table" : "Games per opponent"} value={String(prefs.games)} onChange={(value) => change({ games: Number(value) })} options={["20", "100", "500"].map((value) => ({ value, label: value }))} /><span className="muted small">games per {mode === "pod" ? "table" : "opponent"}</span></div>
           </div>
           <span className="spacer" />
           {live

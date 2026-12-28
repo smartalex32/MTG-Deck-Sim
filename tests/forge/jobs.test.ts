@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runBatch } from "../src/batch-runner.ts";
-import { createForgeJobManager, parseRunRequest, resolveForgeConfig } from "../src/lab-server/forge-jobs.ts";
-import { forgeSimArgs, forgeUserEnvironment } from "../src/runner.ts";
-import type { SimulationOptions } from "../src/simulation.ts";
-import type { SimulationReport } from "../src/types.ts";
+import { runBatch } from "../../src/forge/batch-runner.ts";
+import { createForgeJobManager, parseRunRequest, resolveForgeConfig } from "../../src/forge/jobs.ts";
+import { forgeSimArgs, forgeUserEnvironment } from "../../src/forge/runner.ts";
+import type { SimulationOptions } from "../../src/forge/simulation.ts";
+import type { SimulationReport } from "../../src/forge/types.ts";
 
 test("forgeUserEnvironment isolates Forge's user folder on every platform", () => {
   const win = forgeUserEnvironment("C:/run/appdata", "win32");

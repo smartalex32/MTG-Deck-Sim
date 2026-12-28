@@ -6,7 +6,7 @@ import type { Patch } from "./patch.ts";
 import type { LobbyState } from "./room.ts";
 import { MAX_FROM_GUEST, sizeOf } from "./transport.ts";
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export type Result = { readonly ok: true } | { readonly ok: false; readonly error: string };
 export const OK: Result = { ok: true };
@@ -37,6 +37,8 @@ export type Request =
   | { t: "chat"; text: string }
   | { t: "ping"; target: PingTarget }
   | { t: "emote"; emote: string }
+  /** Whether this player wants to take over as organizer. */
+  | { t: "answerOffer"; accept: boolean }
   | { t: "tookOver"; code: string };
 
 /** Every request is answered by a reply with the same id. Ids only go up, so repeats are ignored. */
@@ -50,7 +52,7 @@ export type HostMessage =
   | { t: "view"; patch: Patch; defs: GameView["defs"] }
   | ({ t: "ping" } & PingEvent)
   | ({ t: "emote" } & EmoteEvent)
-  /** The complete game, for the player who is taking over as organizer. */
+  /** The complete game, for the player who agreed to take over as organizer. */
   | { t: "handoff"; save: unknown }
   | { t: "moved"; code: string }
   /** Final: do not reconnect. forget: the seat is gone, so its secret is useless. */
@@ -74,7 +76,7 @@ export function newCode(): string {
 export const newSecret = (): string =>
   btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, "-").replace(/\//g, "_").slice(0, 22);
 
-const isCode = (text: string) => text.length === CODE_LENGTH && [...text].every((char) => ALPHABET.includes(char));
+export const isCode = (text: string): boolean => text.length === CODE_LENGTH && [...text].every((char) => ALPHABET.includes(char));
 const SECRET = /^[\w-]{22}$/;
 
 /** The id used at the connection broker. */
@@ -97,19 +99,19 @@ export const joinLink = (code: string, secret?: string): string => {
 
 /* ---------- validation ---------- */
 
-type Check = (value: unknown) => boolean;
+export type Check = (value: unknown) => boolean;
 type Shape = Readonly<Record<string, Check>>;
 /** One check per field, so a field added to a contract cannot be forgotten here. */
-type ShapeOf<T, Skip = never> = { readonly [K in Exclude<keyof T, Skip>]-?: Check };
+export type ShapeOf<T, Skip = never> = { readonly [K in Exclude<keyof T, Skip>]-?: Check };
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const str = (max: number): Check => (value) => typeof value === "string" && value.length <= max;
-const int = (min: number, max: number): Check => (value) => Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
-const bool: Check = (value) => typeof value === "boolean";
-const oneOf = (...options: readonly unknown[]): Check => (value) => options.includes(value);
-const list = (item: Check, max: number): Check => (value) => Array.isArray(value) && value.length <= max && value.every(item);
-const opt = (check: Check): Check => (value) => value === undefined || check(value);
-const has = (shape: Shape): Check => (value) => isRecord(value) && Object.entries(shape).every(([key, check]) => check(value[key]));
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export const str = (max: number): Check => (value) => typeof value === "string" && value.length <= max;
+export const int = (min: number, max: number): Check => (value) => Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+export const bool: Check = (value) => typeof value === "boolean";
+export const oneOf = (...options: readonly unknown[]): Check => (value) => options.includes(value);
+export const list = (item: Check, max: number): Check => (value) => Array.isArray(value) && value.length <= max && value.every(item);
+export const opt = (check: Check): Check => (value) => value === undefined || check(value);
+export const has = (shape: Shape): Check => (value) => isRecord(value) && Object.entries(shape).every(([key, check]) => check(value[key]));
 /** Like has, and nothing else may be present. */
 const exact = (shape: Shape): Check => {
   const fields = has(shape);
@@ -138,7 +140,7 @@ const cardFace = has({
   imageSmall: image,
   art: image,
 });
-const cardDef: ShapeOf<CardDef> = {
+export const cardDef: ShapeOf<CardDef> = {
   id: key,
   oracleId: str(80),
   name: str(300),
@@ -186,6 +188,7 @@ const REQUESTS: { readonly [T in Request["t"]]: ShapeOf<Extract<Request, { t: T 
   chat: { text: str(MAX_CHAT) },
   ping: { target: exact({ kind: oneOf("card", "seat"), id: str(80) }) },
   emote: { emote: str(24) },
+  answerOffer: { accept: bool },
   tookOver: { code: (value) => typeof value === "string" && isCode(value) },
 };
 

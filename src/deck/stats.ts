@@ -23,7 +23,7 @@ export interface ColorBalance {
   readonly pipShare: number;
   readonly sources: number;
   readonly landSources: number;
-  /** Chance to have at least one source by turn 1..10. */
+  /** Chance to have at least one land that makes this color by turn 1..10. Creatures and rocks need mana first. */
   readonly byTurn: readonly OddsRow[];
 }
 
@@ -54,11 +54,12 @@ const share = (part: number, whole: number) => (whole ? part / whole : 0);
 
 const LAND_TYPES: readonly (readonly [RegExp, ManaKind])[] = [[/\bplains\b/i, "W"], [/\bisland\b/i, "U"], [/\bswamp\b/i, "B"], [/\bmountain\b/i, "R"], [/\bforest\b/i, "G"]];
 
-/** Mana the card makes. A land that fetches another counts as every color it can fetch. */
-function manaOf(card: CardData): readonly ManaKind[] {
+/** Mana the card makes. A land that fetches another counts as every color it can fetch. `identity` limits cards like Command Tower. */
+function manaOf(card: CardData, identity: ReadonlySet<ManaKind> | null): readonly ManaKind[] {
   const fetched = isLand(card) ? (/search your library for ([^.]*)/i.exec(card.faces[0]!.oracleText)?.[1] ?? "") : "";
   const types = LAND_TYPES.filter(([pattern]) => pattern.test(fetched)).map(([, color]) => color);
-  return [...card.producedMana, ...(types.length ? types : /\bbasic land\b/i.test(fetched) ? COLORS : [])];
+  const tied = identity !== null && card.faces.some((face) => /commander's color identity/i.test(face.oracleText));
+  return [...(tied ? card.producedMana.filter((color) => identity.has(color)) : card.producedMana), ...(types.length ? types : /\bbasic land\b/i.test(fetched) ? COLORS : [])];
 }
 
 /** Roles from the card's text, plus any role the player gave it as a category. */
@@ -98,11 +99,14 @@ export function deckStats(deck: Deck, lookup: CardLookup): DeckStats {
   const pipCount = Object.fromEntries(kinds.map((kind) => [kind, sum(known, (item) => costs(item).reduce((total, cost) => total + cost[kind], 0))])) as Record<ManaKind, number>;
   const allPips = kinds.reduce((total, kind) => total + pipCount[kind], 0);
   const identity = new Set<ManaKind>(known.flatMap(({ card }) => card.colorIdentity));
+  const leaders = known.filter(({ entry }) => entry.board === "commander");
+  const led = leaders.length ? new Set<ManaKind>(leaders.flatMap(({ card }) => card.colorIdentity)) : null;
   const colors = kinds.flatMap((color): ColorBalance[] => {
-    const makes = library.filter(({ card }) => manaOf(card).includes(color));
+    const makes = library.filter(({ card }) => manaOf(card, led).includes(color));
     const sources = sum(makes);
+    const landSources = sum(makes.filter(({ card }) => isLand(card)));
     if (!pipCount[color] && !(sources && identity.has(color))) return [];
-    return [{ color, pips: pipCount[color], pipShare: share(pipCount[color], allPips), sources, landSources: sum(makes.filter(({ card }) => isLand(card))), byTurn: oddsByTurn(librarySize, sources, () => 1) }];
+    return [{ color, pips: pipCount[color], pipShare: share(pipCount[color], allPips), sources, landSources, byTurn: oddsByTurn(librarySize, landSources, () => 1) }];
   });
 
   const cheapHelp = sum(spells.filter(({ entry, card }) => card.cmc <= 2 && entryRoles(entry, card).some((role) => role === "Ramp" || role === "Card draw")));

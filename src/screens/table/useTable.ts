@@ -3,14 +3,14 @@ import { createContext, createElement, useCallback, useContext, useEffect, useMe
 import type { ManaKind } from "../../cards/types.ts";
 import { attackTargets, cannotAttack, cannotBlock, defendingSeats } from "../../game/combat.ts";
 import type { Effect } from "../../game/effects.ts";
-import { FREE_CAST_HINT } from "../../game/engine.ts";
+import { FREE_CAST_HINT, suggestedOutcome } from "../../game/engine.ts";
 import { castableFaces, castCost, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
 import { defOf, faceOf, publicName } from "../../game/table.ts";
 import { faceInfo, isLandFace, isType } from "../../game/text.ts";
 import type { Action, AttackTarget, CardId, GameView, Seat, TargetRef } from "../../game/types.ts";
 import type { HostOps, RoomClient, RoomSnapshot } from "../../net/index.ts";
 import { Mana, toast, type MenuAnchor, type MenuEntry } from "../../ui/index.tsx";
-import { isMyTurn, naturalFocus, readyAttackers, targetKey } from "./model.ts";
+import { isMyTurn, decisions, naturalFocus, readyAttackers, targetKey } from "./model.ts";
 import { abilityTargets, castTargets, type TargetPlan } from "./targeting.ts";
 
 export interface Targeting {
@@ -32,7 +32,7 @@ export type DialogState =
   | { readonly kind: "number"; readonly title: string; readonly note?: string; readonly min: number; readonly max: number; readonly start: number; label(n: number): string; run(n: number): void }
   | { readonly kind: "text"; readonly title: string; readonly value: string; readonly placeholder: string; readonly label: string; run(text: string): void }
   | { readonly kind: "pick"; readonly title: string; readonly cards: readonly CardId[]; readonly count: number; readonly label: string; readonly skip?: { label: string; run(): void }; run(cards: CardId[]): void }
-  | { readonly kind: "confirm"; readonly title: string; readonly body: string; readonly label: string; run(): void }
+  | { readonly kind: "confirm"; readonly title: string; readonly body: string; readonly label: string; /** Something to do first; the question stays open. */ readonly alt?: { label: string; run(): void }; run(): void }
   | { readonly kind: "tokens" | "shortcuts" | "table" };
 
 export type SearchHint = Extract<Effect, { kind: "search" }>;
@@ -50,6 +50,8 @@ export interface Ui {
   readonly aim: AttackTarget | null;
   readonly blocks: ReadonlyMap<CardId, CardId>;
   readonly blocker: CardId | null;
+  /** Decisions this player answered with no. */
+  readonly settled: ReadonlySet<string>;
   /** What the library is being searched for, when a card's text said so. */
   readonly search: SearchHint | null;
   readonly dialog: DialogState | null;
@@ -60,7 +62,7 @@ const NOTHING: ReadonlySet<CardId> = new Set();
 const NO_ATTACKS: Ui["attacks"] = new Map();
 const NO_BLOCKS: Ui["blocks"] = new Map();
 const START: Ui = {
-  pinned: null, overview: false, log: false, selected: NOTHING, armed: null, targeting: null, attacks: NO_ATTACKS, aim: null, blocks: NO_BLOCKS, blocker: null, search: null, dialog: null, menu: null,
+  pinned: null, overview: false, log: false, selected: NOTHING, armed: null, targeting: null, attacks: NO_ATTACKS, aim: null, blocks: NO_BLOCKS, blocker: null, settled: new Set(), search: null, dialog: null, menu: null,
 };
 
 export type CombatRole = "attack" | "block" | null;
@@ -101,9 +103,10 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
     setUi((now) => {
       const selected = [...now.selected].filter((id) => view.cards[id]?.zone === "battlefield");
       const armed = now.armed && ["hand", "command"].includes(view.cards[now.armed]?.zone) ? now.armed : null;
-      return selected.length === now.selected.size && armed === now.armed ? now : { ...now, selected: new Set(selected), armed };
+      const open = me === null || !now.settled.size ? [] : decisions(view, me).filter(({ key }) => now.settled.has(key)).map(({ key }) => key);
+      return selected.length === now.selected.size && armed === now.armed && open.length === now.settled.size ? now : { ...now, selected: new Set(selected), armed, settled: new Set(open) };
     });
-  }, [view]);
+  }, [view, me]);
 
   const intents = useMemo(() => {
     const act = async (action: Action, retry?: () => void): Promise<boolean> => {
@@ -113,6 +116,13 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       const text = free ? result.error.replace(FREE_CAST_HINT, "").replace(/[. ]+$/, "") : result.error;
       toast(text, free ? { action: { label: action.type === "cast" ? "Cast anyway" : "Use anyway", run: retry ?? (() => void act({ ...action, free: true })) } } : { tone: "bad" });
       return false;
+    };
+    /** Out of the game, with nothing left to click: the result shows at once when this decides it. */
+    const giveUp = async () => {
+      const seat = latest.current.me;
+      if (!(await act({ type: "concede" }))) return;
+      const outcome = room.view && suggestedOutcome(room.view);
+      void act(outcome && room.view!.organizer === seat ? { type: "declareOutcome", kind: outcome.kind, seats: outcome.seats } : { type: "removeMyCards" });
     };
     const target = (targeting: Omit<Targeting, "picked">) => {
       set({ targeting: { ...targeting, picked: [] }, armed: null, selected: NOTHING });
@@ -258,7 +268,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       return true;
     };
     const undo = async () => { const result = await room.undo(); if (!result.ok) toast(result.error, { tone: "bad" }); };
-    return { act, target, play, activate, openMenu, tapForMana, pickTarget, attackWith, attackAll, aimNow, block, chooseBlocker, toggleSelected, inspect, cancel, undo };
+    return { act, giveUp, target, play, activate, openMenu, tapForMana, pickTarget, attackWith, attackAll, aimNow, block, chooseBlocker, toggleSelected, inspect, cancel, undo };
   }, [room, set]);
 
   const host: HostOps | undefined = room.host;

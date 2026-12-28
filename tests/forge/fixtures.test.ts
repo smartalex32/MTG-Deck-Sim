@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { importDecklist } from "../src/deck/import.ts";
-import { describeDeck } from "../src/fixtures.ts";
+import { importDecklist } from "../../src/deck/import.ts";
+import { describeDeck } from "../../src/forge/fixtures.ts";
 
 test("pins a curated fixture to its content hash and provenance", async () => {
   const deck = await describeDeck("fixtures/mono-green-landfall.dck");

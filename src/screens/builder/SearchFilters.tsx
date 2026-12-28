@@ -3,7 +3,7 @@ import { COLORS, type Rarity } from "../../cards/types.ts";
 import { Button, Mana } from "../../ui/index.tsx";
 import { CARD_TYPES, countFilters, ROLE_TAGS, type Filters } from "./search-query.ts";
 
-const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colourless" } as const;
+const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" } as const;
 const RARITIES: readonly Rarity[] = ["common", "uncommon", "rare", "mythic"];
 
 function Toggles<T extends string | number>({ label, values, chosen, onChange, show, name = String }: {
@@ -24,7 +24,7 @@ export function SearchFilters({ filters, currency, total, onChange, onClear, onD
   );
   return (
     <div className="db-filters">
-      <Toggles label="Colours" values={[...COLORS, "C"] as const} chosen={filters.colors} onChange={(colors) => onChange({ colors })} show={(color) => <Mana cost={`{${color}}`} className="lg" />} name={(color) => COLOR_NAMES[color]} />
+      <Toggles label="Colors" values={[...COLORS, "C"] as const} chosen={filters.colors} onChange={(colors) => onChange({ colors })} show={(color) => <Mana cost={`{${color}}`} className="lg" />} name={(color) => COLOR_NAMES[color]} />
       <Toggles label="Mana value" values={[0, 1, 2, 3, 4, 5, 6, 7]} chosen={filters.manaValues} onChange={(manaValues) => onChange({ manaValues })} show={(value) => (value === 7 ? "7+" : value)} name={(value) => `Mana value ${value}${value === 7 ? " or more" : ""}`} />
       <Toggles label="Type" values={CARD_TYPES} chosen={filters.types} onChange={(types) => onChange({ types })} show={String} />
       <Toggles label="Rarity" values={RARITIES} chosen={filters.rarities} onChange={(rarities) => onChange({ rarities })} show={(rarity) => rarity[0].toUpperCase() + rarity.slice(1)} />
@@ -32,7 +32,7 @@ export function SearchFilters({ filters, currency, total, onChange, onClear, onD
         <label className="field"><span>Role</span><select className="input" value={filters.role} onChange={(event) => onChange({ role: event.target.value })}><option value="">Any</option>{Object.keys(ROLE_TAGS).map((role) => <option key={role}>{role}</option>)}</select></label>
         {field("keyword", "Keyword", "Flying")}
         {field("rules", "Rules text", "draw a card")}
-        {field("set", "Set", "Name or code")}
+        {field("set", "Set", "MH3")}
         {field("maxPrice", `Highest price, ${currency === "usd" ? "$" : "€"}`, "5")}
       </div>
       <div className="db-filter-foot">

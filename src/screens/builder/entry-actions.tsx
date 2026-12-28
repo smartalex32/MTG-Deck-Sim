@@ -28,7 +28,7 @@ export function entryMenu(deck: Deck, entry: DeckEntry, actions: Actions): MenuE
     { label: "Details and printings", icon: <Info />, onSelect: () => actions.openEntry(entry.id) },
     { label: "Add one", icon: <Plus />, end: "+", onSelect: () => actions.edit((current) => setQty(current, entry.id, entry.qty + 1)) },
     entry.qty > 1 && { label: "Remove one", icon: <Minus />, end: "−", onSelect: () => actions.edit((current) => setQty(current, entry.id, entry.qty - 1)) },
-    { label: "Categories", icon: <FolderOpen />, onSelect: () => actions.categorise([entry.id]) },
+    { label: "Categories", icon: <FolderOpen />, onSelect: () => actions.categorize([entry.id]) },
     mayLead(deck, entry) && { label: entry.board === "commander" ? "Remove as commander" : "Set as commander", icon: <Crown />, end: "C", onSelect: () => toggleCommander(actions, entry) },
     { label: entry.foil ? "Not foil" : "Foil", icon: <Sparkles />, onSelect: () => actions.edit((current) => setFoil(current, entry.id, !entry.foil)) },
     { label: "Use as deck cover", icon: <Image />, onSelect: () => actions.edit((current) => ({ ...current, coverEntryId: entry.id })) },

@@ -17,10 +17,17 @@ const quantity = (value: unknown) => (Number.isInteger(value) ? Math.min(MAX_QTY
 const board = (value: unknown): Board => (BOARDS.includes(value as Board) ? (value as Board) : "main");
 export const asFormat = (value: unknown): FormatId | undefined => (typeof value === "string" && Object.hasOwn(FORMATS, value) ? (value as FormatId) : undefined);
 
+const printing = (raw: Json): Partial<UnresolvedLine> => ({
+  ...(str(raw.set) && { set: str(raw.set) }),
+  ...(str(raw.collectorNumber) && { collectorNumber: str(raw.collectorNumber) }),
+  ...(str(raw.printingId) && { printingId: str(raw.printingId) }),
+  ...(raw.foil === true && { foil: true }),
+});
+
 function readEntry(raw: Json): DeckEntry | UnresolvedLine {
   const name = str(raw.name);
   const base = { id: str(raw.id) || newId(), qty: quantity(raw.qty), board: board(raw.board), categories: strings(raw.categories) };
-  if (!str(raw.oracleId) || !str(raw.printingId)) return { ...base, raw: name, query: name, reason: "offline", suggestions: [] };
+  if (!str(raw.oracleId) || !str(raw.printingId)) return { ...base, raw: `${base.qty} ${name}`, query: name, ...printing(raw), reason: "offline", suggestions: [] };
   return { ...base, name, oracleId: str(raw.oracleId), printingId: str(raw.printingId), foil: raw.foil === true, ...(str(raw.note) && { note: str(raw.note) }) };
 }
 
@@ -54,6 +61,7 @@ export function readDeck(raw: unknown): Deck | null {
           categories: strings(line.categories),
           reason: (["unknown", "ambiguous", "invalid", "offline"] as const).find((reason) => reason === line.reason) ?? "unknown",
           suggestions: strings(line.suggestions),
+          ...printing(line),
         }),
       ),
     ],

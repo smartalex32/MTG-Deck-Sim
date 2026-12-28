@@ -51,8 +51,8 @@ Deck
 1 Ghalta, Primal Hunger
 1 Gigantosaurus
 1 Pelakka Wurm
-1 Primeval Bounty
-1 Terastodon
+1 Ohran Frostfang
+1 Predator Ooze
 1 Woodfall Primus
 1 Craterhoof Behemoth
 1 Elder Gargaroth
@@ -63,29 +63,28 @@ Deck
 1 Kodama's Reach
 1 Rampant Growth
 1 Harmonize
-1 Rishkar's Expertise
-1 Return of the Wildspeaker
+1 Soul of the Harvest
+1 Ravenous Baloth
 1 Beast Within
-1 Krosan Grip
+1 Cavalier of Thorns
 1 Prey Upon
-1 Savage Stomp
-1 Ram Through
+1 Deadbridge Goliath
+1 Stingerfling Spider
 1 Overrun
 1 Overwhelming Stampede
-1 Heroic Intervention
-1 Garruk's Uprising
-1 Elemental Bond
-1 Colossal Majesty
+1 Thrun, the Last Troll
+1 Obstinate Baloth
+1 Surrak, the Hunt Caller
+1 Silklash Spider
 1 Rancor
 1 Unnatural Growth
 1 Sol Ring
 1 Arcane Signet
 1 Lightning Greaves
 1 Swiftfoot Boots
-1 Rogue's Passage
 1 Mosswort Bridge
 1 Reliquary Tower
-34 Forest`,
+35 Forest`,
   },
   {
     id: "starter-goblins",
@@ -257,9 +256,9 @@ Deck
 1 Llanowar Elves
 1 Elvish Mystic
 1 Deathrite Shaman
-1 Viscera Seer
+1 Typhoid Rats
 1 Sakura-Tribe Elder
-1 Satyr Wayfinder
+1 Gifted Aetherborn
 1 Wall of Blossoms
 1 Blood Artist
 1 Zulaport Cutthroat
@@ -288,7 +287,7 @@ Deck
 1 Mazirek, Kraul Death Priest
 1 Deadbridge Goliath
 1 Lotleth Troll
-1 Corpse Connoisseur
+1 Kokusho, the Evening Star
 1 Acidic Slime
 1 Thragtusk
 1 Grave Titan
@@ -300,14 +299,14 @@ Deck
 1 Putrefy
 1 Beast Within
 1 Murder
-1 Victimize
+1 Hero's Downfall
 1 Night's Whisper
 1 Read the Bones
 1 Cultivate
 1 Kodama's Reach
 1 Damnation
-1 Grisly Salvage
-1 Pernicious Deed
+1 Go for the Throat
+1 Doom Whisperer
 1 Phyrexian Arena
 1 Sol Ring
 1 Arcane Signet
@@ -333,15 +332,15 @@ Deck
     description: "60 cards, mono-red. Cheap creatures and burn that end games fast.",
     list: `Deck
 4 Monastery Swiftspear
-4 Soul-Scar Mage
-4 Kumano Faces Kakkazan
-4 Fanatical Firebrand
+4 Ash Zealot
 4 Viashino Pyromancer
-2 Goblin Chainwhirler
-4 Eidolon of the Great Revel
+4 Ahn-Crop Crasher
+4 Goblin Chainwhirler
+4 Bonecrusher Giant
+2 Stormbreath Dragon
 4 Play with Fire
 4 Lightning Strike
-4 Wizard's Lightning
+4 Stoke the Flames
 22 Mountain
 
 Sideboard
@@ -362,7 +361,7 @@ Sideboard
 4 Kalonian Tusker
 4 Steel Leaf Champion
 4 Old-Growth Troll
-4 Lovestruck Beast
+4 Kazandu Mammoth
 3 Questing Beast
 3 Elder Gargaroth
 2 Ghalta, Primal Hunger
@@ -373,6 +372,6 @@ Sideboard
 4 Scavenging Ooze
 4 Reclamation Sage
 3 Snakeskin Veil
-4 Kazandu Mammoth`,
+4 Lovestruck Beast`,
   },
 ];

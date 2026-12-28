@@ -1,12 +1,12 @@
 // What to play: remembered between visits, and turned into a room.
 import { preloadDeck } from "../../cards/preload.ts";
-import { closeRoom, getRoom, openRoom, remember } from "../../app/room.ts";
+import { closeRoom, getRoom, openRoom, remember, rememberHost } from "../../app/room.ts";
 import { navigate } from "../../app/router.ts";
 import { getSettings } from "../../app/settings.ts";
 import { PRESETS } from "../../game/presets.ts";
 import type { PresetId } from "../../game/types.ts";
 import { createHost, defaultTransport, joinRoom, type Result, type RoomClient } from "../../net/index.ts";
-import { allDecks, defaultOpponents, findDeck, kindOf, loadGameDeck, pickRandom, RANDOM, type DeckInfo } from "../shared/decks.ts";
+import { allDecks, defaultOpponents, findDeck, kindOf, loadGameDeck, pickRandom, RANDOM, type DeckInfo, type DeckKind } from "../shared/decks.ts";
 
 export type Against = "bots" | "friends" | "self";
 export interface Setup {
@@ -17,6 +17,8 @@ export interface Setup {
   readonly deck: string | null;
   /** One per other seat; null follows the suggestion for your deck. */
   readonly others: readonly (string | null)[];
+  /** What was chosen for the other kind of deck, to come back to. */
+  readonly parked?: Partial<Record<DeckKind, { readonly deck: string; readonly others: Setup["others"] }>>;
 }
 
 const KEY = "decklab.play.v1";
@@ -34,12 +36,32 @@ export function writeSetup(setup: Setup) {
   try { localStorage.setItem(KEY, JSON.stringify(setup)); } catch { /* only costs the shortcut next time */ }
 }
 
+/** The decks a mode is made for. Team games and Pinnacle take either. */
+export const modeKind = (preset: PresetId): DeckKind | null => (preset === "duel" ? "sixty" : preset === "ffa" ? "commander" : null);
+/** Says so when a deck was picked that the mode is not made for. */
+export const oddDeck = (preset: PresetId, deck: Pick<DeckInfo, "format">) =>
+  kindOf(deck) === (modeKind(preset) ?? kindOf(deck)) ? null : kindOf(deck) === "commander" ? "Commander deck" : "60-card deck";
+
+const usable = (id: string | null | undefined) => { const deck = findDeck(id); return deck && !deck.problem ? deck : undefined; };
+
 /** Another deck, with the mode it is normally played in. */
 export function withDeck(setup: Setup, id: string): Setup {
   const kind = kindOf(findDeck(id)!);
-  const before = setup.deck && findDeck(setup.deck);
-  const preset = kind === "commander" && setup.preset === "duel" ? "ffa" : kind === "sixty" && setup.preset === "ffa" ? "duel" : setup.preset;
-  return { ...setup, deck: id, preset, others: before && kindOf(before) === kind ? setup.others : [] };
+  const before = findDeck(setup.deck);
+  const preset = kind === (modeKind(setup.preset) ?? kind) ? setup.preset : kind === "commander" ? "ffa" : "duel";
+  if (before && kindOf(before) === kind) return { ...setup, deck: id, preset };
+  const parked = before ? { ...setup.parked, [kindOf(before)]: { deck: before.id, others: setup.others } } : setup.parked;
+  return { ...setup, deck: id, preset, others: parked?.[kind]?.others ?? [], parked };
+}
+
+/** Another mode, with a deck that fits it: the one last played there, or your newest. */
+export function withMode(setup: Setup, preset: PresetId, seats: number): Setup {
+  const next = { ...setup, preset, seats };
+  const mine = findDeck(setup.deck);
+  const kind = modeKind(preset) ?? (setup.preset === "duel" ? "commander" : null);
+  if (!mine || !kind || kindOf(mine) === kind) return next;
+  const deck = usable(setup.parked?.[kind]?.deck) ?? allDecks().find((item) => kindOf(item) === kind && !item.problem);
+  return deck ? withDeck(next, deck.id) : next;
 }
 
 export interface Plan { readonly preset: PresetId; readonly mine: DeckInfo; readonly others: readonly string[] }
@@ -47,9 +69,8 @@ export interface Plan { readonly preset: PresetId; readonly mine: DeckInfo; read
 /** The last setup, with a playable deck in it: the one asked for, the last one, or the newest. */
 export function startingSetup(deckId?: string): Setup {
   const saved = readSetup();
-  const usable = (id: string | null | undefined) => { const deck = findDeck(id); return deck && !deck.problem ? deck : undefined; };
   const wanted = usable(deckId) ?? usable(saved.deck) ?? allDecks().find((deck) => !deck.problem)!;
-  return wanted.id === saved.deck ? saved : withDeck(saved, wanted.id);
+  return withDeck(saved, wanted.id);
 }
 
 /** Fills every gap in a setup: which deck, which mode, who sits where. */
@@ -66,13 +87,18 @@ const BOT_NAMES = ["Ash", "Briar", "Cole", "Dara", "Ember"];
 export const botName = (index: number) => BOT_NAMES[index % BOT_NAMES.length];
 const must = (result: Result) => { if (!result.ok) throw new Error(result.error); };
 
-/** Starts a game in this browser only and opens the table. `byHand`: you play every seat. */
-export async function startLocal(plan: Plan, byHand = false): Promise<void> {
+/** Turns every "random" into a deck. */
+export function dealRandom(plan: Plan): Plan {
   const used = [plan.mine.id];
-  const others = plan.others.map((id) => { const real = id === RANDOM ? pickRandom(kindOf(plan.mine), used) : id; used.push(real); return real; });
-  const [mine, ...rest] = await Promise.all([plan.mine.id, ...others].map(loadGameDeck));
+  return { ...plan, others: plan.others.map((id) => { const real = id === RANDOM ? pickRandom(kindOf(plan.mine), used) : id; used.push(real); return real; }) };
+}
+
+/** Starts a game in this browser only and opens the table. `byHand`: you play every seat. */
+export async function startLocal({ preset, mine: { id }, others }: Plan, signal: AbortSignal, byHand = false): Promise<void> {
+  const [[mine, ...rest]] = await Promise.all([Promise.all([id, ...others].map(loadGameDeck)), import("../table/TableScreen.tsx")]);
+  signal.throwIfAborted();
   const { playerName, fastBots } = getSettings();
-  const room = createHost({ name: playerName || "You", preset: plan.preset, seatCount: others.length + 1, transport: null });
+  const room = createHost({ name: playerName || "You", preset, seatCount: others.length + 1, transport: null });
   try {
     preloadDeck(mine);
     must(await room.setDeck(mine));
@@ -87,25 +113,27 @@ export async function startLocal(plan: Plan, byHand = false): Promise<void> {
     if (byHand) must(room.host!.setActingSeat(0));
     room.host!.setFastBots(fastBots);
     must(room.host!.start());
+    signal.throwIfAborted();
   } catch (error) {
     room.leave();
     throw error;
   }
   openRoom(room);
-  remember({ kind: "host", id: await room.host!.save(), online: false });
+  await rememberHost(room, false);
   navigate({ name: "table" });
 }
 
 /** Opens an online table with you in seat 1 and your deck chosen. */
-export async function createTable(plan: Plan): Promise<void> {
+export async function createTable(plan: Plan, signal: AbortSignal): Promise<void> {
   const deck = await loadGameDeck(plan.mine.id);
+  signal.throwIfAborted();
   const room = createHost({ name: getSettings().playerName || "Organizer", preset: plan.preset, seatCount: plan.others.length + 1, transport: defaultTransport() });
   preloadDeck(deck);
   must(await room.setDeck(deck));
   must(await room.setReady(true)); // The organizer decides when to start, so they never hold it up.
   openRoom(room);
   followGame(room);
-  remember({ kind: "host", id: await room.host!.save(), online: true });
+  await rememberHost(room, true);
 }
 
 const JOINING = "decklab.joining";
@@ -138,15 +166,10 @@ export function followGame(room: RoomClient, eager = false) {
   followed.add(room);
   let expected = eager;
   let there = room.lobby?.status === "playing";
-  let code = room.lobby?.code;
   const stop = room.subscribe(() => {
-    const { lobby, view, role, seat, status } = room;
+    const { lobby, view, seat, status } = room;
     if (status === "closed") return stop();
     if (!lobby || getRoom() !== room) return;
-    if (role !== "host" && lobby.code !== code) {
-      code = lobby.code;
-      remember({ kind: "join", code, name: getSettings().playerName || "Guest" });
-    }
     if (lobby.status === "lobby") { expected = true; there = false; }
     else if (!there && view && (expected || seat !== null)) { there = true; navigate({ name: "table" }); }
   });

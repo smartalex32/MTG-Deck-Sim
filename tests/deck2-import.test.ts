@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildDeck, importDecklist, retryOffline } from "../src/deck/import.ts";
 import { parseCategoryHeader, parseSectionHeader } from "../src/deck/parse-text.ts";
-import { fixtureStore, online } from "./cards-helpers.ts";
+import { readDeck, writeDeckFile } from "../src/deck/json.ts";
+import { addCard, combineDecks, createDeck, setNote } from "../src/deck/model.ts";
+import { deckToText, replaceFromText } from "../src/deck/text-edit.ts";
+import { card, fixtureStore, online } from "./cards-helpers.ts";
 
 const lines = (text: string) => importDecklist(text).lines.map((line) => [line.qty, line.name, line.board, line.set ?? "", line.collectorNumber ?? "", line.foil ? "F" : "", line.categories.join("+")].join("|").replace(/\|+$/, ""));
 
@@ -126,4 +129,61 @@ test("x4 counts, and junk stays quick and visible", () => {
   assert.ok(Date.now() - started < 1000);
   assert.equal(lines[0]!.name, "a b");
   assert.match(lines[1]!.error!, /too long/);
+});
+
+test("an offline line keeps its printing and finish until it is found", async () => {
+  const store = fixtureStore();
+  const wanted = card("Lightning Bolt");
+  online.value = false;
+  const built = await buildDeck(importDecklist(`2 Lightning Bolt (${wanted.set}) ${wanted.collectorNumber} *F* [Burn]`), store);
+  online.value = true;
+  const deck = readDeck(JSON.parse(writeDeckFile(built.deck)).deck)!;
+  const refs: unknown[] = [];
+  const fixed = await retryOffline(deck, { ...store, resolveNames: (list) => { refs.push(...list); return store.resolveNames(list); } });
+  assert.deepEqual(refs, [{ name: "Lightning Bolt", set: wanted.set, collectorNumber: wanted.collectorNumber }]);
+  assert.deepEqual(fixed.entries.map((entry) => [entry.qty, entry.printingId, entry.foil, entry.categories]), [[2, wanted.id, true, ["Burn"]]]);
+});
+
+test("editing as text leaves lines that are not cards exactly as they were", async () => {
+  const store = fixtureStore();
+  online.value = false;
+  const { deck } = await buildDeck(importDecklist("Deck\n3\n0 Lightning Bolt\n1 Lightning Bolt (M11) 149 *F* [Burn]\n\nSideboard\n1.5 Island"), store);
+  online.value = true;
+  const again = await replaceFromText(deck, deckToText(deck), store);
+  assert.deepEqual(again.unresolved, deck.unresolved);
+  const csv = (await buildDeck(importDecklist("Quantity,Name,Set code,Collector number\n2,Nope Card,m11,149"), store)).deck;
+  assert.deepEqual((await replaceFromText(csv, deckToText(csv), store)).unresolved, csv.unresolved);
+  assert.equal((await replaceFromText(deck, "Deck\n3", store)).unresolved.length, 1);
+});
+
+test("editing as text keeps lines that look like headings or comments, and can move them", async () => {
+  const store = fixtureStore();
+  const line = (id: string, raw: string, query = "Nope", board: "main" | "side" = "main") => ({ id, raw, qty: 1, query, board, categories: [], reason: "unknown" as const, suggestions: [] });
+  const deck = { ...addCard(createDeck(), card("Island")), unresolved: [line("a", "Counterspells,"), line("b", "// Nope"), line("c", "Name: Nope"), line("d", ""), line("e", "SB: 1 Nope", "Nope", "side")] };
+  const text = deckToText(deck);
+  assert.deepEqual((await replaceFromText(deck, text, store)).unresolved, deck.unresolved);
+  const moved = await replaceFromText(deck, "1 Island\nSB: 1 Nope\nMaybeboard\n// Nope", store);
+  assert.deepEqual(moved.unresolved.map((item) => [item.id, item.board]), [["e", "main"], ["b", "maybe"]]);
+  assert.equal(moved.name, deck.name);
+});
+
+test("a quantity of 0 in the text removes the card", async () => {
+  const deck = addCard(addCard(createDeck(), card("Island")), card("Murder"));
+  const next = await replaceFromText(deck, "0 Island\n- 0x Sol Ring\nSol Ring x0\n1 Murder", fixtureStore());
+  assert.deepEqual([next.entries.map((entry) => entry.name), next.unresolved], [["Murder"], []]);
+});
+
+test("adding a list to a deck keeps printings, notes and lines to fix, with ids of its own", () => {
+  const into = addCard(addCard(createDeck(), card("Krenko, Mob Boss"), { board: "commander" }), card("Island"));
+  let from = addCard(addCard(createDeck(), card("Thrasios, Triton Hero"), { board: "commander" }), { ...card("Island"), id: "not-cached" }, { categories: ["Lands"], foil: true });
+  from = setNote(from, from.entries[1]!.id, "From grandma");
+  from = { ...from, unresolved: [{ id: "u", raw: "1 Blot", qty: 1, query: "Blot", board: "main", categories: [], reason: "unknown", suggestions: [] }] };
+  const next = combineDecks(into, from);
+  assert.equal(combineDecks(into, { ...from, unresolved: [{ ...from.unresolved[0]!, board: "commander" }] }).unresolved[0]!.board, "main");
+  assert.deepEqual(next.entries.map((entry) => [entry.name, entry.board, entry.printingId === "not-cached", entry.note]), [
+    ["Krenko, Mob Boss", "commander", false, undefined], ["Island", "main", false, undefined], ["Thrasios, Triton Hero", "main", false, undefined], ["Island", "main", true, "From grandma"],
+  ]);
+  assert.equal(new Set([...next.entries, ...from.entries, ...into.entries].map((entry) => entry.id)).size, 6);
+  assert.deepEqual([next.categories.map((category) => category.name), next.unresolved.map((line) => [line.raw, line.id === "u"])], [["Lands"], [["1 Blot", false]]]);
+  assert.equal(combineDecks(next, from).entries.at(-1)!.note, "From grandma");
 });

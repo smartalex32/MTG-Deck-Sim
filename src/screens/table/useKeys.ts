@@ -23,7 +23,10 @@ export function useKeys(table: TableApi, step: Step | null, rootRef: RefObject<H
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       if (key === " ") {
         event.preventDefault();
-        if (!event.repeat) step?.run?.();
+        if (event.repeat) return;
+        // Past the hand: the raised card makes way for the board.
+        if (!table.ui.armed && target.matches("[data-hand-card]")) target.blur();
+        step?.run?.();
         return;
       }
       if (event.repeat) return;

@@ -4,16 +4,17 @@ import { memo, useEffect, useRef, useState } from "react";
 import type { LogEntry } from "../../game/types.ts";
 import { MAX_CHAT } from "../../net/index.ts";
 import { Button, IconButton, MenuButton, RulesText, toast } from "../../ui/index.tsx";
+import { speakTo } from "./model.ts";
 import { useTableApi } from "./useTable.ts";
 
 export const EMOTES = ["Hello", "Nice play", "Thinking", "Oops", "Your turn", "Good game"];
 
-const Line = memo(function Line({ entry, name }: { entry: LogEntry; name: string | null }) {
-  return <li className={entry.kind}>{entry.kind === "chat" && <strong>{name}: </strong>}{entry.kind === "chat" ? entry.text : <RulesText text={entry.text} />}</li>;
+const Line = memo(function Line({ kind, name, text }: { kind: LogEntry["kind"]; name: string | null; text: string }) {
+  return <li className={kind}>{kind === "chat" ? <><strong>{name}: </strong>{text}</> : <RulesText text={text} />}</li>;
 });
 
 export function Log() {
-  const { view, room, me, act, set, snapshot } = useTableApi();
+  const { view, room, me, home, act, set, snapshot } = useTableApi();
   const [text, setText] = useState("");
   const list = useRef<HTMLUListElement>(null);
   const bottom = useRef(true);
@@ -33,7 +34,7 @@ export function Log() {
     <aside className="tb-log" aria-label="Log and chat">
       <header><h2>Log and chat</h2><IconButton label="Close log" onClick={() => set({ log: false })}><X /></IconButton></header>
       <ul ref={list} className="scroll" onScroll={(event) => { const { scrollTop, scrollHeight, clientHeight } = event.currentTarget; bottom.current = scrollHeight - scrollTop - clientHeight < 40; }}>
-        {view.log.slice(-250).map((entry) => <Line key={entry.seq} entry={entry} name={entry.seat === null ? null : view.players[entry.seat].name} />)}
+        {view.log.slice(-250).map((entry) => <Line key={entry.seq} kind={entry.kind} name={entry.seat === null ? null : view.players[entry.seat].name} text={entry.kind === "chat" ? entry.text : speakTo(view, home, entry.text)} />)}
         {watchers.map((line, i) => <li key={`w${i}`} className="chat"><strong>{line.name}: </strong>{line.text}</li>)}
       </ul>
       <div className="tb-emotes">{EMOTES.map((emote) => <button key={emote} type="button" onClick={() => room.emote(emote)}>{emote}</button>)}</div>

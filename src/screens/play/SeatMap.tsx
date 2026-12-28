@@ -8,7 +8,7 @@ import { Art } from "../shared/DeckPicker.tsx";
 
 export interface Place { readonly x: number; readonly y: number }
 
-/** Centre of each seat in percent. Teams face each other; otherwise play goes clockwise. */
+/** Center of each seat in percent. Teams face each other; otherwise play goes clockwise. */
 export function places(preset: PresetId, count: number, me: Seat): Place[] {
   const { teamSize } = PRESETS[preset];
   return Array.from({ length: count }, (_, seat) => {
@@ -69,14 +69,15 @@ export function SeatMap({ preset, me, seats, children }: { preset: PresetId; me:
 }
 
 function SeatTile({ seat, note }: { seat: SeatFace; note: string | null }) {
+  const menu = seat.items?.some(Boolean);
   const className = `pl-seat ${seat.open ? "open" : ""}`;
   const body = (
     <>
-      {seat.open ? !seat.state && <Plus className="pl-plus" /> : <Art src={seat.art} />}
+      {seat.open ? !seat.state && (menu || seat.onPress) && <Plus className="pl-plus" /> : <Art src={seat.art} />}
       <span className="pl-seat-top">{note && <span className="pl-note">{note}</span>}{seat.state}</span>
       <span className="pl-seat-text"><strong className="truncate">{seat.name}</strong><span className="truncate">{seat.detail}</span></span>
     </>
   );
-  if (seat.items?.some(Boolean)) return <MenuButton className={className} items={seat.items} label={seat.label}>{body}</MenuButton>;
+  if (menu) return <MenuButton className={className} items={seat.items!} label={seat.label}>{body}</MenuButton>;
   return <Button className={className} aria-label={seat.label} disabled={!seat.onPress} onClick={seat.onPress}>{body}</Button>;
 }

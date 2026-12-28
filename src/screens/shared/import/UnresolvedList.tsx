@@ -25,9 +25,12 @@ function Row({ line, onResolve, onDrop }: { line: UnresolvedLine; onResolve: (li
   const [busy, setBusy] = useState(false);
   const pick = async (name: string) => {
     setBusy(true);
-    const { matches } = await cardStore.resolveNames([{ name }]);
+    // The list may have named the exact printing by id. It counts only for the card that was picked.
+    if (line.printingId) await cardStore.ensure([line.printingId]);
+    const listed = line.printingId ? cardStore.get(line.printingId) : undefined;
+    const { matches } = await cardStore.resolveNames([{ name, ...(line.set && { set: line.set }), ...(line.set && line.collectorNumber && { collectorNumber: line.collectorNumber }) }]);
     setBusy(false);
-    if (matches[0]) onResolve(line.id, matches[0].card);
+    if (matches[0]) onResolve(line.id, listed?.oracleId === matches[0].card.oracleId ? listed : matches[0].card);
     else toast("Couldn't load that card. Check your connection and try again.", { tone: "bad" });
   };
   return (

@@ -13,7 +13,7 @@ import { Button, CardImage, Dialog, Mana, Segmented, Switch } from "../../../ui/
 import { MANA_NAMES, useTableApi } from "../useTable.ts";
 import { Stepper } from "./Choices.tsx";
 
-const COMMON = ["Treasure", "Clue", "Food", "Blood", "Map", "Copy"];
+const COMMON = ["Treasure", "Clue", "Food", "Blood", "Map"];
 
 /** Token printings your cards name, from the saved deck when it is on this device. */
 function useDeckTokens(): readonly CardData[] | null {
@@ -47,6 +47,12 @@ export function Tokens({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [found, setFound] = useState<{ cards: readonly CardData[]; note: string }>({ cards: [], note: "" });
   const deck = useDeckTokens();
+  const [common, setCommon] = useState<readonly CardData[]>([]);
+  useEffect(() => {
+    const stop = new AbortController();
+    searchCards(`t:token (${COMMON.map((name) => `!"${name}"`).join(" or ")})`, { signal: stop.signal }).then(({ cards }) => setCommon(COMMON.flatMap((name) => cards.find((card) => card.name === name) ?? [])), () => { /* offline: the names stay */ });
+    return () => stop.abort();
+  }, []);
 
   useEffect(() => {
     if (tab !== "search" || query.trim().length < 2) return;
@@ -75,8 +81,8 @@ export function Tokens({ onClose }: { onClose: () => void }) {
         {tab === "deck" && (deck === null ? <p className="empty muted" aria-busy>Loading</p> : (
           <>
             {deck.length > 0 && grid(deck)}
-            <h3>{deck.length ? "Common" : "Your deck makes no tokens we know of"}</h3>
-            <div className="row wrap">{quick.map((name) => <Button key={name} onClick={() => { setTab("search"); setQuery(name); }}>{name}</Button>)}</div>
+            <h3>{deck.length ? "Common" : "Your deck makes no tokens we know of. These are common"}</h3>
+            {common.length > 0 ? grid(common.filter((card) => quick.includes(card.name))) : <div className="row wrap">{quick.map((name) => <Button key={name} onClick={() => { setTab("search"); setQuery(name); }}>{name}</Button>)}</div>}
           </>
         ))}
         {tab === "search" && (

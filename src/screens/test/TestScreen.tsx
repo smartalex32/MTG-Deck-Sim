@@ -1,7 +1,8 @@
 import { ArrowLeftRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { href } from "../../app/router.ts";
-import { FORMATS } from "../../deck/formats.ts";
+import { cardStore } from "../../cards/store.ts";
+import { checkDeck, FORMATS } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
 import { Button, Segmented } from "../../ui/index.tsx";
 import { findDeck, useDecks, type DeckInfo } from "../shared/decks.ts";
@@ -38,10 +39,22 @@ export default function TestScreen({ deckId }: { deckId?: string }) {
         </div>
         <Button aria-label="Change deck" onClick={() => setPicking(true)}><ArrowLeftRight /><span className="ts-long">Change deck</span></Button>
       </header>
+      <HouseRules key={`${deck.id} ${deck.updatedAt}`} id={deck.id} />
       <Tools key={deck.id} deck={deck} />
       {picking && <DeckPicker title="Choose a deck to test" chosen={[deck.id]} onPick={([id]) => { setPicked(id); try { localStorage.setItem(KEY, id); } catch { /* asks again next time */ } }} onClose={() => setPicking(false)} />}
     </div>
   );
+}
+
+/** The deck can be tested as it is, but a result from an illegal deck should not come as a surprise. */
+function HouseRules({ id }: { id: string }) {
+  const deck = library.get(id);
+  const version = useSyncExternalStore(cardStore.subscribe, cardStore.version);
+  useEffect(() => { if (deck) void cardStore.ensureDeck(deck); }, [deck]);
+  const issues = useMemo(() => (deck ? checkDeck(deck, cardStore.lookup) : []), [deck, version]);
+  if (!deck || !issues.length || issues.some((issue) => issue.code === "loading")) return null;
+  const rest = issues.length - 2;
+  return <p className="ts-stale small ts-asked"><strong>Not legal in {FORMATS[deck.format].name}.</strong> {issues.slice(0, 2).map((issue) => issue.message).join(" ")}{rest > 0 && ` And ${rest} more.`} It is tested as it is. <a href={href({ name: "deck", id })}>Fix the deck</a></p>;
 }
 
 /** A tool keeps running and keeps its result while another one is shown. */

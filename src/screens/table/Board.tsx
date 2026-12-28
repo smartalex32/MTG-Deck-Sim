@@ -1,6 +1,6 @@
 // One player's permanents, sized so everything fits.
 import { memo, useMemo, useRef, type CSSProperties } from "react";
-import { isMyTurn, layersOf, LAYOUT, groupBoard, layoutBoard, readyAttackers, BOARD_RATIO, type Group } from "./model.ts";
+import { isMyTurn, layersOf, LAYOUT, groupBoard, layoutBoard, riseOf, readyAttackers, BOARD_RATIO, type Group } from "./model.ts";
 import { cannotBlock, type CombatPreview } from "../../game/combat.ts";
 import { publicName } from "../../game/table.ts";
 import { livingOpponents } from "../../game/presets.ts";
@@ -91,12 +91,14 @@ export const Board = memo(function Board({ view, seat, me, role, mirrored = fals
     const { attached, card, ids } = group;
     const layers = layersOf(group);
     const fights = card.attacking || card.blocking || attacks.has(ids[0]) || blocks.has(ids[0]);
-    const style = { width: w, height: w * BOARD_RATIO, "--w": `${w}px`, transform: `translate(${x}px, ${y + (fights ? facing * Math.min(9, w * 0.1) : 0)}px)` } as CSSProperties;
+    const rise = riseOf(group) * w;
+    const height = w * BOARD_RATIO;
+    const style = { width: w, height: height + rise, "--w": `${w}px`, transform: `translate(${x}px, ${y + (fights ? facing * Math.min(16, w * 0.1) : 0)}px)` } as CSSProperties;
     return (
       <div key={group.key} className={`tb-pile ${w < 32 ? "tiny" : ""}`} style={style}>
-        {attached.map((id, i) => <div key={id} className="tb-layer" style={{ left: i * LAYOUT.TUCK * w }}><CardOnTable {...props([id], 1)} /></div>)}
-        {Array.from({ length: layers }, (_, i) => <div key={i} className="tb-layer tb-under" style={{ left: (attached.length * LAYOUT.TUCK + i * LAYOUT.LAYER) * w }} aria-hidden><CardImage face={shownFace(view, card)} small eager /></div>)}
-        <div className="tb-layer" style={{ left: (attached.length * LAYOUT.TUCK + layers * LAYOUT.LAYER) * w }}><CardOnTable {...props(ids, ids.length)} /></div>
+        {attached.map((id, i) => <div key={id} className="tb-layer" style={{ height, top: (i * rise) / attached.length }}><CardOnTable {...props([id], 1)} /></div>)}
+        {Array.from({ length: layers }, (_, i) => <div key={i} className="tb-layer tb-under" data-tapped={card.tapped || undefined} style={{ height, top: rise, left: i * LAYOUT.LAYER * w }} aria-hidden><CardImage face={shownFace(view, card)} small eager /></div>)}
+        <div className="tb-layer" style={{ height, top: rise, left: layers * LAYOUT.LAYER * w }}><CardOnTable {...props(ids, ids.length)} /></div>
       </div>
     );
   };

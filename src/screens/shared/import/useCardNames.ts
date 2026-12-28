@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { nameKey } from "../../../cards/names.ts";
 import { autocomplete } from "../../../cards/scryfall.ts";
 
-/** Best match first: exact, then names starting with the text. */
+/** Best match first: exact, then names starting with the text as whole words, then other names starting with it. */
 export function rankNames(names: readonly string[], query: string): string[] {
   const key = nameKey(query);
   const rank = (name: string) => {
     const other = nameKey(name);
-    return other === key || other.startsWith(`${key} // `) ? 0 : other.startsWith(key) ? 1 : 2;
+    return other === key || other.startsWith(`${key} // `) ? 0 : other.startsWith(`${key} `) ? 1 : other.startsWith(key) ? 2 : 3;
   };
   // "Sol Ring // Sol Ring" is a reversible printing of a card that is listed anyway.
   return names.filter((name) => { const [front, back] = name.split(" // "); return front !== back; }).sort((a, b) => rank(a) - rank(b));

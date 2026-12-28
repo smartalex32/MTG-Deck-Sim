@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { memoryKv, type KvBackend } from "../src/cards/kv.ts";
+import { memoryKv, webStorageKv, type KvBackend } from "../src/cards/kv.ts";
 import { exportLibrary } from "../src/deck/export.ts";
 import { createLibrary, diff } from "../src/deck/library.ts";
-import { addCard, createDeck, moveBoard, setQty } from "../src/deck/model.ts";
+import { mergeDecks } from "../src/deck/merge.ts";
+import { addCard, createDeck, moveBoard, resolveUnresolved, setNote, setQty } from "../src/deck/model.ts";
 import { card, fixtureStore } from "./cards-helpers.ts";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -135,23 +136,177 @@ test("no database: local storage takes over, and moves back later", async () => 
   assert.equal([...data.keys()].filter((key) => key.includes("/decks/")).length, 0);
 });
 
-test("other tabs see changes", async () => {
-  const kv = memoryKv();
-  const tabs: { postMessage(data: unknown): void; onmessage: ((event: MessageEvent) => void) | null }[] = [];
+/** Tabs over one database. Messages wait in `mail` until delivered, so a test can make them late. */
+function twoTabs(kv = memoryKv()) {
+  const mail: (() => void)[] = [];
+  const channels: { postMessage(data: unknown): void; onmessage: ((event: MessageEvent) => void) | null }[] = [];
   const open = () => {
-    const tab = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: (data: unknown) => tabs.filter((other) => other !== tab).forEach((other) => other.onmessage?.({ data: structuredClone(data) } as MessageEvent)) };
-    tabs.push(tab);
-    return setup({ kv, channel: tab as never }).library;
+    const own = { onmessage: null as ((event: MessageEvent) => void) | null, postMessage: (data: unknown) => {
+      for (const other of channels) if (other !== own) mail.push(() => other.onmessage?.({ data: structuredClone(data) } as MessageEvent));
+    } };
+    channels.push(own);
+    return setup({ kv, channel: own as never }).library;
   };
-  const [one, two] = [open(), open()];
-  await Promise.all([one.ready, two.ready]);
+  const deliver = async () => {
+    for (const send of mail.splice(0)) send();
+    await settle();
+  };
+  const stored = async (id: string) => ((await kv.all("decks", id)) as { deck: ReturnType<typeof createDeck>; removedAt: number | null }[])[0];
+  return { one: open(), two: open(), deliver, stored };
+}
+
+test("other tabs see changes", async () => {
+  const { one, two, deliver } = twoTabs();
   const deck = one.save(createDeck({ name: "Shared" }));
   await one.flush();
+  await deliver();
   assert.equal(two.get(deck.id)!.name, "Shared");
   two.save({ ...two.get(deck.id)!, name: "Renamed" });
   await two.flush();
+  await deliver();
   assert.equal(one.get(deck.id)!.name, "Renamed");
   assert.equal((await one.revisions(deck.id)).length, 2, "each tab keeps its own history entry");
+});
+
+test("two tabs: late messages show what is stored, and both edits survive", async () => {
+  const { one, two, deliver, stored } = twoTabs();
+  const deck = one.save(addCard(createDeck({ name: "Start" }), card("Sol Ring")));
+  await one.flush();
+  await deliver();
+  one.save(addCard({ ...one.get(deck.id)!, name: "Earlier" }, card("Murder")));
+  await one.flush();
+  two.save(addCard(two.get(deck.id)!, card("Island")));
+  await two.flush();
+  const names = (from: { entries: readonly { name: string }[] }) => from.entries.map((entry) => entry.name).sort();
+  assert.deepEqual([(await stored(deck.id))!.deck.name, names((await stored(deck.id))!.deck)], ["Earlier", ["Island", "Murder", "Sol Ring"]]);
+  await deliver();
+  for (const tab of [one, two]) assert.deepEqual([tab.get(deck.id)!.name, names(tab.get(deck.id)!)], ["Earlier", ["Island", "Murder", "Sol Ring"]]);
+  two.save({ ...two.get(deck.id)!, folder: "move" });
+  await two.flush();
+  assert.equal((await stored(deck.id))!.deck.name, "Earlier");
+});
+
+test("two tabs: a delete is not undone by an edit elsewhere, and restoring brings that edit back", async () => {
+  const { one, two, deliver, stored } = twoTabs();
+  const deck = one.save(createDeck({ name: "Shared" }));
+  await one.flush();
+  await deliver();
+  one.remove(deck.id);
+  await one.flush();
+  two.save({ ...two.get(deck.id)!, name: "Edited" });
+  await two.flush();
+  await deliver();
+  assert.ok((await stored(deck.id))!.removedAt !== null);
+  assert.deepEqual([one.get(deck.id), two.get(deck.id)], [undefined, undefined]);
+  one.restore(deck.id);
+  await one.flush();
+  await deliver();
+  assert.deepEqual([one.get(deck.id)!.name, two.get(deck.id)!.name], ["Edited", "Edited"]);
+});
+
+test("two tabs carrying over the old decks at once do not double them", async () => {
+  const old = JSON.stringify([{ id: "d", name: "Old", updatedAt: "2025-01-01T00:00:00.000Z", cards: [{ name: "Island", gameplayId: `scryfall-${card("Island").oracleId}`, section: "mainboard", copies: [{ printingId: card("Island").id }, { printingId: card("Island").id }] }], unresolvedEntries: [{ rawLine: "1 Blot", cardQuery: "Blot", quantity: 1 }] }]);
+  const kv = memoryKv();
+  const tabs = [setup({ kv, legacy: old }).library, setup({ kv, legacy: old }).library];
+  await Promise.all(tabs.map((tab) => tab.ready));
+  const [stored] = (await kv.all("decks", "d")) as { deck: ReturnType<typeof createDeck> }[];
+  assert.deepEqual([stored!.deck.entries.map((entry) => entry.qty), stored!.deck.unresolved.length], [[2], 1]);
+});
+
+test("the old decks are left alone while it is unknown whether they moved already", async () => {
+  const kv = memoryKv();
+  const { library } = setup({ kv: { ...kv, all: async (store, prefix) => { if (store === "meta") throw new Error("busy"); return kv.all(store, prefix); } }, legacy: JSON.stringify([{ id: "d", name: "Deleted long ago", cards: [] }]) });
+  await library.ready;
+  assert.deepEqual(library.list(), []);
+});
+
+test("the newest version in the history is the merged deck", async () => {
+  const { one, two, deliver } = twoTabs();
+  const deck = one.save(createDeck());
+  await one.flush();
+  await deliver();
+  one.save(addCard(one.get(deck.id)!, card("Murder")));
+  await one.flush();
+  two.save(addCard(two.get(deck.id)!, card("Island")));
+  two.snapshot(deck.id, "Mine");
+  await two.flush();
+  const saved = await two.revisions(deck.id);
+  const names = (label: string | null) => saved.filter((revision) => revision.label === label).map((revision) => revision.deck.entries.map((entry) => entry.name).sort().join());
+  assert.ok(names(null).includes("Island,Murder"));
+  assert.deepEqual(names("Mine"), ["Island"], "a named version stays what was on screen");
+});
+
+test("two tabs fixing the same offline line add the card once", async () => {
+  const { one, two, stored } = twoTabs();
+  const line = { id: "l", raw: "2 Island", qty: 2, query: "Island", board: "main", categories: [], reason: "unknown", suggestions: [] } as const;
+  const deck = one.save(createDeck({ unresolved: [line] }));
+  await one.flush();
+  await two.restoreBackup([deck]);
+  for (const tab of [one, two]) tab.save(resolveUnresolved(tab.get(deck.id)!, "l", card("Island")));
+  await Promise.all([one.flush(), two.flush()]);
+  const { entries, unresolved } = (await stored(deck.id))!.deck;
+  assert.deepEqual([entries.map((entry) => entry.qty), unresolved], [[2], []]);
+});
+
+test("merging keeps edits to different parts of one card, and undo rebases", () => {
+  const base = addCard(createDeck(), card("Island"));
+  const id = base.entries[0]!.id;
+  const mine = setQty(base, id, 4);
+  const merged = mergeDecks(base, mine, setNote(base, id, "Snow?"));
+  assert.deepEqual([merged.entries[0]!.qty, merged.entries[0]!.note], [4, "Snow?"]);
+  // Undo in tab A after tab B added a card: only A's own step goes.
+  const added = addCard(base, card("Murder"));
+  const elsewhere = addCard(added, card("Sol Ring"));
+  const undone = mergeDecks(added, elsewhere, base);
+  assert.deepEqual(undone.entries.map((entry) => entry.name), ["Island", "Sol Ring"]);
+  assert.deepEqual(mergeDecks(base, undone, added).entries.map((entry) => entry.name).sort(), ["Island", "Murder", "Sol Ring"]);
+});
+
+test("history made without a database moves over, and stays until it has", async () => {
+  const { library, storage, data } = setup({ kv: null });
+  const deck = library.save(createDeck({ name: "Kept" }));
+  library.snapshot(deck.id, "Before");
+  await library.flush();
+  const labels = async (from: typeof library) => (await from.revisions(deck.id)).map((revision) => revision.label).sort();
+  const before = await labels(library);
+  const open = async (kv: KvBackend) => {
+    const next = createLibrary({ backend: Promise.resolve(kv), storage, channel: null, cards: fixtureStore() });
+    await next.ready;
+    return next;
+  };
+  const broken = memoryKv();
+  await open({ all: broken.all, write: async () => { throw new Error("no"); } });
+  assert.ok([...data.keys()].some((key) => key.includes("/revisions/")), "nothing dropped while writing fails");
+  const full = memoryKv();
+  await open({ all: full.all, write: async (changes) => { if (changes.some((change) => change.store === "revisions")) throw new Error("QuotaExceededError"); return full.write(changes); } });
+  assert.ok([...data.keys()].some((key) => key.includes("/revisions/")), "nor while the disk is full");
+  assert.deepEqual(await labels(await open(memoryKv())), before);
+  assert.deepEqual([...data.keys()].filter((key) => /\/(revisions|decks)\//.test(key)), []);
+});
+
+test("a failed look at the old decks is tried again next time", async () => {
+  const legacy = JSON.stringify([{ id: "d", name: "Old", updatedAt: "2025-01-01T00:00:00.000Z", cards: [], unresolvedEntries: [] }]);
+  const { storage, library, kv } = setup();
+  await library.ready;
+  const fresh = memoryKv();
+  const open = async (read: () => string) => {
+    const next = createLibrary({ backend: Promise.resolve(fresh), storage: { ...storage, length: 0, getItem: (key: string) => { if (key.startsWith("decklab.commander")) return read(); return null; } }, channel: null, cards: fixtureStore() });
+    await next.ready;
+    return next.list().map((deck) => deck.name);
+  };
+  assert.deepEqual(await open(() => { throw new Error("busy"); }), []);
+  assert.deepEqual(await open(() => legacy.slice(0, 20)), []);
+  assert.deepEqual(await fresh.all("meta"), []);
+  assert.deepEqual(await open(() => legacy), ["Old"]);
+  assert.equal((await kv!.all("meta")).length, 1, "nothing to migrate still counts as done");
+});
+
+test("web storage refuses a write whose check fails, and changes nothing", async () => {
+  const { storage } = setup();
+  const kv = webStorageKv(storage, "x");
+  await kv.write([{ store: "a", key: "1", value: 1 }]);
+  await assert.rejects(kv.write([{ store: "a", key: "2", value: 2 }, { store: "a", key: "1", value: 3, check: (stored) => stored === 9 }]));
+  assert.deepEqual(await kv.all("a"), [1]);
 });
 
 test("old DeckLab decks move over once, and the old copy stays", async () => {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseForgeDiagnostics } from "../src/diagnostics.ts";
+import { parseForgeDiagnostics } from "../../src/forge/diagnostics.ts";
 
 test("extracts known card-script warnings from Forge output", () => {
   assert.deepEqual(parseForgeDiagnostics([

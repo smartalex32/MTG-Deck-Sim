@@ -1,15 +1,15 @@
 // Before an online game: who sits where, with which deck, and what is still missing.
-import { Bot, Check, LoaderCircle, Settings2, WifiOff } from "lucide-react";
+import { Bot, Check, Ellipsis, KeyRound, LoaderCircle, Settings2, WifiOff, X } from "lucide-react";
 import { useState } from "react";
 import { PRESETS } from "../../game/presets.ts";
 import type { LobbySeat, Result, RoomClient, RoomSnapshot } from "../../net/index.ts";
 import { Button, Dialog, toast, type MenuEntry } from "../../ui/index.tsx";
 import { allDecks, coverFace, kindOf, loadGameDeck, pickRandom, RANDOM, useDecks, useNamedArt, type DeckKind } from "../shared/decks.ts";
 import { DeckPicker } from "../shared/DeckPicker.tsx";
-import { LobbySide } from "./LobbySide.tsx";
+import { copy, LobbySide } from "./LobbySide.tsx";
 import { RulesDialog } from "./RulesDialog.tsx";
 import { SeatMap, type SeatFace } from "./SeatMap.tsx";
-import { botName, leaveTable, readSetup, writeSetup } from "./setup.ts";
+import { botName, leaveTable, modeKind, oddDeck, readSetup, writeSetup } from "./setup.ts";
 
 export function say(result: Result): boolean {
   if (!result.ok) toast(result.error, { tone: "bad" });
@@ -33,7 +33,8 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
 
   const kind: DeckKind = own?.deckName ? (own.commanders.length ? "commander" : "sixty") : preset === "duel" ? "sixty" : "commander";
   const open = seats.filter((seat) => seat.kind === "open");
-  const guests = host && seats.some((seat) => seat.kind === "human" && seat.index !== me);
+  const recovery = me === null ? null : room.recoveryLink();
+  const guests = host && (lobby.spectators.length > 0 || seats.some((seat) => seat.kind === "human" && seat.index !== me));
 
   const giveDeck = async (seat: number, bot: boolean, id: string) => {
     setLoading(seat);
@@ -69,7 +70,7 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
   };
   const start = async () => {
     if (own && !own.ready && !say(await room.setReady(true))) return; // after a rematch
-    if (say(host!.start())) void host!.save();
+    if (say(host!.start())) void host!.save().catch(() => {}); // the table says so itself
   };
 
   const menuFor = (seat: LobbySeat): MenuEntry[] => {
@@ -78,6 +79,7 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
       seat.kind === "open" && { label: me === null ? "Sit here" : "Move here", onSelect: () => void room.claimSeat(seat.index).then(say) },
       host && seat.kind === "open" && { label: "Add a bot", icon: <Bot />, onSelect: () => setPicking({ seat: seat.index, bot: true }) },
       seat.index === me && { label: seat.deckName ? "Change deck" : "Choose deck", onSelect: () => setPicking({ seat: seat.index, bot: false }) },
+      seat.index === me && recovery !== null && { label: "Copy link for my other device", icon: <KeyRound />, onSelect: () => void copy(recovery, "Private link copied. Anyone who opens it takes your seat.") },
       seat.index === me && !host && { label: "Leave seat", onSelect: () => void room.leaveSeat().then(say) },
       host && seat.kind === "bot" && { label: "Change deck", onSelect: () => setPicking({ seat: seat.index, bot: true }) },
       host && seat.kind !== "open" && seat.index !== me && { label: seat.kind === "bot" ? "Remove bot" : `Remove ${seat.name}`, danger: true, onSelect: () => void say(host.kick(seat.index)) },
@@ -90,13 +92,15 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
     if (loading === seat.index) return { key: seat.index, name: seat.name || "Open seat", detail: "Loading deck", state: <LoaderCircle className="spin" />, label: "Loading deck", open: true };
     if (seat.kind === "open") return { key: seat.index, open: true, name: "Open seat", detail: me === null ? "Sit here" : host ? "Add a bot" : "Move here", label: `Seat ${seat.index + 1}, open`, ...(host ? { items: menuFor(seat) } : { onPress: () => void room.claimSeat(seat.index).then(say) }) };
     const known = decks.find((deck) => deck.name === seat.deckName);
-    const state = !seat.connected ? <span className="pl-state bad"><WifiOff />Offline</span>
+    const status = !seat.connected ? <span className="pl-state bad"><WifiOff />Offline</span>
       : seat.kind === "bot" ? <span className="pl-state"><Bot />Bot</span>
       : seat.ready ? <span className="pl-state good"><Check />Ready</span> : null;
     const items = menuFor(seat);
+    const state = <span className="pl-states">{status}{items.some(Boolean) && <span className="pl-state"><Ellipsis /></span>}</span>;
+    const odd = known && oddDeck(preset, known);
     return {
       key: seat.index, art: (seat.index === me || seat.kind === "bot" ? coverFace(known)?.art : undefined) ?? art(seat.cover ?? undefined), name: seat.index === me ? `${seat.name} (you)` : seat.name,
-      detail: seat.deckName ? `${seat.deckName}${seat.warnings.length ? ", house rules" : ""}` : "Choosing a deck",
+      detail: seat.deckName ? `${seat.deckName}${odd ? `, ${odd}` : ""}${seat.warnings.length ? ", house rules" : ""}` : "Choosing a deck",
       state, items, label: `${seat.name}, ${seat.deckName ?? "no deck yet"}${seat.ready ? ", ready" : ""}`,
     };
   };
@@ -114,9 +118,10 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
       <header className="page-head">
         <h1>{PRESETS[preset].label}</h1>
         {host && <Button aria-label="Table rules" onClick={() => setRules(true)}><Settings2 /><span className="pl-wide">Table rules</span></Button>}
-        <Button variant="ghost" onClick={() => (guests ? setClosing(true) : leaveTable())}>{host ? "Close table" : "Leave"}</Button>
+        <Button variant="ghost" onClick={() => (guests ? setClosing(true) : leaveTable())}>{host ? <span>Close<span className="pl-wide"> table</span></span> : "Leave"}</Button>
       </header>
       {snapshot.error && <p role="status" className="pl-notice">{snapshot.status !== "online" && <LoaderCircle className="spin" />}{snapshot.error}</p>}
+      {host && snapshot.unsaved && <p role="status" className="pl-notice warn">This browser can't save the table. Keep this page open.</p>}
       <div className="pl-lobby">
         <div className="pl-stage">
           <SeatMap preset={preset} me={me} seats={seats.map(face)}>
@@ -125,7 +130,7 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
           </SeatMap>
           <div className="pl-bar">
             {host && open.length > 0 && <Button disabled={loading !== null} onClick={() => void fillWithBots()}><Bot />Fill with bots</Button>}
-            {own?.ready && !host && <Button onClick={() => void room.setReady(false).then(say)}>Not ready</Button>}
+            {own?.ready && !host && <Button onClick={() => void room.setReady(false).then(say)}><X />Cancel ready</Button>}
             {own && !own.deckName ? <Button variant="primary" size="lg" disabled={loading !== null} onClick={() => setPicking({ seat: own.index, bot: false })}>Choose deck</Button>
               : host ? <Button variant={canStart ? "primary" : undefined} size="lg" disabled={!canStart || loading !== null} onClick={() => void start()}>Start game</Button>
               : own && !own.ready ? <Button variant="primary" size="lg" disabled={loading !== null} onClick={() => void room.setReady(true).then(say)}>Ready</Button>
@@ -133,11 +138,11 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
             <p className="pl-under" role="status">{status}</p>
           </div>
         </div>
-        <LobbySide room={room} lobby={lobby} seated={me !== null} inviting={Boolean(host) && open.length > 0 && own?.deckName != null} />
+        <LobbySide room={room} lobby={lobby} inviting={Boolean(host) && open.length > 0 && own?.deckName != null} />
       </div>
       {rules && host && <RulesDialog host={host} lobby={lobby} onClose={() => setRules(false)} />}
       {closing && <Dialog title="Close this table?" width={400} onClose={() => setClosing(false)} footer={<><Button onClick={() => setClosing(false)}>Keep it open</Button><Button variant="danger" onClick={leaveTable}>Close table</Button></>}><p className="muted">Everyone here is sent away and the code stops working.</p></Dialog>}
-      {picking && <DeckPicker title={picking.bot ? "Choose the bot's deck" : "Choose your deck"} kind={kind} random={picking.bot} onPick={([id]) => void giveDeck(picking.seat, picking.bot, id)} onClose={() => setPicking(null)} />}
+      {picking && <DeckPicker title={picking.bot ? "Choose the bot's deck" : "Choose your deck"} kind={picking.bot ? kind : (modeKind(preset) ?? kind)} random={picking.bot} chosen={decks.filter((deck) => deck.name === seats[picking.seat].deckName).slice(0, 1).map((deck) => deck.id)} onPick={([id]) => void giveDeck(picking.seat, picking.bot, id)} onClose={() => setPicking(null)} />}
     </>
   );
 }

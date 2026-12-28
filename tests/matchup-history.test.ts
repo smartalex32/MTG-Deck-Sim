@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { overall, rateOf, type Run } from "../src/screens/test/history.ts";
+import { overall, rateOf, takeaway, type Run } from "../src/screens/test/history.ts";
 
 const run = (...results: [wins: number, games: number][]) => ({
   matches: results.map(([wins, games], index) => ({ opponents: [{ id: `${index}`, name: "" }], result: games ? { games, decks: [{ wins }] } : null })),
@@ -15,7 +15,7 @@ test("one matchup has its own rate and range", () => {
   near(one.high, own.high);
 });
 
-test("a stopped run does not favour the matchup that was played most", () => {
+test("a stopped run does not favor the matchup that was played most", () => {
   const full = overall(run([335, 500], [140, 500]));
   const stopped = overall(run([345, 500], [19, 61], [0, 0]));
   near(full.rate, 0.475);
@@ -29,4 +29,15 @@ test("sweeps and empty runs stay finite", () => {
   assert.equal(sweep.rate, 1);
   assert.ok(sweep.low > 0.8 && sweep.low < 1);
   assert.equal(overall(run()).games, 0);
+});
+
+test("the takeaway names the worst mana problem, weighted by games", () => {
+  const mana = (...results: [games: number, manaScrew: number, colorScrew: number, flood: number][]) => ({
+    matches: results.map(([games, manaScrew, colorScrew, flood]) => ({ opponents: [], result: { games, decks: [{ manaScrew, colorScrew, flood }] } })),
+  }) as unknown as Run;
+  assert.match(takeaway(mana([100, 0.4, 0.3, 0]))!, /^Short on lands in 40% of games/);
+  assert.match(takeaway(mana([10, 0, 0, 0], [90, 0, 0, 0.3]))!, /^Drew too many lands in 27% of games/);
+  assert.equal(takeaway(mana([100, 0.1, 0.1, 0.05])), null);
+  assert.equal(takeaway(mana([10, 0.9, 0, 0])), null, "too few games to say");
+  assert.equal(takeaway(mana()), null);
 });

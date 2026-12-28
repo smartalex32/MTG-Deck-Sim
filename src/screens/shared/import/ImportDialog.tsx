@@ -11,6 +11,7 @@ import { ImportReview } from "./ImportReview.tsx";
 import { describe, FILE_TYPES, fitsField, readFiles, readSources, type Source } from "./sources.ts";
 import "./import.css";
 
+/** What to import. It starts at once and stops only when it can't be read. */
 export interface ImportSeed { readonly text?: string; readonly files?: readonly File[] }
 
 interface Props {
@@ -29,7 +30,7 @@ export function ImportDialog({ seed, into, onImport, onClose }: Props) {
   const [files, setFiles] = useState<readonly Source[]>([]);
   const [fileName, setFileName] = useState("");
   const [help, setHelp] = useState<{ steps: readonly string[]; site: string; detail?: string } | { message: string } | null>(null);
-  const [stage, setStage] = useState<Stage>({ at: "input" });
+  const [stage, setStage] = useState<Stage>(() => (seed?.files || describe(seed?.text ?? "")?.ok ? { at: "work", decks: [] } : { at: "input" }));
   const [over, setOver] = useState(false);
   const abort = useRef<AbortController | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -40,24 +41,27 @@ export function ImportDialog({ seed, into, onImport, onClose }: Props) {
   const addFiles = async (list: readonly File[]) => {
     if (!list.length) return;
     const read = await readFiles(list).catch(() => null);
-    if (!read) return setHelp({ message: "That file couldn't be read." });
+    if (!read) { setHelp({ message: "That file couldn't be read." }); return; }
     setHelp(null);
     if (read.length === 1 && !files.length && fitsField(read[0])) { setText(read[0].text); setFileName(read[0].name); }
     else setFiles((old) => [...old, ...read]);
+    return read;
   };
   useEffect(() => {
-    if (seed?.files) void addFiles(seed.files);
+    let live = true;
     field.current?.focus();
-    return () => abort.current?.abort();
+    if (seed?.files) void addFiles(seed.files).then((read) => { if (live) { if (read) void start(read); else setStage({ at: "input" }); } });
+    else if (stage.at === "work") void start();
+    return () => { live = false; abort.current?.abort(); };
   }, []);
 
-  const start = async () => {
+  const start = async (sources: readonly Source[] = [...(text.trim() ? [{ name: fileName, text }] : []), ...files]) => {
     const controller = new AbortController();
     abort.current = controller;
     setHelp(null);
     setStage({ at: "work", decks: [] });
     try {
-      const read = await readSources([...(text.trim() ? [{ name: fileName, text }] : []), ...files], controller.signal);
+      const read = await readSources(sources, controller.signal);
       if (!("decks" in read)) {
         setHelp(read);
         if ("steps" in read) setText("");
@@ -106,7 +110,7 @@ export function ImportDialog({ seed, into, onImport, onClose }: Props) {
   return (
     <Dialog title={into ? `Import into ${into.name}` : "Import a deck"} width={680} onClose={onClose} footer={working
       ? <Button onClick={cancel}>Cancel</Button>
-      : <><Button onClick={() => picker.current?.click()}><FileUp />Choose files</Button><span className="spacer" /><Button variant="primary" disabled={!files.length && !found?.ok} onClick={start}>Import</Button></>}>
+      : <><Button onClick={() => picker.current?.click()}><FileUp />Choose files</Button><span className="spacer" /><Button variant="primary" disabled={!files.length && !found?.ok} onClick={() => void start()}>Import</Button></>}>
       <input ref={picker} type="file" hidden multiple accept={FILE_TYPES} onChange={(event) => { void addFiles([...event.target.files!]); event.target.value = ""; }} />
       {working ? <Progress decks={stage.decks} /> : (
         <div className="im-input" {...drop}>

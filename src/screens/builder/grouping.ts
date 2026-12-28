@@ -2,11 +2,11 @@ import { primaryType, PRIMARY_TYPES, ROLES, rolesOf } from "../../cards/classify
 import type { CardData } from "../../cards/types.ts";
 import type { Board, CardLookup, CategoryDef, Deck, DeckEntry } from "../../deck/types.ts";
 import type { Settings } from "../../app/settings.ts";
-import { autoCategory, entryPrice, sameName } from "./edits.ts";
+import { autoCategory, entryPrice, isType, sameName } from "./edits.ts";
 
-export const GROUPS = { category: "Category", type: "Type", mana: "Mana value", color: "Colour", role: "Role", rarity: "Rarity", none: "No groups" } as const;
+export const GROUPS = { category: "Category", type: "Type", mana: "Mana value", color: "Color", role: "Role", rarity: "Rarity", none: "No groups" } as const;
 export type GroupBy = keyof typeof GROUPS;
-export const SORTS = { mana: "Mana value", name: "Name", price: "Price", color: "Colour", type: "Type", rarity: "Rarity", set: "Set", qty: "Quantity", category: "Category" } as const;
+export const SORTS = { mana: "Mana value", name: "Name", price: "Price", color: "Color", type: "Type", rarity: "Rarity", set: "Set", qty: "Quantity", category: "Category" } as const;
 export type SortBy = keyof typeof SORTS;
 
 export interface Item { readonly entry: DeckEntry; readonly card: CardData | undefined }
@@ -16,13 +16,14 @@ export interface Group {
   readonly board: Board;
   readonly items: readonly Item[];
   readonly count: number;
+  readonly byCategory: boolean;
   readonly category?: CategoryDef;
   /** Cards that carry this category anywhere, counted against its target. */
   readonly tagged?: number;
 }
 
 const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green" } as const;
-const COLOR_ORDER = [...Object.values(COLOR_NAMES), "Multicolour", "Colourless", "Lands"];
+const COLOR_ORDER = [...Object.values(COLOR_NAMES), "Multicolor", "Colorless", "Lands"];
 const RARITIES = ["mythic", "rare", "uncommon", "common", "special", "bonus"];
 const RARITY_ORDER = RARITIES.map((rarity) => rarity[0].toUpperCase() + rarity.slice(1));
 const sum = (items: readonly Item[]) => items.reduce((total, { entry }) => total + entry.qty, 0);
@@ -30,7 +31,7 @@ const sum = (items: readonly Item[]) => items.reduce((total, { entry }) => total
 const isLand = (card: CardData) => primaryType(card) === "Land";
 function colorGroup(card: CardData): string {
   if (isLand(card)) return "Lands";
-  return card.colors.length > 1 ? "Multicolour" : card.colors[0] ? COLOR_NAMES[card.colors[0]] : "Colourless";
+  return card.colors.length > 1 ? "Multicolor" : card.colors[0] ? COLOR_NAMES[card.colors[0]] : "Colorless";
 }
 
 function groupName({ entry, card }: Item, by: GroupBy): string {
@@ -83,11 +84,11 @@ export function sortItems(items: readonly Item[], by: SortBy, down: boolean, cur
   return keyed.map(({ item }) => item);
 }
 
-/** The cards of one board in display order: own categories as the player ordered them, then the rest. Empty categories are kept so they can be filled. */
+/** The cards of one board in display order: own categories as the player ordered them, then the rest. Empty categories are kept so they can be filled, except types without a target. */
 export function groupBoard(deck: Deck, board: Board, lookup: CardLookup, options: { group: GroupBy; sort: SortBy; down: boolean; currency: Settings["currency"]; only?: ReadonlySet<string> | null }): Group[] {
   const { group: by, sort, down, currency, only } = options;
   const items = deck.entries.filter((entry) => entry.board === board && (!only || only.has(entry.id))).map((entry): Item => ({ entry, card: lookup(entry) }));
-  if (board === "commander") return items.length ? [{ name: "Commander", board, items: sortItems(items, "name", false, currency), count: sum(items) }] : [];
+  if (board === "commander") return items.length ? [{ name: "Commander", board, byCategory: false, items: sortItems(items, "name", false, currency), count: sum(items) }] : [];
   const groups = new Map<string, { name: string; items: Item[]; category?: CategoryDef }>();
   if (by === "category" && board === "main" && !only) for (const category of deck.categories) groups.set(category.name.toLowerCase(), { name: category.name, items: [], category });
   for (const item of items) {
@@ -100,20 +101,36 @@ export function groupBoard(deck: Deck, board: Board, lookup: CardLookup, options
     .map((group): Group => ({
       ...group,
       board,
+      byCategory: by === "category",
       items: sortItems(group.items, sort, down, currency),
       count: sum(group.items),
-      ...(group.category && { tagged: sum(items.filter(({ entry }) => entry.categories.some((name) => sameName(name, group.name)))) }),
+      ...(group.category && { tagged: sum(items.filter(({ entry, card }) => (entry.categories.length ? entry.categories : [autoCategory(card)]).some((name) => sameName(name, group.name)))) }),
     }))
+    .filter(({ name, items, category }) => items.length > 0 || category?.target || !isType(name))
     .sort((a, b) => groupRank(a.name, by, deck.categories) - groupRank(b.name, by, deck.categories) || a.name.localeCompare(b.name));
 }
 
-/** Spreads groups over columns, always continuing the shortest one. */
-export function layoutColumns(groups: readonly Group[], columns: number, height: (group: Group) => number): Group[][] {
-  const result = Array.from({ length: columns }, () => ({ groups: [] as Group[], height: 0 }));
-  for (const group of groups) {
-    const target = result.reduce((best, column) => (column.height < best.height - 1 ? column : best));
-    target.groups.push(group);
-    target.height += height(group);
-  }
-  return result.map((column) => column.groups);
+/** The column each group is in. Kept between edits, so moving a card never moves the groups around it. */
+export interface Placement { readonly columns: number; readonly order: readonly string[]; readonly at: ReadonlyMap<string, number> }
+export const groupKey = (group: Group) => `${group.board}|${group.name.toLowerCase()}`;
+
+/** Puts new groups in the shortest column. Starts over when the number of columns or the order of the groups changes. */
+export function placeGroups(groups: readonly Group[], columns: number, height: (group: Group) => number, before?: Placement): Placement {
+  const order = groups.map(groupKey);
+  const shared = (list: readonly string[], other: readonly string[]) => list.filter((key) => other.includes(key)).join("\n");
+  const kept = before?.columns === columns && shared(before.order, order) === shared(order, before.order) ? before : undefined;
+  const at = new Map(kept?.at);
+  const gone = kept?.order.filter((key) => !order.includes(key)) ?? [];
+  const added = order.filter((key) => !at.has(key));
+  // One out, one in: renamed, or its last card started the new group.
+  if (gone.length === 1 && added.length === 1) at.set(added[0], at.get(gone[0])!);
+  const heights = Array.from({ length: columns }, () => 0);
+  groups.forEach((group, index) => { const column = at.get(order[index]); if (column !== undefined) heights[column] += height(group); });
+  groups.forEach((group, index) => {
+    if (at.has(order[index])) return;
+    const column = heights.reduce((best, value, other) => (value < heights[best] - 1 ? other : best), 0);
+    at.set(order[index], column);
+    heights[column] += height(group);
+  });
+  return { columns, order, at };
 }

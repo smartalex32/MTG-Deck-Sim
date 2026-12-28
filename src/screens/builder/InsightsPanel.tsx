@@ -21,7 +21,7 @@ export function InsightsPanel({ stats, bracket, focus, onFocus }: { stats: DeckS
   const { deck, actions } = useBuilder();
   const { currency } = useSettings();
   const [lands, setLands] = useState("3");
-  if (!stats.cards) return <div className="empty"><p>Add cards to see the mana curve, colours and odds.</p></div>;
+  if (!stats.cards) return <div className="empty"><p>Add cards to see the mana curve, colors and odds.</p></div>;
 
   const played = deck.entries.filter((entry) => isPlayed(deck, entry));
   const pick = (key: string, label: string, test: (card: CardData, entry: DeckEntry) => boolean) => {
@@ -51,14 +51,14 @@ export function InsightsPanel({ stats, bracket, focus, onFocus }: { stats: DeckS
         <div className="db-insight-head"><h3>Lands</h3><span className="small muted num">{Math.round(stats.goodOpeningHand * 100)}% of opening hands have 2 to 4</span></div>
         <p className="db-figure"><strong className="num">{stats.lands}</strong><span className="muted">{!stats.suggestedLands ? "" : Math.abs(landGap) <= 1 ? "Right for this curve" : `About ${stats.suggestedLands} suits this curve`}</span></p>
       </section>
-      {stats.colors.length > 0 && <section><h3>Colours</h3><ColorBars colors={stats.colors} /></section>}
+      {stats.colors.length > 0 && <section><h3>Colors</h3><ColorBars colors={stats.colors} /></section>}
       <section><h3>Types</h3><Bars active={active("type:")} onPick={(name) => pick(`type:${name}`, name, (card) => primaryType(card) === name)} bars={stats.types.map(({ type, count }) => ({ name: type, value: count }))} /></section>
       {stats.roles.length > 0 && <section><h3>Roles</h3><Bars active={active("role:")} onPick={(name) => pick(`role:${name}`, name, (card, entry) => entryRoles(entry, card).some((role) => role === name))} bars={stats.roles.map(({ role, count, target }) => ({ name: role, value: count, target }))} /></section>}
       <section>
         <div className="db-insight-head"><h3>Odds of lands by turn</h3><Segmented label="Number of lands" value={lands} onChange={setLands} options={["2", "3", "4", "5", "6"].map((value) => ({ value, label: value, title: `${value} lands` }))} /></div>
         <OddsLine label={`Chance of at least ${lands} lands`} rows={stats.landOdds[Number(lands) - 1].byTurn} />
       </section>
-      {stats.colors.some((color) => color.sources) && <section><h3>Odds of a colour source by turn</h3><ColorOdds colors={stats.colors} /></section>}
+      {stats.colors.some((color) => color.landSources) && <section><h3>Odds of a land for each color by turn</h3><ColorOdds colors={stats.colors} /></section>}
       <section>
         <div className="db-insight-head"><h3>Price</h3><span className="small muted num">{money(stats.price[currency], currency)}{unpriced > 0 && `, ${unpriced} without a price`}</span></div>
         <Bars bars={split.map((item) => ({ ...item, label: money(item.value, currency, true) }))} />

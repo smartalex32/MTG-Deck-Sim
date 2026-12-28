@@ -3,7 +3,7 @@
 import { groupOf, livingOpponents } from "./presets.ts";
 import { battlefield, cardAt, defOf, publicName } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
-import { colorsOf, effectivePT, hasKeyword, infoOf, isSick, isType, keywordsOf, matchesFilter, parseFilter, protectionsOf, readNumber, restrictions } from "./text.ts";
+import { colorsOf, effectivePT, frozen, hasKeyword, infoOf, isSick, isType, keywordsOf, matchesFilter, parseFilter, protectionsOf, readNumber, restrictions } from "./text.ts";
 import type { AttackTarget, CardId, Seat } from "./types.ts";
 
 /* ---------- legality ---------- */
@@ -230,7 +230,8 @@ export function previewCombat(table: Table, plan?: CombatPlan): CombatPreview {
 }
 
 /** Permanents that should go to the graveyard: lethal damage, no toughness, no loyalty or defense left. */
-export function lethalCards(table: Table, seat?: Seat): CardId[] {
+export function lethalCards(now: Table, seat?: Seat): CardId[] {
+  const table = frozen(now);
   const out: CardId[] = [];
   for (const card of battlefield(table)) {
     if (card.phasedOut || (seat !== undefined && card.controller !== seat)) continue;

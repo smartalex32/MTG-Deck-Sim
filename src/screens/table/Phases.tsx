@@ -1,5 +1,5 @@
 import type { Phase } from "../../game/types.ts";
-import { isMyTurn } from "./model.ts";
+import { isMyTurn, roundOf, speakTo } from "./model.ts";
 import { useTableApi } from "./useTable.ts";
 
 const STEPS: readonly { phase: Phase; label: string }[] = [
@@ -9,13 +9,15 @@ const COMBAT = { attackers: "Attackers", blockers: "Blockers", damage: "Damage" 
 
 /** The line between the boards: whose turn it is and how far along. */
 export function Phases() {
-  const { view, me, act } = useTableApi();
+  const { view, me, home, act } = useTableApi();
   const mine = isMyTurn(view, me);
   const { team, name } = view.players[view.active];
-  const owner = mine ? (team === null ? "Your turn" : "Your team's turn") : team === null ? `${name}'s turn` : `${name}'s team`;
+  const owner = mine ? (team === null ? "Your turn" : "Your team's turn") : speakTo(view, home, team === null ? `${name}'s turn` : `${name}'s team`);
+  const round = roundOf(view);
+  const turn = `Turn ${view.turn}`;
   return (
     <div className="tb-mid">
-      <p className="tb-turnname" aria-live="polite"><strong className={`truncate ${mine ? "mine" : ""}`}>{view.turn ? owner : "Opening hands"}</strong>{view.turn > 0 && <span className="num">Turn {view.turn}</span>}</p>
+      <p className="tb-turnname" aria-live="polite" title={view.turn ? turn : undefined}><strong className={`truncate ${mine ? "mine" : ""}`}>{view.turn ? owner : "Opening hands"}</strong>{view.turn > 0 && (round || view.players.length < 3) && <span className="num">{round ? `Round ${round}` : turn}</span>}</p>
       <ol className="tb-phases">
         {STEPS.map(({ phase, label }) => {
           const now = view.phase === phase && view.status === "playing";

@@ -1,18 +1,20 @@
 import { useRef, useState } from "react";
 import { cardStore } from "../../cards/store.ts";
 import { library } from "../../deck/library.ts";
+import { mergeDecks } from "../../deck/merge.ts";
 import { deckToText, replaceFromText } from "../../deck/text-edit.ts";
 import type { Deck } from "../../deck/types.ts";
 import { Button, CardImage, Dialog } from "../../ui/index.tsx";
 import type { Edit } from "./useDeckEditor.ts";
 
 export function DetailsDialog({ deck, edit, onClose }: { deck: Deck; edit: Edit; onClose: () => void }) {
+  const [opened] = useState(deck);
   const [draft, setDraft] = useState({ name: deck.name, description: deck.description, folder: deck.folder, tags: deck.tags.join(", "), coverEntryId: deck.coverEntryId });
   const folders = [...new Set(library.list().map((item) => item.folder).filter(Boolean))];
   const options = deck.entries.filter((entry) => cardStore.lookup(entry)?.faces[0].art).sort((a, b) => Number(b.board === "commander") - Number(a.board === "commander") || a.name.localeCompare(b.name));
   const cover = options.find((entry) => entry.id === draft.coverEntryId) ?? options[0];
   const save = () => {
-    edit((current) => ({ ...current, ...draft, name: draft.name.trim() || current.name, folder: draft.folder.trim(), tags: draft.tags.split(",").map((tag) => tag.trim()).filter((tag, index, all) => tag && all.indexOf(tag) === index) }));
+    edit((current) => mergeDecks(opened, { ...opened, ...draft, name: draft.name.trim() || opened.name, folder: draft.folder.trim(), tags: draft.tags.split(",").map((tag) => tag.trim()).filter((tag, index, all) => tag && all.indexOf(tag) === index) }, current));
     onClose();
   };
   return (
@@ -32,6 +34,7 @@ export function DetailsDialog({ deck, edit, onClose }: { deck: Deck; edit: Edit;
 }
 
 export function TextEditDialog({ deck, edit, onClose }: { deck: Deck; edit: Edit; onClose: () => void }) {
+  const [opened] = useState(deck);
   const [text, setText] = useState(() => deckToText(deck));
   const [state, setState] = useState<"" | "busy" | "failed">("");
   const abort = useRef<AbortController | null>(null);
@@ -40,8 +43,8 @@ export function TextEditDialog({ deck, edit, onClose }: { deck: Deck; edit: Edit
     abort.current = new AbortController();
     setState("busy");
     try {
-      const next = await replaceFromText(deck, text, cardStore, abort.current.signal);
-      edit(() => next, "Deck updated from text");
+      const next = await replaceFromText(opened, text, cardStore, abort.current.signal);
+      edit((current) => mergeDecks(opened, next, current), "Deck updated from text");
       onClose();
     } catch {
       if (!abort.current.signal.aborted) setState("failed");

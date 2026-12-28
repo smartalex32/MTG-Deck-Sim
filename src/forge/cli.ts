@@ -4,7 +4,7 @@ import { runSimulation } from "./simulation.ts";
 
 const values = parseArguments(process.argv.slice(2));
 if (values.help) {
-  console.log("Usage: node --experimental-strip-types src/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--format constructed|commander] [--batch-size <count>] [--java <java>] [--seed <integer>] [--full-log] [--output runs/latest]");
+  console.log("Usage: node --experimental-strip-types src/forge/cli.ts --primary <deck.dck> --opponent <deck.dck> --forge-jar <forge.jar> --games <count> [--format constructed|commander] [--batch-size <count>] [--java <java>] [--seed <integer>] [--full-log] [--output runs/latest]");
   process.exit(0);
 }
 

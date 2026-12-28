@@ -1,9 +1,11 @@
 // Pure layout and reading helpers: what goes where on a board, and who sits where.
-import { cannotAttack } from "../../game/combat.ts";
-import { MANA_KINDS } from "../../game/mana.ts";
+import { cannotAttack, lethalCards } from "../../game/combat.ts";
+import { commanderReturnable, losingSeats, thresholdNotices } from "../../game/engine.ts";
+import { isPlayable, MANA_KINDS, manaSources } from "../../game/mana.ts";
 import { activeSeats, livingOpponents, opponentsOf, teammatesOf } from "../../game/presets.ts";
+import { activeHolds, publicName } from "../../game/table.ts";
 import { isType } from "../../game/text.ts";
-import type { AttackTarget, CardId, CardView, GameView, Seat, TargetRef } from "../../game/types.ts";
+import type { Action, AttackTarget, CardId, CardView, GameView, Seat, StackItem, TargetRef } from "../../game/types.ts";
 
 export const RATIO = 680 / 488;
 /** On the board a card shows its name, art and type line; the text is one hover away. */
@@ -57,15 +59,18 @@ export function groupBoard(view: GameView, seat: Seat, drafts?: Drafts): Group[]
   return [...piles.values()].map((pile) => ({ ...pile, key: pile.ids[0] })).sort((a, b) => ROW_ORDER[a.row] - ROW_ORDER[b.row]);
 }
 
+/** `y` is the top of the pile, attached cards included. */
 export interface Placed { readonly group: Group; readonly x: number; readonly y: number; readonly w: number }
 
 const LAYER = 0.13; // how far each hidden card of a pile sticks out
-const TUCK = 0.24; // same for attached cards
+const STRIP = 0.155; // attached cards show their name bar above their host
 const GAP = 0.09;
 const BACK = 0.84; // lands and artifacts are a little smaller than creatures
 export const layersOf = (group: Group) => Math.min(group.ids.length, 4) - 1;
-const span = (group: Group) => 1 + layersOf(group) * LAYER + group.attached.length * TUCK;
-export const LAYOUT = { LAYER, TUCK };
+const span = (group: Group) => 1 + layersOf(group) * LAYER;
+/** How far attached cards stick out above their host, in card widths. */
+export const riseOf = (group: Group) => Math.min(group.attached.length * STRIP, 0.62);
+export const LAYOUT = { LAYER };
 
 function splitLines(groups: readonly Group[], lines: number): Group[][] {
   if (lines <= 1) return lines ? [[...groups]] : [];
@@ -85,13 +90,14 @@ export function layoutBoard(groups: readonly Group[], width: number, height: num
   const front = groups.filter((group) => group.row === "creature");
   const back = groups.filter((group) => group.row !== "creature");
   const need = (line: readonly Group[]) => line.reduce((sum, group) => sum + span(group), 0) + Math.max(0, line.length - 1) * GAP;
+  const tall = (line: readonly Group[]) => BOARD_RATIO + Math.max(0, ...line.map(riseOf));
+  // Both rows always have their place, so the first creature does not push the lands around.
+  const depth = (lines: readonly Group[][]) => lines.reduce((sum, line) => sum + tall(line), 0) || BOARD_RATIO;
   let best: { w: number; front: Group[][]; back: Group[][] } | null = null;
   const tries = (row: readonly Group[]) => (row.length ? [1, 2, 3, 4] : [0]);
   for (const f of tries(front)) for (const b of tries(back)) {
     const lines = { front: splitLines(front, f), back: splitLines(back, b) };
-    // Both rows always have their place, so the first creature does not push the lands around.
-    const rows = Math.max(f, 1) + Math.max(b, 1) * BACK;
-    const byHeight = (height - (f + b + 1) * 5) / rows / BOARD_RATIO;
+    const byHeight = (height - (f + b + 1) * 5) / (depth(lines.front) + depth(lines.back) * BACK);
     const widest = Math.max(1, ...lines.front.map(need), ...lines.back.map((line) => need(line) * BACK));
     const w = Math.min(maxWidth, byHeight, width / widest);
     if (!best || w > best.w + 0.5) best = { w, ...lines };
@@ -99,13 +105,14 @@ export function layoutBoard(groups: readonly Group[], width: number, height: num
   const { w } = best!;
   const placed: Placed[] = [];
   const place = (lines: readonly Group[][], size: number, at: (total: number, gap: number) => number) => {
-    const h = size * BOARD_RATIO;
-    const gap = Math.min(12, (height - best!.front.length * w * BOARD_RATIO - best!.back.length * w * BACK * BOARD_RATIO) / (best!.front.length + best!.back.length + 1));
-    let y = at(lines.length * h + (lines.length - 1) * gap, gap);
+    const gap = Math.min(12, (height - (depth(best!.front) + depth(best!.back) * BACK) * w) / (best!.front.length + best!.back.length + 1));
+    let y = at(lines.reduce((sum, line) => sum + tall(line) * size + gap, -gap), gap);
     for (const line of lines) {
+      const h = tall(line) * size;
+      const top = mirrored ? height - y - h : y;
       let x = (width - need(line) * size) / 2;
       for (const group of line) {
-        placed.push({ group, x: Math.round(x), y: Math.round(mirrored ? height - y - h : y), w: Math.floor(size) });
+        placed.push({ group, x: Math.round(x), y: Math.round(top + h - (BOARD_RATIO + riseOf(group)) * size), w: Math.floor(size) });
         x += (span(group) + GAP) * size;
       }
       y += h + gap;
@@ -143,4 +150,57 @@ export const poolSize = (view: GameView, seat: Seat): number => MANA_KINDS.reduc
 /** People besides you who could still answer something on the stack. */
 export function humansWatching(view: GameView, mine: readonly Seat[]): boolean {
   return view.players.some((player) => player.kind === "human" && !player.eliminated && player.connected && !mine.includes(player.seat));
+}
+
+/** A bot with blue mana up may hold a counterspell, so it gets time to look. */
+const mayCounter = (view: GameView, me: Seat, item: StackItem) =>
+  view.players.some((player) => player.kind === "bot" && player.seat !== me && !player.eliminated && !item.oks.includes(player.seat) && player.handCount > 0 &&
+    manaSources(view, player.seat).some((source) => source.options.some((option) => option.units.some((unit) => unit & 2))));
+
+/** Milliseconds until the top of the stack goes on without a press, or null when the player decides. */
+export function autoDelay(view: GameView, me: Seat | null, mine: readonly Seat[], { autoResolve, fast }: { autoResolve: boolean; fast: boolean }): number | null {
+  const top = view.stack.at(-1);
+  if (!top || me === null || view.status !== "playing") return null;
+  if (top.controller === me) return !autoResolve || activeHolds(view, top).length || humansWatching(view, mine) ? null : mayCounter(view, me, top) ? 2600 : 750;
+  // Nothing to answer with: let a bot's spell go after a moment to read it.
+  if (view.players[top.controller].kind !== "bot" || top.oks.includes(me) || top.holds.includes(me)) return null;
+  return [...view.players[me].hand, ...view.players[me].command].some((id) => isPlayable(view, me, id)) ? null : fast ? 500 : 1100;
+}
+
+/** Times around the table. Null in a duel, and once someone is out: turns no longer divide evenly then. */
+export function roundOf(view: Pick<GameView, "turn"> & { players: readonly Pick<GameView["players"][number], "seat" | "team" | "eliminated">[] }): number | null {
+  if (view.players.length < 3 || !view.turn || view.players.some((player) => player.eliminated)) return null;
+  return Math.ceil(view.turn / new Set(view.players.map((player) => player.team ?? `seat ${player.seat}`)).size);
+}
+
+/** Something the rules want settled now. The main button asks it; "no" keeps it quiet for as long as it stays true. */
+export interface Decision { readonly key: string; readonly text: string; readonly yes: string; readonly no: string; /** Missing = leave the game. */ readonly action?: Action }
+
+export function decisions(view: GameView, me: Seat): Decision[] {
+  const lost = thresholdNotices(view).filter((notice) => notice.level === "lost" && losingSeats(view, notice).includes(me));
+  const doomed = view.combatStep === "damage" || view.combatStep === "blockers" ? [] : lethalCards(view, me);
+  const name = (id: CardId) => publicName(view, view.cards[id]);
+  return [
+    ...lost.map(({ kind, seat, text }): Decision => ({ key: kind, text: `${seat === me ? addressYou(`You${text.slice(view.players[me].name.length)}`) : text}. That loses the game.`, yes: OUT, no: "Keep playing" })),
+    ...(doomed.length ? [{ key: `dead:${doomed.join()}`, text: doomed.length === 1 ? `${name(doomed[0])} has lethal damage` : `${doomed.length} of your permanents should die`, yes: "To graveyard", no: "Keep", action: { type: "move", cards: doomed, to: "graveyard" } } satisfies Decision] : []),
+    ...commanderReturnable(view, me).map((id): Decision => ({ key: `commander:${id}:${view.cards[id].zone}`, text: `${name(id)} can go back to the command zone`, yes: "Return it", no: "Leave it", action: { type: "move", cards: [id], to: "command" } })),
+  ];
+}
+export const OUT = "I'm out";
+
+/* ---------- words ---------- */
+
+const IRREGULAR: Record<string, string> = { has: "have", does: "do", goes: "go", is: "are" };
+const plainVerb = (verb: string) => IRREGULAR[verb] ?? (/[^aeiou]ies$/.test(verb) ? verb.replace(/ies$/, "y") : /(?:s|sh|ch|x|z)es$/.test(verb) && !/(?:oses|uses|ises)$/.test(verb) ? verb.slice(0, -2) : /[^s]s$/.test(verb) ? verb.slice(0, -1) : verb);
+
+/** The text as this player should read it. */
+export const speakTo = (view: GameView, home: Seat, text: string): string => (view.players[home].name === "You" ? addressYou(text) : text);
+
+/** Game text is written about players by name. For someone called "You" it has to address them. */
+export function addressYou(text: string): string {
+  return text
+    .replace(/^You's\b/, "Your")
+    .replace(/^You((?: for [^ ]+)?(?: now)?) ([a-z]+)/, (_, between: string, verb: string) => `You${between} ${plainVerb(verb)}`)
+    .replace(/^(You\b.*?)\b(their|themselves)\b/, (_, before: string, word: string) => `${before}${word === "their" ? "your" : "yourself"}`)
+    .replace(/(?<!^|[.:] )\bYou\b/g, "you");
 }

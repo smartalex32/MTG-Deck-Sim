@@ -1,4 +1,4 @@
-import { CircleAlert, Copy, Ellipsis, FlaskConical, Hand, History, ListTree, Pencil, Scale, Share, SquarePen, Swords, TextCursorInput, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { CircleAlert, Copy, Ellipsis, FlaskConical, FolderPlus, Hand, History, ListTree, Scale, Share, SquarePen, Swords, TextCursorInput, Trash2, Upload } from "lucide-react";
 import { useEffect, useState } from "react";
 import { navigate } from "../../app/router.ts";
 import { useSettings } from "../../app/settings.ts";
@@ -8,9 +8,10 @@ import { FORMATS, type DeckIssue } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
 import type { DeckStats } from "../../deck/stats.ts";
 import type { Deck, FormatId } from "../../deck/types.ts";
-import { Button, MenuButton } from "../../ui/index.tsx";
+import { Button, MenuButton, useMedia } from "../../ui/index.tsx";
 import { money } from "./edits.ts";
 import { BracketReasons } from "./InsightsPanel.tsx";
+import { Issues } from "./Issues.tsx";
 import { PopoverButton } from "./Popover.tsx";
 import type { Edit } from "./useDeckEditor.ts";
 
@@ -21,16 +22,17 @@ export const coverArt = (deck: Deck) => {
   return entry && cardStore.lookup(entry)?.faces[0].art;
 };
 
-export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onDialog, onCategorise, onDuplicate, onDelete }: {
+export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onDialog, onCategorize, onDuplicate, onDelete }: {
   deck: Deck; edit: Edit; issues: readonly DeckIssue[]; stats: DeckStats; bracket: BracketEstimate | null;
-  onIssue: (issue: DeckIssue) => void; onDialog: (name: DialogName) => void; onCategorise: () => void; onDuplicate: () => void; onDelete: () => void;
+  onIssue: (issue: DeckIssue) => void; onDialog: (name: DialogName) => void; onCategorize: () => void; onDuplicate: () => void; onDelete: () => void;
 }) {
   const { currency } = useSettings();
   const [name, setName] = useState(deck.name);
   useEffect(() => setName(deck.name), [deck.name]);
   const art = coverArt(deck);
   const rules = FORMATS[deck.format];
-  const shown = issues.filter((issue) => issue.code !== "loading");
+  const roomy = useMedia("(min-width: 1321px)");
+  const phone = useMedia("(max-width: 720px)");
   return (
     <header className="db-head">
       <button type="button" className="db-cover" aria-label="Deck details" onClick={() => onDialog("details")} style={art ? { backgroundImage: `url("${art}")` } : undefined} />
@@ -41,15 +43,8 @@ export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onD
         <div className="db-meta">
           <select className="db-plain" aria-label="Format" value={deck.format} onChange={(event) => edit((current) => ({ ...current, format: event.target.value as FormatId }))}>{Object.entries(FORMATS).map(([id, item]) => <option key={id} value={id}>{item.name}</option>)}</select>
           <span className="db-stat num" data-off={stats.cards < rules.min || (rules.max !== null && stats.cards > rules.max) || undefined}><span className="sr-only">Cards in deck </span><strong>{stats.cards}</strong>/{rules.min}</span>
-          {shown.length > 0 && (
-            <PopoverButton className="db-warn" label={<><TriangleAlert />{shown.length} {shown.length === 1 ? "issue" : "issues"}</>}>
-              <ul className="db-issues">{shown.map((issue) => (
-                <li key={issue.code}>{issue.entryIds.length || issue.code === "unresolved"
-                  ? <button type="button" data-close className="menu-item" onClick={() => onIssue(issue)}>{issue.message}<span className="end">Show</span></button>
-                  : <p>{issue.message}</p>}</li>))}</ul>
-            </PopoverButton>
-          )}
-          <span className="db-stat num">{money(stats.price[currency], currency)}</span>
+          <Issues deck={deck} issues={issues.filter((issue) => issue.code !== "loading")} edit={edit} onShow={onIssue} />
+          <span className="db-stat num">{money(stats.price[currency], currency, phone)}</span>
           {bracket && stats.cards > 0 && <PopoverButton label={<>Bracket {bracket.bracket}</>}><div className="db-pop-body"><strong>Bracket {bracket.bracket}, {bracket.name}</strong><BracketReasons bracket={bracket} /></div></PopoverButton>}
           <SaveState />
         </div>
@@ -61,11 +56,11 @@ export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onD
           { label: "Deck details", icon: <SquarePen />, onSelect: () => onDialog("details") },
           { label: "Edit as text", icon: <TextCursorInput />, onSelect: () => onDialog("text") },
           { label: "Import cards", icon: <Upload />, onSelect: () => onDialog("import") },
-          { label: "Export", icon: <Share />, onSelect: () => onDialog("export") },
-          { label: "Sample hand", icon: <Hand />, onSelect: () => onDialog("hand") },
+          !roomy && { label: "Export", icon: <Share />, onSelect: () => onDialog("export") },
+          !roomy && { label: "Sample hand", icon: <Hand />, onSelect: () => onDialog("hand") },
           "separator",
-          { label: "Categorise by role", icon: <ListTree />, onSelect: onCategorise },
-          { label: "New category", icon: <Pencil />, onSelect: () => onDialog("category") },
+          { label: "Categorize by role", icon: <ListTree />, onSelect: onCategorize },
+          phone && { label: "New category", icon: <FolderPlus />, onSelect: () => onDialog("category") },
           "separator",
           { label: "History", icon: <History />, onSelect: () => onDialog("history") },
           { label: "Compare", icon: <Scale />, onSelect: () => onDialog("compare") },
@@ -73,8 +68,8 @@ export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onD
           "separator",
           { label: "Delete deck", icon: <Trash2 />, danger: true, onSelect: onDelete },
         ]}><Ellipsis /></MenuButton>
-        <Button onClick={() => navigate({ name: "test", deck: deck.id })}><FlaskConical />Test</Button>
-        <Button variant="primary" onClick={() => navigate({ name: "play", deck: deck.id })}><Swords />Play</Button>
+        <Button className="db-test" onClick={() => navigate({ name: "test", deck: deck.id })}><FlaskConical />Test</Button>
+        <Button variant={stats.cards ? "primary" : undefined} onClick={() => navigate({ name: "play", deck: deck.id })}><Swords />Play</Button>
       </div>
     </header>
   );

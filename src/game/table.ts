@@ -1,7 +1,8 @@
 // What GameState and GameView have in common, so helpers work on both.
 import { groupOf } from "./presets.ts";
 import type { CardFace } from "../cards/types.ts";
-import type { CardDef, CardId, GameCard, GameState, PlayerState, Seat } from "./types.ts";
+import { EVERYONE } from "./types.ts";
+import type { CardDef, CardId, GameCard, GameState, PlayerState, Seat, StackItem } from "./types.ts";
 
 export type TableCard = Omit<GameCard, "defId"> & { readonly defId: string | null };
 export type TablePlayer = Omit<PlayerState, "library">;
@@ -9,7 +10,7 @@ export type TablePlayer = Omit<PlayerState, "library">;
 export interface Table
   extends Pick<
     GameState,
-    "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved"
+    "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved" | "decided"
   > {
   readonly players: readonly TablePlayer[];
   readonly cards: Readonly<Record<CardId, TableCard>>;
@@ -32,6 +33,16 @@ export function faceOf(table: Table, card: TableCard): CardFace {
   const def = card.faceDown ? undefined : defOf(table, card);
   return def ? def.faces[card.face] ?? def.faces[0] : FACE_DOWN;
 }
+
+/** This card was revealed to this seat, or to the whole room. */
+export const shownTo = (card: Pick<GameCard, "revealedTo">, seat: Seat | null): boolean => card.revealedTo.includes(seat ?? EVERYONE) || card.revealedTo.includes(EVERYONE);
+
+/** Face-down permanents and spells are known to their controller, face-down cards in exile only to whoever was shown them. */
+export const seesFace = (card: Pick<GameCard, "faceDown" | "revealedTo" | "controller" | "zone">, seat: Seat | null): boolean =>
+  !card.faceDown || shownTo(card, seat) || (card.controller === seat && card.zone !== "exile");
+
+/** Players still in the game who asked to wait before this resolves. */
+export const activeHolds = (table: Pick<Table, "players">, item: StackItem): Seat[] => item.holds.filter((seat) => !table.players[seat].eliminated);
 
 /** The name everyone at the table may read. */
 export function publicName(table: Table, card: TableCard): string {

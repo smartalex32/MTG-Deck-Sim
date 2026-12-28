@@ -2,6 +2,7 @@
 // sends requests and shows what comes back.
 import type { Core, RoomClient, Sink } from "./handle.ts";
 import { openRoom, withYou } from "./handle.ts";
+import { sha256 } from "./hash.ts";
 import { ViewReader } from "./patch.ts";
 import type { ClientMessage, HostMessage, Request, Result } from "./protocol.ts";
 import { cleanName, fail, newCode, OK, parseInvite, PROTOCOL, roomId } from "./protocol.ts";
@@ -58,7 +59,7 @@ export class RemoteCore implements Core {
     this.code = options.code;
     this.secret = options.secret;
     this.soft = options.soft;
-    sink.set({ role: options.secret ? "player" : "spectator", status: "connecting", error: null });
+    sink.set({ role: options.secret ? "player" : "spectator", status: "connecting", error: null, unsaved: false });
     void this.connect();
   }
 
@@ -235,7 +236,7 @@ export class RemoteCore implements Core {
       });
       if (run !== this.run || !secret) throw new Error("The old host is gone.");
       // A new id, because the old host deletes its own copy.
-      const room = { ...save.room, id: crypto.randomUUID(), codes: [code, ...save.room.codes].slice(0, OLD_CODES + 1), local: [secret] };
+      const room = { ...save.room, id: crypto.randomUUID(), codes: [code, ...save.room.codes].slice(0, OLD_CODES + 1), local: [sha256(secret)] };
       const become = () => this.sink.swap((sink) => hostSaved(sink, { ...save, room }, { transport, store, seats }, { endpoint }));
       this.takeover = { code, endpoint, become };
       await this.send({ t: "tookOver", code });

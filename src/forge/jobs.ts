@@ -6,8 +6,8 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { runSimulation, type SimulationOptions } from "../simulation.ts";
-import type { SimulationReport } from "../types.ts";
+import { runSimulation, type SimulationOptions } from "./simulation.ts";
+import type { SimulationReport } from "./types.ts";
 
 export const MAX_GAMES_PER_RUN = 100;
 const MAX_DECK_BYTES = 64 * 1024;

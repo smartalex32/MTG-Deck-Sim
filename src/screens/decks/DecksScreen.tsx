@@ -1,17 +1,17 @@
-import { Import, Plus, Search } from "lucide-react";
+import { ChevronDown, Import, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cardStore } from "../../cards/store.ts";
 import { COLORS, type Color } from "../../cards/types.ts";
 import { FORMATS } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
-import { STARTER_DECKS } from "../../deck/starters.ts";
 import type { Deck, FormatId } from "../../deck/types.ts";
 import { Button, Dialog, Mana, MenuButton, toast } from "../../ui/index.tsx";
 import { ExportDialog } from "../builder/ExportDialog.tsx";
 import { ImportDialog, type ImportSeed } from "../shared/import/ImportDialog.tsx";
 import { coverEntry, DeckCover, deckColors } from "./DeckCover.tsx";
 import { FirstRun } from "./FirstRun.tsx";
-import { addStarter, newDeck } from "./starters.ts";
+import { StarterGrid } from "./StarterGrid.tsx";
+import { newDeck } from "./starters.ts";
 import "./decks.css";
 
 const SORTS = { edited: "Last edited", name: "Name", created: "Newest" } as const;
@@ -106,7 +106,6 @@ function Gallery({ decks, onImport, onExport, onMove }: { decks: readonly Deck[]
         <h1>Decks</h1>
         <MenuButton items={[
           { label: "Empty Commander deck", onSelect: () => newDeck("commander") }, { label: "Empty 60-card deck", onSelect: () => newDeck("casual") },
-          { heading: "Starter decks" }, ...STARTER_DECKS.map((starter) => ({ label: starter.name, end: FORMATS[starter.format].name, onSelect: () => { toast(`Getting ${starter.name} ready`); void addStarter(starter); } })),
         ]}><Plus />New deck</MenuButton>
         <Button variant="primary" onClick={onImport}><Import />Import</Button>
       </div>
@@ -115,20 +114,40 @@ function Gallery({ decks, onImport, onExport, onMove }: { decks: readonly Deck[]
           <div className="input-icon"><Search /><input className="input" type="search" aria-label="Search decks" placeholder="Search decks" value={text} onChange={(event) => setText(event.target.value)} /></div>
           {folders.length > 0 && <select className="input" aria-label="Folder" value={inFolder} onChange={(event) => setFolder(event.target.value)}><option value="">All folders</option>{folders.map((name) => <option key={name}>{name}</option>)}</select>}
           {formats.length > 1 && <select className="input" aria-label="Format" value={format} onChange={(event) => setFormat(event.target.value as FormatId | "")}><option value="">All formats</option>{formats.map((id) => <option key={id} value={id}>{FORMATS[id].name}</option>)}</select>}
-          <div className="dk-colors" role="group" aria-label="Colours">{COLORS.map((color) => <button key={color} type="button" aria-pressed={colors.includes(color)} aria-label={COLOR_NAMES[color]} title={COLOR_NAMES[color]} onClick={() => setColors(colors.includes(color) ? colors.filter((item) => item !== color) : [...colors, color])}><Mana cost={`{${color}}`} /></button>)}</div>
+          <div className="dk-colors" role="group" aria-label="Colors">{COLORS.map((color) => <button key={color} type="button" aria-pressed={colors.includes(color)} aria-label={COLOR_NAMES[color]} title={COLOR_NAMES[color]} onClick={() => setColors(colors.includes(color) ? colors.filter((item) => item !== color) : [...colors, color])}><Mana cost={`{${color}}`} /></button>)}</div>
           <select className="input dk-sort" aria-label="Sort decks" value={sort} onChange={(event) => setSort(event.target.value as keyof typeof SORTS)}>{Object.entries(SORTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
         </div>
       )}
       {shown.length ? <ul className="dk-grid">{shown.map((deck) => <DeckCover key={deck.id} deck={deck} onExport={() => onExport(deck)} onMove={() => onMove(deck)} />)}</ul>
         : <div className="empty"><p>No deck matches.</p><Button onClick={reset}>Show all decks</Button></div>}
+      <Starters />
     </div>
+  );
+}
+
+const STARTERS_KEY = "decklab.starters-closed.v1";
+function Starters() {
+  const [open, setOpen] = useState(() => { try { return !localStorage.getItem(STARTERS_KEY); } catch { return true; } });
+  const toggle = () => { setOpen(!open); try { if (open) localStorage.setItem(STARTERS_KEY, "1"); else localStorage.removeItem(STARTERS_KEY); } catch { /* only this visit */ } };
+  return (
+    <section className="dk-more-decks">
+      <h2><button type="button" aria-expanded={open} onClick={toggle}><ChevronDown />Starter decks</button></h2>
+      {open && <StarterGrid />}
+    </section>
   );
 }
 
 function FolderDialog({ deck, onClose }: { deck: Deck; onClose: () => void }) {
   const [name, setName] = useState(deck.folder);
   const folders = [...new Set(library.list().map((item) => item.folder).filter(Boolean))].sort();
-  const move = (folder: string) => { library.save({ ...deck, folder: folder.trim() }); onClose(); toast(folder.trim() ? `Moved to ${folder.trim()}` : "Taken out of its folder"); };
+  const move = (folder: string) => {
+    onClose();
+    // The deck may have changed since this opened, in another tab or by a finished card lookup.
+    const current = library.get(deck.id);
+    if (!current) return toast(`${deck.name} was deleted.`, { tone: "bad" });
+    library.save({ ...current, folder: folder.trim() });
+    toast(folder.trim() ? `Moved to ${folder.trim()}` : "Taken out of its folder");
+  };
   return (
     <Dialog title={`Move ${deck.name}`} width={420} onClose={onClose}>
       <form className="dk-folder" onSubmit={(event) => { event.preventDefault(); move(name); }}>

@@ -11,10 +11,12 @@ export function SettingsScreen() {
       <h1>Settings</h1>
       <section>
         <h2>Playing</h2>
-        <label className="field"><span>Your name at the table</span><input className="input" maxLength={24} autoComplete="nickname" placeholder="Player" value={settings.playerName} onChange={(event) => updateSettings({ playerName: event.target.value })} /></label>
-        <Switch checked={settings.autoResolve} onChange={(autoResolve) => updateSettings({ autoResolve })}>Resolve my spells at once when nobody can respond</Switch>
-        <Switch checked={settings.fastBots} onChange={(fastBots) => updateSettings({ fastBots })}>Computer players take fast turns</Switch>
-        <Switch checked={settings.sound} onChange={(sound) => updateSettings({ sound })}>Sound</Switch>
+        <label className="field"><span>Your name at the table</span><input className="input" maxLength={24} autoComplete="nickname" value={settings.playerName} onChange={(event) => updateSettings({ playerName: event.target.value })} /></label>
+        <div className="settings-switches">
+          <Switch checked={settings.autoResolve} onChange={(autoResolve) => updateSettings({ autoResolve })}>Resolve my spells at once when nobody can respond</Switch>
+          <Switch checked={settings.fastBots} onChange={(fastBots) => updateSettings({ fastBots })}>Bots take fast turns</Switch>
+          <Switch checked={settings.sound} onChange={(sound) => updateSettings({ sound })}>Sound</Switch>
+        </div>
       </section>
       <section>
         <h2>Prices</h2>
@@ -59,7 +61,7 @@ function Decks() {
     <section>
       <h2>Your decks</h2>
       <p className={failing ? "settings-bad" : "muted"} role={failing ? "alert" : undefined}>
-        {failing ? "Changes can't be saved right now. Download a backup so nothing is lost." : `${plural(decks.length)} saved in this browser.${kept === true ? " The browser won't clear them." : ""}`}
+        {failing ? "Changes can't be saved right now. Download a backup so nothing is lost." : `${decks.length ? plural(decks.length) : "No decks"} saved in this browser.${kept === true ? " The browser won't clear them." : ""}`}
       </p>
       <div className="row wrap">
         <Button disabled={!decks.length} onClick={backup}>Download backup</Button>

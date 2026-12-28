@@ -4,14 +4,14 @@
 import type { CardFace } from "../cards/types.ts";
 import { attackTargets, canBlock, cannotAttack, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat } from "./combat.ts";
 import { abilityEffect, effectActions, effectText, parseEffects } from "./effects.ts";
-import type { Effect, EffectContext, Mode } from "./effects.ts";
+import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, plusGeneric, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
-import { commanderReturnable, mulliganBottom, thresholdNotices } from "./engine.ts";
+import { commanderReturnable, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
-import { battlefield, cardAt, defOf, faceOf } from "./table.ts";
+import { activeHolds, battlefield, cardAt, defOf, faceOf } from "./table.ts";
 import type { TableCard } from "./table.ts";
-import { effectivePT, entersTapped, faceInfo, hasKeyword, infoOf, isLandFace, isType, keywordsOf, matchesFilter, parseFilter, triggers } from "./text.ts";
+import { countPhrase, effectivePT, entersTapped, faceInfo, hasKeyword, infoOf, isLandFace, isType, keywordsOf, matchesFilter, parseFilter, triggers } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
 import type { Action, ApplyResult, AttackTarget, CardDef, CardId, GameState, GameView, ResolvedItem, Seat, TargetRef } from "./types.ts";
 import { viewFor } from "./view.ts";
@@ -20,7 +20,9 @@ export type BotSkill = "easy" | "normal";
 
 /** Does nothing on purpose: marks a step of a resolving card as done. */
 const PASS_STEP: Action = { type: "mana", color: "C", delta: 0 };
-const ACTIONS_PER_TURN = 150;
+const PLAYS_PER_TURN = 60;
+/** The table makes this many tokens in one go. */
+const MOST_AT_ONCE = 100;
 
 /**
  * The bot's next action, or null when it has nothing to do or waits for someone.
@@ -37,7 +39,7 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
   if (step) return step;
   const top = view.stack[view.stack.length - 1];
   if (top) {
-    if (top.controller === seat) return top.holds.length > 0 ? null : { type: "resolve", item: top.id };
+    if (top.controller === seat) return activeHolds(view, top).length > 0 ? null : { type: "resolve", item: top.id };
     const counter = counterspell(view, seat);
     if (counter) return counter;
     return top.oks.includes(seat) || top.holds.includes(seat) ? null : { type: "respond", item: top.id, response: "ok" };
@@ -51,7 +53,7 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
   }
   const team = activeSeats(view);
   if (!team.includes(seat)) return null;
-  if (ownActionsThisTurn(view, seat) < ACTIONS_PER_TURN) {
+  if (ownPlaysThisTurn(view, seat) < PLAYS_PER_TURN) {
     const own = turnAction(view, seat, rng, skill);
     if (own) return own;
     // The leading bot moves the turn along, once its bot teammates are done.
@@ -65,7 +67,7 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
 export function fallbackAction(view: GameView, seat: Seat): Action | null {
   if (view.resolved?.seat === seat && view.resolved.done < resolvedPlan(view, seat).length) return PASS_STEP;
   const top = view.stack[view.stack.length - 1];
-  if (top) return top.controller === seat && top.holds.length === 0 ? { type: "resolve", item: top.id } : null;
+  if (top) return top.controller === seat && activeHolds(view, top).length === 0 ? { type: "resolve", item: top.id } : null;
   if (view.combatStep === "blockers" && defendingSeats(view).includes(seat) && !view.blocksDone.includes(seat)) return { type: "declareBlockers", blocks: [] };
   return activeSeats(view).includes(seat) ? { type: "endTurn" } : null;
 }
@@ -83,7 +85,7 @@ function whoActs(state: GameState): Seat[] {
     order.push(...players.filter((p) => p.seat !== top.controller).map((p) => p.seat), top.controller);
   } else {
     // Losing totals and dying creatures first, then the turn itself. A team loses together.
-    for (const notice of thresholdNotices(state)) if (notice.level === "lost") order.push(...(notice.kind === "library" ? [notice.seat] : groupOf(state, notice.seat)));
+    for (const notice of thresholdNotices(state)) if (notice.level === "lost") order.push(...losingSeats(state, notice));
     for (const id of lethalCards(state)) order.push(state.cards[id].controller);
     if (state.resolved) order.push(state.resolved.seat);
     if (state.combatStep === "blockers") for (const p of players) if (!state.blocksDone.includes(p.seat)) order.push(p.seat);
@@ -129,9 +131,10 @@ export function playBotStep(
 const holdsCounterspell = (state: GameState, seat: Seat): boolean =>
   state.players[seat].hand.some((id) => faceInfo(state.defs[state.cards[id].defId].faces[0]).text.includes("counter target"));
 
-function ownActionsThisTurn(view: GameView, seat: Seat): number {
+/** Spells and abilities it started, not the many steps one of them can take to carry out. */
+function ownPlaysThisTurn(view: GameView, seat: Seat): number {
   let count = 0;
-  for (let i = view.log.length - 1; i >= 0 && view.log[i].turn === view.turn; i--) if (view.log[i].seat === seat) count++;
+  for (let i = view.log.length - 1; i >= 0 && view.log[i].turn === view.turn; i--) if (view.log[i].seat === seat && / (?:casts|uses) /.test(view.log[i].text)) count++;
   return count;
 }
 
@@ -249,6 +252,35 @@ function mainOpponent(view: GameView, seat: Seat): Seat | null {
   return livingOpponents(view, seat).sort((a, b) => threat(b) - threat(a))[0] ?? null;
 }
 
+/** Worth of taking a player from full to dead, in the same measure as cardWorth: a burn spell also costs a card, an attack does not. */
+const BURN = 5;
+const ATTACK = 8;
+
+/** What 1 damage to this player is worth: the closer they are to losing, also to what is already on the table, the more. */
+function hurtWorth(view: GameView, seat: Seat, other: Seat, game: number): number {
+  const clock = view.players[seat].battlefield.reduce((total, id) => total + (isType(view, view.cards[id], "creature") ? powerOf(view, view.cards[id]) : 0), 0);
+  return game / Math.max(3, view.players[other].life - clock);
+}
+
+/** The most damage the spells in hand can deal to one player with the mana at hand. */
+function burnInHand(view: GameView, seat: Seat): number {
+  const me = view.players[seat];
+  const capacity = manaCapacity(me.mana, manaSources(view, seat));
+  const dealt: number[] = Array(capacity + 1).fill(0);
+  for (const id of me.hand) {
+    const card = view.cards[id];
+    const def = defOf(view, card);
+    const types = def && faceInfo(def.faces[0], def).types;
+    if (!def || !types || !(types.has("instant") || types.has("sorcery"))) continue;
+    const base = castCost(view, card, 0, 0);
+    if (!base || costSize(base) > capacity) continue;
+    const x = def.faces[0].manaCost.includes("{X}") ? capacity - costSize(base) : 0;
+    const damage = Math.max(0, ...parseEffects(effectText(def, 0, "resolve"), x).modes.map((mode) => sum(mode.effects.map((e) => (e.kind === "damage" && e.who && e.who !== "you" ? e.n : 0)))));
+    for (let budget = capacity; damage > 0 && budget >= costSize(base) + x; budget--) dealt[budget] = Math.max(dealt[budget], dealt[budget - costSize(base) - x] + damage);
+  }
+  return dealt[capacity];
+}
+
 /* ---------- effects: how good, at what, and how to do them ---------- */
 
 interface Source {
@@ -295,16 +327,17 @@ function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { wort
         const toughness = effectivePT(view, card)?.toughness ?? card.counters.Loyalty ?? 99;
         return toughness - card.damage <= effect.n && !hasKeyword(view, card, "indestructible");
       };
-      if (effect.all) return effect.what ? every(effect.what, (card) => (kills(card) ? cardWorth(view, card) : 0)) : { worth: effect.n * 0.5 * livingOpponents(view, seat).length, target: null };
+      const face = (other: Seat) => effect.n * hurtWorth(view, seat, other, BURN);
+      if (effect.all) return effect.what ? every(effect.what, (card) => (kills(card) ? cardWorth(view, card) : 0)) : { worth: sum(livingOpponents(view, seat).map(face)), target: null };
       const seated = source.targets[0];
-      if (seated?.kind === "seat" && effect.who) return { worth: effect.n * 0.4, target: seated };
-      // Burn waits for a creature until the opponent is in reach.
-      const face = (other: Seat | null) => effect.n * (other !== null && view.players[other].life <= 10 ? 0.5 : 0.15);
-      const opponents = effect.who ? livingOpponents(view, seat).filter((other) => view.players[other].life <= effect.n) : [];
-      if (opponents.length > 0) return { worth: 100, target: { kind: "seat", seat: opponents[0] } };
+      if (seated?.kind === "seat" && effect.who) return { worth: face(seated.seat), target: seated };
+      const doomed = effect.who ? livingOpponents(view, seat).find((other) => view.players[other].life <= Math.max(effect.n, burnInHand(view, seat))) : undefined;
+      if (doomed !== undefined) return { worth: 100, target: { kind: "seat", seat: doomed } };
       const creature = effect.what && one(effect.what, "foe", (card) => cardWorth(view, card), kills);
-      if (creature && (creature.worth >= 1.5 || !effect.who)) return creature;
-      return effect.who ? player(face(mainOpponent(view, seat)), false) : null;
+      const foe = effect.who ? mainOpponent(view, seat) : null;
+      // With a full hand it is thrown rather than discarded.
+      const thrown = foe === null ? 0 : face(foe) + (me.handCount >= 7 ? 0.5 : 0);
+      return creature && creature.worth >= thrown ? creature : foe === null ? null : player(thrown, false);
     }
     case "destroy": case "exile": case "bounce": {
       const share = effect.kind === "bounce" ? 0.5 : 1;
@@ -351,8 +384,15 @@ function appraise(view: GameView, seat: Seat, mode: Mode, source: Source): { wor
   return { worth, targets };
 }
 
+/** Fills in "where X is the number of Goblins you control" as it stands now. */
+function parseCounted(view: GameView, seat: Seat, text: string, self: CardId | null, x: number): ParsedText {
+  const where = text.match(/, where x is the number of ([^.\n]+)/);
+  const count = where && countPhrase(view, seat, where[1], self ?? undefined);
+  return where && count !== null ? parseEffects(text.replace(where[0], ""), Math.min(count, MOST_AT_ONCE)) : parseEffects(text, x);
+}
+
 function bestModes(view: GameView, seat: Seat, text: string, source: Source, x = 0): { worth: number; targets: TargetRef[]; modes: Mode[] } | null {
-  const parsed = parseEffects(text, x);
+  const parsed = parseCounted(view, seat, text, source.cardId, x);
   const rated = parsed.modes.flatMap((mode) => { const value = appraise(view, seat, mode, source); return value ? [{ mode, ...value }] : []; })
     .sort((a, b) => b.worth - a.worth).slice(0, parsed.choose);
   if (rated.length === 0) return null;
@@ -386,12 +426,12 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
       },
     ];
     default: {
-      const context = (): EffectContext => {
-        const target = aim(view, seat, effect, source)?.target;
-        return { seat, table: view, targets: target ? [target] : effect.kind === "counterSpell" ? source.targets : [], cardId: source.cardId };
-      };
       const all = "all" in effect ? effect.all : "on" in effect ? effect.on === "all" : false;
       const many = all || effect.kind === "proliferate" || effect.kind === "mana" || ("who" in effect && (effect.who === "each" || effect.who === "opponents"));
+      const context = (): EffectContext => {
+        const target = many ? null : aim(view, seat, effect, source)?.target;
+        return { seat, table: view, targets: target ? [target] : effect.kind === "counterSpell" ? source.targets : [], cardId: source.cardId };
+      };
       const run = () => effectActions(effect, context(), source.def).filter((action) => !unfinished(action) && !pointless(view, effect, action));
       return many ? run().map((_, i) => () => run()[i] ?? null) : [() => run()[0] ?? null];
     }
@@ -425,7 +465,7 @@ function resolvedPlan(view: GameView, seat: Seat): (() => Action | null)[] {
   const source: Source = { cardId: item.cardId, def: view.defs[item.defId], targets: item.targets };
   const text = resolvedText(item, source.def);
   if (!text) return [];
-  const { modes, choose } = parseEffects(text, item.x);
+  const { modes, choose } = parseCounted(view, seat, text, item.cardId, item.x);
   let chosen: readonly Mode[] = modes;
   if (modes.length > choose) {
     // Midway through a choice, only a search or scry can still be unfinished.
@@ -548,7 +588,7 @@ function castPlay(view: GameView, seat: Seat, card: TableCard, sources: readonly
     const value = spellWorth(view, seat, card, def, index, x);
     if (!value || value.worth <= 0.5 || (best && value.worth <= best.worth)) continue;
     const paid = payment(view.players[seat], cost, sources);
-    if (!paid || paid.life >= view.players[seat].life - 4) continue;
+    if (!paid || (paid.life > 0 && paid.life >= view.players[seat].life - 4)) continue;
     best = {
       cost: Math.min(capacity, costSize(cost)), worth: value.worth, rank: value.rank,
       action: { type: "cast", card: card.id, face: index, ...(value.targets.length && { targets: value.targets }), ...(xs && { x }) } as Action,
@@ -734,50 +774,84 @@ function damageThrough(powers: readonly number[], blockers: number): number {
   return sum([...powers].sort((a, b) => b - a).slice(blockers));
 }
 
+/** What gets through when blockers stand in the way of the hardest hitters they can stop. */
+function unstopped(powers: readonly number[], blockers: number, stops: (attacker: number, blocker: number) => boolean): number {
+  const free = new Set(Array.from({ length: blockers }, (_, i) => i));
+  let total = 0;
+  powers.forEach((power, i) => {
+    for (const b of free) if (stops(i, b)) { free.delete(b); return; }
+    total += power;
+  });
+  return total;
+}
+
+/**
+ * Tries groups of attackers, the safest first, against the blocks that hurt most (each blocker once),
+ * and weighs the damage that gets through against losses and the swing back at whoever stays home.
+ */
 function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { card: CardId; target: AttackTarget }[] {
   const ready = creaturesOf(view, [seat]).filter((card) => powerOf(view, card) > 0 && cannotAttack(view, card) === null);
   if (ready.length === 0) return [];
   const duel = duels(view);
-  const worth = new Map(ready.map((card) => [card.id, cardWorth(view, card)]));
+  const byPower = (a: TableCard, b: TableCard) => powerOf(view, b) - powerOf(view, a);
+  const own = creaturesOf(view, groupOf(view, seat)).filter((card) => !card.tapped);
+  const swings = livingOpponents(view, seat).map((other) => {
+    const enemies = creaturesOf(view, [other]).sort(byPower);
+    return { powers: enemies.map((card) => powerOf(view, card)), stops: enemies.map((enemy) => new Set(own.filter((card) => canBlock(view, card, enemy)))) };
+  });
+  const { life: myLife } = view.players[seat];
+  /** Damage the worst opponent deals back while these are away. */
+  const swingBack = (away: ReadonlySet<TableCard>) => {
+    const home = own.filter((card) => !away.has(card) || hasKeyword(view, card, "vigilance"));
+    return Math.max(0, ...swings.map(({ powers, stops }) => unstopped(powers, home.length, (i, b) => stops[i].has(home[b]))));
+  };
+  const calm = swingBack(new Set());
+
   let best: { score: number; attackers: TableCard[]; opponent: Seat } | null = null;
   for (const opponent of livingOpponents(view, seat)) {
     const { life } = view.players[opponent];
+    const hurt = hurtWorth(view, seat, opponent, ATTACK) * (skill === "easy" ? 0.4 : 1);
     const blockers = creaturesOf(view, groupOf(view, opponent).filter((s) => !view.players[s].eliminated)).filter((card) => !card.tapped);
-    const free = ready.filter((card) => !blockers.some((b) => canBlock(view, b, card)));
-    const contested = ready.filter((card) => !free.includes(card));
-    const through = sum(free.map((card) => powerOf(view, card))) + damageThrough(contested.map((card) => powerOf(view, card)), blockers.length);
-    if (through >= life) {
+    const lines = [...ready].sort(byPower).map((card) => {
+      const need = minBlockers(view, card);
+      const power = powerOf(view, card);
+      const able = blockers.filter((blocker) => canBlock(view, blocker, card));
+      const trample = hasKeyword(view, card, "trample");
+      const blocks = able.length < need ? [] : able.map((blocker) => {
+        const { attackerDies, blockerDies } = duel(card, blocker);
+        const stopped = trample ? Math.min(power, Math.max(0, effectivePT(view, blocker)?.toughness ?? 0)) : power;
+        return { blocker, stopped, swing: (attackerDies ? cardWorth(view, card) : 0) - (blockerDies ? cardWorth(view, blocker) : 0) };
+      });
+      return { card, need, power, blocks, risk: Math.max(0, ...blocks.map((b) => b.swing + b.stopped * hurt)) };
+    });
+    const contested = lines.filter((line) => line.blocks.length > 0);
+    if (sum(lines.map((line) => line.power)) - sum(contested.map((line) => line.power)) + damageThrough(contested.map((line) => line.power), blockers.length) >= life) {
       best = { score: 1000 - life, attackers: ready, opponent };
       break;
     }
-    const attackers = ready.filter((card) => {
-      const able = blockers.filter((b) => canBlock(view, b, card));
-      if (able.length < minBlockers(view, card)) return true;
-      // Assume the block that hurts most.
-      const loss = Math.max(...able.map((b) => { const r = duel(card, b); return (r.attackerDies ? worth.get(card.id)! : 0) - (r.blockerDies ? cardWorth(view, b) : 0); }));
-      const pressure = skill === "easy" ? -0.5 : life <= 10 ? 1 : 0.3;
-      return loss <= pressure && (loss <= 0 || able.length < ready.length);
-    });
-    if (attackers.length === 0) continue;
-    const kept = stayHome(view, seat, attackers);
-    const score = damageThrough(kept.map((card) => powerOf(view, card)), 0) * (life <= 15 ? 1.5 : 1) + (opponent === mainOpponent(view, seat) ? 2 : 0);
-    if (kept.length > 0 && (!best || score > best.score)) best = { score, attackers: kept, opponent };
+    lines.sort((a, b) => a.risk - b.risk);
+    const pairs = lines.flatMap((line, index) => line.blocks.map((b) => ({ ...b, line, index, gain: b.swing + b.stopped * hurt }))).filter((pair) => pair.gain > 0).sort((a, b) => b.gain - a.gain);
+    const bonus = opponent === mainOpponent(view, seat) ? 5 : 0;
+    for (let count = 1; count <= lines.length; count++) {
+      const busy = new Set<TableCard>();
+      const stopped = new Set<number>();
+      let score = sum(lines.slice(0, count).map((line) => line.power)) * hurt;
+      for (const pair of pairs) {
+        if (pair.index >= count || stopped.has(pair.index) || busy.has(pair.blocker)) continue;
+        const helpers = pair.line.need > 1 ? pair.line.blocks.filter((b) => b.blocker !== pair.blocker && !busy.has(b.blocker)).slice(0, pair.line.need - 1) : [];
+        if (helpers.length < pair.line.need - 1) continue;
+        for (const { blocker } of [pair, ...helpers]) busy.add(blocker);
+        stopped.add(pair.index);
+        score -= pair.gain;
+      }
+      const attackers = lines.slice(0, count).map((line) => line.card);
+      const back = swingBack(new Set(attackers));
+      if (back >= myLife && back > calm) continue;
+      score -= ((back - calm) * ATTACK) / Math.max(3, myLife);
+      if (score > 0 && score + bonus > (best?.score ?? 0)) best = { score: score + bonus, attackers, opponent };
+    }
   }
-  if (!best) return [];
-  return assignTargets(view, seat, best.attackers, best.opponent, best.score >= 900);
-}
-
-/** Leaves out attackers that are needed to survive the next enemy attack. */
-function stayHome(view: GameView, seat: Seat, attackers: readonly TableCard[]): TableCard[] {
-  const going = [...attackers].sort((a, b) => powerOf(view, b) - powerOf(view, a));
-  const own = creaturesOf(view, groupOf(view, seat));
-  const enemies = livingOpponents(view, seat).map((other) => creaturesOf(view, [other]).map((card) => powerOf(view, card)));
-  const danger = () => {
-    const home = own.filter((card) => !card.tapped && (!going.includes(card) || hasKeyword(view, card, "vigilance"))).length;
-    return Math.max(0, ...enemies.map((powers) => damageThrough(powers, home)));
-  };
-  while (going.length > 0 && danger() >= view.players[seat].life) going.pop();
-  return going;
+  return best ? assignTargets(view, seat, best.attackers, best.opponent, best.score >= 900) : [];
 }
 
 /** Sends just enough attackers at planeswalkers and the rest at the player. */
@@ -802,7 +876,6 @@ function assignTargets(view: GameView, seat: Seat, attackers: readonly TableCard
 
 function chooseBlocks(view: GameView, seat: Seat): { blocker: CardId; attacker: CardId }[] {
   const team = groupOf(view, seat);
-  const me = view.players[seat];
   const attackers = battlefield(view).filter((card) => card.attacking && team.includes(defenderOf(view, card.attacking) ?? -1)).sort((a, b) => cardWorth(view, b) - cardWorth(view, a));
   const free = creaturesOf(view, [seat]).filter((card) => !card.tapped).sort((a, b) => cardWorth(view, a) - cardWorth(view, b));
   const duel = duels(view);
@@ -820,8 +893,15 @@ function chooseBlocks(view: GameView, seat: Seat): { blocker: CardId; attacker: 
     const able = free.filter((b) => canBlock(view, b, attacker)).map((blocker) => ({ blocker, ...duel(attacker, blocker) }));
     const pick = able.find((o) => o.attackerDies && !o.blockerDies)
       ?? able.find((o) => !o.blockerDies && !o.attackerDies)
-      ?? able.find((o) => o.attackerDies && cardWorth(view, o.blocker) <= cardWorth(view, attacker) + (me.life <= 10 ? 1.5 : 0));
-    if (pick) assign(attacker, [pick.blocker]);
+      ?? able.find((o) => o.attackerDies && cardWorth(view, o.blocker) <= cardWorth(view, attacker));
+    if (pick) { assign(attacker, [pick.blocker]); continue; }
+    // Two together, when that kills it and costs no more than one of them.
+    const pair = able.slice(0, 6).flatMap(({ blocker: a }, i, some) => some.slice(i + 1, 6).map(({ blocker: b }) => [a, b])).find((both) => {
+      const plan = { attacks: [{ card: attacker.id, target: attacker.attacking! }], blocks: both.map((b) => ({ blocker: b.id, attacker: attacker.id })) };
+      const { deaths } = previewCombat(view, plan);
+      return deaths.includes(attacker.id) && sum(both.map((b) => (deaths.includes(b.id) ? cardWorth(view, b) : 0))) <= cardWorth(view, attacker);
+    });
+    if (pair) assign(attacker, pair);
   }
   // Still dying: throw blockers in front of the hardest hitters.
   const threats = attackers.filter((card) => card.attacking!.kind === "seat").sort((a, b) => powerOf(view, b) - powerOf(view, a));

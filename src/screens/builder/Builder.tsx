@@ -7,7 +7,7 @@ import type { CardData } from "../../cards/types.ts";
 import { estimateBracket } from "../../deck/bracket.ts";
 import { checkDeck, FORMATS, type DeckIssue } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
-import { addCategory, dropUnresolved, duplicateDeck, resolveUnresolved } from "../../deck/model.ts";
+import { addCategory, canBeCommander, dropUnresolved, duplicateDeck, resolveUnresolved, updateCategory } from "../../deck/model.ts";
 import { deckStats } from "../../deck/stats.ts";
 import type { Board, Deck } from "../../deck/types.ts";
 import { Button, IconButton, Menu, Segmented, toast, useMedia, type MenuAnchor } from "../../ui/index.tsx";
@@ -20,7 +20,7 @@ import { CategoryDialog, NewCategoryDialog } from "./CategoryEditor.tsx";
 import { BuilderContext } from "./context.ts";
 import { DetailsDialog, TextEditDialog } from "./DeckDialogs.tsx";
 import { useCardDrag } from "./drag.ts";
-import { addCommander, addCopies, autoCategory, categoriseByRole, placeEntries, removeEntries, sameName } from "./edits.ts";
+import { addCommander, addCopies, addToGroup, canPlace, categorizeByRole, ownTypes, placeEntries, removeEntries } from "./edits.ts";
 import { BOARD_NAMES, entryMenu } from "./entry-actions.tsx";
 import { ExportDialog } from "./ExportDialog.tsx";
 import { groupBoard, type Group } from "./grouping.ts";
@@ -44,16 +44,20 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
   const wide = useMedia("(min-width: 1100px)");
   const [narrowPanel, setNarrowPanel] = useState<Panel | null>(null);
   const [initialPanel] = useState<Panel>(() => (deck.entries.length < 40 ? "search" : "insights"));
-  const panel = wide ? (prefs.panel === undefined ? initialPanel : prefs.panel) : narrowPanel;
+  const leads = FORMATS[deck.format].commander;
+  const chosenPanel = wide ? (prefs.panel === undefined ? initialPanel : prefs.panel) : narrowPanel;
+  // Suggestions are made for a commander.
+  const panel = chosenPanel === "suggestions" && !leads ? "search" : chosenPanel;
   const setPanel = (next: Panel | null) => (wide ? setPrefs({ panel: next }) : setNarrowPanel(next));
   const [sheet, setSheet] = useState<{ entry?: string; card?: CardData } | null>(null);
   const [menu, setMenu] = useState<{ id: string; anchor: MenuAnchor } | null>(null);
-  const [categorising, setCategorising] = useState<readonly string[] | null>(null);
+  const [categorizing, setCategorizing] = useState<readonly string[] | null>(null);
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
+  const [into, setInto] = useState<{ category: string } | null>(null);
   const root = useRef<HTMLDivElement>(null);
 
-  const { actions, selected, clear } = useCardActions(root, { deck, edit, openSheet: setSheet, openMenu: (id, anchor) => setMenu({ id, anchor }), categorise: setCategorising });
+  const { actions, selected, clear } = useCardActions(root, { deck, edit, openSheet: setSheet, openMenu: (id, anchor) => setMenu({ id, anchor }), categorize: setCategorizing });
   useEffect(() => { void cardStore.ensureDeck(deck); }, []);
 
   const stats = useMemo(() => deckStats(deck, cardStore.lookup), [deck, cardVersion]);
@@ -79,20 +83,31 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
     return () => removeEventListener("keydown", onKey);
   }, [undo, redo, clear]);
 
+  const readDrop = (target: string) => {
+    const [board, name] = target.split("|") as [Board | "remove", string];
+    return { board, category: prefs.group === "category" && board !== "commander" && name && name !== "Loading" ? name : null };
+  };
   useCardDrag(root, {
     describe: (key) => {
       if (key.startsWith("card:")) return { image: cardStore.get(key.slice(5))?.faces[0].image ?? "", count: 1 };
       const entry = deck.entries.find((item) => item.id === key);
       return entry ? { image: cardStore.lookup(entry)?.faces[0].image ?? "", count: selected.has(key) ? selected.size : 1 } : null;
     },
+    nameDrop: (key, target) => {
+      const { board, category } = readDrop(target);
+      if (key.startsWith("card:")) {
+        const card = cardStore.get(key.slice(5));
+        if (!card || board === "remove" || (board === "commander" && !canBeCommander(card, deck.format))) return null;
+      } else if (board === "remove") return "Remove";
+      else if (!canPlace(deck, selected.has(key) ? [...selected] : [key], board, category, cardStore.lookup)) return null;
+      return category ?? BOARD_NAMES[board];
+    },
     onDrop: (key, target) => {
-      const [board, name = ""] = target.split("|") as [Board | "remove", string?];
-      const category = prefs.group === "category" && name && name !== "Loading" ? name : null;
+      const { board, category } = readDrop(target);
       if (key.startsWith("card:")) {
         const card = cardStore.get(key.slice(5));
         if (!card || board === "remove") return;
-        const own = category !== null && (deck.categories.some((item) => sameName(item.name, category)) || !sameName(autoCategory(card), category));
-        return edit((current) => (board === "commander" ? addCommander(current, card, cardStore.lookup) : addCopies(current, card, { board, ...(own && { categories: [category] }) })));
+        return edit((current) => (board === "commander" ? addCommander(current, card, cardStore.lookup) : category ? addToGroup(current, card, board, category, cardStore.lookup) : addCopies(current, card, { board })));
       }
       const ids = selected.has(key) ? [...selected] : [key];
       if (board === "remove") { clear(); return edit((current) => removeEntries(current, ids), `Removed ${ids.length === 1 ? deck.entries.find((entry) => entry.id === key)?.name : `${ids.length} cards`}`); }
@@ -105,10 +120,10 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
     setFocus({ key: `issue:${issue.code}`, label: issue.message, ids: new Set(issue.entryIds), highlight: true });
     requestAnimationFrame(() => root.current?.querySelector(`[data-entry="${issue.entryIds[0]}"]`)?.scrollIntoView({ block: "center" }));
   };
-  const categorise = () => {
-    const { count } = categoriseByRole(deck, cardStore.lookup);
+  const categorize = () => {
+    const { count } = categorizeByRole(deck, cardStore.lookup);
     if (!count) return toast("Every card has a category, or no clear role.");
-    edit((current) => categoriseByRole(current, cardStore.lookup).deck, `Categorised ${count} card${count === 1 ? "" : "s"}`);
+    edit((current) => categorizeByRole(current, cardStore.lookup).deck, `Categorized ${count} card${count === 1 ? "" : "s"}`);
     setPrefs({ group: "category" });
   };
   const duplicate = () => { const copy = library.save(duplicateDeck(deck)); navigate({ name: "deck", id: copy.id }); toast(`This is the copy, ${copy.name}`); };
@@ -117,7 +132,7 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
 
   const rules = FORMATS[deck.format];
   const view = (groups: readonly Group[]) => {
-    const props = { groups, size: prefs.size, selected, highlight: focus?.highlight ? focus.ids : null, issues: flagged };
+    const props = { groups, size: prefs.size, selected, highlight: focus?.highlight ? focus.ids : null, issues: flagged, filtered: only !== null };
     if (prefs.view === "grid") return <GridView {...props} />;
     if (prefs.view === "text") return <TextView {...props} />;
     if (prefs.view === "list") return <ListView {...props} sort={prefs.sort} down={prefs.down} onSort={(sort) => setPrefs(sort === prefs.sort ? { down: !prefs.down } : { sort, down: false })} />;
@@ -129,20 +144,26 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
   const picked = deck.entries.filter((entry) => selected.has(entry.id));
   const menuEntry = menu && deck.entries.find((entry) => entry.id === menu.id);
   const sheetEntry = sheet?.entry ? deck.entries.find((entry) => entry.id === sheet.entry) : undefined;
-  const context = useMemo(() => ({ deck, actions }), [deck, actions]);
+  const context = useMemo(() => ({
+    deck, actions,
+    // Whatever is pointed out has to be in sight.
+    collapsed: new Set(focus ? [] : prefs.collapsed),
+    onCollapse: (key: string) => setPrefs({ collapsed: prefs.collapsed.includes(key) ? prefs.collapsed.filter((other) => other !== key) : [...prefs.collapsed, key] }),
+    onAddTo: (category: string) => setInto({ category }),
+  }), [deck, actions, focus, prefs.collapsed]);
   const needsCommander = rules.commander && !deck.entries.some((entry) => entry.board === "commander");
 
   return (
     <BuilderContext value={context}>
       <div ref={root} className="db" data-panel={panel ?? undefined}>
-        <BuilderHeader deck={deck} edit={edit} issues={issues} stats={stats} bracket={bracket} onIssue={showIssue} onDialog={setDialog} onCategorise={categorise} onDuplicate={duplicate} onDelete={removeDeck} />
-        <Toolbar prefs={prefs} onChange={setPrefs} panel={panel} onPanel={setPanel} editor={editor} />
+        <BuilderHeader deck={deck} edit={edit} issues={issues} stats={stats} bracket={bracket} onIssue={showIssue} onDialog={setDialog} onCategorize={categorize} onDuplicate={duplicate} onDelete={removeDeck} />
+        <Toolbar prefs={prefs} onChange={setPrefs} panel={panel} onPanel={setPanel} editor={editor} onNewCategory={() => setDialog("category")} into={into} onClearInto={() => setInto(null)} />
         <div className="db-board scroll" data-scroller>
           {focus && <p className="db-focus" role="status"><span>{focus.label}</span><Button onClick={() => setFocus(null)}><X />Show all cards</Button></p>}
           {deck.unresolved.length > 0 && <section id="db-unresolved" className="db-unresolved"><h2>{deck.unresolved.length} line{deck.unresolved.length === 1 ? "" : "s"} to fix</h2>
             <UnresolvedList lines={deck.unresolved} onResolve={(id, card) => edit((current) => resolveUnresolved(current, id, card))} onDrop={(id) => edit((current) => dropUnresolved(current, id), "Line removed")} /></section>}
           {needsCommander && deck.entries.length > 0 && !only && (
-            <button type="button" className="db-lead" data-drop="commander|" onClick={() => setPanel("search")}><Crown /><span><strong>Choose a commander</strong><span className="muted">Your card search then shows only what fits its colours.</span></span></button>
+            <button type="button" className="db-lead" data-drop="commander|" onClick={() => setPanel("search")}><Crown /><span><strong>Choose a commander</strong><span className="muted">Your card search then shows only what fits its colors.</span></span></button>
           )}
           {deck.entries.length ? view(boards.main) : (
             <div className="empty" data-drop="main|"><h2>{needsCommander ? "Choose a commander" : "No cards yet"}</h2><p>Pick one from the search, type a name above, or bring a list you already have.</p><div className="row wrap">{panel !== "search" && <Button onClick={() => setPanel("search")}><Search />Find cards</Button>}<Button onClick={() => setDialog("import")}><Import />Import a list</Button></div></div>
@@ -159,7 +180,7 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
         {panel && (
           <aside className="db-panel" aria-label="Card tools">
             <div className="db-panel-head">
-              {panel === "insights" ? <h2>Insights</h2> : <Segmented label="Find cards" value={panel} onChange={setPanel} options={[{ value: "search", label: "Search" }, { value: "suggestions", label: "Suggestions" }]} />}
+              {panel === "insights" || !leads ? <h2>{panel === "insights" ? "Insights" : "Find cards"}</h2> : <Segmented label="Find cards" value={panel} onChange={setPanel} options={[{ value: "search", label: "Search" }, { value: "suggestions", label: "Suggestions" }]} />}
               <span className="spacer" /><IconButton label="Close panel" onClick={() => setPanel(null)}><X /></IconButton>
             </div>
             {panel === "search" && <SearchPanel />}
@@ -167,14 +188,14 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
             {panel === "insights" && <InsightsPanel stats={stats} bracket={bracket} focus={focus} onFocus={(next) => { setFocus(next); if (next && !wide) setNarrowPanel(null); }} />}
           </aside>
         )}
-        <PhoneBar onPanel={setNarrowPanel} onDialog={setDialog} />
+        <PhoneBar deck={deck.id} onPanel={setNarrowPanel} onDialog={setDialog} />
         {picked.length > 0 && <BulkBar entries={picked} onClear={clear} />}
         <div className="db-dock">{([...(rules.commander ? ["commander"] : []), "main", "side", "maybe"] as Board[]).map((board) => <span key={board} data-dock data-drop={`${board}|`}>{BOARD_NAMES[board]}</span>)}<span data-dock data-drop="remove|">Remove</span></div>
       </div>
       {menu && menuEntry && <Menu anchor={menu.anchor} items={entryMenu(deck, menuEntry, actions)} onClose={() => setMenu(null)} />}
       {sheet && (sheet.card || sheetEntry) && <CardSheet entry={sheetEntry} card={sheet.card} onClose={() => setSheet(null)} />}
-      {categorising && <CategoryDialog ids={categorising} onClose={() => setCategorising(null)} />}
-      {dialog === "category" && <NewCategoryDialog onClose={close} onAdd={(name, target) => { edit((current) => addCategory(current, name, { target })); setPrefs({ group: "category" }); }} />}
+      {categorizing && <CategoryDialog ids={categorizing} onClose={() => setCategorizing(null)} />}
+      {dialog === "category" && <NewCategoryDialog onClose={close} onByRole={() => { close(); categorize(); }} onAdd={(name, target) => { edit((current) => { const next = addCategory(ownTypes(current, name, cardStore.lookup), name); return target ? updateCategory(next, name, { target }) : next; }); setPrefs({ group: "category" }); }} />}
       {dialog === "export" && <ExportDialog deck={deck} onClose={close} />}
       {dialog === "history" && <HistoryDialog deck={deck} onRestore={(id) => void editor.restore(id)} onClose={close} />}
       {dialog === "compare" && <CompareDialog deck={deck} onClose={close} />}

@@ -5,12 +5,17 @@ export interface KvChange {
   readonly key: string;
   /** undefined deletes the key. */
   readonly value?: unknown;
+  /** Looks at what is stored right now. False refuses the whole write with a KvConflict. */
+  readonly check?: (stored: unknown) => boolean;
 }
+
+/** Someone else wrote first. */
+export class KvConflict extends Error {}
 
 export interface KvBackend {
   /** Every value whose key starts with `prefix`, in key order. */
   all(store: string, prefix?: string): Promise<unknown[]>;
-  /** Applies all changes or none. Rejects when they could not be stored. */
+  /** Applies all changes or none. Rejects when they could not be stored, or a check failed. */
   write(changes: readonly KvChange[]): Promise<void>;
 }
 
@@ -26,6 +31,7 @@ export function memoryKv(): KvBackend {
       return [...open(store)].filter(([key]) => key.startsWith(prefix)).sort(([a], [b]) => (a < b ? -1 : 1)).map(([, value]) => value);
     },
     async write(changes) {
+      if (changes.some(({ store, key, check }) => check && !check(open(store).get(key)))) throw new KvConflict();
       for (const { store, key, value } of changes) {
         if (value === undefined) open(store).delete(key);
         else open(store).set(key, value);
@@ -45,6 +51,8 @@ export function webStorageKv(storage: WebStorage, dbName: string): KvBackend {
       return keys.sort().map((key) => JSON.parse(storage.getItem(key)!));
     },
     async write(changes) {
+      const stored = ({ store, key }: KvChange) => JSON.parse(storage.getItem(path(store, key)) ?? "null") as unknown;
+      if (changes.some((change) => change.check && !change.check(stored(change)))) throw new KvConflict();
       const undo: [string, string | null][] = [];
       try {
         for (const { store, key, value } of changes) {
@@ -119,13 +127,25 @@ export async function indexedDbKv(name: string, stores: readonly string[]): Prom
       }),
     async write(changes) {
       if (!changes.length) return;
-      await run("readwrite", [...new Set(changes.map((change) => change.store))], (tx) => {
-        for (const { store, key, value } of changes) {
-          if (value === undefined) tx.objectStore(store).delete(key);
-          else tx.objectStore(store).put(value, key);
+      const written = await run("readwrite", [...new Set(changes.map((change) => change.store))], (tx) => {
+        const checks = changes.filter((change) => change.check);
+        let open = checks.length;
+        const apply = () => {
+          for (const { store, key, value } of changes) {
+            if (value === undefined) tx.objectStore(store).delete(key);
+            else tx.objectStore(store).put(value, key);
+          }
+        };
+        if (!open) apply();
+        for (const { store, key, check } of checks) {
+          const request = tx.objectStore(store).get(key);
+          request.onsuccess = () => {
+            if (check!(request.result) && !(open -= 1)) apply();
+          };
         }
-        return () => undefined;
+        return () => !open;
       });
+      if (!written) throw new KvConflict();
     },
   };
 }

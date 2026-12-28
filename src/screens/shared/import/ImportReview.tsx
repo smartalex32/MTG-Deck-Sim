@@ -4,7 +4,7 @@ import { cardStore } from "../../../cards/store.ts";
 import type { CardFace } from "../../../cards/types.ts";
 import { FORMATS } from "../../../deck/formats.ts";
 import type { BuildResult } from "../../../deck/import.ts";
-import { addCard, canBeCommander, countCards, dropUnresolved, resolveUnresolved, setCommander } from "../../../deck/model.ts";
+import { canBeCommander, combineDecks, countCards, dropUnresolved, resolveUnresolved, setCommander } from "../../../deck/model.ts";
 import type { Deck, FormatId } from "../../../deck/types.ts";
 import { Button, CardImage, Dialog, Segmented } from "../../../ui/index.tsx";
 import { UnresolvedList } from "./UnresolvedList.tsx";
@@ -12,17 +12,8 @@ import { UnresolvedList } from "./UnresolvedList.tsx";
 const total = (deck: Deck) => countCards(deck.entries.filter((entry) => entry.board !== "maybe"));
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-function merge(into: Deck, from: Deck, mode: "add" | "replace"): Deck {
-  const categories = [...into.categories, ...from.categories.filter((category) => !into.categories.some((own) => own.name.toLowerCase() === category.name.toLowerCase()))];
-  if (mode === "replace") return { ...into, categories, entries: from.entries, unresolved: from.unresolved, coverEntryId: null };
-  let next: Deck = { ...into, categories, unresolved: [...into.unresolved, ...from.unresolved] };
-  for (const entry of from.entries) {
-    const card = cardStore.lookup(entry);
-    const board = entry.board === "commander" && into.entries.some((own) => own.board === "commander") ? "main" : entry.board;
-    if (card) next = addCard(next, card, { qty: entry.qty, board, categories: entry.categories, foil: entry.foil });
-  }
-  return next;
-}
+const merge = (into: Deck, from: Deck, mode: "add" | "replace") =>
+  combineDecks(mode === "add" ? into : { ...into, entries: [], unresolved: [], coverEntryId: null }, from);
 
 export function ImportReview({ results, into, picking, onBack, onDone, onClose }: {
   results: readonly BuildResult[]; into?: Deck; /** Chosen for a game, not opened. */ picking?: boolean; onBack: () => void; onDone: (decks: readonly Deck[]) => void; onClose: () => void;

@@ -62,7 +62,9 @@ export function clickStack(table: TableApi, id: string) {
 
 export function clickSeat(table: TableApi, seat: Seat) {
   if (table.ui.targeting) return table.pickTarget({ kind: "seat", seat });
-  if (table.role === "attack" && livingOpponents(table.view, table.me!).includes(seat)) table.set({ aim: { kind: "seat", seat } });
+  const attacked = table.role === "attack" && livingOpponents(table.view, table.me!).includes(seat);
+  if (attacked) table.set({ aim: { kind: "seat", seat } });
+  if (table.ui.overview) return attacked ? undefined : table.set({ overview: false, ...(seat !== table.home && { pinned: seat }) });
   if (seat === table.home) return table.set({ dialog: { kind: "player", seat } });
   if (table.focus === seat && table.role !== "attack") return table.set({ dialog: { kind: "player", seat } });
   table.set({ pinned: seat, overview: false });

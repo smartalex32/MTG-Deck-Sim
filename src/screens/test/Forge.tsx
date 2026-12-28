@@ -2,9 +2,9 @@
 import { FileUp, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { cardStore } from "../../cards/store.ts";
-import { groupImportedReports, parseReport, validateReportFileSize, type ImportedReportGroup } from "../../dashboard/report.ts";
+import { groupImportedReports, parseReport, validateReportFileSize, type ImportedReportGroup } from "../../forge/report.ts";
 import { exportDeck } from "../../deck/export.ts";
-import type { ForgeJob, ForgeLabStatus } from "../../lab-server/forge-jobs.ts";
+import type { ForgeJob, ForgeLabStatus } from "../../forge/jobs.ts";
 import { Button, IconButton, Segmented, toast } from "../../ui/index.tsx";
 import { defaultOpponents, findDeck, kindOf, loadDeck, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt, DeckPicker } from "../shared/DeckPicker.tsx";

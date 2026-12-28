@@ -1,6 +1,6 @@
-import { summarizeGames, telemetryEventTypes, type GameForSummary } from "../metrics.ts";
-import type { TelemetryEventType } from "../telemetry.ts";
-import type { FixtureMetadata, ForgeDiagnostic, GameResult, SimulationSummary } from "../types.ts";
+import { summarizeGames, telemetryEventTypes, type GameForSummary } from "./metrics.ts";
+import type { TelemetryEventType } from "./telemetry.ts";
+import type { FixtureMetadata, ForgeDiagnostic, GameResult, SimulationSummary } from "./types.ts";
 
 export const maxReportBytes = 16 * 1024 * 1024;
 export const FORGE_BUILD_NOT_RECORDED = "not recorded";

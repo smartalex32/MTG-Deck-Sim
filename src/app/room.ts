@@ -1,6 +1,7 @@
 // The one game room open in this tab. Play opens it, Table shows it.
 import { useSyncExternalStore } from "react";
 import { defaultTransport, joinRoom, resumeGame, type RoomClient, type RoomSnapshot } from "../net/index.ts";
+import { getSettings } from "./settings.ts";
 
 /** Enough to get back to the same table after a page reload. */
 type Reopen = { kind: "host"; id: string; online: boolean } | { kind: "join"; code: string; name: string };
@@ -15,8 +16,29 @@ export const getRoom = () => room;
 /** Replaces the open room. The previous one is left first. */
 export function openRoom(next: RoomClient) {
   if (room && room !== next) room.leave();
+  if (room !== next) follow(next);
   room = next;
   emit();
+}
+
+/** Stores the game, and only then promises that a reload brings it back. */
+export async function rememberHost(host: RoomClient, online: boolean) {
+  const id = await host.host!.save().catch(() => null);
+  if (room === host && host.host) remember(id === null ? null : { kind: "host", id, online });
+}
+
+/** Keeps the reload record right when the table gets a new code or its organizer changes. */
+function follow(next: RoomClient) {
+  let { role } = next;
+  let code = next.lobby?.code;
+  next.subscribe(() => {
+    if (room !== next || next.status === "closed" || !next.lobby) return;
+    const was = { role, code };
+    ({ role, lobby: { code } } = next as RoomSnapshot & { lobby: { code: string } });
+    if (role === "host") {
+      if (was.role !== "host") void rememberHost(next, true);
+    } else if (was.role === "host" || was.code !== code) remember({ kind: "join", code, name: getSettings().playerName || "Guest" });
+  });
 }
 
 export function closeRoom() {
@@ -34,7 +56,13 @@ export function remember(value: Reopen | null) {
 }
 
 /** After a reload: rejoins or resumes the remembered room. Null when there is none. */
-export async function reopenRoom(): Promise<RoomClient | null> {
+export function reopenRoom(): Promise<RoomClient | null> {
+  // Two screens may ask in a row. A second resume would find the game "open in another tab".
+  return (reopening ??= reopen().finally(() => (reopening = null)));
+}
+let reopening: Promise<RoomClient | null> | null = null;
+
+async function reopen(): Promise<RoomClient | null> {
   if (room) return room;
   let saved: Reopen | null = null;
   try { saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null"); } catch { /* treat as none */ }

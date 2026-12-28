@@ -1,25 +1,27 @@
-// Things that wait for a decision: requests, losing totals, dead creatures, commanders, missing players.
+// Things to know or settle that are not the next step: other people's requests, warnings, missing players.
 import { useState } from "react";
-import { lethalCards } from "../../game/combat.ts";
-import { commanderReturnable, suggestedOutcome, thresholdNotices } from "../../game/engine.ts";
-import { publicName } from "../../game/table.ts";
+import { losingSeats, suggestedOutcome, thresholdNotices } from "../../game/engine.ts";
 import { Button, MenuButton } from "../../ui/index.tsx";
 import { absentEntries } from "./menus.tsx";
+import { speakTo } from "./model.ts";
+import { requestFor } from "./nextStep.ts";
 import { useTableApi } from "./useTable.ts";
 
 interface Notice { key: string; text: string; yes?: { label: string; run: () => void }; no?: { label: string; run: () => void }; menu?: React.ReactNode }
 
 export function Notices() {
   const table = useTableApi();
-  const { view, me, act, snapshot } = table;
+  const { view, me, home, act, snapshot } = table;
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const later = (key: string, label = "Not now") => ({ label, run: () => setDismissed((now) => new Set(now).add(key)) });
   const seat = snapshot.seat;
   const notices: Notice[] = [];
-  if (seat === null || view.status === "mulligan") return null;
+  if (seat === null || view.status === "mulligan" || view.outcome) return null;
   const self = view.players[seat];
 
+  const asked = requestFor(view, me); // answered with the main button
   for (const request of view.requests) {
+    if (request === asked) continue;
     const from = view.players[request.from].name;
     if (request.from === seat) notices.push({ key: request.id, text: `Waiting for ${view.players[request.to].name} to allow: ${request.summary}`, no: { label: "Withdraw", run: () => void act({ type: "answer", request: request.id, accept: false }) } });
     else notices.push({ key: request.id, text: `${from} asks: ${request.summary}`, yes: { label: "Allow", run: () => void act({ type: "answer", request: request.id, accept: true }) }, no: { label: "Decline", run: () => void act({ type: "answer", request: request.id, accept: false }) } });
@@ -27,19 +29,12 @@ export function Notices() {
 
   if (self.eliminated && self.cleanupPending) notices.push({ key: "cleanup", text: "You are out. Your cards leave the table with you.", yes: { label: "Remove all my cards", run: () => void act({ type: "removeMyCards" }) } });
   if (me !== null && view.status === "playing") {
-    const doomed = view.combatStep === "damage" || view.combatStep === "blockers" ? [] : lethalCards(view, me);
-    const doomedKey = `dead:${doomed.join()}`;
-    if (doomed.length) notices.push({ key: doomedKey, text: doomed.length === 1 ? `${publicName(view, view.cards[doomed[0]])} has lethal damage` : `${doomed.length} of your permanents should die`, yes: { label: "To graveyard", run: () => void act({ type: "move", cards: doomed, to: "graveyard" }) }, no: later(doomedKey, "Keep") });
-    for (const id of commanderReturnable(view, me)) {
-      const key = `commander:${id}:${view.cards[id].zone}:${view.turn}`;
-      notices.push({ key, text: `${publicName(view, view.cards[id])} can go back to the command zone`, yes: { label: "Return it", run: () => void act({ type: "move", cards: [id], to: "command" }) }, no: later(key, "Leave it") });
-    }
-    const group = self.team === null ? [me] : view.players.filter((player) => player.team === self.team).map((player) => player.seat);
     for (const notice of thresholdNotices(view)) {
       const key = `${notice.kind}:${notice.text}`;
-      if (group.includes(notice.seat) && notice.level === "lost") notices.push({ key, text: `${notice.text}. That loses the game.`, yes: { label: "I'm out", run: () => void act({ type: "concede" }) }, no: later(key, "Keep playing") });
-      else if (group.includes(notice.seat) && notice.kind !== "life") notices.push({ key, text: notice.text, no: later(key, "Got it") });
-      else if (notice.level === "lost" && view.players[notice.seat].kind !== "bot") { // bots leave by themselves
+      const mine = losingSeats(view, notice).includes(me);
+      if (mine) {
+        if (notice.level === "warning") notices.push({ key, text: notice.text, no: later(key, "Got it") }); // decisions() asks about a loss
+      } else if (notice.level === "lost" && view.players[notice.seat].kind !== "bot") { // bots leave by themselves
         const organize = me === view.organizer && !view.players[notice.seat].connected;
         notices.push({ key, text: organize ? `${notice.text}. That loses the game.` : `${notice.text}. They decide when they are out.`, yes: organize ? { label: "Take them out", run: () => void act({ type: "eliminate", seat: notice.seat, reason: notice.text }) } : undefined, no: later(key, "Not yet") });
       }
@@ -62,7 +57,7 @@ export function Notices() {
   return (
     <div className="tb-notices" role="region" aria-label="Decisions" aria-live="polite">
       {shown.slice(0, 4).map((notice) => (
-        <div key={notice.key} className="tb-notice"><p>{notice.text}</p>{notice.menu}{notice.no && <Button variant="ghost" onClick={notice.no.run}>{notice.no.label}</Button>}{notice.yes && <Button onClick={notice.yes.run}>{notice.yes.label}</Button>}</div>
+        <div key={notice.key} className="tb-notice"><p>{speakTo(view, home, notice.text)}</p>{notice.menu}{notice.no && <Button variant="ghost" onClick={notice.no.run}>{notice.no.label}</Button>}{notice.yes && <Button onClick={notice.yes.run}>{notice.yes.label}</Button>}</div>
       ))}
     </div>
   );

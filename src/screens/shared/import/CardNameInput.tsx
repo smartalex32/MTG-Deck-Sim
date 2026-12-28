@@ -2,14 +2,16 @@ import { Search } from "lucide-react";
 import { useId, useState } from "react";
 import { useCardNames } from "./useCardNames.ts";
 
-/** Opens the list in the top layer beside its field, so a scrolling dialog can't cut it off. */
+/** Opens the list in the top layer beside its field, so a scrolling dialog can't cut it off and it leaves the dialog's buttons free. */
 function place(list: HTMLUListElement) {
   const follow = () => {
     const field = list.parentElement!.getBoundingClientRect();
     const below = field.bottom + 4;
+    const floor = list.closest("dialog")?.querySelector(".dialog-foot")?.getBoundingClientRect().top ?? innerHeight;
+    const above = field.top - 4 - list.offsetHeight;
     list.style.width = `${Math.max(field.width, 220)}px`;
     list.style.left = `${Math.max(8, Math.min(field.left, innerWidth - list.offsetWidth - 8))}px`;
-    list.style.top = `${below + list.offsetHeight > innerHeight - 8 ? Math.max(8, field.top - 4 - list.offsetHeight) : below}px`;
+    list.style.top = `${below + list.offsetHeight > floor - 4 && above > 8 ? above : Math.min(below, innerHeight - 8 - list.offsetHeight)}px`;
   };
   if (!list.matches(":popover-open")) list.showPopover();
   follow();

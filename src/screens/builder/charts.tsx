@@ -5,7 +5,7 @@ import type { OddsRow } from "../../deck/odds.ts";
 import { Mana } from "../../ui/index.tsx";
 
 const CURVE_COLORS: readonly CurveColor[] = [...COLORS, "multi", "colorless"];
-const CURVE_NAMES: Readonly<Record<CurveColor, string>> = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", multi: "Multicolour", colorless: "Colourless" };
+const CURVE_NAMES: Readonly<Record<CurveColor, string>> = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", multi: "Multicolor", colorless: "Colorless" };
 const tone = (color: CurveColor) => `var(--mana-${color === "multi" ? "M" : color === "colorless" ? "C" : color})`;
 const percent = (value: number) => `${Math.round(value * 100)}%`;
 
@@ -32,19 +32,19 @@ export function Curve({ curve, active, onPick }: { curve: readonly CurveBucket[]
   );
 }
 
-/** Mana symbols against sources for each colour, both as a share of their total. */
+/** Mana symbols against sources for each color, both as a share of their total. */
 export function ColorBars({ colors }: { colors: readonly ColorBalance[] }) {
   const sources = Math.max(1, colors.reduce((sum, color) => sum + color.sources, 0));
   const top = Math.max(0.01, ...colors.map((color) => Math.max(color.pipShare, color.sources / sources)));
   return (
     <figure>
       <table className="db-colors">
-        <thead><tr><th><span className="sr-only">Colour</span></th><th><span className="sr-only">Share</span></th><th><i data-kind="pips" />Symbols</th><th><i data-kind="sources" />Sources</th></tr></thead>
+        <thead><tr><th><span className="sr-only">Color</span></th><th><span className="sr-only">Share</span></th><th><i data-kind="pips" />Symbols</th><th><i data-kind="sources" />Sources</th></tr></thead>
         <tbody>{colors.map((color) => (
           <tr key={color.color}>
             <th scope="row"><Mana cost={`{${color.color}}`} className="lg" /></th>
             <td aria-hidden="true"><i data-kind="pips" style={{ width: `${(color.pipShare / top) * 100}%`, background: `var(--mana-${color.color})` }} /><i data-kind="sources" style={{ width: `${(color.sources / sources / top) * 100}%`, background: `var(--mana-${color.color})` }} /></td>
-            <td className="num" title={`${percent(color.pipShare)} of all mana symbols`}>{color.pips}</td><td className="num" title={`${color.landSources} of them lands`}>{color.sources}</td>
+            <td className="num" title={`${percent(color.pipShare)} of all mana symbols`}>{color.pips}</td><td className="num" title={`${color.landSources} lands, ${color.sources - color.landSources} other cards`}>{color.sources}</td>
           </tr>))}</tbody>
       </table>
     </figure>
@@ -87,7 +87,7 @@ export function ColorOdds({ colors }: { colors: readonly ColorBalance[] }) {
   const turns = [1, 2, 3, 4, 5, 6];
   return (
     <table className="db-table num">
-      <thead><tr><th><span className="sr-only">Colour</span></th>{turns.map((turn) => <th key={turn} scope="col">T{turn}</th>)}</tr></thead>
+      <thead><tr><th><span className="sr-only">Color</span></th>{turns.map((turn) => <th key={turn} scope="col">T{turn}</th>)}</tr></thead>
       <tbody>{colors.map((color) => <tr key={color.color}><th scope="row"><Mana cost={`{${color.color}}`} className="lg" /></th>{turns.map((turn) => <td key={turn}>{percent(color.byTurn[turn - 1]?.chance ?? 0)}</td>)}</tr>)}</tbody>
     </table>
   );

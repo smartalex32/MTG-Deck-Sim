@@ -3,10 +3,10 @@ import { useEffect, useRef } from "react";
 import { defendingSeats } from "../../game/combat.ts";
 import { commanderTax } from "../../game/mana.ts";
 import { activeSeats, groupOf } from "../../game/presets.ts";
-import { defOf } from "../../game/table.ts";
+import { activeHolds, defOf } from "../../game/table.ts";
 import { isLandFace, triggers } from "../../game/text.ts";
 import type { GameView, Seat } from "../../game/types.ts";
-import { isMyTurn, readyAttackers } from "./model.ts";
+import { decisions, isMyTurn, OUT, readyAttackers } from "./model.ts";
 import type { Prompt } from "./prompts.ts";
 import type { TableApi } from "./useTable.ts";
 
@@ -15,6 +15,10 @@ export interface Step {
   /** Missing while someone else has to act. */
   readonly run?: () => void;
   readonly alts?: readonly { readonly label: string; readonly run: () => void }[];
+  /** Goes on by itself after this many milliseconds, so it should not call for a press. */
+  readonly auto?: number | null;
+  /** The question this answers. */
+  readonly ask?: string;
 }
 
 /** Ignores a press meant for the label that was there a moment ago, such as Space right as a spell resolves by itself. */
@@ -23,7 +27,7 @@ export function useSteady(step: Step | null): Step | null {
   useEffect(() => {
     const { current } = times;
     if (current.label === step?.label) return;
-    current.automatic = current.label === "Resolve" || current.label === "OK";
+    current.automatic = /^(?:Resolve|OK|Waiting)/.test(current.label ?? "");
     current.label = step?.label;
     current.changed = performance.now();
   }, [step?.label]);
@@ -33,6 +37,8 @@ export function useSteady(step: Step | null): Step | null {
     ...step, run: () => {
       const { current } = times;
       const now = performance.now();
+      if (current.label === "Allow" && now - current.changed < 600) return; // a question can come up under a press
+      if (current.label === OUT && now - current.changed < 1200) return;
       if (current.automatic && now - current.changed < 350 && current.changed - current.pressed > 500) return;
       current.pressed = now;
       run();
@@ -64,13 +70,20 @@ function forAbsent(table: TableApi, seats: readonly Seat[], label: string, run: 
   return away && me === view.organizer ? { label, run } : waiting(view, seats);
 }
 
-export function nextStep(table: TableApi, lead: Prompt | null): Step | null {
+/** A question from another player that this seat has to answer. */
+export const requestFor = (view: GameView, me: Seat | null) =>
+  view.status === "playing" && me !== null ? view.requests.find((each) => each.from !== me && (each.to === me || view.players[each.to].delegate === me)) : undefined;
+
+export function nextStep(table: TableApi, lead: Prompt | null, auto: number | null = null): Step | null {
   const { view, me, ui, set, act, role, host, snapshot } = table;
   if (view.status !== "playing") return null;
   if (me === null) return { label: "Watching" };
 
-  const request = view.requests.find((each) => each.from !== me && (each.to === me || view.players[each.to].delegate === me));
-  if (request) return { label: `${view.players[request.from].name} is asking you` };
+  const request = requestFor(view, me);
+  if (request) {
+    const answer = (accept: boolean) => () => void act({ type: "answer", request: request.id, accept });
+    return { label: "Allow", run: answer(true), ask: `${view.players[request.from].name} asks: ${request.summary}`, alts: [{ label: "Decline", run: answer(false) }] };
+  }
 
   if (ui.targeting) {
     const { picked, skip, verb, finish } = ui.targeting;
@@ -80,6 +93,12 @@ export function nextStep(table: TableApi, lead: Prompt | null): Step | null {
     // Going on without a target is possible, but never what Space does.
     return { label: "Choose a target", alts: skip ? [{ label: skip, run: done }, cancel] : [cancel] };
   }
+  const decision = decisions(view, me).find(({ key }) => !ui.settled.has(key));
+  if (decision) {
+    const { key, text, yes, no, action } = decision;
+    return { label: yes, run: () => void (action ? act(action) : table.giveUp()), ask: text, alts: [{ label: no, run: () => set({ settled: new Set(ui.settled).add(key) }) }] };
+  }
+
   if (ui.armed && view.cards[ui.armed]) {
     const card = view.cards[ui.armed];
     const def = defOf(view, card);
@@ -92,16 +111,16 @@ export function nextStep(table: TableApi, lead: Prompt | null): Step | null {
 
   const top = view.stack.at(-1);
   if (top) {
-    if (top.controller === me) {
-      const holding = top.holds.filter((seat) => !view.players[seat].eliminated);
-      const resolve = () => void act({ type: "resolve", item: top.id });
-      if (holding.length === 0) return { label: "Resolve", run: resolve };
-      return me === view.organizer ? { ...waiting(view, holding), alts: [{ label: "Resolve anyway", run: resolve }] } : waiting(view, holding);
-    }
+    const holding = activeHolds(view, top);
+    const resolve = () => void act({ type: "resolve", item: top.id });
+    // The organizer can overrule a hold, but never with a plain Space.
+    const held: Step = { ...waiting(view, holding), alts: me === view.organizer ? [{ label: "Resolve anyway", run: resolve }] : undefined };
+    if (top.controller === me) return holding.length ? held : { label: "Resolve", run: resolve, auto };
     const respond = (response: "ok" | "hold" | "release") => () => void act({ type: "respond", item: top.id, response });
     if (top.holds.includes(me)) return { label: "Done responding", run: respond("ok") };
-    if (!top.oks.includes(me)) return { label: "OK", run: respond("ok"), alts: [{ label: "Hold on", run: respond("hold") }] };
-    return forAbsent(table, [top.controller], `Resolve for ${view.players[top.controller].name}`, () => void act({ type: "resolve", item: top.id }));
+    if (!top.oks.includes(me)) return { label: "OK", run: respond("ok"), auto, alts: [{ label: "Hold on", run: respond("hold") }] };
+    if (holding.length) return held;
+    return forAbsent(table, [top.controller], `Resolve for ${view.players[top.controller].name}`, resolve);
   }
 
   if (role === "attack" && ui.attacks.size) {

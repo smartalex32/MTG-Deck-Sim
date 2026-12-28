@@ -26,7 +26,7 @@ function pileRect(root: ParentNode, seat: Seat, zone: Zone): DOMRect | undefined
   return (root.querySelector(`[data-pile="${seat}:${zone}"]`) ?? seatElement(root, seat))?.getBoundingClientRect();
 }
 
-interface Flight { id: CardId | null; face: CardFace | undefined; from: DOMRect; to: { seat: Seat; zone: Zone } | null; delay: number }
+interface Flight { id: CardId | null; face: CardFace | undefined; from: DOMRect; to: { seat: Seat; zone: Zone } | null; delay: number; /** How it lay on the board it leaves. */ left: "upright" | "turned" | null }
 interface Scene { flights: Flight[]; floats: { rect: DOMRect; text: string; good: boolean; delay: number }[]; strikes: { id: CardId; dx: number; dy: number; at: DOMRect }[]; sounds: Set<Sound> }
 
 const spot = (card: CardView) => ({ seat: card.zone === "battlefield" || card.zone === "stack" ? card.controller : card.owner, zone: card.zone });
@@ -34,9 +34,9 @@ const spot = (card: CardView) => ({ seat: card.zone === "battlefield" || card.zo
 function capture(root: HTMLElement, before: GameView, after: GameView): Scene {
   const scene: Scene = { flights: [], floats: [], strikes: [], sounds: new Set() };
   const struck = before.combatStep === "damage" && after.combatStep !== "damage" && before.turn === after.turn;
-  const wait = struck ? 190 : 0;
-  const fly = (id: CardId | null, face: CardFace | undefined, from: DOMRect | undefined, to: Flight["to"], delay = 0) => {
-    if (from && scene.flights.length < MAX_FLIGHTS) scene.flights.push({ id, face, from, to, delay });
+  const wait = struck ? 145 : 0;
+  const fly = (id: CardId | null, face: CardFace | undefined, from: DOMRect | undefined, to: Flight["to"], delay = 0, was?: CardView) => {
+    if (from && scene.flights.length < MAX_FLIGHTS) scene.flights.push({ id, face, from, to, delay, left: was?.zone !== "battlefield" ? null : was.tapped ? "turned" : "upright" });
   };
   if (struck) {
     for (const { card, target } of currentPlan(before).attacks) {
@@ -68,13 +68,13 @@ function capture(root: HTMLElement, before: GameView, after: GameView): Scene {
     if (!was && now.isToken) continue; // made on the spot: it fades in by itself
     const from = releasedAt.get(id) ?? (was && cardElement(root, id)?.getBoundingClientRect()) ?? pileRect(root, origin.seat, origin.zone);
     releasedAt.delete(id);
-    fly(id, face, from, to, now.zone === "hand" ? dealt++ * 55 : wait);
+    fly(id, face, from, to, now.zone === "hand" ? dealt++ * 55 : wait, was);
     scene.sounds.add(now.zone === "stack" ? "cast" : now.zone === "hand" ? "draw" : "play");
   }
   for (const id in before.cards) {
     const was = before.cards[id];
     if (after.cards[id] || was.zone !== "battlefield") continue;
-    fly(null, shownFace(before, was), cardElement(root, id)?.getBoundingClientRect(), was.isToken ? null : { seat: was.owner, zone: after.players[was.owner].handCount > before.players[was.owner].handCount ? "hand" : "library" }, wait);
+    fly(null, shownFace(before, was), cardElement(root, id)?.getBoundingClientRect(), was.isToken ? null : { seat: was.owner, zone: after.players[was.owner].handCount > before.players[was.owner].handCount ? "hand" : "library" }, wait, was);
   }
 
   const counted = new Set<Seat>();
@@ -95,25 +95,35 @@ function capture(root: HTMLElement, before: GameView, after: GameView): Scene {
   return scene;
 }
 
-function perform(root: HTMLElement, layer: HTMLElement, scene: Scene) {
+function perform(root: HTMLElement, layer: HTMLElement, scene: Scene, calm: boolean) {
+  if (scene.strikes.length) { // the survivors close ranks after the blow, not under it
+    root.dataset.struck = "";
+    setTimeout(() => { delete root.dataset.struck; }, 100);
+  }
   for (const { id, dx, dy, at } of scene.strikes) {
-    cardElement(root, id)?.animate([{ translate: "0 0" }, { translate: `${dx}px ${dy}px`, easing: "ease-out" }, { translate: "0 0" }], { duration: 380, easing: "cubic-bezier(0.5, 0, 0.9, 0.4)" });
+    const card = cardElement(root, id);
+    const lunge = card?.animate([{ translate: "0 0" }, { translate: `${dx}px ${dy}px`, easing: "ease-out" }, { translate: "0 0" }], { duration: 290, easing: "cubic-bezier(0.5, 0, 0.9, 0.4)" });
+    const half = card?.closest<HTMLElement>(".tb-half");
+    if (lunge && half) { // over the phase names on the way
+      half.style.zIndex = "3";
+      lunge.onfinish = lunge.oncancel = () => { half.style.zIndex = ""; };
+    }
     const burst = document.createElement("span");
     burst.className = "tb-burst";
     burst.style.cssText = `left:${at.x + at.width / 2}px;top:${at.y + at.height / 2}px`;
     layer.append(burst);
-    const spread = burst.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.95 }, { transform: "translate(-50%, -50%) scale(1.25)", opacity: 0 }], { duration: 420, delay: 190, easing: EASE, fill: "backwards" });
+    const spread = burst.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.95 }, { transform: "translate(-50%, -50%) scale(1.25)", opacity: 0 }], { duration: 290, delay: 145, easing: EASE });
     spread.onfinish = spread.oncancel = () => burst.remove();
   }
   if (scene.strikes.length) {
-    for (const field of root.querySelectorAll(".tb-field")) field.animate([{ translate: "0 0" }, { translate: "0 -5px" }, { translate: "0 3px" }, { translate: "0 0" }], { duration: 220, delay: 190, easing: "ease-out" });
+    for (const field of root.querySelectorAll(".tb-field")) field.animate([{ translate: "0 0" }, { translate: "0 -5px" }, { translate: "0 3px" }, { translate: "0 0" }], { duration: 220, delay: 145, easing: "ease-out" });
   }
-  for (const { id, face, from, to, delay } of scene.flights) {
+  for (const { id, face, from, to, delay, left } of scene.flights) {
     const goal = id && to?.zone !== "graveyard" && to?.zone !== "exile" ? cardElement(root, id) : null;
     const rect = goal?.getBoundingClientRect() ?? (to ? pileRect(root, to.seat, to.zone) : from);
     if (!rect || !rect.width) continue;
     // Ghosts are card shaped, whatever they land on. On a board they show the same part of the card as the rest.
-    const ratio = goal?.closest(".tb-board") ? BOARD_RATIO : RATIO;
+    const ratio = (goal ? goal.closest(".tb-board") : left) ? BOARD_RATIO : RATIO;
     const width = Math.min(rect.width, rect.height / ratio) || 60;
     const height = width * ratio;
     const ghost = document.createElement("span");
@@ -129,13 +139,13 @@ function perform(root: HTMLElement, layer: HTMLElement, scene: Scene) {
     const dx = from.x + from.width / 2 - rect.x - rect.width / 2;
     const dy = from.y + from.height / 2 - rect.y - rect.height / 2;
     const scale = from.width / width || 1;
-    const start = { transform: `translate(${dx}px, ${dy}px) scale(${scale})`, opacity: 1 };
+    const start = { transform: `translate(${dx}px, ${dy}px) scale(${scale})${left === "turned" && !goal ? " rotate(90deg) scale(0.92)" : ""}`, opacity: 1 };
     const leaves = !goal;
     const timing: KeyframeAnimationOptions = { duration: FLIGHT_MS, delay, easing: EASE, fill: "backwards" };
     const flight = ghost.animate(to
       ? [start, { transform: "none", opacity: leaves ? 0.4 : 1 }]
       : [start, { transform: `translate(${dx}px, ${dy}px) scale(${scale * 0.86})`, opacity: 0 }], timing);
-    if (goal && to?.zone === "battlefield") goal.animate([{ filter: "brightness(1.7)" }, { filter: "none" }], { duration: 340, delay: delay + FLIGHT_MS, easing: "ease-out" });
+    if (goal && to?.zone === "battlefield") goal.animate([{ scale: 1.07 }, { scale: 1 }], { duration: 200, delay: delay + FLIGHT_MS, easing: "ease-out" });
     goal?.animate([{ opacity: 0 }, { opacity: 0 }], { duration: FLIGHT_MS, delay, fill: "backwards" });
     flight.onfinish = flight.oncancel = () => ghost.remove();
   }
@@ -145,11 +155,12 @@ function perform(root: HTMLElement, layer: HTMLElement, scene: Scene) {
     float.textContent = text;
     float.style.cssText = `left:${rect.x + rect.width / 2}px;top:${rect.y + rect.height / 2}px`;
     layer.append(float);
+    const at = (y: number, scale: number) => (calm ? "translate(-50%, -60%)" : `translate(-50%, ${y}%) scale(${scale})`);
     const rise = float.animate([
-      { transform: "translate(-50%, -20%) scale(0.7)", opacity: 0 },
-      { transform: "translate(-50%, -60%) scale(1.12)", opacity: 1, offset: 0.18 },
-      { transform: "translate(-50%, -70%) scale(1)", opacity: 1, offset: 0.7 },
-      { transform: "translate(-50%, -120%) scale(1)", opacity: 0 },
+      { transform: at(-20, 0.7), opacity: 0 },
+      { transform: at(-60, 1.12), opacity: 1, offset: 0.18 },
+      { transform: at(-70, 1), opacity: 1, offset: 0.7 },
+      { transform: at(-120, 1), opacity: 0 },
     ], { duration: 1150, delay, easing: "ease-out", fill: "backwards" });
     rise.onfinish = rise.oncancel = () => float.remove();
   }
@@ -174,8 +185,7 @@ export function useMotion(room: RoomClient, view: GameView, rootRef: RefObject<H
   useLayoutEffect(() => {
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     for (const scene of scenes.current.splice(0)) {
-      if (!calm) perform(rootRef.current!, layerRef.current!, scene);
-      else perform(rootRef.current!, layerRef.current!, { ...scene, flights: [], strikes: [] });
+      perform(rootRef.current!, layerRef.current!, calm ? { ...scene, flights: [], strikes: [] } : scene, calm);
       for (const sound of scene.sounds) playSound(sound);
     }
   }, [view, rootRef, layerRef]);

@@ -1,4 +1,4 @@
-/* DeckLab design tokens. Card art is the only strong colour on the page;
+/* DeckLab design tokens. Card art is the only strong color on the page;
    ember marks the one thing to do next. See DESIGN.md. */
 :root {
   color-scheme: dark;
@@ -24,7 +24,7 @@
   --warn-soft: rgb(242 196 86 / 0.13);
   --bad-soft: rgb(255 123 117 / 0.14);
 
-  /* Mana colours identify cards and charts, never status. */
+  /* Mana colors identify cards and charts, never status. */
   --mana-W: #f3e9c6;
   --mana-U: #5aa9e6;
   --mana-B: #8f7f9c;

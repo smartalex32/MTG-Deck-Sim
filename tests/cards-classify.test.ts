@@ -34,3 +34,24 @@ test("mana costs", () => {
   assert.deepEqual(colorsOf("{1}{R} // {1}{U}"), ["U", "R"]);
   assert.deepEqual(pips("{G/W}{G}{C}"), { W: 1, U: 0, B: 0, R: 0, G: 2, C: 1 });
 });
+
+test("roles of staples whose wording is unusual", () => {
+  const staples: Record<string, [string, string]> = {
+    "Deflecting Swat": ["If you control a commander, you may cast this spell without paying its mana cost.\nYou may choose new targets for target spell or ability.", "Protection"],
+    "Propaganda": ["Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.", "Protection"],
+    "Ghostly Prison": ["Creatures can't attack you unless their controller pays {2} for each creature they control that's attacking you.", "Protection"],
+    "Silence": ["Your opponents can't cast spells this turn.", "Protection"],
+    "Bolt Bend": ["This spell costs {3} less to cast if you control a creature with power 4 or greater.\nChange the target of target spell or ability with a single target.", "Protection"],
+    "Land Tax": ["At the beginning of your upkeep, if an opponent controls more lands than you, you may search your library for up to three basic land cards, reveal them, put them into your hand, then shuffle.", "Ramp"],
+    "Urza's Incubator": ["As this artifact enters, choose a creature type.\nCreature spells of the chosen type cost {2} less to cast.", "Ramp"],
+    "Parallel Lives": ["If an effect would create one or more tokens under your control, it creates twice that many of those tokens instead.", "Token maker"],
+    "Massacre Wurm": ["When this creature enters, creatures your opponents control get -2/-2 until end of turn.\nWhenever a creature an opponent controls dies, that player loses 2 life.", "Board wipe"],
+    "Necropotence": ["Skip your draw step.\nWhenever you discard a card, exile that card from your graveyard.\nPay 1 life: Exile the top card of your library face down. Put that card into your hand at the beginning of your next end step.", "Card draw"],
+    "Whispersilk Cloak": ["Equipped creature can't be blocked and has shroud. (It can't be the target of spells or abilities.)\nEquip {2}", "Protection"],
+    "Rise of the Dark Realms": ["Put all creature cards from all graveyards onto the battlefield under your control.", "Recursion"],
+  };
+  for (const [name, [oracleText, role]] of Object.entries(staples)) {
+    const base = card("Murder");
+    assert.equal(rolesOf({ ...base, name, faces: [{ ...base.faces[0]!, name, oracleText }] })[0], role, name);
+  }
+});

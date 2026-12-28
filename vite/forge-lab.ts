@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Connect, Plugin } from "vite";
-import { createForgeJobManager, parseRunRequest, resolveForgeConfig, type ForgeJobManager } from "../src/lab-server/forge-jobs.ts";
+import { createForgeJobManager, parseRunRequest, resolveForgeConfig, type ForgeJobManager } from "../src/forge/jobs.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 

@@ -7,9 +7,9 @@ import {
   parseReport,
   sanitizeForgeJarLabel,
   validateReportFileSize,
-} from "../src/dashboard/report.ts";
-import { summarizeGames } from "../src/metrics.ts";
-import type { FixtureMetadata, GameResult } from "../src/types.ts";
+} from "../../src/forge/report.ts";
+import { summarizeGames } from "../../src/forge/metrics.ts";
+import type { FixtureMetadata, GameResult } from "../../src/forge/types.ts";
 
 const SHA_PRIMARY = "9f2c4e1a8b7d6c5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3cb71a";
 const SHA_PRIMARY_OTHER = "111122223333444455556666777788889999aaaabbbbccccddddeeeeffff0000";

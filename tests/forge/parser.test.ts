@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseForgeOutput, splitForgeBatchOutput } from "../src/parser.ts";
+import { parseForgeOutput, splitForgeBatchOutput } from "../../src/forge/parser.ts";
 
 test("parses a primary-player win and turn count", () => {
   assert.deepEqual(parseForgeOutput("Player 1 has won\nTurns: 8\n", 0), {

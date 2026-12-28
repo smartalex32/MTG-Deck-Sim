@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeForgeLog } from "../src/telemetry.ts";
+import { normalizeForgeLog } from "../../src/forge/telemetry.ts";
 
 test("normalizes stable Forge full-log events", () => {
   assert.deepEqual(normalizeForgeLog([

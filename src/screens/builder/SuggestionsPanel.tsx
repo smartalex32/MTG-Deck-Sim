@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchByNames } from "../../cards/scryfall.ts";
 import { cardStore } from "../../cards/store.ts";
 import type { CardData } from "../../cards/types.ts";
+import { copyLimit } from "../../deck/formats.ts";
 import { commanderSlug, recommendCards, type Recommendation } from "../../deck/recommend.ts";
 import { Button } from "../../ui/index.tsx";
 import { useBuilder } from "./context.ts";
@@ -55,7 +56,7 @@ export function SuggestionsPanel({ onFindCommander }: { onFindCommander: () => v
           <ul className="db-result-grid">{section.cards.map((item) => {
             const card = sections ? cardStore.getByName(item.name) : undefined;
             return card
-              ? <ResultCard key={item.name} card={card} count={copiesOf(deck, card.oracleId)} caption={`${item.synergy >= 0 ? "+" : ""}${Math.round(item.synergy * 100)}% synergy`} onAdd={add} actions={actions} />
+              ? <ResultCard key={item.name} card={card} count={copiesOf(deck, card.oracleId)} limit={copyLimit(card, deck.format)} caption={<>{item.synergy >= 0 && "+"}{Math.round(item.synergy * 100)}%<span className="db-synergy"> synergy</span></>} onAdd={add} actions={actions} />
               : <li key={item.name} className="db-result"><span className="mtg" /><div className="db-result-foot"><span className="small muted truncate">{sections && item.name}</span></div></li>;
           })}</ul>
         </section>

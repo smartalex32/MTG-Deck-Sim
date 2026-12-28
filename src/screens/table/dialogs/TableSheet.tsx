@@ -1,5 +1,5 @@
 // The table itself: people, rules, saving, leaving. Organizer tools only show for the organizer.
-import { Copy, Download, Keyboard, LogOut } from "lucide-react";
+import { Copy, CopyPlus, Download, Keyboard, LogOut } from "lucide-react";
 import { closeRoom, remember } from "../../../app/room.ts";
 import { navigate } from "../../../app/router.ts";
 import { updateSettings, useSettings } from "../../../app/settings.ts";
@@ -8,6 +8,7 @@ import type { Seat } from "../../../game/types.ts";
 import { Button, Dialog, MenuButton, Segmented, Switch, toast, type MenuEntry } from "../../../ui/index.tsx";
 import { saveFile } from "../../shared/files.ts";
 import { absentEntries } from "../menus.tsx";
+import { roundOf } from "../model.ts";
 import { useTableApi } from "../useTable.ts";
 
 async function copy(text: string, done: string) {
@@ -24,12 +25,18 @@ export function leaveTable() {
 export function TableSheet({ onClose }: { onClose: () => void }) {
   const table = useTableApi();
   const { view, me, host, room, set, snapshot, act } = table;
+  const round = roundOf(view);
   const settings = useSettings();
   const lobby = snapshot.lobby;
   const online = (lobby?.seats.some((seat) => seat.kind === "human" && !seat.you) ?? false) || (lobby?.spectators.length ?? 0) > 0 || !host;
   const invite = online ? room.inviteLink() : null;
   const recovery = room.recoveryLink();
-  const confirm = (title: string, body: string, label: string, run: () => void) => set({ dialog: { kind: "confirm", title, body, label, run } });
+  const confirm = (title: string, body: string, label: string, run: () => void, alt?: { label: string; run: () => void }) => set({ dialog: { kind: "confirm", title, body, label, run, alt } });
+  const save = () => saveFile(`decklab-turn-${view.turn}.json`, host!.exportSave());
+  const leave = () => {
+    if (host && snapshot.unsaved) return confirm("Leave without a saved game?", "This browser refused to store the game, so leaving ends it for good. Export it first to play on later from Play.", "Leave", leaveTable, { label: "Export game", run: save });
+    confirm("Leave the table?", host ? "The game is saved. You can resume it from Play." : "Your seat waits for you. Use the same link to come back.", "Leave", leaveTable);
+  };
   const manage = (seat: Seat): MenuEntry[] => {
     const player = view.players[seat];
     if (!host || seat === snapshot.seat) return [];
@@ -43,7 +50,7 @@ export function TableSheet({ onClose }: { onClose: () => void }) {
     ];
   };
   return (
-    <Dialog title={`${PRESETS[view.preset].label}, turn ${view.turn}`} onClose={onClose} width={560}>
+    <Dialog title={`${PRESETS[view.preset].label}, ${round ? `round ${round}` : `turn ${view.turn}`}`} onClose={onClose} width={560}>
       <div className="tb-table">
         <ul className="tb-people">
           {view.players.map((player) => {
@@ -79,10 +86,11 @@ export function TableSheet({ onClose }: { onClose: () => void }) {
           <Switch checked={settings.sound} onChange={(sound) => updateSettings({ sound })}>Sound</Switch>
         </section>
         <div className="tb-leave">
+          {me !== null && view.status === "playing" && <Button className="tb-sheettoken" onClick={() => set({ dialog: { kind: "tokens" } })}><CopyPlus />Create a token</Button>}
           <Button className="tb-keyhelp" onClick={() => set({ dialog: { kind: "shortcuts" } })}><Keyboard />Shortcuts</Button>
-          {host && <Button onClick={() => confirm("Export this game?", "The file holds every hidden card and the seat links. Only share it with someone who should run the game.", "Export", () => saveFile(`decklab-turn-${view.turn}.json`, host.exportSave()))}><Download />Export game</Button>}
-          {me !== null && view.status !== "finished" && <Button variant="danger" onClick={() => confirm("Concede?", "You leave the game and can keep watching.", "Concede", () => void act({ type: "concede" }))}>Concede</Button>}
-          <Button onClick={() => confirm("Leave the table?", host ? "The game is saved. You can resume it from Play." : "Your seat waits for you. Use the same link to come back.", "Leave", leaveTable)}><LogOut />Leave</Button>
+          {host && <Button onClick={() => confirm("Export this game?", "The file holds every hand and library. Only share it with someone who should run the game.", "Export", save)}><Download />Export game</Button>}
+          {me !== null && view.status !== "finished" && <Button variant="danger" onClick={() => confirm("Concede?", "You leave the game and can keep watching.", "Concede", () => void table.giveUp())}>Concede</Button>}
+          <Button onClick={leave}><LogOut />Leave</Button>
         </div>
       </div>
     </Dialog>

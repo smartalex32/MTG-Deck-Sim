@@ -5,6 +5,7 @@ import { playBotStep } from "../src/game/bot.ts";
 import { effectivePT } from "../src/game/text.ts";
 import { isPlayable } from "../src/game/mana.ts";
 import { previewCombat } from "../src/game/combat.ts";
+import { EVERYONE } from "../src/game/types.ts";
 import type { GameState, Seat } from "../src/game/types.ts";
 import { viewFor } from "../src/game/view.ts";
 import { C, card, COMMANDER_DECKS, deck, lands, must, put, table } from "./game-helpers.ts";
@@ -21,7 +22,7 @@ function assertNoLeak(state: GameState, seat: Seat | null, allowed: readonly str
   for (const c of Object.values(state.cards)) {
     const own = c.owner === me && c.zone !== "library";
     const mates = team !== null && c.zone === "hand" && state.players[c.owner].team === team && !state.players[c.owner].eliminated;
-    const seen = (me !== null && c.revealedTo.includes(me)) || c.revealedTo.length === state.players.length;
+    const seen = (me !== null && c.revealedTo.includes(me)) || c.revealedTo.includes(EVERYONE);
     const open = !["hand", "library"].includes(c.zone) && !c.faceDown;
     const searching = me !== null && state.searching === me && c.owner === me;
     if (own && (!c.faceDown || c.controller === me)) continue;

@@ -1,6 +1,6 @@
 # DeckLab design
 
-One idea: **the cards are the interface.** Surfaces are neutral ink so card art carries the colour. The player always sees one obvious next step, and everything else stays quiet until asked for.
+One idea: **the cards are the interface.** Surfaces are neutral ink so card art carries the color. The player always sees one obvious next step, and everything else stays quiet until asked for.
 
 ## Tokens
 
@@ -11,7 +11,7 @@ Defined in `src/ui/tokens.css`; primitives in `src/ui/ui.css` and `src/ui/index.
 - **Ember** (`--ember`) marks the single next action on a screen. One primary button per view.
 - **Glow** (`--glow`) means "you can use this now": playable cards, legal targets, focus rings.
 - **Good / warn / bad** always come with a word or icon.
-- **Mana colours** (`--mana-*`) identify cards and chart series, never status.
+- **Mana colors** (`--mana-*`) identify cards and chart series, never status.
 - **Type** is Instrument Sans throughout. Headings use a narrower width and heavier weight. Numbers that change use `.num`.
 
 ## Rules

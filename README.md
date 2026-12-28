@@ -1,80 +1,73 @@
 # DeckLab
 
-A Magic: The Gathering workspace for deck analysis and local manual Commander play.
+Build Magic: The Gathering decks, play them against bots or friends, and measure how they run. Everything happens in the browser: no account, no server, nothing to install.
 
-## Current Status
+**Open it:** [smartalex32.github.io/MTG-Deck-Sim](https://smartalex32.github.io/MTG-Deck-Sim/) (deployed from `main`). DeckLab is in development.
 
-**DeckLab is in development.** The web workspace includes a playtest dashboard and a manual Commander tabletop. Both run in the browser from the same static build.
+## What it does
 
-- **Dashboard.** Explore the sample matchup suite and the two pinned Standard fixtures. Import a local Forge `report.json` to see real outcomes, turns, telemetry, warnings, and individual games. The browser reads the file locally, calculates metrics from its game records, and clears it when the page reloads.
-- **Commander Deck drafts (In development).** Paste plain-text Commander decklists into the Decks workspace (Archidekt, Moxfield, Arena, or hand-typed: section and category headers like `Commander (1)` or `Creature (12)`, blank lines, bullets, and bare card names without a quantity are all handled), edit them in a compact list grouped by type, mana value, or role, preview every line without silent drops, look up cards the local fixture catalog does not know on Scryfall (cached in this browser) and repair any that are still unknown or ambiguous, surface non-blocking **House-rule deck** construction warnings, choose per-copy or bulk **Card printing**s for signed-in drafts (or enforce deterministic default art in **Guest** paste mode), autosave locally on this device, export plain text, and capture an immutable **Game deck copy** at readiness.
-- **Run in Forge (In development, local dev server only).** In the Lab, pick two saved Deck drafts and run them against each other as 1v1 Commander games in a local Forge install. The results load into the Lab as matchups; runs that share a primary deck stack up.
-- **Tabletop.** Try sample Commander games, including team and Pinnacle presets. Scout seats, manage cards and zones, adjust life, and resolve effects manually. State lives in one browser tab and resets on reload.
-- **Forge CLI.** Run seeded isolated or batched games and emit JSON reports with deck provenance, outcomes, performance, and optional telemetry. Forge remains a separate Java process.
+**Decks.** Build in stacks, grid, table or text view. Group by category, type, mana value, color or role; drag cards between categories; set category targets. Search all of Scryfall with filters, get suggestions for your commander, choose the exact printing and finish of every copy, and see the curve, mana sources, draw odds, price, legality and Commander bracket. Every change can be undone, and versions can be restored or compared.
 
-Private multiplayer, account-backed **Deck library** persistence, loading captured **Game deck copy** snapshots into the tabletop, and Forge runs on the hosted site are future work. See the [Commander planning map](https://github.com/smartalex32/MTG-Deck-Sim/issues/4).
+**Import and export.** Paste a list or drop files from Arena, MTGO, Moxfield, Archidekt, a CSV or Forge. The review shows every line, and anything it can't match stays in the deck until you fix it. Archidekt and Moxfield links import directly when you run DeckLab locally. The hosted site can't read those sites, so it shows you how to copy the list instead. Export to all of those formats, or to a DeckLab file that keeps everything.
 
-## Running DeckLab
+**Play.** Duels, 2 to 6 player Commander, Two- and Three-Headed Giant, and five-player Pinnacle, with any mix of friends and bots. The table pays mana, moves cards, tracks turns, combat, counters and commander damage, and offers buttons for common card text. You decide everything else by hand: DeckLab is not a full rules engine.
+
+**Test.** Run hundreds of bot games between your decks for win rates and opening-hand statistics. On your own computer you can also run matchups through [Forge](https://github.com/Card-Forge/forge), a full rules engine.
+
+## Playing with friends
+
+Choose **Play**, then **Friends**, and share the link. The organizer's browser runs the game and the others connect to it directly.
+
+- Players' browsers connect to each other, so their network addresses are visible to one another. Only play with people you know.
+- Some strict networks block direct connections. If someone can't join, another network or a phone hotspot usually helps.
+- The organizer's tab must stay open. Hosting can be handed to another player, and every game is saved on the organizer's device to resume later.
+- Each player only receives what they may see. The organizer's browser holds the whole game, so someone determined could look there.
+
+## Run it locally
+
+Node 22 or newer.
 
 ```sh
 npm ci
-npm run dev
+npm run dev      # development server
+npm test         # all tests
+npm run build    # static site in dist/
+npm run preview  # serve the build
 ```
 
-Open the printed Vite URL for the dashboard. Choose **Open tabletop** or visit `/tabletop/` directly. The [tabletop walkthrough](src/prototypes/README.md) covers the sample controls. `npm run build` writes both pages to `dist/`, and `npm run preview` serves that build locally. On a static host, serve the tabletop with its trailing slash so that its local assets resolve.
+Add `?net=local` before the `#` to play several seats in tabs of one browser, without a network.
 
-**Live preview (GitHub Pages · In development):** `main` deploys automatically via [deploy-pages.yml](.github/workflows/deploy-pages.yml) to [https://smartalex32.github.io/MTG-Deck-Sim/](https://smartalex32.github.io/MTG-Deck-Sim/) (workspace) and [https://smartalex32.github.io/MTG-Deck-Sim/tabletop/](https://smartalex32.github.io/MTG-Deck-Sim/tabletop/) (local Commander tabletop). The hosted site serves static browser features only; the Forge CLI remains local.
+### Forge
 
-To inspect a run, finish the CLI command below and choose **Import report** on the dashboard. Select the `report.json` from the run’s output directory.
+On macOS or Linux, `./scripts/setup-forge.sh` puts Java 17 and Forge 2.0.14 in the git-ignored `.tools/` folder (about 350 MB). Then open **Test → Forge** while `npm run dev` or `npm run preview` is running. Set `FORGE_JAR` and `FORGE_JAVA` to use another install. Runs are written to `runs/lab/`.
 
-### Running decks against each other (Lab → Run in Forge)
-
-On macOS or Linux, install a portable Java 17 runtime and the pinned Forge release into the git-ignored `.tools/` folder (about 350 MB, nothing installed system-wide):
+The same runner works from the command line, including on Windows:
 
 ```sh
-./scripts/setup-forge.sh
-npm run dev
+npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtures/dimir-midrange.dck \
+  --java <path to java> --forge-jar <path to forge.jar> \
+  --games 10 --batch-size 10 --seed 1 --output runs/first-run
 ```
 
-Save at least two Commander decks in **Decks** (signed-in mode), open **Lab → Run in Forge**, choose the decks and game count, and press **Run matchup**. The dev server (and `npm run preview`) runs Forge through `POST /api/forge/runs` and writes each run under `runs/lab/`. To use another Forge or Java install, set `FORGE_JAR` and `FORGE_JAVA`. The hosted static site has no Forge endpoint. Unresolved deck lines and sideboards are left out of the Forge deck.
+`--format commander` plays Commander, `--batch-size 1` isolates each game in its own process, and `--full-log` records what happened in each game. `report.json` can be opened under **Test → Forge**.
 
-## Running the Phase 0 CLI on Windows
+## Code map
 
-The local environment needs Node 22, Java 17, and a directory containing the pinned Forge `forge.jar`. Run:
-
-```powershell
-node --experimental-strip-types .\src\cli.ts `
-  --primary .\fixtures\mono-green-landfall.dck `
-  --opponent .\fixtures\dimir-midrange.dck `
-  --java .\.tools\temurin-17-jre\jdk-17.0.20+8-jre\bin\java.exe `
-  --forge-jar .\.tools\forge-2.0.14\forge-gui-desktop-2.0.14-jar-with-dependencies.jar `
-  --games 10 `
-  --batch-size 10 `
-  --seed 20260823 `
-  --output .\runs\first-run
-```
-
-Add `--format commander` to run Commander games (decks need a `[Commander]` section). By default each game is executed in an isolated Java process. Set `--batch-size <count>` to run that many games in one Forge JVM; the runner retains the batch's raw logs and splits Forge's terminal records into individual game results. The command writes `report.json`, including immutable SHA-256 deck pins and fixture provenance when available, plus a deterministic `summary` section and per-game stdout/stderr logs below the output directory. With `--full-log`, it also writes a conservative `telemetry.json` event stream per game and reports event coverage by type. The current parser deliberately marks an unrecognized Forge result as failed instead of guessing an outcome.
-
-`--host-timeout-seconds` remains a per-game budget. In batch mode the runner multiplies it by the number of games in that batch, preventing an otherwise healthy long batch from being terminated at the single-game limit.
-
-Use `--seed <integer>` to make the run reproducible; each successive game uses the next integer seed. Add `--full-log` when investigating Forge's detailed turn, cast, combat, life, and zone-change log entries.
-
-Docker artifacts remain in the repository for later Linux portability work, but Docker is not required for the current Windows testing path.
-
-## Batch-Mode Finding
-
-Forge's native `sim -n <count>` mode reuses one JVM and is substantially faster than the isolated runner: the pinned fixtures completed 25 batch games at 14.8 games/minute on the Phase 0 Windows machine, versus roughly 1.8 games/minute with one JVM per game. The CLI supports this through `--batch-size`; it retains raw batch logs and creates game-level results and telemetry artifacts. Use isolated runs (`--batch-size 1`) for retry, debugging, and targeted full-log investigation.
+| Folder | Holds |
+| --- | --- |
+| `src/app` | Shell, routes, settings, the open room |
+| `src/cards` | Scryfall client, card cache, card roles |
+| `src/deck` | Deck model, library, import, export, statistics |
+| `src/game` | The game engine, bots and simulation. Pure: no browser code |
+| `src/net` | Rooms, peer connections, saved games |
+| `src/screens` | One folder per screen, plus `shared` |
+| `src/ui` | Design tokens and shared controls |
+| `src/forge` | Forge runner, reports and command line |
+| `vite` | Local-only endpoints for Forge and deck links |
+| `tests` | Mirrors `src` |
 
 ## Documentation
 
-- [Roadmap](docs/ROADMAP.md)
-- [Forge feasibility findings](docs/forge-feasibility.md)
-- [Forge licensing note](docs/licensing.md)
-- [Forge integration decision](docs/decisions/0001-forge-process-integration.md)
-- [Phase 0 decision](docs/phase-0-decision.md)
-- [Agent guidance](AGENTS.md)
+[Product](PRODUCT.md) · [Design rules](DESIGN.md) · [Glossary](GLOSSARY.md) · [Roadmap](docs/ROADMAP.md) · Decisions: [Forge as an external process](docs/decisions/0001-forge-process-integration.md), [Peer-to-peer play](docs/adr/0002-peer-to-peer-play.md) · [Forge licensing](docs/licensing.md) · [Agent guidance](AGENTS.md)
 
-## Keeping Documentation Current
-
-Update this README with the implemented capabilities and execution instructions as work lands. Update `docs/ROADMAP.md` when a roadmap milestone is completed, revised, or added.
+DeckLab is unofficial fan content and is not affiliated with Wizards of the Coast. Card data and images come from [Scryfall](https://scryfall.com).

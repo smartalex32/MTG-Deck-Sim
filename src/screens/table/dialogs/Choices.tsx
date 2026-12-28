@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { CardId } from "../../../game/types.ts";
 import { isLandFace } from "../../../game/text.ts";
 import { Button, CardImage, Dialog, IconButton, Mana } from "../../../ui/index.tsx";
-import { pictured, readableFace } from "../faces.ts";
+import { onePicture, pictured, readableFace } from "../faces.ts";
 import { useTableApi, type DialogState } from "../useTable.ts";
 
 type Of<K extends DialogState["kind"]> = Extract<DialogState, { kind: K }>;
@@ -48,7 +48,7 @@ export function TextDialog({ state, onClose }: { state: Of<"text">; onClose: () 
 
 export function ConfirmDialog({ state, onClose }: { state: Of<"confirm">; onClose: () => void }) {
   return (
-    <Dialog title={state.title} onClose={onClose} width={440} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button><Button variant="danger" onClick={() => { onClose(); state.run(); }}>{state.label}</Button></>}>
+    <Dialog title={state.title} onClose={onClose} width={440} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button>{state.alt && <Button onClick={state.alt.run}>{state.alt.label}</Button>}<Button variant="danger" onClick={() => { onClose(); state.run(); }}>{state.label}</Button></>}>
       <p className="muted">{state.body}</p>
     </Dialog>
   );
@@ -59,17 +59,16 @@ export function FaceDialog({ state, onClose }: { state: Of<"face">; onClose: () 
   const card = view.cards[state.card];
   const def = card?.defId ? view.defs[card.defId] : undefined;
   if (!def) return null;
-  // Split and adventure cards show both halves in one picture.
-  const onePicture = def.faces.every((face, i) => i === 0 || !face.image);
+  const together = onePicture(def);
   return (
-    <Dialog title={onePicture ? `Cast ${def.name}` : "Choose a side"} onClose={onClose} width={onePicture ? 420 : 560}>
-      {onePicture && <div className="tb-faceone"><CardImage face={def.faces[0]} eager /></div>}
-      <div className={onePicture ? "tb-facelist" : "tb-faces"}>
+    <Dialog title={together ? `Cast ${def.name}` : "Choose a side"} onClose={onClose} width={together ? 420 : 560}>
+      {together && <div className="tb-faceone"><CardImage face={def.faces[0]} eager /></div>}
+      <div className={together ? "tb-facelist" : "tb-faces"}>
         {state.faces.map((index, at) => {
           const face = def.faces[index];
           return (
             <button key={index} type="button" className="tb-face" data-autofocus={at === 0 || undefined} onClick={() => state.pick(index)}>
-              {!onePicture && <CardImage face={pictured(def, index)} eager />}
+              {!together && <CardImage face={pictured(def, index)} eager />}
               <span><strong>{isLandFace(face) ? "Play" : "Cast"} {face.name}</strong><Mana cost={face.manaCost} /></span>
             </button>
           );

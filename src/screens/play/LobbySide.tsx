@@ -1,4 +1,4 @@
-import { Copy, KeyRound, Lock, LockOpen, RefreshCw, Send, Share2, X } from "lucide-react";
+import { Copy, Lock, LockOpen, RefreshCw, Send, Share2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_CHAT, type LobbyState, type RoomClient } from "../../net/index.ts";
 import { Button, IconButton, toast } from "../../ui/index.tsx";
@@ -13,16 +13,15 @@ export async function copy(text: string, done: string) {
   }
 }
 
-export function LobbySide({ room, lobby, seated, inviting }: { room: RoomClient; lobby: LobbyState; seated: boolean; inviting: boolean }) {
+export function LobbySide({ room, lobby, inviting }: { room: RoomClient; lobby: LobbyState; inviting: boolean }) {
   const { host } = room;
   const invite = room.inviteLink()!;
   const variant = inviting ? "primary" as const : undefined;
-  const recovery = seated ? room.recoveryLink() : null;
   return (
     <aside className="pl-aside">
       <section className="pl-invite" aria-label="Invitation">
         <span className="field-label">Table code</span>
-        <output className="pl-code num">{lobby.code}</output>
+        <button type="button" className="pl-code num" title="Copy code" aria-label={`Table code ${lobby.code}. Copy`} onClick={() => void copy(lobby.code, "Code copied")}>{lobby.code}<Copy /></button>
         <div className="row">
           {"share" in navigator && matchMedia("(pointer: coarse)").matches
             ? <Button variant={variant} className="pl-grow" onClick={() => void navigator.share({ title: "DeckLab table", url: invite }).catch(() => {})}><Share2 />Share link</Button>
@@ -32,12 +31,6 @@ export function LobbySide({ room, lobby, seated, inviting }: { room: RoomClient;
         </div>
         {lobby.locked && <p className="muted small">Locked. Nobody new can sit down.</p>}
       </section>
-      {recovery && (
-        <section>
-          <Button variant="ghost" className="pl-recovery" onClick={() => void copy(recovery, "Private seat link copied")}><KeyRound />Copy private seat link</Button>
-          <p className="muted small">Opens your seat on another device. Do not share it.</p>
-        </section>
-      )}
       {lobby.spectators.length > 0 && (
         <section>
           <h3>Watching</h3>
@@ -65,7 +58,7 @@ function Chat({ room, lobby }: { room: RoomClient; lobby: LobbyState }) {
         event.preventDefault();
         if (text.trim() && say(await room.chat(text.trim()))) setText("");
       }}>
-        <input className="input" aria-label="Message" placeholder="Message" maxLength={MAX_CHAT} value={text} onChange={(event) => setText(event.target.value)} />
+        <input className="input" aria-label="Message" placeholder="Message the table" maxLength={MAX_CHAT} value={text} onChange={(event) => setText(event.target.value)} />
         <IconButton label="Send" type="submit" disabled={!text.trim()}><Send /></IconButton>
       </form>
     </section>

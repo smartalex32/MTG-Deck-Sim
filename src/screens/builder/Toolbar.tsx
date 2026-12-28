@@ -1,4 +1,5 @@
-import { ArrowDown, ArrowUp, ChartColumn, Hand, LayoutGrid, Layers2, List, Redo2, Search, SlidersHorizontal, Text, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ChartColumn, FlaskConical, FolderPlus, Hand, LayoutGrid, Layers2, List, Redo2, Search, SlidersHorizontal, Text, Undo2 } from "lucide-react";
+import { navigate } from "../../app/router.ts";
 import { Button, Dialog, IconButton, Segmented } from "../../ui/index.tsx";
 import { GROUPS, SORTS, type GroupBy, type SortBy } from "./grouping.ts";
 import { QuickAdd } from "./QuickAdd.tsx";
@@ -25,15 +26,18 @@ function ViewControls({ prefs, onChange }: Props) {
   );
 }
 
-export function Toolbar({ prefs, onChange, panel, onPanel, editor: { undo, redo, canUndo, canRedo } }: Props & { panel: Panel | null; onPanel: (panel: Panel | null) => void; editor: ReturnType<typeof useDeckEditor> }) {
+export function Toolbar({ prefs, onChange, panel, onPanel, editor: { undo, redo, canUndo, canRedo }, onNewCategory, into, onClearInto }: Props & {
+  panel: Panel | null; onPanel: (panel: Panel | null) => void; editor: ReturnType<typeof useDeckEditor>; onNewCategory: () => void; into: { category: string } | null; onClearInto: () => void;
+}) {
   return (
     <div className="db-toolbar">
-      <QuickAdd />
+      <QuickAdd into={into} onClear={onClearInto} />
       <div className="db-steps">
         <IconButton label="Undo" disabled={!canUndo} onClick={undo}><Undo2 /></IconButton>
         <IconButton label="Redo" disabled={!canRedo} onClick={redo}><Redo2 /></IconButton>
       </div>
       <div className="db-view-controls"><ViewControls prefs={prefs} onChange={onChange} /></div>
+      <Button variant="ghost" className="db-new-category" title="New category" onClick={onNewCategory}><FolderPlus /><span>Category</span></Button>
       <div className="db-panel-buttons">
         <Button pressed={panel === "search" || panel === "suggestions"} onClick={() => onPanel(panel === "search" || panel === "suggestions" ? null : "search")}><Search />Find cards</Button>
         <Button pressed={panel === "insights"} onClick={() => onPanel(panel === "insights" ? null : "insights")}><ChartColumn />Insights</Button>
@@ -42,12 +46,13 @@ export function Toolbar({ prefs, onChange, panel, onPanel, editor: { undo, redo,
   );
 }
 
-export function PhoneBar({ onPanel, onDialog }: { onPanel: (panel: Panel) => void; onDialog: (name: DialogName) => void }) {
+export function PhoneBar({ deck, onPanel, onDialog }: { deck: string; onPanel: (panel: Panel) => void; onDialog: (name: DialogName) => void }) {
   return (
     <div className="db-phone-bar" role="toolbar" aria-label="Deck tools">
       <button type="button" onClick={() => onPanel("search")}><Search />Find cards</button>
       <button type="button" onClick={() => onPanel("insights")}><ChartColumn />Insights</button>
       <button type="button" onClick={() => onDialog("hand")}><Hand />Hand</button>
+      <button type="button" onClick={() => navigate({ name: "test", deck })}><FlaskConical />Test</button>
       <button type="button" onClick={() => onDialog("view")}><SlidersHorizontal />View</button>
     </div>
   );

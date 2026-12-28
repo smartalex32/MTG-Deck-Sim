@@ -1,10 +1,10 @@
-import { Plus, X } from "lucide-react";
+import { ListTree, Plus, X } from "lucide-react";
 import { useId, useState } from "react";
 import { ROLES } from "../../cards/classify.ts";
 import { setCategories } from "../../deck/model.ts";
 import { Button, Dialog, IconButton } from "../../ui/index.tsx";
 import { useBuilder } from "./context.ts";
-import { sameName } from "./edits.ts";
+import { sameName, withCategory } from "./edits.ts";
 
 /** The first category is the one a card is shown under. */
 export function CategoryEditor({ value, onChange }: { value: readonly string[]; onChange: (categories: readonly string[]) => void }) {
@@ -15,7 +15,7 @@ export function CategoryEditor({ value, onChange }: { value: readonly string[]; 
   const known = [...deck.categories.map((category) => category.name), ...ROLES.filter((role) => !deck.categories.some((category) => sameName(category.name, role)))].filter((name) => !has(name));
   const add = (name: string) => {
     setText("");
-    if (name.trim() && !has(name.trim())) onChange([...value, known.find((own) => sameName(own, name.trim())) ?? name.trim()]);
+    if (name.trim() && !has(name.trim())) onChange(withCategory(value, known.find((own) => sameName(own, name.trim())) ?? name.trim()));
   };
   return (
     <div className="db-cats">
@@ -54,7 +54,7 @@ export function CategoryDialog({ ids, onClose }: { ids: readonly string[]; onClo
   );
 }
 
-export function NewCategoryDialog({ onAdd, onClose }: { onAdd: (name: string, target?: number) => void; onClose: () => void }) {
+export function NewCategoryDialog({ onAdd, onByRole, onClose }: { onAdd: (name: string, target?: number) => void; onByRole: () => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [target, setTarget] = useState("");
   return (
@@ -64,6 +64,7 @@ export function NewCategoryDialog({ onAdd, onClose }: { onAdd: (name: string, ta
         <label className="field"><span>Target, if you want one</span><input className="input" type="number" min={1} max={250} placeholder="10" value={target} onChange={(event) => setTarget(event.target.value)} /></label>
         <Button type="submit" variant="primary" disabled={!name.trim()}>Create category</Button>
       </form>
+      <div className="db-by-role"><p className="small muted">Or let DeckLab make them. It sorts cards into ramp, card draw, removal and more by what they do.</p><Button onClick={onByRole}><ListTree />Categorize by role</Button></div>
     </Dialog>
   );
 }

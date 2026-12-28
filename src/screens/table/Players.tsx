@@ -75,6 +75,7 @@ export function PlayerPanel({ seat, far = false, preview }: { seat: Seat; far?: 
           <span className="tb-life num">{player.life}{after !== null && <Change by={after - player.life} />}</span>
           <span className="tb-name truncate">{player.name}</span>
           {about && <span className="tb-note truncate">{about}</span>}
+          {mine && !note && <span className="tb-note tb-handnote num">{player.handCount} in hand</span>}
         </span>
         <Marks view={view} seat={seat} />
       </div>

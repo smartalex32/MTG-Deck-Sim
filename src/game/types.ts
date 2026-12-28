@@ -3,6 +3,8 @@
 import type { CardFace, Color, ManaKind, RelatedToken } from "../cards/types.ts";
 
 export type Seat = number; // 0..5, original circle order
+/** In `revealedTo`: shown to the whole room, spectators included. */
+export const EVERYONE: Seat = -1;
 export type CardId = string; // opaque and random; replaced whenever a card enters a library
 export type Zone = "library" | "hand" | "battlefield" | "graveyard" | "exile" | "command" | "stack";
 export type PresetId = "duel" | "ffa" | "2hg" | "3hg" | "pinnacle";
@@ -51,7 +53,7 @@ export interface GameCard {
   /** Manual P/T modifier until cleared, e.g. a pump spell. Cleared at end of turn. */
   pumpP: number;
   pumpT: number;
-  /** Seats that may see this card although it is in a hidden zone or face down. */
+  /** Seats that may see this card although it is in a hidden zone or face down; EVERYONE when shown to the whole room. */
   revealedTo: Seat[];
   phasedOut: boolean;
   note: string;
@@ -182,6 +184,8 @@ export interface GameState {
   requests: ConsentRequest[];
   log: LogEntry[];
   outcome: { kind: "win" | "draw"; seats: Seat[]; text: string } | null;
+  /** Set by the elimination that decided the game; it becomes the outcome once everyone who is out has cleaned up. */
+  decided?: GameState["outcome"];
   /** Seat privately searching its library right now, shown to the table. */
   searching: Seat | null;
   organizer: Seat;

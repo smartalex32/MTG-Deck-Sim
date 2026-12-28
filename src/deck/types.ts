@@ -32,6 +32,11 @@ export interface UnresolvedLine {
   readonly categories: readonly string[];
   readonly reason: "unknown" | "ambiguous" | "invalid" | "offline";
   readonly suggestions: readonly string[]; // card names
+  /** The printing the list asked for, used once the card is found. */
+  readonly set?: string;
+  readonly collectorNumber?: string;
+  readonly printingId?: string;
+  readonly foil?: boolean;
 }
 
 export interface CategoryDef {

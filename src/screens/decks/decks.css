@@ -17,6 +17,8 @@
 .dk-name strong { flex: 1; font-weight: 650; letter-spacing: -0.01em; }
 .dk-name .mana { font-size: 0.9375rem; }
 .dk-meta { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; }
+.dk-add { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px 0 9px; border-radius: var(--r-md); background: rgb(12 13 17 / 0.82); font-size: var(--fs-sm); font-weight: 600; }
+.dk-add svg { width: 16px; height: 16px; }
 .dk-about { margin-top: 2px; text-wrap: pretty; }
 .dk-fix { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
 .dk-fix svg { width: 13px; height: 13px; }
@@ -30,6 +32,12 @@
   .dk-colors button:hover { opacity: 1; }
 }
 
+.dk-more-decks { margin-top: 56px; }
+.dk-more-decks h2 { margin-bottom: 16px; font-size: var(--fs-lg); }
+.dk-more-decks h2 button { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ctl); padding: 0; border: 0; background: none; font: inherit; font-variation-settings: inherit; letter-spacing: inherit; cursor: pointer; }
+.dk-more-decks h2 svg { width: 18px; height: 18px; transition: transform 160ms var(--ease-out); }
+.dk-more-decks h2 [aria-expanded="false"] svg { transform: rotate(-90deg); }
+
 .dk-over { position: fixed; inset: 12px; z-index: 60; display: grid; place-items: center; border: 2px dashed var(--glow); border-radius: var(--r-lg); background: rgb(5 6 9 / 0.78); font-size: var(--fs-xl); pointer-events: none; }
 .dk-folder { display: grid; gap: 16px; }
 
@@ -41,6 +49,9 @@
 .dk-start h1 + p { max-width: 42ch; margin-top: 16px; font-size: var(--fs-lg); }
 .dk-drop { display: grid; gap: 12px; }
 .dk-drop textarea { min-height: 200px; }
+.dk-found { min-height: 1.45em; }
+.dk-bad { color: var(--warn); }
+.dk-ways { display: flex; flex-wrap: wrap; gap: 8px; }
 .dk-drop label:focus-within { outline: 2px solid var(--glow); outline-offset: 2px; }
 @media (max-width: 860px) {
   .dk-start { grid-template-columns: minmax(0, 1fr); }
@@ -57,5 +68,7 @@
   .dk-tools .input-icon { flex-basis: 100%; max-width: none; }
   .dk-tools select.input { flex: 1 1 auto; field-sizing: content; min-width: 0; max-width: 60%; margin: 0; padding: 0 26px 0 10px; background-position: right 9px center; font-size: 16px; }
   .dk-colors { order: 1; margin-left: -8px; }
+  .dk-ways { display: grid; grid-template-columns: 1fr 1fr; }
+  .dk-ways > :first-child { grid-column: 1 / -1; }
 
 }

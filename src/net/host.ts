@@ -2,33 +2,37 @@
 // person only what their seat may see. Solo and hot-seat play use this with no transport.
 import type { Action, GameState, GameView, PresetId, Seat } from "../game/types.ts";
 import { chooseAction, fallbackAction } from "../game/bot.ts";
-import { createGame, mayActFor } from "../game/engine.ts";
+import { apply, createGame, mayActFor } from "../game/engine.ts";
 import type { Session } from "../game/session.ts";
 import { createSession, parseSaved } from "../game/session.ts";
 import { viewFor } from "../game/view.ts";
 import { RemoteCore } from "./client.ts";
 import type { Core, HostOps, RoomClient, Sink } from "./handle.ts";
 import { openRoom, withYou } from "./handle.ts";
+import { sha256 } from "./hash.ts";
 import { diff, ViewReader, ViewWriter } from "./patch.ts";
 import type { HostMessage, PingEvent, Request, Result } from "./protocol.ts";
-import { cleanName, cleanText, fail, MAX_CHAT, newCode, OK, parseRequest, PROTOCOL, RateLimit, roomId } from "./protocol.ts";
+import { cleanName, cleanText, fail, MAX_CHAT, newCode, newSecret, OK, parseRequest, PROTOCOL, RateLimit, roomId } from "./protocol.ts";
 import type { LobbyState, Room } from "./room.ts";
 import * as rooms from "./room.ts";
 import { isBotSeat, OLD_CODES } from "./room.ts";
 import type { GameStore, SavedGame } from "./saves.ts";
-import { defaultStore, holdGame } from "./saves.ts";
+import { defaultStore, holdGame, summarize } from "./saves.ts";
 import type { SeatStore } from "./seats.ts";
 import { browserSeats } from "./seats.ts";
 import type { Channel, Endpoint, Transport } from "./transport.ts";
 
 const FLUSH_MS = 50;
 const SAVE_MS = 1_000;
+const OFFER_MS = 60_000;
 const HANDOFF_MS = 45_000;
 const HELLO_MS = 10_000;
 const MAX_PEERS = 32;
 /** Below MAX_PEERS, so people with a seat can always return. */
 const MAX_WATCHERS = 20;
 const MAX_STRIKES = 50;
+/** Not part of playing someone's cards, so a helper never does these for them. */
+const PERSONAL = new Set<Action["type"]>(["setRules", "passOrganizer", "eliminate", "concede", "removeMyCards", "declareOutcome", "reopen", "delegate", "chat"]);
 
 /** Milliseconds. */
 export interface BotPace {
@@ -52,11 +56,14 @@ export interface HostOptions {
 /** Someone who makes requests: a connected browser, or the acting seat of this one. */
 interface Actor {
   name: string;
-  secret: string | null;
+  /** Hash of the seat's secret, as in the room. */
+  key: string | null;
 }
 
 interface Peer extends Actor {
   readonly id: string;
+  /** The secret itself, only to tell its owner. Never stored or passed on. */
+  secret: string | null;
   /** The code this browser connected through. */
   readonly code: string;
   readonly channel: Channel;
@@ -93,9 +100,13 @@ export class HostCore implements Core {
   private botTimer: ReturnType<typeof setTimeout> | undefined;
   /** The bot spell people may respond to, and since when. */
   private waitingOn: { id: string; since: number } | null = null;
+  private offer: { peer: Peer; done: (refusal: string | null) => void } | null = null;
   private handoff: { peer: Peer; done: (code: string | null) => void } | null = null;
   private wasOnline: boolean;
   private closed = false;
+  private unsaved = false;
+  /** Everything written so far has arrived. */
+  private settled: Promise<unknown> = Promise.resolve();
   private readonly held: ReturnType<typeof holdGame>;
 
   constructor(sink: Sink, room: Room, name: string, options: HostOptions, saved?: { session: string | null; endpoint?: Endpoint; held?: ReturnType<typeof holdGame> }) {
@@ -105,7 +116,7 @@ export class HostCore implements Core {
     this.store = options.store ?? defaultStore();
     this.seats = options.seats ?? browserSeats;
     this.fixedPace = options.pace;
-    this.me = { name, secret: room.local[0] ?? null };
+    this.me = { name, key: room.local[0] ?? null };
     this.wasOnline = saved !== undefined;
     if (saved?.session) {
       const state = parseSaved(saved.session);
@@ -118,7 +129,7 @@ export class HostCore implements Core {
     }
     this.held = saved?.held ?? holdGame(room.id);
     this.host = this.makeOps();
-    sink.set({ role: "host", status: this.transport ? "connecting" : "online", error: null });
+    sink.set({ role: "host", status: this.transport ? "connecting" : "online", error: null, unsaved: false });
     for (const code of room.codes) this.open(code, code === room.codes[0] ? saved?.endpoint : undefined);
     this.changed();
   }
@@ -187,6 +198,7 @@ export class HostCore implements Core {
       channel,
       limit: new RateLimit(),
       name: "",
+      key: null,
       secret: null,
       greeted: false,
       lastId: 0,
@@ -208,6 +220,7 @@ export class HostCore implements Core {
 
   private drop(peer: Peer): void {
     if (!this.peers.delete(peer)) return;
+    if (this.offer?.peer === peer) this.offer.done(`${peer.name} lost their connection. You are still the organizer.`);
     if (this.handoff?.peer === peer) this.handoff.done(null);
     this.changed();
   }
@@ -257,10 +270,12 @@ export class HostCore implements Core {
   private greet(peer: Peer, hello: Extract<Request, { t: "hello" }>, id: number): void {
     if (peer.greeted) return;
     const { room } = this;
-    const seat = rooms.seatOf(room, hello.secret ?? null);
-    const local = seat !== null && room.local.includes(hello.secret!);
-    const holder = [...this.peers].find((other) => other.secret !== null && other.secret === hello.secret);
+    const key = hello.secret === undefined ? null : sha256(hello.secret);
+    const seat = rooms.seatOf(room, key);
+    const local = seat !== null && room.local.includes(key!);
+    const holder = [...this.peers].find((other) => other.key !== null && other.key === key);
     if (seat !== null && !local && !(holder && hello.soft)) {
+      peer.key = key;
       peer.secret = hello.secret!;
       peer.name = room.seats[seat].name;
       if (holder) this.bye(holder, "Your seat was opened somewhere else.");
@@ -284,6 +299,19 @@ export class HostCore implements Core {
     seat.standIn = null;
   }
 
+  private botPlays(index: Seat): void {
+    this.returned(index);
+    this.room.seats[index].standIn = "bot";
+    this.liftWaits();
+  }
+
+  /** Bots never lift a "wait". One left behind by the player they replace would hold up the table for good. */
+  private liftWaits(): void {
+    for (const { id, holds } of this.session!.state.stack) {
+      for (const seat of holds) if (isBotSeat(this.room.seats[seat])) this.dispatch(seat, { type: "respond", item: id, response: "ok" });
+    }
+  }
+
   /* ---------- requests ---------- */
 
   private perform(actor: Actor, request: Request, peer?: Peer): Result {
@@ -295,7 +323,7 @@ export class HostCore implements Core {
 
   private handle(actor: Actor, request: Request, peer?: Peer): Result {
     const { room, session } = this;
-    const index = rooms.seatOf(room, actor.secret);
+    const index = rooms.seatOf(room, actor.key);
     const seat = index === null ? null : room.seats[index];
     const started = fail("The game has already started.");
     const seatless = fail("Take a seat first.");
@@ -304,17 +332,20 @@ export class HostCore implements Core {
       case "claim": {
         if (session) return fail("The game has already started. You can watch.");
         if (peer && room.locked && !seat) return fail("The organizer locked this table.");
-        const secret = rooms.claimSeat(room, request.seat, actor.name, actor.secret);
-        if (!secret) return fail("That seat is taken.");
-        if (!peer && !seat) room.local.push(secret);
-        actor.secret = secret;
+        const secret = seat ? null : newSecret();
+        const key = secret ? sha256(secret) : actor.key!;
+        if (!rooms.claimSeat(room, request.seat, actor.name, key)) return fail("That seat is taken.");
+        actor.key = key;
+        if (secret && peer) peer.secret = secret;
+        else if (secret) room.local.push(key);
         return OK;
       }
       case "leaveSeat":
         if (session) return started;
         if (index === null) return seatless;
         rooms.clearSeat(room, index);
-        actor.secret = peer ? null : (room.local[0] ?? null);
+        actor.key = peer ? null : (room.local[0] ?? null);
+        if (peer) peer.secret = null;
         return OK;
       case "rename":
         if (session) return started;
@@ -338,11 +369,15 @@ export class HostCore implements Core {
         if (index === null) return fail("You are watching this game.");
         const as = request.as ?? index;
         if (!session.state.players[as] || !mayActFor(session.state, index, as)) return fail("That player has not let you act for them.");
-        return this.dispatch(as, request.action);
+        const refusal = as === index ? OK : this.mayHelp(as, request.action);
+        return refusal.ok ? this.dispatch(as, request.action) : refusal;
       }
-      case "undo":
+      case "undo": {
         if (!session || index === null) return fail("There is nothing to undo.");
-        return toResult(session.undo(index));
+        const undone = toResult(session.undo(index));
+        if (undone.ok) this.liftWaits(); // Going back can bring one back.
+        return undone;
+      }
       case "chat": {
         const text = cleanText(request.text, MAX_CHAT);
         if (!text) return fail("Write a message first.");
@@ -350,6 +385,10 @@ export class HostCore implements Core {
         room.chat = [...room.chat, { seat: index, name: actor.name, text }].slice(-50);
         return OK;
       }
+      case "answerOffer":
+        if (!this.offer || (peer ? peer !== this.offer.peer : request.accept)) return fail("That question is no longer open.");
+        this.offer.done(request.accept ? null : peer ? `${actor.name} declined. You are still the organizer.` : "You kept the table.");
+        return OK;
       case "ping":
         this.signal({ from: index, name: actor.name, target: request.target });
         return OK;
@@ -362,6 +401,21 @@ export class HostCore implements Core {
       default:
         return fail("That is not possible here.");
     }
+  }
+
+  /** A helper plays someone's cards. The authority of the person they help stays behind. */
+  private mayHelp(seat: Seat, action: Action): Result {
+    if (PERSONAL.has(action.type)) return fail("Only that player can do this.");
+    const { state } = this.session!;
+    // The engine lets an organizer do more than others, and lets people act for whoever trusts them.
+    // The helper may do what comes out the same without that.
+    if (seat !== state.organizer && !state.players.some(({ delegate }) => delegate === seat)) return OK;
+    const alone = { ...state, organizer: -1, players: state.players.map((player) => (player.delegate === seat ? { ...player, delegate: null } : player)) };
+    const [plain, real] = [apply(alone, seat, action), apply(state, seat, action)];
+    if (!plain.ok) return plain;
+    if (!real.ok) return real;
+    const same = { ...plain.state, organizer: real.state.organizer, players: plain.state.players.map((player, index) => ({ ...player, delegate: real.state.players[index].delegate })) };
+    return JSON.stringify(same) === JSON.stringify(real.state) ? OK : fail("Only that player or the organizer can do this.");
   }
 
   private dispatch(seat: Seat, action: Action): Result {
@@ -397,17 +451,18 @@ export class HostCore implements Core {
     return this.session.state.status === "finished" ? "finished" : "playing";
   }
 
-  private isHere(secret: string): boolean {
-    return this.room.local.includes(secret) || [...this.peers].some((peer) => peer.secret === secret);
+  private isHere(key: string): boolean {
+    return this.room.local.includes(key) || [...this.peers].some((peer) => peer.key === key);
   }
 
   private watchers(): LobbyState["spectators"] {
-    return [...this.peers].filter((peer) => peer.greeted && peer.secret === null).map(({ id, name }) => ({ id, name }));
+    return [...this.peers].filter((peer) => peer.greeted && peer.key === null).map(({ id, name }) => ({ id, name }));
   }
 
   private lobbyNow(): LobbyState {
     const spectators = this.watchers();
-    return rooms.lobbyOf(this.room, { status: this.status(), spectators, connected: (secret) => this.isHere(secret) });
+    const offer = rooms.seatOf(this.room, this.offer?.peer.key ?? null);
+    return rooms.lobbyOf(this.room, { status: this.status(), spectators, offer, connected: (key) => this.isHere(key) });
   }
 
   private viewOf(seat: Seat | null): GameView {
@@ -420,14 +475,14 @@ export class HostCore implements Core {
   private changed(): void {
     if (this.closed) return;
     const { room, me } = this;
-    const controls = room.local.flatMap((secret) => rooms.seatOf(room, secret) ?? []);
-    const seat = rooms.seatOf(room, me.secret);
+    const controls = room.local.flatMap((key) => rooms.seatOf(room, key) ?? []);
+    const seat = rooms.seatOf(room, me.key);
     if (this.session) room.rules = this.session.state.rules; // Players may have undone a change.
     const lobby = withYou(this.lobbyNow(), controls);
     if (diff(this.lobby, lobby)) this.lobby = lobby;
     if (this.session) {
-      for (const [index, { kind, secret }] of room.seats.entries()) {
-        this.session.setConnected(index, kind === "bot" || (secret !== null && this.isHere(secret)));
+      for (const [index, { kind, key }] of room.seats.entries()) {
+        this.session.setConnected(index, kind === "bot" || (key !== null && this.isHere(key)));
       }
       const update = this.writer.next(this.viewOf(seat));
       if (update) this.view = this.reader.apply(update);
@@ -456,7 +511,7 @@ export class HostCore implements Core {
     for (const peer of this.peers) {
       if (!peer.greeted) continue;
       const send = (message: HostMessage) => peer.channel.send(message);
-      const seat = rooms.seatOf(this.room, peer.secret);
+      const seat = rooms.seatOf(this.room, peer.key);
       const personal = `${seat} ${peer.secret} ${lobbyText}`;
       if (personal !== peer.lobbySent) send({ t: "lobby", lobby, seat, secret: peer.secret });
       peer.lobbySent = personal;
@@ -522,33 +577,29 @@ export class HostCore implements Core {
     const savedAt = new Date().toISOString();
     return {
       app: "decklab-game",
-      schema: 1,
+      schema: 2,
       savedAt,
       room,
       session: session?.serialize() ?? null,
-      summary: {
-        id: room.id,
-        code: room.codes[0],
-        preset: room.preset,
-        status: this.status(),
-        turn: session?.state.turn ?? 0,
-        players: room.seats
-          .filter((seat) => seat.kind !== "open")
-          .map((seat) => ({ name: seat.name, deckName: seat.deck?.name ?? null, bot: seat.kind === "bot" })),
-        savedAt,
-      },
+      summary: summarize(room, session?.state ?? null, savedAt),
     };
   }
 
-  private async saveNow(): Promise<void> {
+  /** Whether the browser stored it. */
+  private async saveNow(): Promise<boolean> {
     clearTimeout(this.saveTimer);
     this.saveTimer = undefined;
-    if (this.closed) return;
-    try {
-      await this.store.save(this.snapshotSave());
-    } catch {
-      this.sink.set({ error: "This game could not be saved in this browser. Export it to keep it." });
-    }
+    if (this.closed) return false;
+    const saved = await this.settling(this.store.save(this.snapshotSave()));
+    if (this.unsaved === saved) this.sink.set({ unsaved: (this.unsaved = !saved) });
+    return saved;
+  }
+
+  /** Another tab gets the game only after this. Resolves to whether it worked. */
+  private settling(work: Promise<void>): Promise<boolean> {
+    const done = work.then(() => true, () => false);
+    this.settled = Promise.all([this.settled, done]).then(() => {});
+    return done;
   }
 
   /** reason: shown to this browser's user. */
@@ -559,7 +610,7 @@ export class HostCore implements Core {
 
   private shut(): void {
     this.closed = true;
-    void this.held.then((release) => release?.());
+    void Promise.all([this.held, this.settled]).then(([release]) => release?.());
     clearTimeout(this.flushTimer);
     clearTimeout(this.saveTimer);
     clearTimeout(this.botTimer);
@@ -588,7 +639,7 @@ export class HostCore implements Core {
         const seat = room.seats[index];
         if (!this.session) return fail("The game has not started.");
         if (seat?.kind !== "human") return fail("There is no player in that seat.");
-        if (seat.secret && this.isHere(seat.secret)) return fail(`${seat.name} is still connected.`);
+        if (seat.key && this.isHere(seat.key)) return fail(`${seat.name} is still connected.`);
         return work();
       });
 
@@ -607,16 +658,16 @@ export class HostCore implements Core {
       setFastBots: (fast) => void change(() => void (room.fastBots = fast)),
       addLocalSeat: (seat, name) =>
         inLobby(() => {
-          const secret = rooms.claimSeat(room, seat, cleanName(name), null);
-          if (!secret) return fail("That seat is taken.");
-          room.local.push(secret);
-          this.me.secret = secret;
+          const key = sha256(newSecret());
+          if (!rooms.claimSeat(room, seat, cleanName(name), key)) return fail("That seat is taken.");
+          room.local.push(key);
+          this.me.key = key;
           return OK;
         }),
       setActingSeat: (seat) => {
-        const secret = room.seats[seat]?.secret;
-        if (!secret || !room.local.includes(secret)) return fail("That seat is not played from this browser.");
-        this.me.secret = secret;
+        const key = room.seats[seat]?.key;
+        if (!key || !room.local.includes(key)) return fail("That seat is not played from this browser.");
+        this.me.key = key;
         this.newViewer();
         this.changed();
         return OK;
@@ -627,21 +678,20 @@ export class HostCore implements Core {
           if (!known(index)) return fail("That seat is empty.");
           const seat = room.seats[index];
           if (index === rooms.organizerSeat(room)) return fail("You can't remove yourself.");
-          const { secret } = seat;
+          const { key } = seat;
           if (this.session) {
             if (seat.kind === "bot") return fail("Bots stay until the game ends.");
-            if (secret && room.local.includes(secret)) return fail("You play that seat yourself.");
-            this.returned(index);
-            seat.secret = null;
-            seat.standIn = "bot";
+            if (key && room.local.includes(key)) return fail("You play that seat yourself.");
+            seat.key = null;
+            this.botPlays(index);
           } else {
             rooms.clearSeat(room, index);
-            if (this.me.secret === secret) this.me.secret = room.local[0] ?? null;
+            if (this.me.key === key) this.me.key = room.local[0] ?? null;
           }
-          for (const peer of [...this.peers]) if (secret && peer.secret === secret) this.bye(peer, "The organizer removed you from this table.", true);
+          for (const peer of [...this.peers]) if (key && peer.key === key) this.bye(peer, "The organizer removed you from this table.", true);
         }),
       kickSpectator: (id) => {
-        const peer = [...this.peers].find((other) => other.id === id && other.secret === null);
+        const peer = [...this.peers].find((other) => other.id === id && other.key === null);
         if (!peer) return fail("They already left.");
         this.bye(peer, "The organizer removed you from this table.", true);
         return OK;
@@ -656,13 +706,13 @@ export class HostCore implements Core {
       rematch: () =>
         change(() => {
           if (!this.session) return fail("The game has not started.");
+          this.offer?.done("The table went back to the lobby. You are still the organizer."); // The question is only shown at the table.
           this.session = null;
           rooms.backToLobby(room);
         }),
       replaceWithBot: (index) =>
         missing(index, () => {
-          this.returned(index);
-          room.seats[index].standIn = "bot";
+          this.botPlays(index);
           return OK;
         }),
       letActFor: (index, by) =>
@@ -673,14 +723,14 @@ export class HostCore implements Core {
         }),
       transferHost: (seat) => this.transfer(seat),
       save: async () => {
-        await this.saveNow();
+        if (!(await this.saveNow())) throw new Error("This browser could not save the game. Export it to keep it.");
         return room.id;
       },
       exportSave: () => JSON.stringify(this.snapshotSave()),
       end: () => {
         this.sayBye("The organizer closed this table.", true);
+        void this.settling(this.store.delete(room.id));
         this.close(null);
-        void this.store.delete(room.id);
       },
     };
   }
@@ -711,12 +761,36 @@ export class HostCore implements Core {
 
   private async transfer(index: Seat): Promise<Result> {
     const { room, transport } = this;
-    const secret = room.seats[index]?.secret;
-    const peer = [...this.peers].find((other) => secret && other.secret === secret);
+    const seat = room.seats[index];
+    const peer = [...this.peers].find((other) => seat?.key && other.key === seat.key);
     if (!transport || !peer) return fail("Pick a player who is connected.");
-    if (this.handoff) return fail("The table is already moving.");
+    if (this.offer || this.handoff) return fail("You already asked someone to take over.");
     if (room.local.length > 1) return fail("You play more than one seat. Only one can move to another browser.");
 
+    // Nothing leaves this browser before they agree. Play goes on meanwhile.
+    const refusal = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => done(`${seat.name} did not answer. You are still the organizer.`), OFFER_MS);
+      const done = (result: string | null) => {
+        clearTimeout(timer);
+        this.offer = null;
+        resolve(result);
+      };
+      this.offer = { peer, done };
+      this.changed();
+    });
+    this.changed();
+    if (this.closed) return fail("This table is closed.");
+    if (refusal !== null) return fail(refusal);
+    if (!this.peers.has(peer) || peer.key !== seat.key || room.local.length > 1) return fail("The table changed in the meantime. Try again.");
+
+    // Only hashes are kept, so this browser needs a new secret to return to its own seat.
+    const own = room.local.length ? newSecret() : null;
+    if (own) {
+      const key = sha256(own);
+      room.seats[rooms.organizerSeat(room)!].key = key;
+      room.local = [key];
+      this.me.key = key;
+    }
     this.flush();
     const code = await new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => done(null), HANDOFF_MS);
@@ -732,9 +806,10 @@ export class HostCore implements Core {
     if (!code) {
       if (this.peers.has(peer)) peer.channel.close(); // It may still be preparing; reconnecting clears that.
       this.changed();
-      return fail(`${room.seats[index].name} could not take over. You are still the organizer.`);
+      return fail(`${seat.name} could not take over. You are still the organizer.`);
     }
 
+    void this.saveNow(); // The copy to fall back on must not miss the last moves.
     // The new host goes first, so it is listening when the others arrive.
     for (const other of [peer, ...[...this.peers].filter((each) => each !== peer)]) {
       other.channel.end({ t: "moved", code } satisfies HostMessage);
@@ -742,10 +817,10 @@ export class HostCore implements Core {
     this.peers.clear();
     this.shut();
     const { name } = this.me;
-    const own = room.local[0] ?? null;
     if (own) this.seats.set(code, own);
     // Kept until the new host has proven to work, so a failed move never loses the game.
     const onJoined = () => void this.store.delete(room.id);
+    this.sink.set({ lobby: { ...this.lobby!, code } });
     this.sink.swap((sink) => new RemoteCore(sink, { code, name, transport, secret: own, soft: false, store: this.store, seats: this.seats, onJoined }));
     return OK;
   }
@@ -763,17 +838,19 @@ export interface CreateHostOptions extends HostOptions {
 export function createHost({ name, preset = "ffa", seatCount, ...options }: CreateHostOptions): RoomClient {
   const room = rooms.createRoom(preset, seatCount);
   const own = cleanName(name);
-  room.local = [rooms.claimSeat(room, 0, own, null)!];
+  room.local = [sha256(newSecret())];
+  rooms.claimSeat(room, 0, own, room.local[0]);
   return openRoom((sink) => new HostCore(sink, room, own, options));
 }
 
 /** Reopens a saved table under its old code. Everyone else reconnects by themselves. */
 export async function resumeGame(id: string, options: HostOptions): Promise<RoomClient> {
-  const saved = await (options.store ?? defaultStore()).load(id);
-  if (!saved) throw new Error("That game is no longer saved in this browser.");
   const held = await holdGame(id);
   if (!held) throw new Error("This game is already open in another tab.");
   try {
+    // Only now: a tab that had it open may just have written its last changes.
+    const saved = await (options.store ?? defaultStore()).load(id);
+    if (!saved) throw new Error("That game is no longer saved in this browser.");
     return openRoom((sink) => hostSaved(sink, saved, options, { held: Promise.resolve(held) }));
   } catch (error) {
     held();

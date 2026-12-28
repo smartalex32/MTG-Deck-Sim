@@ -1,9 +1,10 @@
 import { cardStore, type CardStore } from "../cards/store.ts";
-import { indexedDbKv, webStorageKv, type KvBackend, type KvChange } from "../cards/kv.ts";
+import { indexedDbKv, KvConflict, webStorageKv, type KvBackend, type KvChange } from "../cards/kv.ts";
 import type { Deck } from "./types.ts";
 import { retryOffline } from "./import.ts";
 import { readDeck, readDeckFile } from "./json.ts";
 import { LEGACY_KEY, readLegacyDecks } from "./legacy.ts";
+import { mergeDecks } from "./merge.ts";
 import { newId } from "./model.ts";
 
 export { captureGameDeck } from "./capture.ts";
@@ -19,6 +20,8 @@ const RETRY_MS = 5_000;
 interface DeckRecord {
   readonly deck: Deck;
   readonly removedAt: number | null;
+  /** Goes up by one with every write, so a tab can tell that another one wrote first. */
+  readonly rev?: number;
 }
 
 export interface DeckRevision {
@@ -41,6 +44,13 @@ export interface LibraryOptions {
   readonly now?: () => number;
 }
 
+/** Null for damaged data, which then counts as nothing stored. */
+function readRecord(stored: unknown, id?: string): DeckRecord | null {
+  const record = stored as DeckRecord | null | undefined;
+  const deck = readDeck(record?.deck);
+  return deck && (id === undefined || deck.id === id) ? { deck, removedAt: record!.removedAt ?? null, rev: record!.rev ?? 0 } : null;
+}
+
 function browserStorage(): WebStorage | null {
   try {
     return globalThis.window?.localStorage ?? null;
@@ -57,6 +67,8 @@ export function createLibrary(options: LibraryOptions = {}) {
   const now = options.now ?? Date.now;
 
   const records = new Map<string, DeckRecord>();
+  /** The stored version each record builds on. The same object as in `records` when there is nothing to write. */
+  const synced = new Map<string, DeckRecord>();
   const lastRevision = new Map<string, { key: string; startedAt: number; at: number }>();
   const pending = new Map<string, KvChange>();
   const listeners = new Set<() => void>();
@@ -93,9 +105,50 @@ export function createLibrary(options: LibraryOptions = {}) {
 
   const isAutomatic = (change: KvChange) => change.store === "revisions" && (change.value as DeckRevision | undefined)?.label === null;
 
-  function share(changes: readonly KvChange[]) {
+  /** Gives a deck change its next version, and lets it through only on top of the version it was made from. */
+  function versioned(change: KvChange): KvChange {
+    if (change.store !== "decks") return change;
+    const base = synced.get(change.key)?.rev ?? 0;
+    const record = records.get(change.key);
+    const value = record && { ...record, rev: base + 1 };
+    if (value) records.set(change.key, value);
+    return { ...change, value, check: (stored) => (readRecord(stored, change.key)?.rev ?? 0) === base };
+  }
+
+  function written(changes: readonly KvChange[]) {
     const decks = changes.filter((change) => change.store === "decks");
-    if (decks.length) channel?.postMessage(decks);
+    for (const { key, value } of decks) {
+      if (value) synced.set(key, value as DeckRecord);
+      else synced.delete(key);
+    }
+    // Only the ids: the other tabs read what is stored by the time the message arrives.
+    if (decks.length) channel?.postMessage(decks.map((change) => change.key));
+  }
+
+  const readRecords = async (source: KvBackend | null, id?: string) => ((await source?.all("decks", id)) ?? []).flatMap((stored) => readRecord(stored, id) ?? []);
+
+  /** Redoes waiting edits on top of what another tab stored in the meantime. */
+  async function rebase() {
+    for (const { store, key } of [...pending.values()]) {
+      if (store !== "decks") continue;
+      const [theirs] = await readRecords(kv, key);
+      const base = synced.get(key);
+      const mine = records.get(key);
+      if (theirs) synced.set(key, theirs);
+      else synced.delete(key);
+      if (!theirs || theirs.rev === (base?.rev ?? 0)) continue;
+      if (mine) {
+        const deck = mergeDecks(base?.deck, mine.deck, theirs.deck);
+        records.set(key, { deck, removedAt: mine.removedAt === (base?.removedAt ?? null) ? theirs.removedAt : mine.removedAt });
+        // The newest automatic version in the history is the deck as it really was saved.
+        for (const [path, change] of pending) if (isAutomatic(change) && (change.value as DeckRevision).deck === mine.deck) pending.set(path, { ...change, value: { ...(change.value as DeckRevision), deck } });
+      } else {
+        // An expired deck was about to be cleared away, but it is in use again.
+        records.set(key, theirs);
+        for (const [path, change] of pending) if (path === `decks/${key}` || (change.value === undefined && change.key.startsWith(`${key}/`))) pending.delete(path);
+      }
+    }
+    changed();
   }
 
   async function writeAll() {
@@ -105,29 +158,31 @@ export function createLibrary(options: LibraryOptions = {}) {
     while (pending.size) {
       let batch = [...pending];
       pending.clear();
-      const changes = batch.map(([, change]) => change);
+      const changes = batch.map(([, change]) => versioned(change));
       try {
         if (!kv) throw new Error("No storage");
         await kv.write(changes).catch(async (error: unknown) => {
+          if (error instanceof KvConflict) throw error;
           // When space runs out, the decks themselves matter more than their history. Deleting always helps.
           const vital = changes.filter((change) => change.store !== "revisions" || change.value === undefined);
           if (!vital.length && changes.every(isAutomatic)) return;
           if (!vital.length || vital.length === changes.length) throw error;
           await kv!.write(vital);
           // A snapshot was asked for by name, so it keeps waiting and shows as not saved.
-          batch = batch.filter(([, change]) => !vital.includes(change) && !isAutomatic(change));
+          batch = batch.filter(([, change]) => change.store === "revisions" && change.value !== undefined && !isAutomatic(change));
           if (!batch.length) return;
-          share(vital);
+          written(vital);
           throw error;
         });
-      } catch {
+      } catch (error) {
         for (const [key, change] of batch) if (!pending.has(key)) pending.set(key, change);
+        if (error instanceof KvConflict && (await rebase().then(() => true, () => false))) continue;
         setSaveState("error");
         retryTimer = setTimeout(() => void flush(), RETRY_MS);
         (retryTimer as { unref?: () => void }).unref?.();
         return;
       }
-      share(changes);
+      written(changes);
     }
     setSaveState("saved");
   }
@@ -172,22 +227,26 @@ export function createLibrary(options: LibraryOptions = {}) {
   const loaded: Promise<void> = (async () => {
     let database = await backend.catch(() => null);
     const local = storage && webStorageKv(storage, DB);
-    const read = async (source: KvBackend | null) =>
-      (((await source?.all("decks")) ?? []) as (DeckRecord | null)[]).flatMap((record): DeckRecord[] => {
-        const deck = readDeck(record?.deck);
-        return deck ? [{ deck, removedAt: record!.removedAt ?? null }] : [];
-      });
     // A database that can't be read must not be written either: carried-over decks would replace newer ones.
-    const stored = await read(database).catch(() => {
+    const stored = await readRecords(database).catch(() => {
       database = null;
       return [];
     });
     kv = database ?? local;
     const start: KvChange[] = [];
-    for (const record of database ? stored : await read(local).catch(() => [])) if (!records.has(record.deck.id)) records.set(record.deck.id, record);
+    for (const record of database ? stored : await readRecords(local).catch(() => [])) {
+      if (records.has(record.deck.id)) continue;
+      records.set(record.deck.id, record);
+      synced.set(record.deck.id, record);
+    }
     if (database && local) {
       // Decks saved while the database was unavailable.
-      for (const record of await read(local).catch(() => [])) {
+      for (const revision of (await local.all("revisions").catch(() => [])) as DeckRevision[]) {
+        const change = { store: "revisions", key: revision.id };
+        strays.push(change);
+        start.push({ ...change, value: revision });
+      }
+      for (const record of await readRecords(local).catch(() => [])) {
         strays.push({ store: "decks", key: record.deck.id });
         const current = records.get(record.deck.id);
         if (!current || current.deck.updatedAt < record.deck.updatedAt) start.push(setRecord(record));
@@ -199,16 +258,15 @@ export function createLibrary(options: LibraryOptions = {}) {
       const history = ((await kv?.all("revisions", `${deck.id}/`).catch(() => [])) ?? []) as DeckRevision[];
       start.push({ store: "decks", key: deck.id }, ...history.map((revision) => ({ store: "revisions", key: revision.id })));
     }
-    const migrated = (await kv?.all("meta", "migrated-v1").catch(() => [])) ?? [];
-    if (!migrated.length && storage) {
-      let old: string | null = null;
+    // Unknown counts as moved: decks deleted long ago must not come back.
+    const migrated = await kv?.all("meta", "migrated-v1").catch(() => null);
+    if (migrated?.length === 0 && storage) {
       try {
-        old = storage.getItem(LEGACY_KEY);
+        for (const deck of readLegacyDecks(storage.getItem(LEGACY_KEY))) if (!records.has(deck.id)) start.push(setRecord({ deck, removedAt: null }), revisionOf(deck, "Before the new DeckLab"));
+        start.push({ store: "meta", key: "migrated-v1", value: new Date(now()).toISOString() });
       } catch {
-        // Blocked storage has nothing to migrate.
+        // Not readable right now. Without the marker, the next visit tries again.
       }
-      for (const deck of readLegacyDecks(old)) if (!records.has(deck.id)) start.push(setRecord({ deck, removedAt: null }), revisionOf(deck, "Before the new DeckLab"));
-      start.push({ store: "meta", key: "migrated-v1", value: new Date(now()).toISOString() });
     }
     for (const change of start) pending.set(`${change.store}/${change.key}`, change);
     changed();
@@ -217,7 +275,11 @@ export function createLibrary(options: LibraryOptions = {}) {
   /** Decks are loaded and any older DeckLab decks are carried over. */
   const ready: Promise<void> = loaded.then(async () => {
     if (pending.size) await flush();
-    if (strays.length && saveState === "saved") await webStorageKv(storage!, DB).write(strays);
+    if (strays.length && saveState === "saved") {
+      // A full disk can turn history away, and then this is the only copy.
+      const safe = new Set(((await kv!.all("revisions").catch(() => [])) as DeckRevision[]).map((revision) => revision.id));
+      await webStorageKv(storage!, DB).write(strays.filter((change) => change.store === "decks" || safe.has(change.key))).catch(() => {});
+    }
     void fixOffline();
   });
 
@@ -234,16 +296,26 @@ export function createLibrary(options: LibraryOptions = {}) {
   }
   if (typeof window !== "undefined") window.addEventListener("online", () => void fixOffline());
 
-  if (channel)
-    channel.onmessage = (event: MessageEvent<KvChange[]>) => {
-      for (const { key, value } of event.data) {
-        if (pending.has(`decks/${key}`)) continue; // Our own newer edit is about to be written.
-        lastRevision.delete(key);
-        if (value) records.set(key, value as DeckRecord);
-        else records.delete(key);
+  /** Takes over what another tab stored. An edit still waiting here is merged when it is written. */
+  async function refresh(ids: readonly string[]) {
+    await loaded;
+    for (const id of ids) {
+      const [stored] = await readRecords(kv, id);
+      const current = records.get(id);
+      if (current !== synced.get(id)) continue;
+      if (stored ? stored.rev! <= (current?.rev ?? -1) : !current || current.removedAt === null) continue;
+      lastRevision.delete(id);
+      if (stored) {
+        records.set(id, stored);
+        synced.set(id, stored);
+      } else {
+        records.delete(id);
+        synced.delete(id);
       }
       changed();
-    };
+    }
+  }
+  if (channel) channel.onmessage = (event: MessageEvent<string[]>) => void refresh(event.data).catch(() => {});
 
   /* ---------- public ---------- */
 

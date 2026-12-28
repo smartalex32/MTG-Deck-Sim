@@ -281,7 +281,7 @@ test("pinnacle: win when both original opponents are out, together is a draw, re
   assert.equal(state.status, "playing");
   const tie = table("pinnacle");
   // 0 needs 2 and 3; 4 needs 1 and 2.
-  must(tie, 1, { type: "concede" }); must(tie, 2, { type: "concede" }); must(tie, 3, { type: "concede" });
+  for (const seat of [1, 3, 2]) must(tie, seat, { type: "concede" });
   assert.equal(suggestedOutcome(tie)?.kind, "draw");
   for (const seat of [1, 2]) must(tie, seat, { type: "removeMyCards" });
   assert.equal(outcome(tie), null);

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { summarizeReportGames, type ImportedReportGroup, type ReportGame } from "../../dashboard/report.ts";
+import { summarizeReportGames, type ImportedReportGroup, type ReportGame } from "../../forge/report.ts";
 import { Segmented } from "../../ui/index.tsx";
 import { RateBar } from "./charts.tsx";
 import { percent, rateOf } from "./history.ts";

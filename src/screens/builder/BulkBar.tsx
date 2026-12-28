@@ -14,7 +14,7 @@ export function BulkBar({ entries, onClear }: { entries: readonly DeckEntry[]; o
     <div className="db-bulk" role="toolbar" aria-label="Selected cards">
       <span className="num">{cards} selected</span>
       <MenuButton items={(["main", "side", "maybe"] as const).map((board) => ({ label: BOARD_NAMES[board], onSelect: () => actions.edit((deck) => moveBoard(deck, ids, board), `Moved ${cards} card${cards === 1 ? "" : "s"} to the ${BOARD_NAMES[board].toLowerCase()}`) }))}>Move to</MenuButton>
-      <Button aria-label="Categories" onClick={() => actions.categorise(ids)}><FolderOpen /><span>Categories</span></Button>
+      <Button aria-label="Categories" onClick={() => actions.categorize(ids)}><FolderOpen /><span>Categories</span></Button>
       <Button aria-label={allFoil ? "Not foil" : "Foil"} onClick={() => actions.edit((deck) => setFoil(deck, ids, !allFoil))}><Sparkles /><span>{allFoil ? "Not foil" : "Foil"}</span></Button>
       <Button variant="danger" aria-label="Remove" onClick={() => { remove(actions, entries); onClear(); }}><Trash2 /><span>Remove</span></Button>
       <IconButton label="Clear selection" onClick={onClear}><X /></IconButton>

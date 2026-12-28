@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import { closeRoom } from "../../app/room.ts";
 import { navigate } from "../../app/router.ts";
-import { mulliganBottom } from "../../game/engine.ts";
+import { mulliganBottom, suggestedOutcome } from "../../game/engine.ts";
 import { TEAM_NAMES } from "../../game/presets.ts";
 import type { CardId } from "../../game/types.ts";
 import { Button, CardImage, toast } from "../../ui/index.tsx";
 import { readableFace } from "./faces.ts";
+import { speakTo } from "./model.ts";
 import { useTableApi } from "./useTable.ts";
 
 export function Mulligan() {
@@ -47,19 +48,20 @@ export function Mulligan() {
 }
 
 export function Outcome({ onHide }: { onHide: () => void }) {
-  const { view, snapshot, host, act } = useTableApi();
+  const { view, home, snapshot, host, act } = useTableApi();
+  const text = (words: string) => speakTo(view, home, words);
   const outcome = view.outcome!;
   const won = snapshot.seat !== null && outcome.kind === "win" && outcome.seats.includes(snapshot.seat);
-  const title = outcome.kind === "draw" ? "Draw" : won ? "You win" : snapshot.seat === null ? outcome.text : "You lose";
+  const title = outcome.kind === "draw" ? "Draw" : won ? "You win" : snapshot.seat === null ? text(outcome.text) : "You lose";
   const rematch = () => { const result = host!.rematch(); if (result.ok) navigate({ name: "play" }); else toast(result.error, { tone: "bad" }); };
   return (
     <div className="tb-outcome" role="dialog" aria-label="Game over">
       <h1>{title}</h1>
-      <p className="muted">{outcome.text}. {view.turn} {view.turn === 1 ? "turn" : "turns"}.</p>
+      <p className="muted">{text(outcome.text)}. {view.turn} {view.turn === 1 ? "turn" : "turns"}.</p>
       <ul>{view.players.map((player) => <li key={player.seat} className={outcome.seats.includes(player.seat) ? "winner" : ""}><span className="truncate">{player.name}</span><span className="muted small truncate">{player.deckName}</span><span className="num">{player.life}</span></li>)}</ul>
       <div className="row wrap">
         <Button variant="ghost" onClick={onHide}>View board</Button>
-        {host && <Button variant="ghost" onClick={() => void act({ type: "reopen" })}>Keep playing</Button>}
+        {host && !suggestedOutcome(view) && <Button variant="ghost" onClick={() => void act({ type: "reopen" })}>Keep playing</Button>}
         <Button variant={host ? undefined : "primary"} onClick={() => { closeRoom(); navigate({ name: "decks" }); }}>Back to decks</Button>
         {host && <Button variant="primary" onClick={rematch}>Rematch</Button>}
       </div>

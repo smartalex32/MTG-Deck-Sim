@@ -70,11 +70,12 @@ export const nameOf = (state: GameState, seat: Seat): string => seatLabel(state,
 
 /* ---------- definitions ---------- */
 
-/** Pictures only come from Scryfall or this site, so a guest's deck cannot make you load anything else. */
+/** Pictures only come from Scryfall's card host, so a guest's deck cannot make you load anything else. */
 export function safeImage(url: unknown): string {
-  if (typeof url !== "string" || url.length > 500) return "";
-  if (/^https:\/\/[a-z0-9-]+\.scryfall\.(?:io|com)\//.test(url)) return url;
-  return /^(?:[a-z][a-z0-9+.-]*:|[\\/]{2}|\/\\)/i.test(url.trim()) ? "" : url;
+  // The parser drops tabs and line breaks, so what it checks would not be what was given.
+  if (typeof url !== "string" || url.length > 500 || /[\u0000-\u0020\u007f]/.test(url)) return "";
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  return parsed?.origin === "https://cards.scryfall.io" ? parsed.href : "";
 }
 
 export function toCardDef(card: CardData): CardDef {

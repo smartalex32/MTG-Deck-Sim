@@ -1,21 +1,26 @@
 import { Ellipsis } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { cardStore } from "../../cards/store.ts";
 import { removeCategory, renameCategory, updateCategory } from "../../deck/model.ts";
+import type { CategoryDef, Deck } from "../../deck/types.ts";
 import { MenuButton } from "../../ui/index.tsx";
 import { useBuilder } from "./context.ts";
-import { moveCategory } from "./edits.ts";
-import type { Group } from "./grouping.ts";
+import { isType, moveCategory, ownTypes } from "./edits.ts";
+import { groupKey, type Group } from "./grouping.ts";
 
 export function GroupHead({ group }: { group: Group }) {
-  const { deck, actions } = useBuilder();
+  const { deck, actions, collapsed, onCollapse, onAddTo } = useBuilder();
   const [editing, setEditing] = useState<"name" | "target" | null>(null);
   const { category, name, tagged, count } = group;
   const target = category?.target;
+  /** Type groups can do all a category can: they become one with the first change. */
+  const mine = category ?? (group.byCategory && group.board === "main" && isType(name) ? { name, inDeck: true, inPrice: true } satisfies CategoryDef : undefined);
+  const change = (edit: (deck: Deck) => Deck, message?: string) => actions.edit((deck) => { const own = ownTypes(deck, name, cardStore.lookup); const next = edit(own); return next === own ? deck : next; }, message);
   const done = (value: string) => {
     setEditing(null);
-    if (!category) return;
-    if (editing === "name" && value.trim() && value.trim() !== name) actions.edit((deck) => renameCategory(deck, name, value));
-    if (editing === "target") actions.edit((deck) => updateCategory(deck, name, { target: Math.trunc(Number(value)) > 0 ? Math.trunc(Number(value)) : undefined }));
+    if (editing === "name" && value.trim() && value.trim() !== name) change((deck) => renameCategory(deck, name, value));
+    const goal = Math.trunc(Number(value)) > 0 ? Math.trunc(Number(value)) : undefined;
+    if (editing === "target" && goal !== target) change((deck) => updateCategory(deck, name, { target: goal }));
   };
   if (editing) return (
     <div className="db-group-head">
@@ -25,24 +30,38 @@ export function GroupHead({ group }: { group: Group }) {
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.stopPropagation(); setEditing(null); } }} />
     </div>
   );
-  const shown = target ? tagged! : count;
+  // A target is a goal for the deck, so the other boards only show their count.
+  const goal = group.board === "main" ? target : undefined;
+  const shown = goal ? tagged! : count;
   return (
     <div className="db-group-head">
       <h3 className="truncate" title={name}>{name}</h3>
-      <span className="db-group-count num" data-met={target && shown >= target ? "" : undefined} title={target ? `${shown} of ${target} cards${tagged !== count ? `, ${tagged! - count} shown in other groups` : ""}` : undefined}>{target ? `${shown}/${target}` : count}</span>
+      <span className="db-group-count num" data-met={goal && shown >= goal ? "" : undefined} title={goal ? `${shown} of ${goal} cards${tagged !== count ? `, ${tagged! - count} shown in other groups` : ""}` : undefined}>{goal ? `${shown}/${goal}` : count}</span>
       {category && !category.inDeck && <span className="small db-out">Not in deck</span>}
-      {(category || group.items.length > 0) && <MenuButton variant="ghost" className="icon db-group-menu" label={`Options for ${name}`} items={[
+      {(mine || group.items.length > 0) && <MenuButton variant="ghost" className="icon db-group-menu" label={`Options for ${name}`} items={[
+        mine && { label: "Add cards here", onSelect: () => onAddTo(name) },
         group.items.length > 0 && { label: "Select all", onSelect: () => actions.selectMany(group.items.map(({ entry }) => entry.id)) },
-        category && { label: "Rename", onSelect: () => setEditing("name") },
-        category && { label: target ? "Change target" : "Set a target", onSelect: () => setEditing("target") },
-        category && { label: "Move earlier", disabled: deck.categories[0] === category, onSelect: () => actions.edit((deck) => moveCategory(deck, name, -1)) },
-        category && { label: "Move later", disabled: deck.categories.at(-1) === category, onSelect: () => actions.edit((deck) => moveCategory(deck, name, 1)) },
-        category && "separator",
-        category && { label: category.inDeck ? "Leave out of deck" : "Count in deck", onSelect: () => actions.edit((deck) => updateCategory(deck, name, { inDeck: !category.inDeck })) },
-        category && { label: category.inPrice ? "Leave out of price" : "Count in price", onSelect: () => actions.edit((deck) => updateCategory(deck, name, { inPrice: !category.inPrice })) },
-        category && "separator",
-        category && { label: "Delete category", danger: true, onSelect: () => actions.edit((deck) => removeCategory(deck, name), `Deleted ${name}. Its cards stay in the deck.`) },
+        group.items.length > 0 && { label: collapsed.has(groupKey(group)) ? "Expand" : "Collapse", onSelect: () => onCollapse(groupKey(group)) },
+        mine && "separator",
+        mine && { label: target ? "Change target" : "Set a target", onSelect: () => setEditing("target") },
+        mine && { label: "Rename", onSelect: () => setEditing("name") },
+        mine && { label: "Move earlier", disabled: category && deck.categories[0] === category, onSelect: () => change((deck) => moveCategory(deck, name, -1)) },
+        mine && { label: "Move later", disabled: category && deck.categories.at(-1) === category, onSelect: () => change((deck) => moveCategory(deck, name, 1)) },
+        mine && "separator",
+        mine && { label: mine.inDeck ? "Leave out of deck" : "Count in deck", onSelect: () => change((deck) => updateCategory(deck, name, { inDeck: !mine.inDeck })) },
+        mine && { label: mine.inPrice ? "Leave out of price" : "Count in price", onSelect: () => change((deck) => updateCategory(deck, name, { inPrice: !mine.inPrice })) },
+        // A type can't be deleted: its cards would fall back into the same group.
+        category && !isType(name) && "separator",
+        category && !isType(name) && { label: "Delete category", danger: true, onSelect: () => actions.edit((deck) => removeCategory(deck, name), `Deleted ${name}. Its cards stay in the deck.`) },
       ]}><Ellipsis /></MenuButton>}
     </div>
   );
+}
+
+/** The cards of a group, or what stands in for them. */
+export function GroupBody({ group, children }: { group: Group; children: ReactNode }) {
+  const { collapsed, onCollapse } = useBuilder();
+  if (!group.items.length) return <p className="db-hint small">Drag cards here</p>;
+  if (!collapsed.has(groupKey(group))) return children;
+  return <button type="button" className="db-hint small" aria-expanded={false} onClick={() => onCollapse(groupKey(group))}>Show {group.count} card{group.count === 1 ? "" : "s"}</button>;
 }

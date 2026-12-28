@@ -10,7 +10,7 @@ import { BOARDS, type Board, type DeckEntry } from "../../deck/types.ts";
 import { Button, CardImage, Dialog, Mana, RulesText, Segmented, Switch } from "../../ui/index.tsx";
 import { CategoryEditor } from "./CategoryEditor.tsx";
 import { faceOf, useBuilder } from "./context.ts";
-import { addCopies, entryPrice, money } from "./edits.ts";
+import { addCopies, entryPrice, money, PRINT_SORTS, sortPrintings } from "./edits.ts";
 import { BOARD_NAMES, mayLead, remove, toggleCommander } from "./entry-actions.tsx";
 import { Stepper } from "./views.tsx";
 
@@ -97,6 +97,7 @@ function Printings({ card, entry, onAdded }: { card: CardData; entry?: DeckEntry
   const [list, setList] = useState<readonly CardData[] | null>(null);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
+  const [sort, setSort] = useState<keyof typeof PRINT_SORTS>("newest");
   const [copies, setCopies] = useState(0);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -105,10 +106,13 @@ function Printings({ card, entry, onAdded }: { card: CardData; entry?: DeckEntry
     fetchPrintings(card.oracleId, abort.signal).then((found) => { cardStore.put(found, { persist: false }); setList(found); }, (problem: Error) => { if (!abort.signal.aborted) setError(problem.message); });
     return () => abort.abort();
   }, [card.oracleId, attempt]);
+  const price = (printing: CardData) => entryPrice({ foil: entry?.foil ?? false }, printing, currency);
   const shown = useMemo(() => {
     const text = filter.trim().toLowerCase();
-    return list?.filter((item) => !text || item.setName.toLowerCase().includes(text) || item.set === text || item.releasedAt.startsWith(text));
-  }, [list, filter]);
+    return list && sortPrintings(list.filter((item) => !text || item.setName.toLowerCase().includes(text) || item.set === text || item.releasedAt.startsWith(text)), sort, price);
+  }, [list, filter, sort, currency, entry?.foil]);
+  const cheapest = list && sortPrintings(list, "cheap", price)[0];
+  const saves = cheapest && price(cheapest) !== null && cheapest.id !== card.id && price(cheapest) !== price(card);
   const pick = (printing: CardData) => {
     if (entry) actions.edit((current) => setPrinting(current, entry.id, printing, copies || undefined));
     else { actions.edit((current) => addCopies(current, printing), `Added ${printing.name}`); onAdded(); }
@@ -119,7 +123,9 @@ function Printings({ card, entry, onAdded }: { card: CardData; entry?: DeckEntry
     <>
       <div className="row wrap">
         <input className="input db-print-filter" type="search" aria-label="Filter printings" placeholder="Filter by set or year" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        <select className="input db-pick" aria-label="Sort printings" value={sort} onChange={(event) => setSort(event.target.value as keyof typeof PRINT_SORTS)}>{Object.entries(PRINT_SORTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
         {entry && entry.qty > 1 && <select className="input db-pick" aria-label="Copies to change" value={copies} onChange={(event) => setCopies(Number(event.target.value))}><option value={0}>All {entry.qty} copies</option>{Array.from({ length: Math.min(entry.qty - 1, 20) }, (_, index) => <option key={index} value={index + 1}>{index + 1} {index ? "copies" : "copy"}</option>)}</select>}
+        {entry && saves && <Button className="num" onClick={() => pick(cheapest)}>Use cheapest, {money(price(cheapest), currency)}</Button>}
       </div>
       <ul className="db-prints" aria-busy={!list}>
         {!list && Array.from({ length: 8 }, (_, index) => <li key={index}><span className="mtg" /><span className="small">&nbsp;</span></li>)}
@@ -127,7 +133,7 @@ function Printings({ card, entry, onAdded }: { card: CardData; entry?: DeckEntry
           <li key={printing.id}><button type="button" aria-pressed={printing.id === card.id} onClick={() => pick(printing)}>
             <CardImage face={printing.faces[0]} />
             <span className="small truncate">{printing.setName}</span>
-            <span className="small muted num">{printing.set.toUpperCase()} {printing.releasedAt.slice(0, 4)}, {money(entryPrice({ foil: entry?.foil ?? false }, printing, currency), currency)}</span></button></li>
+            <span className="small muted num">{printing.set.toUpperCase()} {printing.releasedAt.slice(0, 4)}, {money(price(printing), currency)}</span></button></li>
         ))}
       </ul>
       {shown && !shown.length && <p className="muted">No printing matches.</p>}

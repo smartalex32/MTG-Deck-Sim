@@ -6,7 +6,7 @@ import type { GameDeckCopy } from "../deck/types.ts";
 import type { PresetId, Seat, TableRules } from "../game/types.ts";
 import { defaultRules, PRESETS, teamOf } from "../game/presets.ts";
 import type { Result } from "./protocol.ts";
-import { fail, newCode, newSecret, OK } from "./protocol.ts";
+import { fail, newCode, OK } from "./protocol.ts";
 
 export interface LobbySeat {
   readonly index: Seat;
@@ -51,13 +51,15 @@ export interface LobbyState {
   /** Chat outside a game, plus anything spectators say. Seated players chat in the game log. */
   readonly chat: readonly LobbyChat[];
   readonly fastBots: boolean;
+  /** Who is being asked to take over as organizer right now. */
+  readonly offer: Seat | null;
 }
 
 export interface RoomSeat {
   kind: "open" | "human" | "bot";
   name: string;
-  /** Proves who owns this seat. Null for open and bot seats, and after a kick. */
-  secret: string | null;
+  /** Hash of the secret that proves who owns this seat. Null for open and bot seats, and after a kick. */
+  key: string | null;
   deck: GameDeckCopy | null;
   ready: boolean;
   standIn: "bot" | "player" | null;
@@ -73,7 +75,7 @@ export interface Room {
   preset: PresetId;
   rules: TableRules;
   seats: RoomSeat[];
-  /** Secrets of the seats played in the host's browser. The first is the organizer. */
+  /** Keys of the seats played in the host's browser. The first is the organizer. */
   local: string[];
   locked: boolean;
   gameId: string | null;
@@ -81,7 +83,7 @@ export interface Room {
   chat: LobbyChat[];
 }
 
-const openSeat = (): RoomSeat => ({ kind: "open", name: "", secret: null, deck: null, ready: false, standIn: null });
+const openSeat = (): RoomSeat => ({ kind: "open", name: "", key: null, deck: null, ready: false, standIn: null });
 
 const clampSeats = (preset: PresetId, count: number): number =>
   Math.min(PRESETS[preset].maxSeats, Math.max(PRESETS[preset].minSeats, count));
@@ -102,9 +104,9 @@ export function createRoom(preset: PresetId, seatCount = PRESETS[preset].default
   };
 }
 
-/** Null when there is no such seat, or no secret. */
-export function seatOf(room: Room, secret: string | null): Seat | null {
-  const index = secret === null ? -1 : room.seats.findIndex((seat) => seat.secret === secret);
+/** Null when there is no such seat, or no key. */
+export function seatOf(room: Room, key: string | null): Seat | null {
+  const index = key === null ? -1 : room.seats.findIndex((seat) => seat.key === key);
   return index < 0 ? null : index;
 }
 
@@ -148,17 +150,13 @@ export function setPreset(room: Room, preset: PresetId): Result {
   return OK;
 }
 
-/** Seats a new person, or moves someone who already has a seat. Returns their secret. */
-export function claimSeat(room: Room, index: Seat, name: string, secret: string | null): string | null {
-  if (room.seats[index]?.kind !== "open") return null;
-  const from = seatOf(room, secret);
-  if (from !== null) {
-    moveSeat(room, from, index);
-    return secret;
-  }
-  const fresh = newSecret();
-  room.seats[index] = { ...openSeat(), kind: "human", name, secret: fresh };
-  return fresh;
+/** Seats a new person, or moves whoever already has a seat with this key. False when it is taken. */
+export function claimSeat(room: Room, index: Seat, name: string, key: string): boolean {
+  if (room.seats[index]?.kind !== "open") return false;
+  const from = seatOf(room, key);
+  if (from !== null) moveSeat(room, from, index);
+  else room.seats[index] = { ...openSeat(), kind: "human", name, key };
+  return true;
 }
 
 /** Swaps two seats, people and decks included. */
@@ -177,8 +175,8 @@ export function addBot(room: Room, index: Seat, deck: GameDeckCopy, name: string
 }
 
 export function clearSeat(room: Room, index: Seat): void {
-  const { secret } = room.seats[index];
-  room.local = room.local.filter((own) => own !== secret);
+  const { key } = room.seats[index];
+  room.local = room.local.filter((own) => own !== key);
   room.seats[index] = openSeat();
 }
 
@@ -186,7 +184,7 @@ export function clearSeat(room: Room, index: Seat): void {
 export function backToLobby(room: Room): void {
   room.gameId = null;
   room.seats = room.seats.map((seat) =>
-    seat.kind === "human" && seat.secret === null ? openSeat() : { ...seat, ready: seat.kind === "bot", standIn: null },
+    seat.kind === "human" && seat.key === null ? openSeat() : { ...seat, ready: seat.kind === "bot", standIn: null },
   );
 }
 
@@ -203,7 +201,7 @@ export function startBlockers(room: Room): string[] {
 
 export function lobbyOf(
   room: Room,
-  live: { status: LobbyState["status"]; spectators: LobbyState["spectators"]; connected: (secret: string) => boolean },
+  live: { status: LobbyState["status"]; spectators: LobbyState["spectators"]; offer: Seat | null; connected: (key: string) => boolean },
 ): LobbyState {
   return {
     code: room.codes[0],
@@ -224,7 +222,7 @@ export function lobbyOf(
         cardCount: deck ? cardCount(deck) : 0,
         warnings: deck?.warnings.slice(0, 20) ?? [],
         ready: seat.ready,
-        connected: seat.kind === "bot" || (seat.secret !== null && live.connected(seat.secret)),
+        connected: seat.kind === "bot" || (seat.key !== null && live.connected(seat.key)),
         standIn: seat.standIn,
       };
     }),
@@ -236,5 +234,6 @@ export function lobbyOf(
     blockers: live.status === "lobby" ? startBlockers(room) : [],
     chat: room.chat,
     fastBots: room.fastBots,
+    offer: live.offer,
   };
 }

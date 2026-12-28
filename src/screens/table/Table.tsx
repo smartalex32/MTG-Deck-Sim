@@ -126,16 +126,18 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
   const [outcomeHidden, setOutcomeHidden] = useState(false);
   const wide = useMedia("(min-width: 720px) and (min-aspect-ratio: 1/1)");
   const touch = useMedia("(pointer: coarse)");
-  const { main, lead, reminders } = usePrompts(table);
-  const step = useSteady(nextStep(table, lead));
+  const { lead, rest } = usePrompts(table);
+  const auto = useAutopilot(table);
+  const step = useSteady(nextStep(table, lead, auto));
   const preview = usePreview(table);
   useTokenPictures();
   useMotion(room, view, root, layer);
   usePointer(table, root, layer);
   useKeys(table, step, root);
-  useAutopilot(table);
   useCalls(room, root, layer);
   useEffect(() => setOutcomeHidden(false), [view.outcome]);
+
+  useEffect(() => { root.current?.querySelector(".tb-tile.watched")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [focus, wide]);
 
   const others = useMemo(() => seatsAround(view, home), [view.players.length, home]);
   const duel = view.players.length === 2;
@@ -158,22 +160,21 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
     <SeatTile key={seat} view={view} seat={seat} home={home} watched={!ui.overview && seat === focus} legal={ui.targeting?.plan.fits({ kind: "seat", seat }) ?? false} preview={preview}
       aimed={role === "attack" && [...ui.attacks.values()].some((target) => target.kind === "seat" && target.seat === seat)} />
   );
-  const prompts = main && !lead ? [main, ...reminders] : reminders;
   const mulligan = view.status === "mulligan";
   const flat = !wide;
 
   return (
     <TableProvider value={table}>
-      <div ref={root} className={`tb-root ${wide ? "wide" : "tall"} ${duel ? "duel" : ""} ${ui.targeting ? "targeting" : ""} ${ui.log ? "logged" : ""}`}>
+      <div ref={root} className={`tb-root ${wide ? "wide" : "tall"} ${duel ? "duel" : ""} ${ui.targeting ? "targeting" : ""} ${ui.log ? "logged" : ""} ${ui.overview ? "over" : ""}`}>
         <h1 className="sr-only">Table</h1>
         {!ui.overview && <Mat view={view} seat={focus} far />}
         <Mat view={view} seat={home} />
-        {!duel && <nav className="tb-strip scroll" aria-label="Players">{others.map(tile)}</nav>}
+        {!duel && !ui.overview && <nav className="tb-strip scroll" aria-label="Players">{others.map(tile)}</nav>}
         {ui.overview ? (
           <div className="tb-overview" data-n={view.players.length}>
             {[...others, home].map((seat) => (
               <section key={seat} className="tb-cell">
-                <button type="button" onClick={() => (seat === home ? set({ overview: false }) : set({ pinned: seat, overview: false }))}><strong className="truncate">{view.players[seat].name}</strong><span className="num">{view.players[seat].life}</span></button>
+                {tile(seat)}
                 <div className="tb-field"><Board view={view} seat={seat} me={me} role={role} maxWidth={140} selected={seat === me ? ui.selected : NO_CARDS} attacks={ui.attacks} blocks={ui.blocks} blocker={ui.blocker} targeting={ui.targeting} preview={preview} /></div>
               </section>
             ))}
@@ -182,10 +183,10 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
           <>
             <PlayerPanel key={`far${focus}`} seat={focus} far preview={preview} />
             {half(focus, true)}
-            <Phases />
             {half(home, false)}
           </>
         )}
+        <Phases />
         <PlayerPanel seat={home} preview={preview} />
         {me !== null && !mulligan ? <Hand view={view} me={me} armed={ui.armed} flat={flat} /> : <div className="tb-hand" />}
         <aside className="tb-rail">
@@ -197,7 +198,7 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
             <IconButton label="Table menu" onClick={() => set({ dialog: { kind: "table" } })}><MenuIcon /></IconButton>
           </div>
           <Stack />
-          {!mulligan && <Actions step={step} prompts={prompts} lead={lead} />}
+          {!mulligan && <Actions step={step} prompts={rest} lead={lead} brief={flat} />}
         </aside>
         <Notices />
         {ui.targeting && <p className="tb-banner" role="status">{ui.targeting.title}</p>}

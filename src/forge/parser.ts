@@ -36,7 +36,7 @@ export function splitForgeBatchOutput(stdout: string): readonly ParsedBatchGame[
 
 /**
  * Parses only stable, documented result shapes. Unrecognized output remains a
- * failure so that Phase 0 records a parser gap instead of inventing outcomes.
+ * failure so the report records a parser gap instead of inventing outcomes.
  */
 export function parseForgeOutput(stdout: string, exitCode: number | null): ParsedForgeOutput {
   const text = stdout.replace(/\r\n/g, "\n");

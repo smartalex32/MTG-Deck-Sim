@@ -19,6 +19,8 @@ export interface RoomSnapshot {
   /** A host can keep playing while "reconnecting": only new connections are affected. */
   readonly status: "connecting" | "online" | "reconnecting" | "closed";
   readonly error: string | null;
+  /** Host only: this browser refused to store the game, so it cannot be resumed. Offer host.exportSave(). */
+  readonly unsaved: boolean;
 }
 
 /** Only the organizer has these. Every call reports why it was refused. */
@@ -44,9 +46,9 @@ export interface HostOps {
   /** For a player who lost their connection. They get the seat back when they return. */
   replaceWithBot(seat: Seat): Result;
   letActFor(seat: Seat, by: Seat | null): Result;
-  /** Sends the complete game, hidden cards included, to that player's browser, which takes over as host. */
+  /** Asks that player first. If they accept, the complete game, hidden cards included, goes to their browser, which takes over as host. */
   transferHost(seat: Seat): Promise<Result>;
-  /** Writes the game now. Returns its id. */
+  /** Writes the game now. Returns its id. Rejects when the browser could not store it. */
   save(): Promise<string>;
   /** The save file as text, straight from memory: works even when the browser can't store games. Keep it private. */
   exportSave(): string;
@@ -77,6 +79,8 @@ export interface RoomClient extends RoomSnapshot {
   inviteLink(): string | null;
   /** A host's game stays saved and can be resumed. A player's seat waits for them. */
   leave(): void;
+  /** For the player in lobby.offer: whether to take over as organizer. The host can answer false to withdraw. */
+  answerOffer(accept: boolean): Promise<Result>;
   readonly host?: HostOps;
 }
 
@@ -115,7 +119,7 @@ function emitter<T extends unknown[]>() {
 }
 
 export function openRoom(make: (sink: Sink) => Core): RoomClient {
-  let snapshot: RoomSnapshot = { role: "spectator", seat: null, controls: [], lobby: null, view: null, status: "connecting", error: null };
+  let snapshot: RoomSnapshot = { role: "spectator", seat: null, controls: [], lobby: null, view: null, status: "connecting", error: null, unsaved: false };
   const changes = emitter<[]>();
   const pings = emitter<[PingEvent]>();
   const emotes = emitter<[EmoteEvent]>();
@@ -165,6 +169,7 @@ export function openRoom(make: (sink: Sink) => Core): RoomClient {
     get view() { return snapshot.view; },
     get status() { return snapshot.status; },
     get error() { return snapshot.error; },
+    get unsaved() { return snapshot.unsaved; },
     get host() { return core.host; },
     subscribe: changes.on,
     getSnapshot: () => snapshot,
@@ -183,6 +188,7 @@ export function openRoom(make: (sink: Sink) => Core): RoomClient {
     onEmote: emotes.on,
     recoveryLink: () => (snapshot.lobby && core.secret ? joinLink(snapshot.lobby.code, core.secret) : null),
     inviteLink: () => (snapshot.lobby ? joinLink(snapshot.lobby.code) : null),
+    answerOffer: (accept) => request({ t: "answerOffer", accept }),
     leave: () => core.leave(),
   };
 }

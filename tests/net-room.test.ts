@@ -5,7 +5,6 @@ import { resumeGame } from "../src/net/host.ts";
 import { newSecret, parseInvite, PROTOCOL, roomId } from "../src/net/protocol.ts";
 import type { HostMessage } from "../src/net/protocol.ts";
 import { exportGame, importGame, listSavedGames } from "../src/net/saves.ts";
-import type { SavedGame } from "../src/net/saves.ts";
 import { memorySeats } from "../src/net/seats.ts";
 import { card, deck, expectOk, sitDown, sleep, table, until } from "./net-helpers.ts";
 
@@ -37,6 +36,17 @@ async function playing(names: string[], preset: "duel" | "ffa" = "ffa") {
 async function keepAll(clients: RoomClient[]) {
   for (const client of clients) await expectOk(client.act({ type: "keep", bottom: [] }));
   await until(() => clients.every((client) => client.view!.status === "playing"), "game under way");
+}
+
+/** Offers the table to someone in seat 1, who accepts. */
+function transfer(host: RoomClient, to: RoomClient) {
+  const moving = host.host!.transferHost(1);
+  void until(() => to.lobby!.offer === 1, "asked").then(() => to.answerOffer(true));
+  return moving;
+}
+/** The game was sent and the new host is still getting ready. Checked often, because that is quick here. */
+async function handedOver() {
+  while (!t.sent.some(({ message }) => message.t === "handoff")) await new Promise(setImmediate);
 }
 
 /** Card names in everything one connection was sent, apart from a handoff meant for it. */
@@ -331,7 +341,7 @@ test("save files can be exported and imported", async () => {
   await assert.rejects(importGame("{}", t.store), /not a DeckLab game file/);
   await assert.rejects(importGame("nonsense", t.store), /not a DeckLab game file/);
   const whole = JSON.parse(file);
-  for (const broken of [{ ...whole, summary: {} }, { ...whole, session: "{}" }, { ...whole, room: { id } }]) {
+  for (const broken of [{ ...whole, savedAt: "" }, { ...whole, session: "{}" }, { ...whole, room: { id } }]) {
     await assert.rejects(importGame(JSON.stringify(broken), t.store), /damaged/);
   }
   assert.equal(await importGame(file, t.store), id);
@@ -345,7 +355,7 @@ test("hosting moves to another player and everyone follows", async () => {
   const old = code(host);
   const eveLink = eve.recoveryLink()!;
   const olgaHand = [...host.view!.players[0].hand];
-  await expectOk(host.host!.transferHost(1));
+  await expectOk(transfer(host, sam));
   await until(() => sam.role === "host" && sam.status === "online", "Sam hosts");
   await until(() => host.status === "online" && host.role === "player" && host.view, "Olga is a player now");
   await until(() => eve.status === "online" && eve.view, "Eve followed");
@@ -373,7 +383,8 @@ test("a move is one smooth change for whoever watches the client", async () => {
   host.subscribe(() => statuses.add(host.status));
   let missingOps = 0;
   sam.subscribe(() => { if (sam.role === "host" && !sam.host) missingOps++; });
-  const moving = host.host!.transferHost(1);
+  const moving = transfer(host, sam);
+  await handedOver();
   assert.match((host.host!.newInvitation() as { error: string }).error, /moving/);
   await expectOk(moving);
   await until(() => host.role === "player" && host.status === "online" && sam.role === "host", "moved");
@@ -384,10 +395,9 @@ test("a move is one smooth change for whoever watches the client", async () => {
 });
 
 test("someone who was away during a rematch returns to a lobby without the old game", async () => {
-  const { host } = await playing(["Sam"], "duel");
+  const { host, guests: [first] } = await playing(["Sam"], "duel");
   const transport = t.transport();
-  const { seats } = (JSON.parse(host.host!.exportSave()) as SavedGame).room;
-  const sam = await t.join(code(host), "Sam", { transport, recoverySecret: seats[1].secret! });
+  const sam = await t.join(code(host), "Sam", { transport, recoverySecret: secretOf(first) });
   await until(() => sam.view, "in the game");
   transport.offline = true;
   await until(() => sam.status === "reconnecting", "away");
@@ -449,7 +459,8 @@ test("a game is open in one tab at a time", { skip: !navigator.locks }, async ()
 
 test("a failed move keeps the table where it is", async () => {
   const { host, guests: [sam] } = await playing(["Sam"], "duel");
-  const moving = host.host!.transferHost(1);
+  const moving = transfer(host, sam);
+  await handedOver();
   assert.match((await host.act({ type: "keep", bottom: [] }) as { error: string }).error, /moving/);
   sam.leave();
   await refused(moving, /could not take over/);

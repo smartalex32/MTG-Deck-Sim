@@ -11,7 +11,7 @@ const BOTTOM = 190;
  * Near the top or bottom edge the element marked data-scroller scrolls, or the page when that has nothing to scroll.
  * The ghost is moved outside React to stay at full frame rate.
  */
-export function useCardDrag(root: RefObject<HTMLElement | null>, options: { describe: (key: string) => DragItem | null; onDrop: (key: string, target: string) => void }) {
+export function useCardDrag(root: RefObject<HTMLElement | null>, options: { describe: (key: string) => DragItem | null; /** What the drop leads to, or null when nothing would happen. */ nameDrop: (key: string, target: string) => string | null; onDrop: (key: string, target: string) => void }) {
   const latest = useRef(options);
   latest.current = options;
   useEffect(() => {
@@ -19,6 +19,8 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, options: { desc
     if (!element) return;
     let start: { key: string; x: number; y: number; id: number; touch: boolean } | null = null;
     let ghost: HTMLElement | null = null;
+    let label: HTMLElement | null = null;
+    let pointed: Element | null = null;
     let over: Element | null = null;
     let point = { x: 0, y: 0 };
     let frame = 0;
@@ -26,10 +28,13 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, options: { desc
     const scroller = element.querySelector("[data-scroller]")!;
 
     const mark = (next: Element | null) => {
-      if (next === over) return;
+      if (next === pointed) return;
+      pointed = next;
       over?.removeAttribute("data-over");
-      next?.setAttribute("data-over", "");
-      over = next;
+      const name = next && start && latest.current.nameDrop(start.key, next.getAttribute("data-drop")!);
+      over = name ? next : null;
+      over?.setAttribute("data-over", "");
+      if (label) label.textContent = name;
     };
     const tick = () => {
       if (!ghost) return;
@@ -50,6 +55,8 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, options: { desc
       image.alt = "";
       ghost.append(image);
       if (item.count > 1) ghost.append(Object.assign(document.createElement("span"), { textContent: String(item.count) }));
+      label = document.createElement("strong");
+      ghost.append(label);
       document.body.append(ghost);
       document.documentElement.classList.add("db-dragging");
       tick();
@@ -58,7 +65,7 @@ export function useCardDrag(root: RefObject<HTMLElement | null>, options: { desc
       clearTimeout(hold);
       cancelAnimationFrame(frame);
       ghost?.remove();
-      ghost = null;
+      ghost = label = null;
       start = null;
       mark(null);
       document.documentElement.classList.remove("db-dragging");

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { closestNames } from "../src/cards/names.ts";
 import { createScryfall, toCardData, type RawCard } from "../src/cards/scryfall.ts";
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -73,7 +74,7 @@ test("names: exact printing, then set, then name, then fuzzy, then suggestions",
     { name: "Nope" },
   ]);
   assert.deepEqual(result.matches.map((match) => [match.ref.name, match.card.id, match.how]), [["Bolt", uuid(2), "printing"], ["Bolt", uuid(1), "name"], ["Some // Bolt", uuid(3), "printing"], ["Bollt", uuid(1), "fuzzy"]]);
-  assert.deepEqual(result.notFound.map((miss) => [miss.ref.name, miss.reason, miss.suggestions[0]]), [["Bo", "ambiguous", "Bolt"], ["Nope", "unknown", "Bolt"]]);
+  assert.deepEqual(result.notFound.map((miss) => [miss.ref.name, miss.reason, miss.suggestions[0]]), [["Bo", "ambiguous", "Bolt"], ["Nope", "unknown", undefined]]);
 });
 
 test("a digital-only default printing is swapped for a paper one", async () => {
@@ -116,7 +117,7 @@ test("429 waits as told and tries again; aborting stops", async () => {
 test("tokens and far-off guesses do not stand in for a card", async () => {
   const { api } = client((path) => {
     if (path === "/cards/collection") return { body: { data: [raw("Knight", { layout: "token" })] } };
-    if (path.startsWith("/cards/autocomplete")) return { body: { data: ["Sol Ring"] } };
+    if (path === "/catalog/card-names") return { body: { data: ["Sol Ring"] } };
     if (path.includes("Rng")) return { body: raw("Oathsworn Giant") };
     if (path.includes("Krenko")) return { body: raw("Krenko, Mob Boss") };
     if (path.includes("Godzilla")) return { body: raw("Zilortha, Strength Incarnate", { flavor_name: "Godzilla, King of the Monsters" }) };
@@ -124,5 +125,22 @@ test("tokens and far-off guesses do not stand in for a card", async () => {
   });
   const result = await api.fetchByNames(["Knight", "Sol Rng", "Krenko Mob", "Godzilla, King of the Monsters"].map((name) => ({ name })));
   assert.deepEqual(result.matches.map((match) => match.card.name), ["Krenko, Mob Boss", "Zilortha, Strength Incarnate"]);
-  assert.deepEqual(result.notFound.map((miss) => [miss.ref.name, miss.reason, miss.suggestions[0]]), [["Knight", "unknown", "Sol Ring"], ["Sol Rng", "unknown", "Sol Ring"]]);
+  assert.deepEqual(result.notFound.map((miss) => [miss.ref.name, miss.reason, miss.suggestions[0]]), [["Knight", "unknown", undefined], ["Sol Rng", "unknown", "Sol Ring"]]);
+});
+
+test("suggestions for misspelled names are the near ones", () => {
+  const names = [
+    "Sol Ring", "Soul Rend", "Solar Blast", "Swords to Plowshares", "Cyclonic Rift", "Cyclone Sire", "Teferi's Protection", "Teferi's Protege", "Rhystic Study", "Rhystic Tutor", "Smothering Tithe", "Smoldering Tar",
+    "Jace, the Mind Sculptor", "Mind Sculpt", "Ashnod's Altar", "Ashnod's Cylix", "Atraxa, Praetors' Voice", "Heliod, Sun-Crowned", "Birds of Paradise", "Gift of Paradise", "Urza, Lord High Artificer", "Krenko's Command", "Krenko, Mob Boss",
+    "Fire // Ice", "Birds of Paradise // Birds of Paradise",
+  ];
+  const typos = {
+    "Sol Rng": "Sol Ring", "Swords to Plowshare": "Swords to Plowshares", "Cyclonc Rfit": "Cyclonic Rift", "Teferis Protecton": "Teferi's Protection", "Rhystic Studdy": "Rhystic Study", "Smoldering Tithe": "Smothering Tithe",
+    "Jace Mind Sculpter": "Jace, the Mind Sculptor", "Ashnods Alter": "Ashnod's Altar", "Atraxa Preators": "Atraxa, Praetors' Voice", "Birds of Paridise": "Birds of Paradise", "Urza Lord High": "Urza, Lord High Artificer",
+  };
+  for (const [typed, name] of Object.entries(typos)) assert.deepEqual(closestNames(typed, names), [name], typed);
+  for (const typed of ["Fier // Ice", "Fire / Icee"]) assert.equal(closestNames(typed, names)[0], "Fire // Ice", typed);
+  assert.equal(closestNames("Otp", ["Ow", "Opt", "Okk"])[0], "Opt", "two swapped letters are one slip");
+  assert.equal(closestNames("Krenko", names)[0], "Krenko, Mob Boss");
+  assert.deepEqual(closestNames("Completely Different", names), []);
 });

@@ -190,7 +190,9 @@ function readMode(text: string, x: number): Mode {
   const unknown: string[] = [];
   for (const raw of text.replace(/ ?"[^"]*"/g, "").split(/\.\s*|\n/)) {
     const trimmed = raw.trim();
-    const sentence = trimmed.replace(/^(?:then |you may |(?:if|when) you do, )+/, "");
+    const sentence = trimmed.replace(/^(?:then |you may |(?:if|when) you do, )+/, "")
+      // Abilities gained for the turn are left to the players; the size counts.
+      .replace(/( gets? [+-](?:\d+|x)\/[+-](?:\d+|x)) and gains? (?!control)[^.]+ until end of turn$/, "$1 until end of turn");
     if (!sentence) continue;
     // "If you do" is only safe when the part before it was understood.
     let sure = !(/^(?:if|when) you do, /.test(trimmed) && unknown.length > 0);

@@ -1,6 +1,6 @@
-# Phase 0 Fixtures
+# Forge fixtures
 
-These fixtures are immutable input snapshots for the Forge feasibility spike. Forge ignores sideboards during the current best-of-one simulations.
+These fixtures are immutable input snapshots. Forge ignores sideboards during the current best-of-one simulations.
 
 | Fixture | Source | Event/date | Main deck | Sideboard |
 | --- | --- | --- | ---: | ---: |

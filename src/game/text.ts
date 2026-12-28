@@ -383,6 +383,9 @@ function derived(table: Table): Derived | null {
   return found;
 }
 
+/** The table as it is this instant, so that work over every permanent is only done once. Do not keep it. */
+export const frozen = (table: Table): Table => ("viewer" in table ? table : Object.assign({ viewer: null }, table));
+
 function remember<T>(cache: Map<CardId, T> | undefined, card: TableCard, work: () => T): T {
   if (cache?.has(card.id)) return cache.get(card.id)!;
   const value = work();
