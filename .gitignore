@@ -4,3 +4,4 @@ coverage/
 runs/
 .tools/
 .env
+.DS_Store

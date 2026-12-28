@@ -1,0 +1,381 @@
+// Mana: what a permanent can make, what a spell costs, and which sources to tap.
+import type { CardFace, ManaKind } from "../cards/types.ts";
+import { activeSeats } from "./presets.ts";
+import { cardAt, defOf, faceOf } from "./table.ts";
+import type { Table, TableCard, TablePlayer } from "./table.ts";
+import { countPhrase, faceInfo, infoOf, isSick, isType, readNumber } from "./text.ts";
+import type { CardId, ManaPool, Seat } from "./types.ts";
+
+export const MANA_KINDS: readonly ManaKind[] = ["W", "U", "B", "R", "G", "C"];
+const BIT: Readonly<Record<string, number>> = { W: 1, U: 2, B: 4, R: 8, G: 16, C: 32 };
+const ANY_COLOR = 31;
+/** A unit of mana is the set of kinds it may be, as bits. */
+type Unit = number;
+
+export const emptyPool = (): ManaPool => ({ W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 });
+const bitCount = (mask: number) => { let n = 0; for (let m = mask; m; m &= m - 1) n++; return n; };
+const kindOf = (mask: Unit): ManaKind => MANA_KINDS[31 - Math.clz32(mask & -mask)];
+
+/* ---------- what a permanent makes ---------- */
+
+export interface ManaOption {
+  readonly units: readonly Unit[];
+  readonly life: number;
+  /** The source is sacrificed, like a Treasure. */
+  readonly sacrifice: boolean;
+  /** Needs {1} put in first, like a Signet. */
+  readonly filter: boolean;
+}
+
+interface ManaAbility extends ManaOption {
+  /** Repeat the units for each of these. */
+  readonly per: string | null;
+  /** Has a cost or restriction that is not worked out automatically. */
+  readonly manual: boolean;
+}
+
+const abilityCache = new WeakMap<CardFace, readonly ManaAbility[]>();
+const BASIC_TYPES: Readonly<Record<string, string>> = { plains: "W", island: "U", swamp: "B", mountain: "R", forest: "G" };
+
+function parseAdded(phrase: string): { choices: Unit[][]; per: string | null } | null {
+  const [, body, per = null] = phrase.replace(/^x (mana of any one color), where x is the number of /, "one $1 for each ").match(/^(.*?)(?: for each (.*))?$/)!;
+  const any = body.match(/^(\w+) mana (?:of any (one )?(?:color|type)|in any combination of (?:colors|(.*)$)|of the chosen color)/);
+  if (any) {
+    const count = readNumber(any[1]);
+    if (!(count > 0)) return null;
+    const listed = any[3] ? [...any[3].matchAll(/\{([wubrgc])\}/g)].reduce((mask, m) => mask | BIT[m[1].toUpperCase()], 0) : 0;
+    if ((count > 1 || per) && any[2]) return { choices: [1, 2, 4, 8, 16].map((bit) => Array<Unit>(count).fill(bit)), per };
+    return { choices: [Array<Unit>(count).fill(listed || ANY_COLOR)], per };
+  }
+  if (/\bamount\b|\bx\b/.test(body)) return null;
+  const runs = body.split(/,? or |, /).map((run) => (run === "one mana of the chosen color" ? [ANY_COLOR] : [...run.matchAll(/\{([wubrgc])\}/g)].map((m) => BIT[m[1].toUpperCase()])));
+  if (runs.length === 0 || runs.some((run) => run.length === 0)) return null;
+  if (runs.every((run) => run.length === 1)) return { choices: [[runs.reduce((mask, run) => mask | run[0], 0)]], per };
+  return { choices: runs, per };
+}
+
+/** The ways this face can make mana. Several entries = choose one. */
+export function manaAbilities(face: CardFace, producedMana: readonly ManaKind[] = []): readonly ManaAbility[] {
+  let abilities = abilityCache.get(face);
+  if (abilities) return abilities;
+  const info = faceInfo(face);
+  const found: ManaAbility[] = [];
+  const plain = { life: 0, sacrifice: false, filter: false, per: null, manual: false };
+  const basics = info.types.has("land") ? Object.entries(BASIC_TYPES).reduce((mask, [type, kind]) => (info.types.has(type) ? mask | BIT[kind] : mask), 0) : 0;
+  if (basics) found.push({ ...plain, units: [basics] });
+  for (const line of info.lines) {
+    const m = line.match(/^(?:[a-z][a-z ]* — )?([^:"]+): (.*?[.,] )??add ([^.]+)\.?(.*)$/);
+    const costs = m?.[1].split(", ") ?? [];
+    // Abilities that do not use the card up, like sacrifice outlets, are activated instead.
+    if (!m || !(costs.includes("{t}") || costs.includes("sacrifice ~"))) continue;
+    const added = parseAdded(m[3]);
+    if (!added) {
+      found.push({ ...plain, units: [producedMana.reduce((mask, kind) => mask | BIT[kind], 0) || ANY_COLOR], manual: true });
+      continue;
+    }
+    const life = Number(m[1].match(/pay (\d+) life/)?.[1] ?? 0) + Number(m[4].match(/~ deals (\d+) damage to you/)?.[1] ?? 0);
+    const known = costs.every((cost) => /^(?:\{t\}|\{1\}|sacrifice ~|pay \d+ life)$/.test(cost));
+    const manual = m[2] !== undefined || /^[^:]* — /.test(line) || !known || !costs.includes("{t}") || /spend this mana only|activate/.test(m[4]);
+    for (const units of added.choices) {
+      found.push({ units, per: added.per, life, sacrifice: costs.includes("sacrifice ~"), filter: costs.includes("{1}"), manual });
+    }
+  }
+  if (found.length === 0 && producedMana.length > 0 && info.types.has("land") && !info.text.includes("add ")) {
+    found.push({ ...plain, units: [producedMana.reduce((mask, kind) => mask | BIT[kind], 0)] });
+  }
+  abilities = found.sort((a, b) => a.life - b.life);
+  abilityCache.set(face, abilities);
+  return abilities;
+}
+
+function optionsNow(table: Table, card: TableCard, includeManual: boolean): ManaOption[] {
+  const out: ManaOption[] = [];
+  for (const ability of manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana)) {
+    if (ability.manual && !includeManual) continue;
+    if (!ability.per) { out.push(ability); continue; }
+    const times = countPhrase(table, card.controller, ability.per, card.id) ?? 0;
+    if (times > 0) out.push({ ...ability, units: Array.from({ length: times }, () => ability.units).flat() });
+  }
+  return out;
+}
+
+/** What tapping this permanent for `kind` adds. Unknown abilities add one, as the player asked. */
+export function manaFor(table: Table, card: TableCard, kind: ManaKind): ManaOption {
+  const bit = BIT[kind];
+  const option = optionsNow(table, card, true).find((o) => o.units.some((unit) => unit & bit));
+  if (!option) return { units: [bit], life: 0, sacrifice: false, filter: false };
+  return { ...option, units: option.units.map((unit) => (unit & bit ? bit : unit & -unit)) };
+}
+
+/** Kinds this permanent can be tapped for, in WUBRGC order. */
+export function manaChoices(table: Table, card: TableCard): ManaKind[] {
+  const mask = optionsNow(table, card, true).reduce((all, option) => option.units.reduce((m, unit) => m | unit, all), 0);
+  return MANA_KINDS.filter((kind) => mask & BIT[kind]);
+}
+
+export const addUnits = (pool: ManaPool, units: readonly Unit[]): void => {
+  for (const unit of units) pool[kindOf(unit)]++;
+};
+
+/* ---------- sources ---------- */
+
+export interface ManaSource {
+  readonly card: CardId;
+  readonly options: readonly ManaOption[];
+  /** Lower is tapped first. */
+  readonly weight: number;
+}
+
+/** Untapped permanents this seat can use for mana right now. */
+export function manaSources(table: Table, seat: Seat): ManaSource[] {
+  const found: { card: TableCard; options: ManaOption[]; mask: number }[] = [];
+  const perKind = [0, 0, 0, 0, 0, 0];
+  for (const id of table.players[seat].battlefield) {
+    const card = table.cards[id];
+    if (card.tapped || card.phasedOut || card.faceDown || card.attacking) continue;
+    if (manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana).length === 0 || isSick(table, card)) continue;
+    const options = optionsNow(table, card, false);
+    if (options.length === 0) continue;
+    const mask = options.reduce((all, option) => option.units.reduce((m, unit) => m | unit, all), 0);
+    for (let i = 0; i < 6; i++) if (mask & (1 << i)) perKind[i]++;
+    found.push({ card, options, mask });
+  }
+  return found
+    .map(({ card, options, mask }) => {
+      // Keep flexible, scarce and fragile sources for later.
+      let scarcity = 0;
+      for (let i = 0; i < 6; i++) if (mask & (1 << i)) scarcity = Math.max(scarcity, 9 - Math.min(9, perKind[i]));
+      const first = options[0];
+      const weight = bitCount(mask) * 10 + scarcity + (first.sacrifice ? 200 : 0) + first.life * 60 + (first.filter ? 15 : 0) + (isType(table, card, "creature") ? 5 : 0);
+      return { card: card.id, options, weight };
+    })
+    .sort((a, b) => a.weight - b.weight);
+}
+
+/** Most mana this seat could have right now, ignoring colors. */
+export function manaCapacity(pool: ManaPool, sources: readonly ManaSource[]): number {
+  let total = MANA_KINDS.reduce((sum, kind) => sum + pool[kind], 0);
+  for (const source of sources) total += Math.max(...source.options.map((o) => o.units.length - (o.filter ? 1 : 0)));
+  return total;
+}
+
+/* ---------- costs ---------- */
+
+export interface Pip {
+  readonly mask: number;
+  /** May be paid with this much generic mana instead ({2/W}). */
+  readonly generic?: number;
+  /** May be paid with this much life instead ({W/P}). */
+  readonly life?: number;
+}
+export interface Cost {
+  readonly generic: number;
+  readonly pips: readonly Pip[];
+}
+
+export function parseCost(text: string, x = 0): Cost {
+  let generic = 0;
+  const pips: Pip[] = [];
+  for (const [, symbol] of text.toUpperCase().matchAll(/\{([^}]+)\}/g)) {
+    if (/^\d+$/.test(symbol)) generic += Number(symbol);
+    else if (/^[XYZ]$/.test(symbol)) generic += x;
+    else if (symbol === "S") generic += 1;
+    else {
+      const parts = symbol.split("/");
+      const mask = parts.reduce((all, part) => all | (BIT[part] ?? 0), 0);
+      if (mask) pips.push({ mask, ...(/^\d+$/.test(parts[0]) && { generic: Number(parts[0]) }), ...(parts.includes("P") && { life: 2 }) });
+    }
+  }
+  return { generic, pips };
+}
+
+export const costSize = (cost: Cost): number => cost.generic + cost.pips.length;
+export const plusGeneric = (cost: Cost, extra: number): Cost => (extra === 0 ? cost : { ...cost, generic: cost.generic + extra });
+
+/** The mana cost text used for a card where it is now; null when it cannot be paid with mana. */
+export function costText(table: Table, card: TableCard, face: number): string | null {
+  const printed = defOf(table, card)?.faces[face];
+  if (!printed) return null;
+  const flashback = card.zone === "graveyard" && printed.oracleText.match(/Flashback(?: |—)((?:\{[^}]+\})+)/);
+  return flashback ? flashback[1] : printed.manaCost || null;
+}
+
+/** Full cost to cast a card from where it is, commander tax included. */
+export function castCost(table: Table, card: TableCard, face = 0, x = 0): Cost | null {
+  const text = costText(table, card, face);
+  return text === null ? null : plusGeneric(parseCost(text, x), commanderTax(card));
+}
+
+export const commanderTax = (card: TableCard): number => (card.isCommander && card.zone === "command" ? card.commanderCasts * 2 : 0);
+
+/* ---------- solver ---------- */
+
+export interface Payment {
+  readonly taps: readonly { readonly card: CardId; readonly sacrifice: boolean }[];
+  readonly life: number;
+  /** Pool after paying; surplus from big sources stays here. */
+  readonly pool: ManaPool;
+}
+
+const STEP_LIMIT = 20000;
+
+/**
+ * Finds sources to tap for a cost. Colored symbols are matched by backtracking,
+ * scarcest first; generic mana then takes the least useful sources left.
+ * Mana from filter sources never pays for a filter, so results are always playable.
+ */
+export function solve(cost: Cost, pool: ManaPool, sources: readonly ManaSource[]): Payment | null {
+  const least = cost.generic + cost.pips.reduce((n, pip) => n + (pip.life ? 0 : 1), 0);
+  if (manaCapacity(pool, sources) < least) return null;
+
+  const units: { mask: Unit; filtered: boolean; pooled: boolean; used: boolean }[] = [];
+  MANA_KINDS.forEach((kind) => {
+    for (let i = 0; i < Math.min(pool[kind], costSize(cost) + cost.pips.length + sources.length); i++) units.push({ mask: BIT[kind], filtered: false, pooled: true, used: false });
+  });
+  const pooledUnits = units.length;
+  const supply = (pip: Pip) => units.filter((u) => u.mask & pip.mask).length + sources.filter((s) => s.options.some((o) => o.units.some((u) => u & pip.mask))).length;
+  const pips = cost.pips.map((pip) => ({ pip, supply: supply(pip) })).sort((a, b) => a.supply - b.supply).map((entry) => entry.pip);
+  const taken: (ManaOption | null)[] = sources.map(() => null);
+  let steps = 0;
+
+  const tap = (index: number, option: ManaOption) => {
+    taken[index] = option;
+    for (const mask of option.units) units.push({ mask, filtered: option.filter, pooled: false, used: false });
+  };
+  const untap = (index: number, option: ManaOption) => {
+    taken[index] = null;
+    units.length -= option.units.length;
+  };
+
+  const assign = (at: number, generic: number, life: number): Payment | null => {
+    if (++steps > STEP_LIMIT) return null;
+    if (at === pips.length) return payGeneric(generic, life);
+    const pip = pips[at];
+    const tried = new Set<string>();
+    const free = units.filter((u) => !u.used && u.mask & pip.mask).sort((a, b) => bitCount(a.mask) - bitCount(b.mask));
+    for (const unit of free) {
+      const key = `${unit.mask}/${unit.filtered}`;
+      if (tried.has(key)) continue;
+      tried.add(key);
+      unit.used = true;
+      const paid = assign(at + 1, generic, life);
+      if (paid) return paid;
+      unit.used = false;
+    }
+    for (let i = 0; i < sources.length; i++) {
+      if (taken[i]) continue;
+      for (const option of sources[i].options) {
+        const best = option.units.reduce((pick, mask, index) => (mask & pip.mask && (pick < 0 || bitCount(mask) < bitCount(option.units[pick])) ? index : pick), -1);
+        if (best < 0) continue;
+        const key = `${option.units.join()}/${option.filter}/${option.life}/${option.sacrifice}/${sources[i].options.length}`;
+        if (tried.has(key)) continue;
+        tried.add(key);
+        tap(i, option);
+        units[units.length - option.units.length + best].used = true;
+        const paid = assign(at + 1, generic, life + option.life);
+        if (paid) return paid;
+        untap(i, option);
+      }
+    }
+    if (pip.generic) {
+      const paid = assign(at + 1, generic + pip.generic, life);
+      if (paid) return paid;
+    }
+    return pip.life ? assign(at + 1, generic, life + pip.life) : null;
+  };
+
+  const payGeneric = (generic: number, life: number): Payment | null => {
+    const filters = taken.filter((option) => option?.filter).length;
+    let owed = generic + filters;
+    let unfiltered = 0; // plain mana spent here; it must cover every filter
+    const spent: typeof units = [];
+    const spend = (unit: (typeof units)[number]) => { unit.used = true; spent.push(unit); owed--; if (!unit.filtered) unfiltered++; };
+    // Floating mana first: colorless, then whatever there is most of.
+    const amount = (mask: Unit) => (mask === 32 ? 1000 : pool[kindOf(mask)]);
+    const floating = units.filter((u) => !u.used).sort((a, b) => Number(a.pooled) - Number(b.pooled) || amount(b.mask) - amount(a.mask) || bitCount(a.mask) - bitCount(b.mask));
+    for (const unit of floating) if (owed > 0) spend(unit);
+    const tapped: [number, ManaOption][] = [];
+    const use = (index: number, option: ManaOption) => {
+      tap(index, option);
+      tapped.push([index, option]);
+      life += option.life;
+      for (const unit of units.slice(-option.units.length)) if (owed > 0) spend(unit);
+    };
+    const pickGeneric = (index: number) => sources[index].options.filter((o) => !o.filter).reduce<ManaOption | null>((a, b) => (!a || (b.units.length > a.units.length && b.life <= a.life) ? b : a), null);
+    // Big sources that fit whole, then singles, then whatever overshoots least.
+    for (const pass of ["big", "single", "rest"] as const) {
+      for (let i = 0; i < sources.length && owed > 0; i++) {
+        const option = taken[i] ? null : pickGeneric(i);
+        if (!option) continue;
+        const size = option.units.length;
+        if (pass === "big" ? size > 1 && size <= owed && !option.sacrifice : pass === "single" ? size === 1 : true) use(i, option);
+      }
+    }
+    let used = filters;
+    for (let i = 0; i < sources.length && owed > 0; i++) {
+      const option = taken[i] ? undefined : sources[i].options.find((o) => o.filter);
+      if (!option) continue;
+      used++;
+      owed++;
+      use(i, option);
+    }
+    if (owed === 0 && used <= unfiltered) {
+      const left = emptyPool();
+      for (const kind of MANA_KINDS) left[kind] = pool[kind];
+      for (let i = 0; i < units.length; i++) {
+        const kind = kindOf(units[i].mask);
+        if (i < pooledUnits) { if (units[i].used) left[kind]--; } else if (!units[i].used) left[kind]++;
+      }
+      return { taps: sources.flatMap((s, i) => (taken[i] ? [{ card: s.card, sacrifice: taken[i]!.sacrifice }] : [])), life, pool: left };
+    }
+    for (const [index, option] of tapped.reverse()) untap(index, option);
+    for (const unit of spent) unit.used = false;
+    return null;
+  };
+
+  return assign(0, cost.generic, 0);
+}
+
+/** A payment this player can really make: nobody can pay more life than they have. */
+export function payment(player: Pick<TablePlayer, "mana" | "life">, cost: Cost, sources: readonly ManaSource[]): Payment | null {
+  const found = solve(cost, player.mana, sources);
+  return found && found.life <= Math.max(0, player.life) ? found : null;
+}
+
+/* ---------- highlighting ---------- */
+
+/** Faces of this card that can be cast from its zone, by index. */
+export function castableFaces(table: Table, card: TableCard): number[] {
+  const def = defOf(table, card);
+  if (!def) return [];
+  return def.faces.flatMap((face, i) => (faceInfo(face, def).types.has("land") || (i > 0 && !face.manaCost) ? [] : [i]));
+}
+
+export function instantSpeed(table: Table, card: TableCard, face: number): boolean {
+  const def = defOf(table, card);
+  const info = def && faceInfo(def.faces[face], def);
+  return info !== undefined && (info.types.has("instant") || info.keywords.has("flash"));
+}
+
+/** The seat could play this card now: a land drop is left, or it can be paid at a legal time. */
+export function isPlayable(table: Table, seat: Seat, cardId: CardId): boolean {
+  const card = cardAt(table, cardId);
+  const player = table.players[seat];
+  if (!card || card.owner !== seat || player.eliminated || table.status !== "playing") return false;
+  const def = defOf(table, card);
+  if (!def) return false;
+  const flashback = card.zone === "graveyard" && infoOf(table, card).text.includes("flashback");
+  const adventure = card.zone === "exile" && card.note === ADVENTURE_NOTE;
+  if (card.zone !== "hand" && card.zone !== "command" && !flashback && !adventure) return false;
+  const mainPhase = activeSeats(table).includes(seat) && (table.phase === "main1" || table.phase === "main2") && table.stack.length === 0;
+  if (card.zone === "hand" && mainPhase && player.landsPlayed < 1 && def.faces.some((face) => faceInfo(face, def).types.has("land"))) return true;
+  let sources: ManaSource[] | null = null;
+  for (const face of adventure ? [0] : castableFaces(table, card)) {
+    if (!mainPhase && !instantSpeed(table, card, face)) continue;
+    const cost = castCost(table, card, face);
+    if (cost && payment(player, cost, (sources ??= manaSources(table, seat)))) return true;
+  }
+  return false;
+}
+
+export const ADVENTURE_NOTE = "On an adventure";

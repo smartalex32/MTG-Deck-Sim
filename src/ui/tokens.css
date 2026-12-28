@@ -1,0 +1,62 @@
+/* DeckLab design tokens. Card art is the only strong colour on the page;
+   ember marks the one thing to do next. See DESIGN.md. */
+:root {
+  color-scheme: dark;
+  --bg: #0c0d11;
+  --s1: #14161c;
+  --s2: #1b1e26;
+  --s3: #262a35;
+  --s4: #333846;
+  --line: rgb(255 255 255 / 0.08);
+  --line-strong: rgb(255 255 255 / 0.16);
+  --text: #f4f2ec;
+  --text-2: #b4b6c1;
+  --text-3: #8d909d;
+  --ember: #ff8b3e;
+  --ember-hi: #ffa260;
+  --ember-ink: #1f0f02;
+  --ember-soft: rgb(255 139 62 / 0.14);
+  --glow: #62c8ff; /* playable / focus */
+  --good: #74d194;
+  --warn: #f2c456;
+  --bad: #ff7b75;
+  --good-soft: rgb(116 209 148 / 0.14);
+  --warn-soft: rgb(242 196 86 / 0.13);
+  --bad-soft: rgb(255 123 117 / 0.14);
+
+  /* Mana colours identify cards and charts, never status. */
+  --mana-W: #f3e9c6;
+  --mana-U: #5aa9e6;
+  --mana-B: #8f7f9c;
+  --mana-R: #ea6a52;
+  --mana-G: #58b374;
+  --mana-C: #b9b4ab;
+  --mana-M: #d9b85c;
+
+  --font: "Instrument Sans Variable", system-ui, sans-serif;
+  --fs-xs: 0.75rem;
+  --fs-sm: 0.8125rem;
+  --fs-md: 0.9375rem;
+  --fs-lg: 1.125rem;
+  --fs-xl: 1.5rem;
+  --fs-2xl: 2.125rem;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 16px;
+  --r-card: 4.75% / 3.4%; /* real card corners */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 16px rgb(0 0 0 / 0.35);
+  --shadow-pop: 0 0 0 1px var(--line-strong), 0 18px 50px rgb(0 0 0 / 0.6);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --nav-h: 56px;
+  --ctl: 36px; /* control height; 44px on touch */
+  --gutter: clamp(16px, 2.4vw, 32px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+@media (pointer: coarse) {
+  :root { --ctl: 44px; }
+}
