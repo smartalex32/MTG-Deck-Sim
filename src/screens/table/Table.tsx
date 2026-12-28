@@ -15,7 +15,7 @@ import { PlayerSheet } from "./dialogs/PlayerSheet.tsx";
 import { Shortcuts } from "./dialogs/Shortcuts.tsx";
 import { TableSheet } from "./dialogs/TableSheet.tsx";
 import { Tokens } from "./dialogs/Tokens.tsx";
-import { Arrange, LibrarySearch, ZoneDialog } from "./dialogs/Zones.tsx";
+import { Arrange, LibrarySearch, LibrarySeek, ZoneDialog } from "./dialogs/Zones.tsx";
 import { coverArt, useTokenPictures } from "./faces.ts";
 import { Hand } from "./Hand.tsx";
 import { Log } from "./Log.tsx";
@@ -52,6 +52,8 @@ function Dialogs({ table }: { table: TableApi }) {
   const { ui, set, view, me } = table;
   const { dialog } = ui;
   const close = () => set({ dialog: null });
+  const seek = me !== null && view.searching === me ? view.waiting?.find((item) => item.how === "seek" && item.seat === me && (item.player ?? me) === (view.searchOf ?? me)) : undefined;
+  if (seek) return <LibrarySeek key={seek.id} item={seek} />;
   if (me !== null && view.players[me].library) {
     if (view.searching === me) return <LibrarySearch />;
     return <Arrange cards={view.players[me].library} />;

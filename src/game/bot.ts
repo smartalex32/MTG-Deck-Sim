@@ -7,9 +7,10 @@ import { abilityEffect, effectActions, effectsNow, effectText, parseEffects } fr
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, plusGeneric, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
-import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, sacrificeable, thresholdNotices } from "./engine.ts";
+import { BARGAIN, choicesFor, costOf, sacrificeable, specialOf } from "./choices.ts";
+import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
-import { activeHolds, battlefield, cardAt, defOf, faceOf } from "./table.ts";
+import { activeHolds, battlefield, cardAt, defOf, faceOf, isProtected, permitFor, permitted } from "./table.ts";
 import type { TableCard } from "./table.ts";
 import { countPhrase, effectivePT, entersTapped, faceInfo, hasKeyword, infoOf, isLandFace, isType, keywordsOf, matchesFilter, parseFilter, settle, triggers } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
@@ -68,7 +69,7 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
 }
 
 /** Answers a question about one of its triggers, or gives up what it has to. */
-function settleWaiting(view: GameView, seat: Seat, item: Waiting): Action {
+function settleWaiting(view: GameView, seat: Seat, item: Waiting): Action | null {
   const me = view.players[seat];
   const answer = (more: Partial<Extract<Action, { type: "answerTrigger" }>>): Action => ({ type: "answerTrigger", id: item.id, ...more });
   const cards = (ids: readonly CardId[]) => answer({ targets: ids.map((id) => ({ kind: "card", id })) });
@@ -77,6 +78,35 @@ function settleWaiting(view: GameView, seat: Seat, item: Waiting): Action {
   const { count = 1 } = item;
   if (item.kind === "discard") return cards(worst(count));
   if (item.kind === "sacrifice") return cards(cheapest(item.what ?? "permanent").slice(0, count));
+  if (item.kind === "choose") {
+    const options = choicesFor(view, item).map((id) => view.cards[id]);
+    const no = answer({ skip: true });
+    const least = [...options].sort((a, b) => cardWorth(view, a) - cardWorth(view, b))[0];
+    const best = [...options].sort((a, b) => findWorth(view, seat, b) - findWorth(view, seat, a));
+    switch (item.how) {
+      case "payLife": return me.life > count + 12 ? answer({}) : no;
+      case "discardFor": case "begin": case "imprint": return options.length ? cards(worstCards(view, options, 1)) : no;
+      case "sacrificeFor": return least ? cards([least.id]) : no;
+      case "offer": return least && cardWorth(view, least) <= 1 ? cards([least.id]) : no;
+      case "match": return least && cardWorth(view, least) <= (me.life <= 8 ? 4 : 2) ? cards([least.id]) : no;
+      case "revive": {
+        const byCost = new Map<number, CardId>();
+        for (const card of [...options].sort((a, b) => cardWorth(view, a) - cardWorth(view, b))) byCost.set(costOf(view, card.id), card.id);
+        return byCost.size ? cards([...byCost.values()]) : no;
+      }
+      case "regrow": case "free": return best.length ? cards([best[0].id]) : no;
+      case "castFound": {
+        const card = view.cards[item.subject!];
+        const def = card && defOf(view, card);
+        const value = def && spellWorth(view, seat, card, def, 0, 0);
+        return value ? { type: "cast", card: card.id, face: 0, targets: value.targets } : no;
+      }
+      case "seek":
+        if (view.searching !== seat) return view.searching === null ? { type: "search", open: true, of: item.player ?? seat } : null;
+        return best.length ? cards(best.slice(0, count).map((card) => card.id)) : no;
+      default: return no;
+    }
+  }
   if (item.kind === "punish") {
     const [least] = cheapest("nonland permanent");
     const worth = least === undefined ? Infinity : cardWorth(view, view.cards[least]);
@@ -296,7 +326,7 @@ function mainOpponent(view: GameView, seat: Seat): Seat | null {
     const board = player.battlefield.reduce((sum, id) => sum + (isType(view, view.cards[id], "land") ? 0 : cardWorth(view, view.cards[id])), 0);
     return board - player.life * (player.life <= 10 ? 1.5 : 0.4);
   };
-  return livingOpponents(view, seat).sort((a, b) => threat(b) - threat(a))[0] ?? null;
+  return livingOpponents(view, seat).filter((other) => !isProtected(view, other)).sort((a, b) => threat(b) - threat(a))[0] ?? null;
 }
 
 /** Worth of taking a player from full to dead, in the same measure as cardWorth: a burn spell also costs a card, an attack does not. */
@@ -397,7 +427,7 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
       if (effect.all) return effect.what ? every(effect.what, (card) => (kills(card) ? cardWorth(view, card) : 0)) : { worth: sum(livingOpponents(view, seat).map(face)), target: null };
       const seated = source.targets[0];
       if (seated?.kind === "seat" && effect.who) return { worth: face(seated.seat), target: seated };
-      const doomed = effect.who ? livingOpponents(view, seat).find((other) => view.players[other].life <= Math.max(effect.n, burnInHand(view, seat))) : undefined;
+      const doomed = effect.who ? livingOpponents(view, seat).find((other) => !isProtected(view, other) && view.players[other].life <= Math.max(effect.n, burnInHand(view, seat))) : undefined;
       if (doomed !== undefined) return { worth: 100, target: { kind: "seat", seat: doomed } };
       const creature = effect.what && one(effect.what, "foe", (card) => cardWorth(view, card), kills);
       const foe = effect.who ? mainOpponent(view, seat) : null;
@@ -445,6 +475,9 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
     case "claim": return { worth: effect.to === "battlefield" ? 3 : 0, target: null };
     case "tapSelf": return { worth: effect.tapped ? 0 : 1, target: null };
     case "give": return { worth: -1, target: null };
+    // Only worth it in the middle of a fight, which is not when the bot casts spells.
+    case "blank": return null;
+    case "grant": return effect.on === "target" ? one(effect.what!, "own", () => 0.4, (card) => isType(view, card, "creature")) : { worth: 0.4, target: null };
     case "mana": case "counterSpell": return null;
   }
 }
@@ -643,7 +676,7 @@ export function plannedSpells(view: GameView, seat: Seat, wobble: () => number =
   const me = view.players[seat];
   const sources = manaSources(view, seat);
   const capacity = manaCapacity(me.mana, sources);
-  const plays = [...me.hand, ...me.command].flatMap((id) => castPlay(view, seat, view.cards[id], sources, capacity) ?? []);
+  const plays = [...me.hand, ...me.command, ...permitted(view, seat)].flatMap((id) => castPlay(view, seat, view.cards[id], sources, capacity) ?? []);
   return bestSet(plays.map((play) => ({ ...play, worth: play.worth + wobble() })), capacity).sort((a, b) => b.rank - a.rank);
 }
 
@@ -666,8 +699,9 @@ export function castPlay(view: GameView, seat: Seat, card: TableCard, sources: r
   for (const index of castableFaces(view, card)) {
     const text = costText(view, card, index);
     if (!text) continue;
-    const base = plusGeneric(parseCost(text), commanderTax(card));
-    const xs = [...text.matchAll(/\{X\}/g)].length;
+    const free = permitFor(view, seat, card)?.free === true;
+    const base = free ? { generic: 0, pips: [] } : plusGeneric(parseCost(text), commanderTax(card));
+    const xs = free ? 0 : [...text.matchAll(/\{X\}/g)].length;
     const x = xs ? Math.floor((capacity - costSize(base)) / xs) : 0;
     if (x < 0 || (xs && x < 1)) continue;
     const cost = castCost(view, card, index, x)!;
@@ -676,9 +710,10 @@ export function castPlay(view: GameView, seat: Seat, card: TableCard, sources: r
     if (!value || value.worth <= 0.5 || (best && value.worth <= best.worth)) continue;
     const paid = payment(view.players[seat], cost, sources);
     if (!paid || (paid.life > 0 && paid.life >= view.players[seat].life - 4)) continue;
+    const spare = /(?:^|\n)bargain\b/.test(faceInfo(def.faces[index]).text) ? sacrificeable(view, seat, BARGAIN).find((id) => cardWorth(view, view.cards[id]) < 1) : undefined;
     best = {
       cost: Math.min(capacity, costSize(cost)), worth: value.worth, rank: value.rank,
-      action: { type: "cast", card: card.id, face: index, ...(value.targets.length && { targets: value.targets }), ...(xs && { x }) } as Action,
+      action: { type: "cast", card: card.id, face: index, ...(value.targets.length && { targets: value.targets }), ...(xs && { x }), ...(spare && { bargain: spare }) } as Action,
     };
   }
   return best;
@@ -692,6 +727,12 @@ function spellWorth(view: GameView, seat: Seat, card: TableCard, def: CardDef, i
   const mana = me.battlefield.filter((id) => manaAbilities(faceOf(view, view.cards[id])).length > 0 || isType(view, view.cards[id], "land")).length;
   if (info.types.has("instant") || info.types.has("sorcery")) {
     if (info.lines.some((line) => line.startsWith("as an additional cost"))) return null;
+    const whole = specialOf(view, { defId: def.id, face: index, text: "" });
+    if (whole?.how === "castFound") return { worth: 6, rank: 9, targets: [] };
+    if (whole?.how === "revive") {
+      const costs = new Set(choicesFor(view, { seat, kind: "choose", how: "revive", what: whole.what, amount: x, cardId: null }).map((id) => costOf(view, id)));
+      return { worth: sum([...costs]) * 1.2, rank: 9, targets: [] };
+    }
     const best = bestModes(view, seat, effectText(def, index, "resolve"), source, x);
     if (!best) return null;
     const ramp = best.modes.some((mode) => mode.effects.some((e) => e.kind === "search" && e.to === "battlefield"));
@@ -754,7 +795,7 @@ export function chooseLand(view: GameView, seat: Seat, capacity: number): Extrac
   const costs = [...me.hand, ...me.command].map((id) => view.cards[id]).filter((card) => !isType(view, card, "land")).map((card) => (defOf(view, card)?.cmc ?? 0) + commanderTax(card));
   const wantsUntapped = costs.includes(capacity + 1);
   let best: { card: CardId; face: number; worth: number } | null = null;
-  for (const id of me.hand) {
+  for (const id of [...me.hand, ...permitted(view, seat)]) {
     const card = view.cards[id];
     const def = defOf(view, card);
     if (!def) continue;
@@ -832,7 +873,7 @@ type Duel = (attacker: TableCard, blocker: TableCard) => { attackerDies: boolean
 /** One attacker against one blocker, worked out by the same code that deals the real damage. */
 export function duels(view: GameView): Duel {
   const cache = new Map<string, { attackerDies: boolean; blockerDies: boolean }>();
-  const signature = (card: TableCard) => (card.attachedTo === null && !card.isCommander ? `${card.defId}/${JSON.stringify(card.counters)}/${card.pumpP}/${card.pumpT}/${card.damage}/${card.controller}` : card.id);
+  const signature = (card: TableCard) => (card.attachedTo === null && !card.isCommander ? `${card.defId}/${JSON.stringify(card.counters)}/${card.pumpP}/${card.pumpT}/${card.damage}/${card.controller}/${card.blank ?? ""}/${card.gains ?? ""}` : card.id);
   // Attached cards make otherwise equal creatures differ.
   const hosts = new Set(battlefield(view).flatMap((card) => card.attachedTo ?? []));
   const key = (card: TableCard) => (hosts.has(card.id) ? card.id : signature(card));
@@ -897,6 +938,7 @@ export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { ca
 
   let best: { score: number; attackers: TableCard[]; opponent: Seat } | null = null;
   for (const opponent of livingOpponents(view, seat)) {
+    if (isProtected(view, opponent)) continue; // no damage gets through
     const { life } = view.players[opponent];
     const hurt = hurtWorth(view, seat, opponent, ATTACK) * (skill === "easy" ? 0.4 : 1);
     const blockers = creaturesOf(view, groupOf(view, opponent).filter((s) => !view.players[s].eliminated)).filter((card) => !card.tapped);

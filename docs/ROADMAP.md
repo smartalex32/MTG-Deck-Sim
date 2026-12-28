@@ -9,6 +9,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Table for all agreed formats: duel, Commander for 2 to 6, Two- and Three-Headed Giant, Pinnacle
 - Hints on the opening hand and every turn, with reasons
 - Cards that react to drawing, life changes, discards, sacrifices, damage and cards going to a graveyard: carried out when there is nothing to choose, asked about otherwise
+- Cards with a choice of their own: giving something up to keep a permanent, searching in someone else's place, casting for free, playing from a graveyard or exile, new targets, protection from everything, split second and bargain
 - Bots in any seat, and bot-against-bot testing in the browser
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
 - Forge matchups from the local server and the command line

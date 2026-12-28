@@ -1,7 +1,7 @@
 // Combat legality and results. previewCombat() is the single source of truth: the
 // engine applies exactly what the preview shows, and bots plan with it.
 import { groupOf, livingOpponents } from "./presets.ts";
-import { battlefield, cardAt, defOf, publicName } from "./table.ts";
+import { battlefield, cardAt, defOf, isProtected, publicName } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
 import { colorsOf, effectivePT, frozen, hasKeyword, infoOf, isSick, isType, keywordsOf, matchesFilter, parseFilter, protectionsOf, readNumber, restrictions } from "./text.ts";
 import type { AttackTarget, CardId, Seat } from "./types.ts";
@@ -180,7 +180,7 @@ export function previewCombat(table: Table, plan?: CombatPlan): CombatPreview {
   const hitTarget = (source: Fighter, target: AttackTarget, amount: number) => {
     if (amount <= 0) return;
     if (target.kind === "seat") {
-      if (table.players[target.seat].eliminated) return;
+      if (table.players[target.seat].eliminated || isProtected(table, target.seat)) return;
       const infect = source.keywords.has("infect");
       const commander = source.card.isCommander && !source.card.faceDown ? commanderKey(table, source.card) : null;
       result.damageToPlayers.push({ seat: target.seat, amount, infect, poison: (infect ? amount : 0) + source.toxic, source: source.card.id, commander });

@@ -3,7 +3,7 @@ import type { KvBackend } from "../cards/kv.ts";
 import { indexedDbKv, memoryKv } from "../cards/kv.ts";
 import { PRESETS } from "../game/presets.ts";
 import { parseSaved } from "../game/session.ts";
-import type { ConsentRequest, Delayed, GameCard, GameState, LogEntry, PlayerState, PresetId, StackItem, TableRules, Waiting } from "../game/types.ts";
+import type { ConsentRequest, Delayed, Permit, GameCard, GameState, LogEntry, PlayerState, PresetId, StackItem, TableRules, Waiting } from "../game/types.ts";
 import { PHASES } from "../game/types.ts";
 import { viewFor } from "../game/view.ts";
 import { sha256 } from "./hash.ts";
@@ -96,7 +96,7 @@ function stateShape(players: number): Record<string, Check> {
     id: any, defId: any, owner: seat, controller: seat, zone: oneOf("library", "hand", "battlefield", "graveyard", "exile", "command", "stack"),
     face: total, faceDown: bool, tapped: bool, counters: each(number), damage: number, sinceTurn: number, attachedTo: orNull(any), isCommander: bool, isToken: bool,
     commanderCasts: number, attacking: orNull(has({ kind: oneOf("seat", "card") })), blocking: orNull(any), blocked: opt(bool), pumpP: number, pumpT: number,
-    revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, note: any, order: number,
+    revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, blank: opt(any), gains: opt(list(any, 100)), uncreature: opt(bool), linked: opt(any), note: any, order: number,
   };
   const player: ShapeOf<PlayerState> = {
     seat, name: any, kind: oneOf("human", "bot"), team: orNull(number), deckName: any, houseRule: bool, life: number, poison: number, counters: each(number), mana: each(number),
@@ -105,25 +105,27 @@ function stateShape(players: number): Record<string, Check> {
   };
   const item: ShapeOf<StackItem> = {
     id: any, kind: oneOf("spell", "ability"), controller: seat, cardId: orNull(any), text: any, targets: list(has({ kind: oneOf("card", "seat", "stack") }), 100),
-    x: opt(number), from: opt(any), defId: opt(any), face: opt(total), holds: seats, oks: seats,
+    x: opt(number), from: opt(any), bargained: opt(bool), defId: opt(any), face: opt(total), holds: seats, oks: seats,
   };
   const request: ShapeOf<ConsentRequest> = { id: any, from: seat, to: seat, summary: any, action: has({ type: any }) };
   const entry: ShapeOf<LogEntry> = {
     seq: number, seat: orNull(seat), turn: number, text: any, kind: oneOf("action", "turn", "chat", "notice", "override"), visibleTo: orNull(seats), publicText: opt(any), cardId: opt(any),
   };
   const waiting: ShapeOf<Waiting> = {
-    id: any, seat, kind: oneOf("trigger", "discard", "sacrifice", "punish"), cardId: orNull(any), defId: any, face: total, text: any, player: opt(seat), amount: opt(number), subject: opt(any),
+    id: any, seat, kind: oneOf("trigger", "discard", "sacrifice", "punish", "choose"), cardId: orNull(any), defId: any, face: total, text: any, player: opt(seat), amount: opt(number), subject: opt(any),
+    how: opt(oneOf("payLife", "discardFor", "sacrificeFor", "imprint", "begin", "offer", "match", "revive", "regrow", "free", "castFound", "retarget", "seek")), to: opt(oneOf("top", "cast", "exile")), bargained: opt(bool),
     count: opt(number), what: opt(any), times: number, used: opt(list(number, 10)),
   };
   const delayed: ShapeOf<Delayed> = { seat: orNull(seat), cards: list(has({ id: any, to: seat }), 10_000), discard: seats, name: any };
+  const permit: ShapeOf<Permit> = { seat, card: any, free: opt(bool), anyMana: opt(bool), turn: opt(number) };
   const outcome = opt(orNull(has({ kind: oneOf("win", "draw"), seats, text: any })));
   const state: ShapeOf<GameState> = {
     schema: oneOf(1), id: any, preset, rules: has(rules), status: oneOf("mulligan", "playing", "finished"), revision: total, turn: total, active: seat, phase: oneOf(...PHASES),
     combatStep: orNull(oneOf("attackers", "blockers", "damage")), blocksDone: seats, players: list(has(player), players), cards: each(has(card)),
     // Tokens get longer ids than the cards people bring.
     defs: each(has({ ...cardDef, id: any, oracleId: any })), stack: list(has(item), 10_000), requests: list(has(request), 1_000), log: list(has(entry), 100_000),
-    outcome, decided: outcome, searching: orNull(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any, applied: opt(bool) }))), drawnTurn: opt(number),
-    waiting: opt(list(has(waiting), 1_000)), handled: opt(list(any, 10_000)), drew: opt(seats), delayed: opt(list(has(delayed), 1_000)), events: opt(list(any, 0)), round: opt(total), first: opt(seat), rng: number,
+    outcome, decided: outcome, searching: orNull(seat), searchOf: opt(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any, applied: opt(bool) }))), drawnTurn: opt(number),
+    waiting: opt(list(has(waiting), 1_000)), handled: opt(list(any, 10_000)), drew: opt(seats), delayed: opt(list(has(delayed), 1_000)), permits: opt(list(has(permit), 1_000)), fromGrave: opt(seats), events: opt(list(any, 0)), round: opt(total), first: opt(seat), rng: number,
   };
   return state;
 }

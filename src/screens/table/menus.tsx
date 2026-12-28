@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { manaChoices } from "../../game/mana.ts";
 import { livingOpponents } from "../../game/presets.ts";
-import { defOf, publicName } from "../../game/table.ts";
+import { defOf, publicName, permitFor } from "../../game/table.ts";
 import { isType } from "../../game/text.ts";
 import type { Action, CardId, Seat, Zone } from "../../game/types.ts";
 import { plural } from "../../format.ts";
@@ -67,7 +67,8 @@ export function cardMenu(table: TableApi, id: CardId, brief = false): MenuEntry[
       "separator", details,
     ];
   }
-  if (card.zone !== "battlefield") return [...abilities, abilities.length > 0 && "separator", ...moveEntries(table, [id]), "separator", details];
+  const play: MenuEntry | false = permitFor(view, me, card) !== undefined && { label: "Play", icon: <Sparkles />, onSelect: () => table.play(id) };
+  if (card.zone !== "battlefield") return [play, ...abilities, abilities.length > 0 && "separator", ...moveEntries(table, [id]), "separator", details];
 
   const mana: MenuEntry[] = mine && !card.tapped ? manaChoices(view, card).map((color) => ({ label: `Tap for ${MANA_NAMES[color].toLowerCase()}`, icon: <Mana cost={`{${color}}`} />, onSelect: () => void act({ type: "tapForMana", card: id, color }) })) : [];
   const tap: MenuEntry = { label: card.tapped ? "Untap" : "Tap", icon: <RotateCw />, onSelect: () => void act({ type: "tap", cards: [id], tapped: !card.tapped }) };

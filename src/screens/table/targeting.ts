@@ -1,7 +1,8 @@
 // Reads how many targets a text asks for and which ones fit. Only a guide: players may pick anything.
 import { abilityEffect, effectText, parseEffects } from "../../game/effects.ts";
 import { livingOpponents, opponentsOf } from "../../game/presets.ts";
-import { cardAt } from "../../game/table.ts";
+import { specialOf } from "../../game/choices.ts";
+import { cardAt, isProtected } from "../../game/table.ts";
 import { faceInfo, hasKeyword, matchesFilter, parseFilter, readNumber, type CardFilter, type Moment } from "../../game/text.ts";
 import type { CardDef, GameView, Seat, TargetRef } from "../../game/types.ts";
 
@@ -49,7 +50,7 @@ function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
   return {
     max: Math.max(1, max), graveyard,
     fits(target) {
-      if (target.kind === "seat") return !view.players[target.seat].eliminated && (open || players === "any" || (players === "opponent" && foes.includes(target.seat)));
+      if (target.kind === "seat") return !view.players[target.seat].eliminated && !isProtected(view, target.seat) && (open || players === "any" || (players === "opponent" && foes.includes(target.seat)));
       if (target.kind === "stack") return open || spells;
       const card = cardAt(view, target.id);
       if (!card || (card.zone !== "battlefield") === !graveyard) return false;
@@ -63,11 +64,15 @@ function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
 export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number): TargetPlan | null {
   const info = faceInfo(def.faces[face], def);
   const enchant = info.types.has("aura") ? info.text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] : undefined;
+  const special = specialOf(view, { defId: def.id, face, text: "" })?.how;
+  // Chosen as it resolves; and with two players both of them are meant.
+  if (view.rules.autoSteps && (special === "revive" || (special === "eachSeeks" && view.players.filter((player) => !player.eliminated).length === 2))) return null;
+  if (special === "retarget") return { max: 1, graveyard: false, fits: (target) => target.kind === "stack" && view.stack.some((item) => item.id === target.id && item.kind === "spell" && item.targets.length === 1) };
   if (!enchant) return planFor(view, seat, effectText(def, face, "resolve"));
   const filter = parseFilter(enchant);
   return {
     max: 1, graveyard: enchant.includes("graveyard"),
-    fits: (target) => (target.kind === "seat" ? /player|opponent/.test(enchant) : target.kind === "card" && (!filter || matchesFilter(view, seat, view.cards[target.id], filter))),
+    fits: (target) => (target.kind === "seat" ? /player|opponent/.test(enchant) && !isProtected(view, target.seat) : target.kind === "card" && (!filter || matchesFilter(view, seat, view.cards[target.id], filter))),
   };
 }
 

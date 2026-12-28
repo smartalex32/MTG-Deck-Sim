@@ -12,7 +12,7 @@ function participant(state: GameState, seat: Seat | null): Seat | null {
 export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }: { canUndo?: boolean } = {}): GameView {
   const me = participant(state, seat);
   const partners = me === null ? [] : teammatesOf(state, me).filter((other) => !state.players[other].eliminated);
-  const searching = me !== null && state.searching === me;
+  const searched = me !== null && state.searching === me ? state.searchOf ?? me : null;
   const cards: Record<CardId, CardView> = {};
   const defs: GameView["defs"] = {};
 
@@ -40,7 +40,7 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
     for (const id of player.exile) list(state.cards[id], seesFace(state.cards[id], me));
 
     let ownLibrary: CardId[] | null = null;
-    if (player.seat === me && searching) {
+    if (player.seat === searched) {
       // Alphabetical, also in `cards` and `defs`: looking through a library must not teach its order.
       ownLibrary = [...library].sort((a, b) => sortKey(state, a).localeCompare(sortKey(state, b)));
       for (const id of ownLibrary) list(state.cards[id], true);
@@ -62,8 +62,8 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
   return {
     schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn, round: state.round, first: state.first,
     active: state.active, phase: state.phase, combatStep: state.combatStep, blocksDone: state.blocksDone, defs, stack: state.stack, outcome: state.outcome, decided: state.decided,
-    searching: state.searching, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
-    waiting: state.waiting, handled: state.handled, delayed: state.delayed,
+    searching: state.searching, searchOf: state.searchOf, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
+    waiting: state.waiting, handled: state.handled, delayed: state.delayed, permits: state.permits, fromGrave: state.fromGrave,
     viewer: seat, players, cards, log: state.log.map((entry) => filterEntry(entry, me)), canUndo,
     requests: seat === null ? [] : state.requests.filter((r) => r.from === seat || r.to === seat || state.players[r.to].delegate === seat || (seat === state.organizer && !state.players[r.to].connected)),
   };

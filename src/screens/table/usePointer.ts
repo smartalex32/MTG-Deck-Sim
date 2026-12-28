@@ -3,6 +3,7 @@ import { useEffect, useRef, type RefObject } from "react";
 import { cardElement, releasedAt } from "./motion.ts";
 import { hovered, mouse, underMouse } from "./signals.ts";
 import { livingOpponents } from "../../game/presets.ts";
+import { permitFor } from "../../game/table.ts";
 import { isType } from "../../game/text.ts";
 import { manaChoices } from "../../game/mana.ts";
 import type { CardId, Seat, Zone } from "../../game/types.ts";
@@ -36,6 +37,7 @@ export function clickCard(table: TableApi, ids: readonly CardId[], element: HTML
     if (card.owner !== me) return table.inspect(id);
     return ui.armed === id ? table.play(id) : table.set({ armed: id, selected: new Set() });
   }
+  if (element.dataset.handCard && me !== null && permitFor(view, me, card)) return ui.armed === id ? table.play(id) : table.set({ armed: id, selected: new Set() });
   if (card.zone !== "battlefield") return table.inspect(id);
   if (more && card.controller === me && role !== "attack") return table.toggleSelected(ids);
   if (role === "attack") {
@@ -83,6 +85,8 @@ function drop(table: TableApi, id: CardId, over: Element | null, rect: DOMRect) 
     const index = others.filter((element) => { const box = element.getBoundingClientRect(); return box.x + box.width / 2 < rect.x + rect.width / 2; }).length;
     return void table.act({ type: "reorder", card: id, index });
   }
+  const permit = me !== null && permitFor(view, me, card) !== undefined;
+  if (permit && pile === "hand") return; // put back where it was taken from
   if (pile && pile !== card.zone && !(card.zone === "command" && pile === "hand")) return void table.act({ type: "move", cards: [id], to: pile });
   if (card.zone === "battlefield") {
     const seat = seatOf(over);
@@ -91,7 +95,7 @@ function drop(table: TableApi, id: CardId, over: Element | null, rect: DOMRect) 
     if (host && host !== id && view.cards[host]?.zone === "battlefield" && (isType(view, card, "equipment") || isType(view, card, "aura"))) void table.act({ type: "attach", card: id, to: host });
     return;
   }
-  if (card.owner === me && !pile) {
+  if ((card.owner === me || permit) && !pile) {
     releasedAt.set(id, rect);
     setTimeout(() => releasedAt.delete(id), 500);
     table.play(id);
@@ -133,7 +137,7 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
         layer.append(box);
         return { kind: "lasso", box };
       }
-      const mine = card && me !== null && (card.zone === "battlefield" ? card.controller : card.owner) === me;
+      const mine = card && me !== null && (card.zone === "battlefield" ? card.controller : card.owner) === me || (card && me !== null && permitFor(view, me, card) !== undefined);
       if (!mine || card.zone === "stack") return null;
       if (card.zone === "battlefield" && role) {
         const line = document.createElementNS("http://www.w3.org/2000/svg", "svg");

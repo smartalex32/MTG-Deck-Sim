@@ -3,7 +3,7 @@
 import type { Color, ManaKind } from "../cards/types.ts";
 import { plural } from "../format.ts";
 import { groupOf, livingOpponents } from "./presets.ts";
-import { battlefield, cardAt } from "./table.ts";
+import { battlefield, cardAt, isProtected } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
 import { CHAPTER, faceInfo, hasKeyword, infoOf, interferes, matchesFilter, normalize, parseFilter, protectionsOf, readNumber, selfNames, settle } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
@@ -42,7 +42,10 @@ export type Effect =
   | { readonly kind: "claim"; readonly to: "battlefield" | "exile" }
   | { readonly kind: "tapSelf"; readonly tapped: boolean }
   /** An opponent gets the permanent this is on. */
-  | { readonly kind: "give" };
+  | { readonly kind: "give" }
+  /** That player's creatures lose their abilities and get this base size, for the turn. */
+  | { readonly kind: "blank"; readonly who: Who; readonly power: number; readonly toughness: number }
+  | { readonly kind: "grant"; readonly keywords: readonly string[]; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null };
 
 export interface TokenSpec {
   readonly name: string;
@@ -87,6 +90,10 @@ const REDRAW = new RegExp(`^(${PEOPLE}) (?:discards? (?:all the cards in )?(?:th
 const PUNISH = new RegExp(`^(${PEOPLE}) loses ${N} life unless (?:that player|they) sacrifices? a nonland permanent of their choice or discards? a card$`);
 const SACRIFICE = new RegExp(`^(${PEOPLE}) sacrifices? ${N} (.+?)(?: of their choice)?$`);
 const COLOR: Readonly<Record<string, Color>> = { white: "W", blue: "U", black: "B", red: "R", green: "G" };
+const GRANTED = "(?:flying|first strike|double strike|deathtouch|lifelink|haste|hexproof|indestructible|menace|reach|trample|vigilance)";
+const GRANT = new RegExp(`^(creatures you control|target creature(?: you control)?|~) gains? (${GRANTED}(?:(?:, |,? and )${GRANTED})*) until end of turn$`);
+const GRANT_SENTENCE = new RegExp(`(?:^|\\. |\\n)${GRANT.source.slice(1, -1)}`, "g");
+const BLANK = /^until end of turn, creatures (target player|target opponent|each opponent) controls? lose all abilities and have base power and toughness (\d+)\/(\d+)$/;
 /** Harmless riders that need no action at the table. */
 const RIDER = /^(?:it|they|that creature|those creatures) can't be regenerated$|^activate |^spend this mana only|^this (?:ability|spell) /;
 
@@ -153,6 +160,10 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
     const group = parseFilter(m[1]);
     return group && { ...base, on: "all", what: group };
   }
+  if ((m = clause.match(GRANT))) {
+    const on = m[1] === "~" ? "self" : m[1].startsWith("target") ? "target" : "all";
+    return { kind: "grant", keywords: m[2].split(/, and |, | and /), on, what: on === "self" ? null : parseFilter(m[1]) };
+  }
   if ((m = clause.match(TOKEN))) {
     const token = readToken(m[3], m[4] ?? "", x);
     return token && { kind: "token", n: readNumber(m[1], x), tapped: Boolean(m[2]), token };
@@ -176,6 +187,7 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
 function readWhole(sentence: string, x: number, repeat: number, effects: readonly Effect[]): Effect[] | null {
   let m: RegExpMatchArray | null;
   if ((m = sentence.match(REDRAW))) return [{ kind: "redraw", who: WHO[m[1]], how: m[2] ? "bottom" : "discard", less: m[3] ? readNumber(m[3]) : 0 }];
+  if ((m = sentence.match(BLANK))) return [{ kind: "blank", who: WHO[m[1]], power: Number(m[2]), toughness: Number(m[3]) }];
   if ((m = sentence.match(PUNISH))) return [{ kind: "punish", who: WHO[m[1]], n: readNumber(m[2], x), times: repeat }];
   if ((m = sentence.match(new RegExp(`^each player exiles all cards from their hand face down and draws ${N} cards$`)))) {
     return [{ kind: "setAside", who: "each", from: "hand", n: WHOLE_HAND, until: "next", discard: true }, { kind: "draw", who: "each", n: readNumber(m[1], x) }];
@@ -221,7 +233,7 @@ function readToken(description: string, abilities: string, x: number): TokenSpec
   const size = (value: string) => String(readNumber(value, x));
   return {
     name, colors, power: size(m[1]), toughness: size(m[2]),
-    typeLine: `Token ${m[4].split(" ").map(capital).join(" ")} — ${name}`, text: capital(abilities.replace(/ and /g, ", ")),
+    typeLine: `Token ${m[4].split(" ").map(capital).join(" ")} — ${name}`, text: abilities.startsWith("~") ? abilities.replaceAll("~", "This token") : capital(abilities.replace(/ and /g, ", ")),
   };
 }
 
@@ -233,7 +245,8 @@ function readMode(text: string, x: number): Mode {
   const conditional: Effect[] = [];
   const unknown: string[] = [];
   let repeat = 1;
-  for (const raw of text.replace(/ ?"[^"]*"/g, "").split(/\.\s*|\n/)) {
+  // An ability a token gets inside a quoted ability belongs to that token.
+  for (const raw of text.replace(/ ?"[^"]*"/g, "").replace(/ tokens? with '([^'.]+)\.?'/g, " token with $1").split(/\.\s*|\n/)) {
     const trimmed = raw.trim();
     const sentence = trimmed.replace(/^(?:then |you may |(?:if|when) you do, )+/, "")
       // Abilities gained for the turn are left to the players; the size counts.
@@ -394,6 +407,11 @@ export function effectActions(effect: Effect, ctx: EffectContext, source?: CardD
     case "punish": return effect.times > 0 ? demands(seatsFor(effect.who, ctx), { kind: "punish", count: effect.n, times: effect.times }) : [];
     case "redraw": return seatsFor(effect.who, ctx).map((seat) => ({ type: "redraw", seat, how: effect.how, less: effect.less }));
     case "setAside": return seatsFor(effect.who, ctx).map((seat) => ({ type: "setAside", seat, from: effect.from, count: effect.n, until: effect.until, ...(effect.discard && { discard: true }) }));
+    case "blank": return seatsFor(effect.who, ctx).map((seat) => ({ type: "blank", seat, power: effect.power, toughness: effect.toughness }));
+    case "grant": {
+      const cards = effect.on === "self" ? [ctx.cardId ?? ANY_CARD] : cardsFor(effect.what, effect.on === "all", ctx).filter((id) => effect.on !== "all" || !ctx.table || infoOf(ctx.table, ctx.table.cards[id]).types.has("creature"));
+      return cards.length ? [{ type: "grant", cards, keywords: [...effect.keywords] }] : [];
+    }
     case "exileGrave": return seatsFor(effect.who, ctx).map((seat) => ({ type: "exileGraveyard", seat }));
     case "claim": {
       const card = ctx.table && cardAt(ctx.table, ctx.subject);
@@ -415,7 +433,7 @@ export function effectActions(effect: Effect, ctx: EffectContext, source?: CardD
     case "damage": {
       const onCard = ctx.targets?.some((t) => t.kind === "card") || !effect.who;
       const cards = effect.what && (effect.all || onCard) ? cardsFor(effect.what, effect.all, ctx) : [];
-      const seats = effect.who && (effect.all || !onCard) ? seatsFor(effect.who, ctx) : [];
+      const seats = effect.who && (effect.all || !onCard) ? seatsFor(effect.who, ctx).filter((seat) => seat === ANY_SEAT || !ctx.table || !isProtected(ctx.table, seat)) : [];
       const dealer = ctx.table && cardAt(ctx.table, ctx.cardId);
       const links = seats.length > 0 && dealer?.zone === "battlefield" && hasKeyword(ctx.table!, dealer, "lifelink");
       return [
@@ -503,6 +521,8 @@ export function effectLabel(effect: Effect): string {
     case "redraw": return `${capital(WHO_TEXT[effect.who])}: new hand`;
     case "setAside": return effect.from === "hand" ? `${capital(WHO_TEXT[effect.who])}: set the hand aside` : "Exile the top card until your end step";
     case "exileGrave": return `Exile ${WHO_TEXT[effect.who]}'s graveyard`;
+    case "blank": return `${capital(WHO_TEXT[effect.who])}: creatures become ${effect.power}/${effect.toughness} with no abilities`;
+    case "grant": return `Gain ${effect.keywords.join(" and ")} until end of turn`;
     case "claim": return effect.to === "exile" ? "Exile it" : "Put it onto the battlefield";
     case "tapSelf": return effect.tapped ? "Tap it" : "Untap it";
     case "give": return "Give it to an opponent";
@@ -579,7 +599,8 @@ export function certainActions(table: Table, item: ResolvedItem, { subject, mode
   const text = textNow(def, moment, { ...context, text: item.text || undefined });
   const counted = text !== (item.text ? abilityEffect(item.text, def) : effectText(def, item.face, moment));
   if (!text) return counted ? [] : null;
-  if (LEFT_OPEN.test(agreed || harmless(text, item) ? text.replace(/\byou may\b/g, "") : text)) return null;
+  const plain = text.replace(GRANT_SENTENCE, "");
+  if (LEFT_OPEN.test(agreed || harmless(text, item) ? plain.replace(/\byou may\b/g, "") : plain)) return null;
   if (spell && faceInfo(def.faces[item.face], def).lines.some((line) => EXTRA.test(line))) return null;
   const parsed = parseEffects(text, item.x);
   const modes = picked ? parsed.modes.filter((_, i) => picked.includes(i)) : parsed.modes;
@@ -596,7 +617,14 @@ export function certainActions(table: Table, item: ResolvedItem, { subject, mode
   if (aims > 1 || targets.length !== aims || (aims && !spell && !item.text)) return null;
   if (battlefield(table).some((card) => interferes(table, card))) return null;
   const ctx = { ...context, targets };
-  const actions = effects.map((effect) => (certain(effect, ctx, text, source) ? effectActions(effect, ctx, def) : []));
+  // Damage to nobody but players with protection from everything does nothing.
+  const wasted = (effect: Effect) => {
+    const hit = effect.kind === "damage" && effect.who && !effect.what ? seatsFor(effect.who, ctx) : [];
+    return hit.length > 0 && hit.every((seat) => seat !== ANY_SEAT && isProtected(table, seat));
+  };
+  const real = effects.filter((effect) => !wasted(effect));
+  if (real.length === 0) return [];
+  const actions = real.map((effect) => (certain(effect, ctx, text, source) ? effectActions(effect, ctx, def) : []));
   const all = actions.flat();
   const { card, player } = openMarks(all);
   return card || player || actions.some((own) => own.length === 0) ? null : all;

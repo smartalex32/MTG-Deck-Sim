@@ -55,6 +55,7 @@ export function cloneState(state: GameState): GameState {
     log: state.log.slice(),
     resolved: state.resolved && { ...state.resolved },
     ...(state.events && { events: state.events.slice() }),
+    ...(state.permits && { permits: state.permits.slice() }),
     ...(state.waiting && { waiting: state.waiting.map((item) => ({ ...item })) }),
   };
 }
@@ -158,6 +159,11 @@ function lift(state: GameState, card: GameCard): void {
     list.splice(list.indexOf(card.id), 1);
   }
   const wasOnBattlefield = card.zone === "battlefield";
+  if (card.zone === "exile") forgetPermit(state, card.id);
+  delete card.blank;
+  delete card.gains;
+  delete card.uncreature;
+  delete card.linked;
   Object.assign(card, {
     controller: card.owner, face: 0, faceDown: false, tapped: false, counters: {}, damage: 0, attachedTo: null, attacking: null, blocking: null,
     blocked: false, pumpP: 0, pumpT: 0, revealedTo: [], phasedOut: false, note: "", order: 0,
@@ -171,6 +177,14 @@ function lift(state: GameState, card: GameCard): void {
     if (isType(state, other, "aura") && !isType(state, other, "creature")) fallen.push(other);
   }
   for (const aura of fallen) moveCard(state, aura, "graveyard");
+}
+
+/** Nobody may play it any longer. A question about casting it goes with it. */
+function forgetPermit(state: GameState, id: CardId): void {
+  if (state.permits) state.permits = state.permits.filter((permit) => permit.card !== id);
+  if (state.permits?.length === 0) delete state.permits;
+  if (state.waiting) state.waiting = state.waiting.filter((item) => !(item.how === "castFound" && item.subject === id));
+  if (state.waiting?.length === 0) delete state.waiting;
 }
 
 /** Removes a card from the game for good. */
@@ -193,6 +207,12 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
     if (discarded) raise(state, { kind: "discards", seat: exiled.owner, amount: 1, times: 1, card: { ...exiled } });
     return exiled;
   }
+  if (to === "graveyard" && !card.isToken && from !== "graveyard" && state.fromGrave?.includes(card.owner)) {
+    const exiled = moveCard(state, card, "exile")!;
+    if (from === "hand") raise(state, { kind: "discards", seat: exiled.owner, amount: 1, times: 1, card: { ...exiled } });
+    return exiled;
+  }
+  const died = from === "battlefield" && !card.faceDown && !card.blank && isType(state, card, "creature");
   const face = place.face ?? (card.zone === "stack" && to === "battlefield" ? card.face : 0);
   lift(state, card);
   if (card.isToken && to !== "battlefield" && to !== "stack") {
@@ -216,7 +236,7 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   if (to === "library") list.splice(place.index ?? 0, 0, moved.id);
   else list.push(moved.id);
   if (to === "graveyard" && from !== "graveyard") {
-    const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from };
+    const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from, ...(died && { died }) };
     if (from === "hand") raise(state, { kind: "discards", ...event });
     raise(state, { kind: "buried", ...event });
   }
