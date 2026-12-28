@@ -1,5 +1,5 @@
 // The table: your board at the bottom, the one you watch on top, everyone else as tiles.
-import { CopyPlus, LayoutGrid, Menu as MenuIcon, MessageSquare, Undo2 } from "lucide-react";
+import { CopyPlus, LayoutGrid, Lightbulb, Menu as MenuIcon, MessageSquare, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { currentPlan, previewCombat, type CombatPreview } from "../../game/combat.ts";
 import { teammatesOf } from "../../game/presets.ts";
@@ -194,6 +194,7 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
         {me !== null && !mulligan ? <Hand view={view} me={me} armed={ui.armed} aiming={ui.targeting?.source ?? null} flat={flat} /> : <div className="tb-hand" />}
         <aside className="tb-rail">
           <div className="tb-tools">
+            {me !== null && !mulligan && <IconButton label="What should I do?" pressed={ui.hint} disabled={view.status !== "playing"} onClick={() => set({ hint: !ui.hint })}><Lightbulb /></IconButton>}
             <IconButton label="Undo" disabled={!view.canUndo} onClick={() => void table.undo()}><Undo2 /></IconButton>
             {me !== null && <IconButton className="tb-maketoken" label="Create a token" disabled={view.status !== "playing"} onClick={() => set({ dialog: { kind: "tokens" } })}><CopyPlus /></IconButton>}
             {!duel && <IconButton label="All boards" pressed={ui.overview} onClick={() => set({ overview: !ui.overview })}><LayoutGrid /></IconButton>}

@@ -167,6 +167,13 @@
 .tb-actions { margin-top: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 0 1 auto; }
 .tb-prompts { display: flex; flex-direction: column; gap: 6px; min-height: 0; max-height: 50dvh; }
 .tb-asks { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.tb-hint { flex: 0 1 auto; min-height: 90px; max-height: 46dvh; overflow-y: auto; padding: 4px 6px 11px 12px; border-radius: 12px; background: var(--s3); font-size: var(--fs-xs); line-height: 1.4; -webkit-user-select: text; user-select: text; }
+.tb-hint-head { display: flex; align-items: flex-start; gap: 4px; font-size: var(--fs-sm); line-height: 1.25; }
+.tb-hint-head strong { flex: 1; min-width: 0; padding: 6px 0; overflow-wrap: anywhere; }
+.tb-hint-head .btn { --ctl: 28px; }
+.tb-hint ul { display: grid; gap: 6px; padding-right: 6px; color: var(--text-2); overflow-wrap: anywhere; }
+.tb-opening .tb-hint { flex: none; width: min(560px, 100%); max-height: none; margin-top: 6px; padding: 8px 10px 14px 18px; font-size: var(--fs-sm); }
+.tb-opening .tb-hint-head { font-size: var(--fs-md); }
 .tb-prompt { flex: none; padding: 4px 6px 9px 11px; border-radius: 12px; background: var(--s2); font-size: var(--fs-xs); }
 .tb-prompt-head { display: flex; align-items: center; font-size: var(--fs-sm); }
 .tb-prompt-head strong { flex: 1; line-height: 1.25; }
@@ -263,7 +270,7 @@
 @media (min-width: 1200px) { .tb-root.wide.logged { padding-right: 340px; } }
 
 /* Opening hand, result, connecting */
-.tb-opening { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 70px 24px 24px; background: color-mix(in srgb, var(--bg) 96%, transparent); }
+.tb-opening { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; overflow-y: auto; padding: 70px 24px 24px; background: color-mix(in srgb, var(--bg) 96%, transparent); }
 .duel .tb-opening { padding-top: 24px; }
 .tb-opening .row { margin-top: 14px; gap: 12px; }
 .tb-openhand { --cw: min(214px, calc((100vw - 48px - (var(--n) - 1) * 12px) / var(--n)), 42dvh); display: flex; justify-content: center; gap: 12px; margin-top: 14px; }
@@ -358,6 +365,8 @@
 .tall .tb-aimlist button { flex: none; max-width: 160px; }
 .tall .tb-aims > .btn { flex: none; }
 .tall .tb-step { grid-area: act; position: relative; z-index: 7; display: flex; align-items: center; padding: 4px 10px calc(8px + var(--safe-b)); }
+.tall .tb-hint { max-height: 26dvh; padding-left: 14px; box-shadow: var(--shadow-pop); }
+.tall .tb-opening .tb-hint { max-height: none; }
 .tall .tb-stepfor { padding: 5px 12px; border-radius: 10px; background: var(--s3); text-align: left; }
 .tall .tb-main { min-height: 52px; flex: 1; }
 .tall.targeting .tb-waiting { display: none; } /* the line above already says it */
@@ -381,7 +390,8 @@
   .tall .tb-phases li:has(.now) { display: block; }
   .tall .tb-phases button { font-size: var(--fs-sm); }
   .tall .tb-turnname > .num { display: none; }
-  .tall .tb-openhand { --cw: min(calc((100vw - 24px - 16px) / 3), calc((100dvh - 270px) / 4.18)); } /* three rows and the buttons */
+  .tall .tb-openhand { --cw: min(calc((100vw - 24px - 16px) / 3), calc((100dvh - 324px) / 4.18)); } /* three rows and the buttons */
+  .tall .tb-opening:has(.tb-hint) .tb-openhand { --cw: min(calc((100vw - 24px - 24px) / 4), 18dvh); } /* two rows, so the reasons fit below */
   .tb-notice { flex-wrap: wrap; justify-content: flex-end; }
   .tb-notice:has(.btn ~ .btn) p { flex: 1 1 100%; }
 }
@@ -389,7 +399,7 @@
 .tb-logsheet .dialog-body { padding: 0; display: flex; overflow: hidden; }
 .tb-logsheet .tb-log { position: static; width: 100%; height: 76dvh; box-shadow: none; }
 
-@media (pointer: coarse) { .tb-emotes button { min-height: 40px; } .tb-aimlist button { min-height: 40px; } .tb-phases button { height: 40px; } .tb-prompt-head .btn { --ctl: 36px; } .tb-chipsrow .btn { min-height: 40px; } }
+@media (pointer: coarse) { .tb-emotes button { min-height: 40px; } .tb-aimlist button { min-height: 40px; } .tb-phases button { height: 40px; } .tb-prompt-head .btn, .tb-hint-head .btn { --ctl: 36px; } .tb-chipsrow .btn { min-height: 40px; } }
 @media (hover: hover) and (pointer: fine) {
   .tb-tile:hover { background: var(--s3); }
   .tb-tile.watched:hover { background: var(--s4); }
