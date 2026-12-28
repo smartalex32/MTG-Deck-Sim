@@ -53,6 +53,8 @@ export function Dialog({ title, onClose, children, footer, width, className = ""
     const dialog = ref.current!;
     const opener = document.activeElement;
     if (!dialog.open) dialog.showModal();
+    // React's autoFocus runs before the dialog is visible, so fields ask for focus this way.
+    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     return () => {
@@ -138,16 +140,22 @@ export function MenuButton({ items, children, label, ...rest }: Omit<ButtonProps
 }
 
 /* Toasts: call toast() from anywhere. */
-interface ToastItem { id: number; text: string; tone?: "bad"; action?: { label: string; run: () => void } }
+interface ToastItem { id: number; key?: string; text: string; tone?: "bad"; action?: { label: string; run: () => void } }
 let toasts: readonly ToastItem[] = [];
 let nextToast = 1;
 const toastListeners = new Set<() => void>();
 const setToasts = (next: readonly ToastItem[]) => { toasts = next; toastListeners.forEach((listener) => listener()); };
 
-export function toast(text: string, options: { tone?: "bad"; action?: ToastItem["action"]; ms?: number } = {}) {
+/** A new toast replaces the one with the same `key`. */
+export function toast(text: string, options: { tone?: "bad"; action?: ToastItem["action"]; ms?: number; key?: string } = {}) {
   const id = nextToast++;
-  setToasts([...toasts.slice(-2), { id, text, tone: options.tone, action: options.action }]);
+  const others = options.key ? toasts.filter((item) => item.key !== options.key) : toasts;
+  setToasts([...others.slice(-2), { id, key: options.key, text, tone: options.tone, action: options.action }]);
   setTimeout(() => setToasts(toasts.filter((item) => item.id !== id)), options.ms ?? (options.action ? 7000 : 3500));
+}
+
+export function dismissToast(key: string) {
+  if (toasts.some((item) => item.key === key)) setToasts(toasts.filter((item) => item.key !== key));
 }
 
 export function Toaster() {
@@ -197,11 +205,15 @@ export function CardImage({ face, small, foil, back, className = "", eager }: { 
   );
 }
 
-/** Large card that follows a hovered element. Mouse only; phones open the card instead. */
-export function useCardPreview() {
+/** Large card beside a hovered element, or beside the side panel it is in for `left`. Mouse only; phones open the card instead. */
+export function useCardPreview(side: "left" | "right" = "right") {
   const [preview, setPreview] = useState<{ face: CardFace; rect: DOMRect } | null>(null);
   const bind = useCallback((face: CardFace | undefined) => ({
-    onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === "mouse" && face) setPreview({ face, rect: event.currentTarget.getBoundingClientRect() }); },
+    onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === "mouse" && face) {
+      const box = event.currentTarget.getBoundingClientRect();
+      const panel = side === "left" && event.currentTarget.closest("aside")?.getBoundingClientRect();
+      setPreview({ face, rect: panel ? new DOMRect(panel.left, box.top, panel.width, box.height) : box });
+    } },
     onPointerLeave: () => setPreview(null),
     onPointerDown: () => setPreview(null),
   }), []);
@@ -209,7 +221,7 @@ export function useCardPreview() {
   if (preview) {
     const width = Math.min(300, innerWidth * 0.42);
     const height = width * (680 / 488);
-    const right = preview.rect.right + 12 + width < innerWidth;
+    const right = side === "right" ? preview.rect.right + 12 + width < innerWidth : preview.rect.left - 12 - width < 0;
     node = <div className="card-preview" style={{ left: right ? preview.rect.right + 12 : Math.max(8, preview.rect.left - width - 12), top: Math.max(8, Math.min(preview.rect.top - 60, innerHeight - height - 8)) }}><CardImage face={preview.face} eager /></div>;
   }
   return { bind, node, hide: useCallback(() => setPreview(null), []) };

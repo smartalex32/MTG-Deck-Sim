@@ -15,6 +15,8 @@ export interface LobbySeat {
   readonly team: number | null;
   readonly deckName: string | null;
   readonly commanders: readonly string[];
+  /** A card whose art stands for the deck; null without a deck. */
+  readonly cover: string | null;
   readonly colors: readonly Color[];
   readonly cardCount: number;
   /** Non-empty: a house-rule deck. */
@@ -217,6 +219,7 @@ export function lobbyOf(
         team: teamOf(room.preset, index),
         deckName: deck?.name ?? null,
         commanders: deck?.commanders.map(({ card }) => card.name) ?? [],
+        cover: lead[0]?.card.name ?? null,
         colors: COLORS.filter((color) => lead.some(({ card }) => card.colorIdentity.includes(color))),
         cardCount: deck ? cardCount(deck) : 0,
         warnings: deck?.warnings.slice(0, 20) ?? [],

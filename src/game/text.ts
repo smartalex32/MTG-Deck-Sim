@@ -559,6 +559,7 @@ function happens(table: Table, card: TableCard, { moment, event }: Trigger, subj
       if (!subject) return false;
       const m = event.match(/^(you|a player|any player|an opponent) casts? (.*?spells?)(?: |$)/);
       if (!m) return event.includes("~") && subject.id === card.id;
+      if (subject.id === card.id) return false; // a permanent spell does not see itself being cast
       if (m[1] === "you" && subject.controller !== you) return false;
       if (m[1] === "an opponent" && !opponentsOf(table, you).includes(subject.controller)) return false;
       const filter = parseFilter(m[2].replace(/^your (?:first|second|third) /, ""));

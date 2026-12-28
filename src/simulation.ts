@@ -21,24 +21,27 @@ export interface SimulationOptions {
   readonly format?: ForgeFormat;
   /** Called after every finished game, in order. */
   readonly onGame?: (game: GameResult, total: number) => void;
+  /** Aborting stops Forge at once; the report then covers the batches that finished. */
+  readonly signal?: AbortSignal;
 }
 
 /** Runs a seeded Forge matchup in isolated or batched JVMs and writes report.json. */
 export async function runSimulation(options: SimulationOptions): Promise<SimulationReport> {
-  const { primaryDeck, opponentDeck, forgeJar, javaExecutable, games, batchSize, baseSeed, includeGameLog, engineClockSeconds, hostTimeoutSeconds, format } = options;
+  const { primaryDeck, opponentDeck, forgeJar, javaExecutable, games, batchSize, baseSeed, includeGameLog, engineClockSeconds, hostTimeoutSeconds, format, signal } = options;
   const outputDirectory = resolve(options.outputDirectory);
   const [primaryDeckPin, opponentDeckPin] = await Promise.all([describeDeck(primaryDeck), describeDeck(opponentDeck)]);
   await mkdir(outputDirectory, { recursive: true });
 
   const startedAt = new Date().toISOString();
   const results: GameResult[] = [];
-  for (let gameNumber = 1, batchNumber = 1; gameNumber <= games; batchNumber += 1) {
+  for (let gameNumber = 1, batchNumber = 1; gameNumber <= games && !signal?.aborted; batchNumber += 1) {
     const seed = baseSeed === null ? null : baseSeed + gameNumber - 1;
     if (seed !== null && !Number.isSafeInteger(seed)) throw new Error("seed sequence exceeds JavaScript safe integer range");
     const count = Math.min(batchSize, games - gameNumber + 1);
     const batchResults = batchSize === 1
-      ? [await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog, format })]
-      : await runBatch({ batchNumber, firstGameNumber: gameNumber, gameCount: count, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog, format });
+      ? [await runGame({ gameNumber, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog, format, signal })]
+      : await runBatch({ batchNumber, firstGameNumber: gameNumber, gameCount: count, primaryDeck, opponentDeck, forgeJar, javaExecutable, outputDirectory, engineClockSeconds, hostTimeoutSeconds, seed, includeGameLog, format, signal });
+    if (signal?.aborted) break;
     results.push(...batchResults);
     for (const game of batchResults) options.onGame?.(game, games);
     gameNumber += count;

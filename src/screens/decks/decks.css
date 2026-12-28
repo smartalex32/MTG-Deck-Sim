@@ -1,0 +1,61 @@
+.dk-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 24px; }
+.dk-tools .input-icon { flex: 1 1 240px; max-width: 380px; }
+.dk-tools select.input { width: auto; max-width: 200px; }
+.dk-sort { margin-left: auto; }
+.dk-colors { display: flex; gap: 2px; }
+.dk-colors button { display: grid; place-items: center; width: var(--ctl); height: var(--ctl); border: 0; border-radius: var(--r-md); background: none; font-size: 1.25rem; cursor: pointer; opacity: 0.55; transition: opacity 140ms ease, background-color 140ms ease; }
+.dk-colors button[aria-pressed="true"] { opacity: 1; background: var(--s3); }
+
+.dk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 32px 24px; }
+.dk-cover { position: relative; min-width: 0; }
+.dk-cover > a, .dk-cover > button:not(.btn) { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; padding: 0; border: 0; border-radius: var(--r-lg); background: none; text-align: left; text-decoration: none; cursor: pointer; }
+.dk-art { position: relative; display: block; aspect-ratio: 626 / 440; margin-bottom: 12px; border-radius: var(--r-lg); background: var(--s2); overflow: hidden; }
+.dk-art img { width: 100%; height: 100%; object-fit: cover; transition: transform 420ms var(--ease-out); }
+.dk-blank { display: grid; place-items: center; height: 100%; padding: 20px; color: var(--text-3); text-align: center; }
+.dk-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: rgb(5 6 9 / 0.7); font-weight: 600; }
+.dk-name { display: flex; align-items: center; gap: 10px; font-size: var(--fs-lg); font-variation-settings: "wdth" 92; }
+.dk-name strong { flex: 1; font-weight: 650; letter-spacing: -0.01em; }
+.dk-name .mana { font-size: 0.9375rem; }
+.dk-meta { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: 2px; }
+.dk-about { margin-top: 2px; text-wrap: pretty; }
+.dk-fix { display: inline-flex; align-items: center; gap: 4px; color: var(--warn); }
+.dk-fix svg { width: 13px; height: 13px; }
+.dk-more.btn { position: absolute; top: 8px; right: 8px; background: rgb(12 13 17 / 0.82); color: var(--text); }
+/* A full touch target around a smaller plate. */
+@media (pointer: coarse) { .dk-more.btn { top: 2px; right: 2px; padding: 6px; border-radius: 15px; background-clip: content-box; } }
+@media (hover: hover) and (pointer: fine) {
+  .dk-more.btn { opacity: 0; transition: opacity 140ms ease; }
+  .dk-cover:hover .dk-more.btn, .dk-more.btn:focus-visible, .dk-more.btn[aria-expanded="true"] { opacity: 1; }
+  .dk-cover:hover .dk-art img { transform: scale(1.035); }
+  .dk-colors button:hover { opacity: 1; }
+}
+
+.dk-over { position: fixed; inset: 12px; z-index: 60; display: grid; place-items: center; border: 2px dashed var(--glow); border-radius: var(--r-lg); background: rgb(5 6 9 / 0.78); font-size: var(--fs-xl); pointer-events: none; }
+.dk-folder { display: grid; gap: 16px; }
+
+.dk-first { display: grid; gap: 56px; padding-top: clamp(28px, 6vh, 72px); }
+.dk-first h2 { margin-bottom: 20px; }
+.dk-first .dk-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dk-start { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 24px 64px; align-items: center; }
+.dk-start h1 { font-size: clamp(2.125rem, 4.4vw, 3.5rem); line-height: 1.02; letter-spacing: -0.03em; }
+.dk-start h1 + p { max-width: 42ch; margin-top: 16px; font-size: var(--fs-lg); }
+.dk-drop { display: grid; gap: 12px; }
+.dk-drop textarea { min-height: 200px; }
+.dk-drop label:focus-within { outline: 2px solid var(--glow); outline-offset: 2px; }
+@media (max-width: 860px) {
+  .dk-start { grid-template-columns: minmax(0, 1fr); }
+  .dk-first { gap: 40px; }
+  .dk-first .dk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .dk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 12px; }
+  .dk-first .dk-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .dk-art { aspect-ratio: 1 / 1; margin-bottom: 8px; border-radius: 12px; }
+  .dk-first .dk-art { aspect-ratio: 16 / 9; }
+  .dk-name { font-size: var(--fs-md); gap: 6px; }
+  .dk-name .mana { font-size: var(--fs-sm); }
+  .dk-tools .input-icon { flex-basis: 100%; max-width: none; }
+  .dk-tools select.input { flex: 1 1 auto; field-sizing: content; min-width: 0; max-width: 60%; margin: 0; padding: 0 26px 0 10px; background-position: right 9px center; font-size: 16px; }
+  .dk-colors { order: 1; margin-left: -8px; }
+
+}

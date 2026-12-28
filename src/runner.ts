@@ -19,6 +19,8 @@ export interface RunGameInput {
   readonly includeGameLog: boolean;
   /** Forge game type; "commander" adds `-f Commander`. Defaults to constructed. */
   readonly format?: ForgeFormat;
+  /** Aborting kills the Forge process. */
+  readonly signal?: AbortSignal;
 }
 
 export type ForgeFormat = "constructed" | "commander";
@@ -98,6 +100,7 @@ export async function runGame(input: RunGameInput): Promise<GameResult> {
     dirname(resolve(input.forgeJar)),
     input.hostTimeoutSeconds * 1000,
     user.env,
+    input.signal,
   );
   const stdoutPath = join(gameDirectory, "stdout.log");
   const stderrPath = join(gameDirectory, "stderr.log");
@@ -159,10 +162,11 @@ export async function executeForge(
   cwd: string,
   timeoutMs: number,
   environment: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
 ): Promise<Executed> {
   return new Promise((complete) => {
     const startedAt = performance.now();
-    const child = spawn(command, args, { cwd, shell: false, windowsHide: true, env: { ...process.env, ...environment } });
+    const child = spawn(command, args, { cwd, shell: false, windowsHide: true, signal, killSignal: "SIGKILL", env: { ...process.env, ...environment } });
     let stdout = "";
     let stderr = "";
     let timedOut = false;

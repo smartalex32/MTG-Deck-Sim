@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { readFixtureDeck } from "../src/dashboard/sample.ts";
+import { importDecklist } from "../src/deck/import.ts";
 import { describeDeck } from "../src/fixtures.ts";
 
 test("pins a curated fixture to its content hash and provenance", async () => {
@@ -18,11 +18,12 @@ test("pins a curated fixture to its content hash and provenance", async () => {
   });
 });
 
-
 test("reads the main deck and sideboard from a Windows-format fixture", async () => {
   const fixture = await readFile("fixtures/mono-green-landfall.dck", "utf8");
-  const cards = readFixtureDeck(fixture.replace(/\r?\n/g, "\r\n"));
-  assert.equal(cards.main.reduce((sum, card) => sum + card.quantity, 0), 60);
-  assert.equal(cards.sideboard.reduce((sum, card) => sum + card.quantity, 0), 15);
-  assert.deepEqual(cards.main[0], { quantity: 4, name: "Ba Sing Se" });
+  const { lines } = importDecklist(fixture.replace(/\r?\n/g, "\r\n"));
+  const count = (board: string) => lines.filter((line) => line.board === board).reduce((sum, line) => sum + line.qty!, 0);
+  assert.equal(count("main"), 60);
+  assert.equal(count("side"), 15);
+  assert.equal(lines[0].name, "Ba Sing Se");
+  assert.equal(lines[0].qty, 4);
 });

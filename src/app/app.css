@@ -22,3 +22,12 @@
   .toasts { bottom: calc(68px + var(--safe-b)); }
   h1 { font-size: 1.75rem; }
 }
+
+.settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; max-width: 640px; }
+.settings section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; justify-items: start; }
+.settings h2 { font-size: var(--fs-lg); }
+.settings h3 { margin-top: 12px; }
+.settings .field { width: min(320px, 100%); }
+.settings-bad { color: var(--bad); }
+.settings-removed { width: 100%; }
+.settings-removed li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }

@@ -58,6 +58,11 @@ test("trigger reminders know whose they are and what happened", () => {
   must(state, 0, { type: "cast", card: put(state, 0, C.bolt, "hand").id, free: true });
   assert.deepEqual(ids("cast"), [caster.id]);
   must(state, 0, { type: "resolve", item: state.stack[0].id });
+  const whisperer = card({ name: "Whisperer", cost: "{G}", type: "Creature — Elf", text: "Whenever you cast a creature spell, draw a card.", pt: "2/3" });
+  const cast = put(state, 0, whisperer, "hand").id;
+  must(state, 0, { type: "cast", card: cast, free: true });
+  assert.equal(ids("cast").includes(cast), false, "a spell does not see itself being cast");
+  must(state, 0, { type: "resolve", item: state.stack[0].id });
   const raider = put(state, 0, card({ name: "Raider", cost: "{R}", type: "Creature — Orc", text: "Whenever Raider attacks, draw a card.", pt: "2/2" }));
   must(state, 0, { type: "declareAttackers", attacks: [{ card: raider.id, target: { kind: "seat", seat: 1 } }] });
   assert.deepEqual(ids("attack"), [raider.id]);

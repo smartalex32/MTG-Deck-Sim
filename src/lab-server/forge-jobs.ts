@@ -40,7 +40,7 @@ export interface RunRequest {
   readonly seed: number | null;
 }
 
-export type JobState = "queued" | "running" | "done" | "failed";
+export type JobState = "queued" | "running" | "done" | "failed" | "stopped";
 
 export interface ForgeJob {
   readonly id: string;
@@ -50,6 +50,7 @@ export interface ForgeJob {
   readonly requestedGames: number;
   readonly finishedGames: number;
   readonly error: string | null;
+  /** A stopped run reports the games it finished, if any. */
   readonly report: SimulationReport | null;
 }
 
@@ -106,6 +107,8 @@ function parseDeck(value: unknown, label: string): RunDeckInput {
   return { name: name.trim(), dck };
 }
 
+const hasCommander = (deck: RunDeckInput) => /^\[Commander\]$/m.test(deck.dck);
+
 /** Validates an untrusted run request body. */
 export function parseRunRequest(body: unknown): RunRequest {
   if (typeof body !== "object" || body === null) throw new Error("Request body must be a JSON object.");
@@ -116,13 +119,17 @@ export function parseRunRequest(body: unknown): RunRequest {
   }
   const seed = raw.seed ?? null;
   if (seed !== null && (typeof seed !== "number" || !Number.isSafeInteger(seed) || seed < 0)) throw new Error("Seed must be a non-negative whole number.");
-  return { primary: parseDeck(raw.primary, "Primary"), opponent: parseDeck(raw.opponent, "Opponent"), games, seed: seed as number | null };
+  const primary = parseDeck(raw.primary, "Primary");
+  const opponent = parseDeck(raw.opponent, "Opponent");
+  if (hasCommander(primary) !== hasCommander(opponent)) throw new Error("Forge needs a commander in both decks or in neither.");
+  return { primary, opponent, games, seed: seed as number | null };
 }
 
 type Simulate = (options: SimulationOptions) => Promise<SimulationReport>;
 
 export function createForgeJobManager(config: ForgeLabConfig, simulate: Simulate = runSimulation) {
   const jobs = new Map<string, ForgeJob>();
+  const stops = new Map<string, AbortController>();
   let chain: Promise<void> = Promise.resolve();
   let sequence = 0;
   let javaProblem: Promise<string | null> | null = null;
@@ -145,7 +152,8 @@ export function createForgeJobManager(config: ForgeLabConfig, simulate: Simulate
     return { ready: problems.length === 0, forgeJar: config.forgeJar ? basename(config.forgeJar) : null, java: config.java, problems };
   }
 
-  async function execute(id: string, request: RunRequest) {
+  async function execute(id: string, request: RunRequest, signal: AbortSignal) {
+    if (signal.aborted) return;
     update(id, { state: "running" });
     try {
       const forgeJar = config.forgeJar;
@@ -173,10 +181,12 @@ export function createForgeJobManager(config: ForgeLabConfig, simulate: Simulate
         engineClockSeconds: 120,
         hostTimeoutSeconds: 180,
         outputDirectory: directory,
-        format: "commander",
+        format: hasCommander(request.primary) ? "commander" : undefined,
+        signal,
         onGame: () => update(id, { finishedGames: ++finished }),
       });
-      update(id, { state: "done", finishedGames: request.games, report });
+      if (signal.aborted) update(id, { state: "stopped", report: finished ? report : null });
+      else update(id, { state: "done", finishedGames: request.games, report });
     } catch (error) {
       update(id, { state: "failed", error: error instanceof Error ? error.message : String(error) });
     }
@@ -195,11 +205,20 @@ export function createForgeJobManager(config: ForgeLabConfig, simulate: Simulate
       report: null,
     };
     jobs.set(id, job);
-    chain = chain.then(() => execute(id, request));
+    const stop = new AbortController();
+    stops.set(id, stop);
+    chain = chain.then(() => execute(id, request, stop.signal)).finally(() => stops.delete(id));
     return job;
   }
 
-  return { status, start, get: (id: string) => jobs.get(id) ?? null };
+  /** Ends a queued run at once and a running one as soon as Forge has exited. */
+  function stop(id: string): ForgeJob | null {
+    stops.get(id)?.abort();
+    if (jobs.get(id)?.state === "queued") update(id, { state: "stopped" });
+    return jobs.get(id) ?? null;
+  }
+
+  return { status, start, stop, get: (id: string) => jobs.get(id) ?? null };
 }
 
 export type ForgeJobManager = ReturnType<typeof createForgeJobManager>;

@@ -1,42 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { draftToForgeDck } from "../src/decks/forge-deck.ts";
-import { fixtureCatalog } from "../src/decks/fixture-catalog.ts";
-import { acceptDeckImport, reviewPastedDecklist } from "../src/decks/import.ts";
+import { runBatch } from "../src/batch-runner.ts";
 import { createForgeJobManager, parseRunRequest, resolveForgeConfig } from "../src/lab-server/forge-jobs.ts";
 import { forgeSimArgs, forgeUserEnvironment } from "../src/runner.ts";
 import type { SimulationOptions } from "../src/simulation.ts";
 import type { SimulationReport } from "../src/types.ts";
-
-test("draftToForgeDck writes commanders and mainboard, front faces for modal DFCs", () => {
-  const paste = [
-    "Commander",
-    "1 Thrasios, Triton Hero",
-    "1 Tymna the Weaver",
-    "",
-    "Deck",
-    "1 Sol Ring",
-    "1 Bala Ged Recovery",
-    "12 Island",
-    "",
-    "Sideboard",
-    "1 Counterspell",
-  ].join("\n");
-  const draft = acceptDeckImport(reviewPastedDecklist(paste, fixtureCatalog, { role: "account" }), fixtureCatalog, {
-    name: "Thras[os]\nTymna",
-    role: "account",
-  });
-  const { text, commanderCount, mainCount } = draftToForgeDck(draft, fixtureCatalog);
-  assert.equal(commanderCount, 2);
-  assert.equal(mainCount, 14);
-  assert.match(text, /^\[metadata\]\nName=Thras os Tymna\n\[Commander\]\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n\[Main\]\n/);
-  assert.match(text, /^1 Bala Ged Recovery$/m);
-  assert.match(text, /^12 Island$/m);
-  assert.doesNotMatch(text, /Counterspell/, "sideboard is left out");
-});
 
 test("forgeUserEnvironment isolates Forge's user folder on every platform", () => {
   const win = forgeUserEnvironment("C:/run/appdata", "win32");
@@ -111,4 +82,52 @@ test("job manager writes decks with readable names and runs Commander jobs in or
   assert.match(await readFile(seen[0].primaryDeck, "utf8"), /\[Commander\]/);
   assert.equal(seen[1].baseSeed, 4);
   assert.equal(seen[1].batchSize, 2);
+});
+
+test("decks without commanders run as constructed games, and mixed pairs are refused", async () => {
+  const root = await mkdtemp(join(tmpdir(), "decklab-jobs-"));
+  const jar = join(root, "forge.jar");
+  await writeFile(jar, "");
+  const sixty = (name: string) => ({ name, dck: `[metadata]\nName=${name}\n[Main]\n60 Mountain\n` });
+  assert.throws(() => parseRunRequest({ primary: deck("A"), opponent: sixty("B"), games: 1 }), /both decks/i);
+  const seen: SimulationOptions[] = [];
+  const manager = createForgeJobManager({ forgeJar: jar, java: "java", runsDirectory: root }, async (options) => {
+    seen.push(options);
+    return { schemaVersion: 1, games: [] } as unknown as SimulationReport;
+  });
+  const job = manager.start(parseRunRequest({ primary: sixty("A"), opponent: sixty("B"), games: 1 }));
+  while (manager.get(job.id)?.state !== "done") await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(seen[0].format, undefined);
+});
+
+test("stopping a run kills Forge, keeps the finished games and drops queued runs", { skip: process.platform === "win32" }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "decklab-stop-"));
+  const java = join(root, "fake-java");
+  await writeFile(join(root, "forge.jar"), "");
+  // The first JVM finishes its five games, the second one hangs.
+  await writeFile(java, `#!/bin/sh\nif [ -f "${root}/second" ]; then exec sleep 60; fi\ntouch "${root}/second"\nfor n in 1 2 3 4 5; do echo 'Game Outcome: Turn 7'; echo "Game Result: Game $n ended in 900 ms. Ai(1)-A has won!"; done\n`);
+  await chmod(java, 0o755);
+  const manager = createForgeJobManager({ forgeJar: join(root, "forge.jar"), java, runsDirectory: root });
+  const running = manager.start(parseRunRequest({ primary: deck("A"), opponent: deck("B"), games: 10 }));
+  const queued = manager.start(parseRunRequest({ primary: deck("A"), opponent: deck("B"), games: 5 }));
+  while (manager.get(running.id)!.finishedGames < 5) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(manager.stop(queued.id)?.state, "stopped");
+  manager.stop(running.id);
+  while (manager.get(running.id)?.state === "running") await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(manager.get(running.id)?.state, "stopped");
+  assert.equal(manager.get(running.id)?.report?.summary.requestedGames, 5);
+  assert.equal(manager.stop("nope"), null);
+});
+
+test("a finished batch game has no failure reason, a missing one does", { skip: process.platform === "win32" }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "decklab-batch-"));
+  const file = (name: string) => join(root, name);
+  await Promise.all([writeFile(file("a.dck"), "[Main]\n60 Forest\n"), writeFile(file("b.dck"), "[Main]\n60 Island\n"), writeFile(file("forge.jar"), "")]);
+  await writeFile(file("fake-java"), "#!/bin/sh\necho 'Game Outcome: Turn 7'\necho 'Game Result: Game 1 ended in 900 ms. Ai(1)-A has won!'\n");
+  await chmod(file("fake-java"), 0o755);
+  const games = await runBatch({
+    batchNumber: 1, firstGameNumber: 1, gameCount: 2, primaryDeck: file("a.dck"), opponentDeck: file("b.dck"), forgeJar: file("forge.jar"), javaExecutable: file("fake-java"),
+    outputDirectory: file("out"), engineClockSeconds: 5, hostTimeoutSeconds: 5, seed: null, includeGameLog: true,
+  });
+  assert.deepEqual(games.map((game) => [game.status, game.failureReason]), [["completed", null], ["failed", "batch result not found"]]);
 });

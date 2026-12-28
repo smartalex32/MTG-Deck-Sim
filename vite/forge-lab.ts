@@ -29,7 +29,7 @@ function readBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-/** Local-only Forge endpoints: GET /api/forge/status, POST /api/forge/runs, GET /api/forge/runs/:id. */
+/** Local-only Forge endpoints: GET /api/forge/status, POST /api/forge/runs, GET and DELETE /api/forge/runs/:id. */
 export function forgeLabMiddleware(manager: ForgeJobManager): Connect.NextHandleFunction {
   return (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -38,10 +38,10 @@ export function forgeLabMiddleware(manager: ForgeJobManager): Connect.NextHandle
     void (async () => {
       try {
         if (req.method === "GET" && route === "status") return send(res, 200, await manager.status());
+        // Browsers send Origin on cross-site writes; only accept this server's own pages.
+        const { origin } = req.headers;
+        if (req.method !== "GET" && origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: "Cross-origin requests are not allowed." });
         if (req.method === "POST" && route === "runs") {
-          // Browsers send Origin on cross-site POSTs; only accept this server's own pages.
-          const origin = req.headers.origin;
-          if (origin && new URL(origin).host !== req.headers.host) return send(res, 403, { error: "Cross-origin requests are not allowed." });
           const status = await manager.status();
           if (!status.ready) return send(res, 409, { error: status.problems.join(" ") });
           let body: unknown;
@@ -54,8 +54,8 @@ export function forgeLabMiddleware(manager: ForgeJobManager): Connect.NextHandle
           return send(res, 202, job);
         }
         const match = /^runs\/([\w-]+)$/.exec(route);
-        if (req.method === "GET" && match) {
-          const job = manager.get(match[1]);
+        if (match && (req.method === "GET" || req.method === "DELETE")) {
+          const job = req.method === "GET" ? manager.get(match[1]) : manager.stop(match[1]);
           return job ? send(res, 200, job) : send(res, 404, { error: "Run not found." });
         }
         send(res, 404, { error: "Unknown Forge endpoint." });

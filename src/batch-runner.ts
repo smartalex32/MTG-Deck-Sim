@@ -20,6 +20,8 @@ export interface RunBatchInput {
   readonly seed: number | null;
   readonly includeGameLog: boolean;
   readonly format?: ForgeFormat;
+  /** Aborting kills the Forge process. */
+  readonly signal?: AbortSignal;
 }
 
 /** Runs multiple Forge games in one JVM and emits game-level artifacts from terminal result markers. */
@@ -32,7 +34,7 @@ export async function runBatch(input: RunBatchInput): Promise<readonly GameResul
   const args = forgeSimArgs({ ...input, jvmArgs: user.jvmArgs, gameCount: input.gameCount });
   const java = input.javaExecutable === "java" ? "java" : resolve(input.javaExecutable);
   // The configured host timeout is a per-game budget; a batch has one JVM but many games.
-  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * input.gameCount * 1000, user.env);
+  const executed = await executeForge(java, args, dirname(resolve(input.forgeJar)), input.hostTimeoutSeconds * input.gameCount * 1000, user.env, input.signal);
   await Promise.all([writeFile(join(batchDirectory, "stdout.log"), executed.stdout), writeFile(join(batchDirectory, "stderr.log"), executed.stderr)]);
   const parsedGames = splitForgeBatchOutput(executed.stdout);
   const results: GameResult[] = [];
@@ -56,7 +58,7 @@ export async function runBatch(input: RunBatchInput): Promise<readonly GameResul
       status: parsedGame ? parsedGame.parsed.status : executed.timedOut ? "timed_out" : "failed",
       winner: parsedGame?.parsed.winner ?? null, turns: parsedGame?.parsed.turns ?? null,
       elapsedMs: parsedGame?.elapsedMs ?? 0, peakRssKb: executed.peakRssKb, exitCode: executed.exitCode,
-      failureReason: parsedGame?.parsed.failureReason ?? fallbackReason, stdoutPath, stderrPath,
+      failureReason: parsedGame ? parsedGame.parsed.failureReason : fallbackReason, stdoutPath, stderrPath,
       telemetryPath, telemetryEventCount: telemetry?.length ?? 0, telemetryEventCounts,
       diagnostics: [
         ...parseForgeDiagnostics(stdout),
