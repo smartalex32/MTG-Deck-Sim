@@ -30,26 +30,21 @@ During implementation:
 - Preserve existing behavior unless the requested change intentionally modifies it.
 - Keep unrelated files untouched.
 - Reuse existing project patterns.
-- Respect architectural ownership boundaries defined in AGENTS.md.
-- Preserve deterministic behavior when modifying simulation code.
-- Use named RNG streams for simulation randomness.
-- Maintain stable ordering and deterministic tie-breaking.
+- Follow the code map in README.md, the interface rules in DESIGN.md and the terms in GLOSSARY.md.
 - Add or update tests when behavior changes.
 - Handle relevant edge cases and errors.
 - Avoid unnecessary dependencies.
 - Avoid unrelated refactoring.
 - Do not implement future ROADMAP.md scope unless required by the assigned task.
 
-For simulation-affecting work:
-- Determine whether authoritative output changes.
-- Consider RNG draw count and ordering.
-- Consider engine, schema, registry, generator, or model version changes.
-- Preserve or update structured explanation traces.
-- Consider snapshot and canonical digest impact.
-- Never silently reinterpret incompatible persisted state.
+For work in src/game or src/net:
+- Keep src/game free of browser and network code; the table, bots, test games and multiplayer all share it.
+- Take randomness from the game's seeded generator so games stay reproducible.
+- Never send a player hidden information. Views come from viewFor; run tests/game/audit.test.ts and tests/net/safety.test.ts.
+- Keep older saved games and decks readable, and raise the protocol version when room messages become incompatible.
 
 After implementation:
-- Run the smallest relevant validation for the behavior changed.
+- Run npx tsc --noEmit and the relevant tests; run npm test before finishing.
 - Inspect the complete diff.
 - Fix problems discovered during validation or self-review.
 - Leave the repository in a coherent state.
@@ -60,7 +55,7 @@ Do not:
 - Modify unrelated code.
 - Leave placeholder implementations or TODO-only solutions.
 - Discard existing user changes.
-- Use Math.random() or wall-clock time for authoritative simulation behavior.
+- Use Math.random() or the clock inside the game engine.
 - Commit unless explicitly instructed.
 - Push unless explicitly instructed.
 - Spawn additional agents unless the parent explicitly asks you to.
@@ -70,7 +65,7 @@ Return to the parent:
 - Behavior implemented.
 - Tests added or updated.
 - Validation performed.
-- Any version, persistence, RNG, or reproducibility impact.
+- Any effect on saved decks, saved games or the protocol version.
 - Any unresolved concern or intentionally deferred work.
 
 Keep the report concise and avoid dumping large command outputs.
