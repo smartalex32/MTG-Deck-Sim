@@ -81,6 +81,8 @@ kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; 
 /* Cards */
 .mtg { position: relative; display: block; aspect-ratio: 488 / 680; border-radius: var(--r-card); background: var(--s3); overflow: hidden; }
 .mtg img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+.mtg .mtg-name { position: absolute; inset: 6% 7%; color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; line-height: 1.2; } /* seen only until the image arrives */
+.mtg > img { position: relative; }
 .mtg .mtg-text { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 4px; padding: 7%; font-size: clamp(9px, 0.72em, 13px); line-height: 1.25; color: var(--text-2); overflow-wrap: anywhere; }
 .mtg .mtg-text strong { color: var(--text); font-size: 1.1em; }
 .mtg.foil::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(115deg, transparent 20%, rgb(255 120 200 / 0.28) 35%, rgb(120 220 255 / 0.28) 50%, rgb(190 255 140 / 0.24) 62%, transparent 78%); mix-blend-mode: color-dodge; }

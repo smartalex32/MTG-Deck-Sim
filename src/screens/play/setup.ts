@@ -1,4 +1,5 @@
 // What to play: remembered between visits, and turned into a room.
+import { preloadDeck } from "../../cards/preload.ts";
 import { closeRoom, getRoom, openRoom, remember } from "../../app/room.ts";
 import { navigate } from "../../app/router.ts";
 import { getSettings } from "../../app/settings.ts";
@@ -73,11 +74,13 @@ export async function startLocal(plan: Plan, byHand = false): Promise<void> {
   const { playerName, fastBots } = getSettings();
   const room = createHost({ name: playerName || "You", preset: plan.preset, seatCount: others.length + 1, transport: null });
   try {
+    preloadDeck(mine);
     must(await room.setDeck(mine));
     must(await room.setReady(true));
     for (const [index, deck] of rest.entries()) {
       if (!byHand) { must(room.host!.addBot(index + 1, deck, botName(index))); continue; }
       must(room.host!.addLocalSeat(index + 1, `Player ${index + 2}`));
+      preloadDeck(deck);
       must(await room.setDeck(deck));
       must(await room.setReady(true));
     }
@@ -97,6 +100,7 @@ export async function startLocal(plan: Plan, byHand = false): Promise<void> {
 export async function createTable(plan: Plan): Promise<void> {
   const deck = await loadGameDeck(plan.mine.id);
   const room = createHost({ name: getSettings().playerName || "Organizer", preset: plan.preset, seatCount: plan.others.length + 1, transport: defaultTransport() });
+  preloadDeck(deck);
   must(await room.setDeck(deck));
   must(await room.setReady(true)); // The organizer decides when to start, so they never hold it up.
   openRoom(room);

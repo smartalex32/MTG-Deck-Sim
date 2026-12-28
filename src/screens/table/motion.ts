@@ -27,7 +27,7 @@ function pileRect(root: ParentNode, seat: Seat, zone: Zone): DOMRect | undefined
 }
 
 interface Flight { id: CardId | null; face: CardFace | undefined; from: DOMRect; to: { seat: Seat; zone: Zone } | null; delay: number }
-interface Scene { flights: Flight[]; floats: { rect: DOMRect; text: string; good: boolean; delay: number }[]; strikes: { id: CardId; dx: number; dy: number }[]; sounds: Set<Sound> }
+interface Scene { flights: Flight[]; floats: { rect: DOMRect; text: string; good: boolean; delay: number }[]; strikes: { id: CardId; dx: number; dy: number; at: DOMRect }[]; sounds: Set<Sound> }
 
 const spot = (card: CardView) => ({ seat: card.zone === "battlefield" || card.zone === "stack" ? card.controller : card.owner, zone: card.zone });
 
@@ -43,7 +43,7 @@ function capture(root: HTMLElement, before: GameView, after: GameView): Scene {
       const blocker = Object.values(before.cards).find((other) => other.blocking === card);
       const from = cardElement(root, card)?.getBoundingClientRect();
       const to = (blocker ? cardElement(root, blocker.id) : targetElement(root, target))?.getBoundingClientRect();
-      if (from && to) scene.strikes.push({ id: card, dx: (to.x + to.width / 2 - from.x - from.width / 2) * 0.35, dy: (to.y + to.height / 2 - from.y - from.height / 2) * 0.35 });
+      if (from && to) scene.strikes.push({ id: card, dx: (to.x + to.width / 2 - from.x - from.width / 2) * 0.35, dy: (to.y + to.height / 2 - from.y - from.height / 2) * 0.35, at: to });
     }
     if (scene.strikes.length) scene.sounds.add("hit");
   }
@@ -96,8 +96,17 @@ function capture(root: HTMLElement, before: GameView, after: GameView): Scene {
 }
 
 function perform(root: HTMLElement, layer: HTMLElement, scene: Scene) {
-  for (const { id, dx, dy } of scene.strikes) {
+  for (const { id, dx, dy, at } of scene.strikes) {
     cardElement(root, id)?.animate([{ translate: "0 0" }, { translate: `${dx}px ${dy}px`, easing: "ease-out" }, { translate: "0 0" }], { duration: 380, easing: "cubic-bezier(0.5, 0, 0.9, 0.4)" });
+    const burst = document.createElement("span");
+    burst.className = "tb-burst";
+    burst.style.cssText = `left:${at.x + at.width / 2}px;top:${at.y + at.height / 2}px`;
+    layer.append(burst);
+    const spread = burst.animate([{ transform: "translate(-50%, -50%) scale(0.3)", opacity: 0.95 }, { transform: "translate(-50%, -50%) scale(1.25)", opacity: 0 }], { duration: 420, delay: 190, easing: EASE, fill: "backwards" });
+    spread.onfinish = spread.oncancel = () => burst.remove();
+  }
+  if (scene.strikes.length) {
+    for (const field of root.querySelectorAll(".tb-field")) field.animate([{ translate: "0 0" }, { translate: "0 -5px" }, { translate: "0 3px" }, { translate: "0 0" }], { duration: 220, delay: 190, easing: "ease-out" });
   }
   for (const { id, face, from, to, delay } of scene.flights) {
     const goal = id && to?.zone !== "graveyard" && to?.zone !== "exile" ? cardElement(root, id) : null;
@@ -126,6 +135,7 @@ function perform(root: HTMLElement, layer: HTMLElement, scene: Scene) {
     const flight = ghost.animate(to
       ? [start, { transform: "none", opacity: leaves ? 0.4 : 1 }]
       : [start, { transform: `translate(${dx}px, ${dy}px) scale(${scale * 0.86})`, opacity: 0 }], timing);
+    if (goal && to?.zone === "battlefield") goal.animate([{ filter: "brightness(1.7)" }, { filter: "none" }], { duration: 340, delay: delay + FLIGHT_MS, easing: "ease-out" });
     goal?.animate([{ opacity: 0 }, { opacity: 0 }], { duration: FLIGHT_MS, delay, fill: "backwards" });
     flight.onfinish = flight.oncancel = () => ghost.remove();
   }
