@@ -1,5 +1,5 @@
 {
-  "name": "mt-deck-sim",
+  "name": "decklab",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,17 +15,17 @@
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^6.0.0",
-    "@vitejs/plugin-react": "latest",
     "lucide-react": "^1.96.0",
     "peerjs": "^1.5.5",
-    "react": "latest",
-    "react-dom": "latest",
-    "vite": "8.2.4"
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/react": "latest",
-    "@types/react-dom": "latest",
-    "typescript": "latest"
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.5",
+    "@vitejs/plugin-react": "^6.1.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.6"
   }
 }

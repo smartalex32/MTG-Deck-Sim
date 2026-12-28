@@ -1,23 +1,19 @@
 // The table itself: people, rules, saving, leaving. Organizer tools only show for the organizer.
 import { Copy, CopyPlus, Download, Keyboard, LogOut } from "lucide-react";
-import { closeRoom, remember } from "../../../app/room.ts";
+import { closeRoom } from "../../../app/room.ts";
 import { navigate } from "../../../app/router.ts";
 import { updateSettings, useSettings } from "../../../app/settings.ts";
 import { PRESETS } from "../../../game/presets.ts";
 import type { Seat } from "../../../game/types.ts";
 import { Button, Dialog, MenuButton, Segmented, Switch, toast, type MenuEntry } from "../../../ui/index.tsx";
-import { saveFile } from "../../shared/files.ts";
+import { copyText, saveFile } from "../../shared/output.ts";
 import { absentEntries } from "../menus.tsx";
 import { roundOf } from "../model.ts";
 import { useTableApi } from "../useTable.ts";
 
-async function copy(text: string, done: string) {
-  try { await navigator.clipboard.writeText(text); toast(done); } catch { toast(text); }
-}
 const report = (result: { ok: boolean; error?: string }) => { if (!result.ok) toast(result.error ?? "That did not work", { tone: "bad" }); };
 
-export function leaveTable() {
-  remember(null);
+function leaveTable() {
   closeRoom();
   navigate({ name: "play" });
 }
@@ -68,8 +64,8 @@ export function TableSheet({ onClose }: { onClose: () => void }) {
         </ul>
         {(invite || recovery) && (
           <div className="row wrap">
-            {invite && <Button onClick={() => void copy(invite, "Invitation copied")}><Copy />Copy invitation</Button>}
-            {recovery && <Button onClick={() => void copy(recovery, "Your private seat link is copied. Keep it to yourself")}><Copy />Copy my seat link</Button>}
+            {invite && <Button onClick={() => void copyText(invite, "Invitation copied", invite)}><Copy />Copy invitation</Button>}
+            {recovery && <Button onClick={() => void copyText(recovery, "Your private seat link is copied. Keep it to yourself", recovery)}><Copy />Copy my seat link</Button>}
           </div>
         )}
         <section>
@@ -82,7 +78,7 @@ export function TableSheet({ onClose }: { onClose: () => void }) {
         </section>
         <section>
           <h3>On this device</h3>
-          <Switch checked={settings.autoResolve} onChange={(autoResolve) => updateSettings({ autoResolve })}>Resolve my spells when nobody can respond</Switch>
+          <Switch checked={settings.autoResolve} onChange={(autoResolve) => updateSettings({ autoResolve })}>Resolve my spells and damage by themselves</Switch>
           <Switch checked={settings.sound} onChange={(sound) => updateSettings({ sound })}>Sound</Switch>
         </section>
         <div className="tb-leave">

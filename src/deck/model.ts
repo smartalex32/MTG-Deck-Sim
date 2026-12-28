@@ -1,5 +1,5 @@
 import type { CardData } from "../cards/types.ts";
-import type { Board, CardLookup, CategoryDef, Deck, DeckEntry, FormatId } from "./types.ts";
+import type { Board, CardLookup, CategoryDef, Deck, DeckEntry } from "./types.ts";
 import { canBeCommander, canPair } from "./commander.ts";
 
 export const MAX_QTY = 999;
@@ -236,3 +236,7 @@ export const countCards = (entries: readonly Pick<DeckEntry, "qty">[]) => entrie
 
 /** Main deck plus commanders, the number format rules look at. */
 export const deckSize = (deck: Deck) => countCards(deck.entries.filter((entry) => isPlayed(deck, entry)));
+
+export function coverEntry(deck: Deck): DeckEntry | undefined {
+  return deck.entries.find((entry) => entry.id === deck.coverEntryId) ?? deck.entries.find((entry) => entry.board === "commander") ?? deck.entries[0];
+}

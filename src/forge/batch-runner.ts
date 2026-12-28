@@ -6,7 +6,7 @@ import { executeForge, forgeSimArgs, forgeUserEnvironment, stageForgeDecks, type
 import { normalizeForgeLog } from "./telemetry.ts";
 import type { GameResult } from "./types.ts";
 
-export interface RunBatchInput {
+interface RunBatchInput {
   readonly batchNumber: number;
   readonly firstGameNumber: number;
   readonly gameCount: number;

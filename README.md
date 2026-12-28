@@ -62,6 +62,7 @@ npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtur
 | `src/net` | Rooms, peer connections, saved games |
 | `src/screens` | One folder per screen, plus `shared` |
 | `src/ui` | Design tokens and shared controls |
+| `src/format.ts` | Counts, dates and percentages as text |
 | `src/forge` | Forge runner, reports and command line |
 | `vite` | Local-only endpoints for Forge and deck links |
 | `tests` | Mirrors `src` |

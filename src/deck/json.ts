@@ -7,7 +7,7 @@ type Json = Record<string, unknown>;
 export const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 const str = (value: unknown, fallback = "") => (typeof value === "string" ? value : fallback);
 const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
-const objects = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
+export const objects = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
 /** Dates are compared as text, so only one form may get in. */
 const date = (value: unknown, fallback: string) => {
   const time = Date.parse(str(value));

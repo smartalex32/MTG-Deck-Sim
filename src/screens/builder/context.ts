@@ -18,7 +18,7 @@ export interface Actions {
   key: (id: string, event: React.KeyboardEvent<HTMLElement>) => void;
   categorize: (ids: readonly string[]) => void;
 }
-export interface Builder {
+interface Builder {
   deck: Deck; actions: Actions;
   /** Keys of the groups that are folded away. */
   collapsed: ReadonlySet<string>;

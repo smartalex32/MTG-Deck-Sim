@@ -1,4 +1,5 @@
 // Finished matchup runs, kept per deck in this browser.
+import { percent } from "../../format.ts";
 import { wilson, type MatchSummary } from "../../game/simulate.ts";
 
 export type Mode = "duel" | "pod";
@@ -29,10 +30,10 @@ export function saveRuns(deckId: string, runs: readonly Run[]): boolean {
   try { localStorage.setItem(KEY, JSON.stringify(store)); return true; } catch { return false; }
 }
 
-export interface Rate { readonly wins: number; readonly games: number; readonly rate: number; readonly low: number; readonly high: number }
+export interface Rate { readonly games: number; readonly rate: number; readonly low: number; readonly high: number }
 export function rateOf(wins: number, games: number): Rate {
   const [low, high] = wilson(wins, games);
-  return { wins, games, rate: games ? wins / games : 0, low, high };
+  return { games, rate: games ? wins / games : 0, low, high };
 }
 /**
  * The average over the matchups. Each counts the same, however many of its games were played,
@@ -49,8 +50,7 @@ export function overall(run: Run): Rate {
   const variance = mean(smooth.map(({ share, games }) => (share * (1 - share)) / games)) / played.length;
   const worth = (middle * (1 - middle)) / variance;
   const [low, high] = wilson(rate * worth, worth);
-  const total = (key: "wins" | "games") => played.reduce((sum, match) => sum + match[key], 0);
-  return { wins: total("wins"), games: total("games"), rate, low, high };
+  return { games: played.reduce((sum, match) => sum + match.games, 0), rate, low, high };
 }
 /**
  * What to change first, when the mana let the deck down often enough to matter. The limits sit above
@@ -69,4 +69,3 @@ export function takeaway(run: Run): string | null {
   return worst ? `${worst.text} in ${percent(worst.rate)} of games. ${worst.fix}` : null;
 }
 export const matchKey = (match: Match) => match.opponents.map((deck) => deck.id).sort().join("+");
-export const percent = (share: number) => `${Math.round(share * 100)}%`;

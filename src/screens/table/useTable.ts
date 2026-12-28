@@ -126,8 +126,16 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
     };
     const target = (targeting: Omit<Targeting, "picked">) => {
       set({ targeting: { ...targeting, picked: [] }, armed: null, selected: NOTHING });
+      const { view: now, focus: watched, ui: { overview } } = latest.current;
+      const { fits } = targeting.plan;
+      const near = (seat: Seat) => fits({ kind: "seat", seat }) || now.players[seat].battlefield.some((id) => fits({ kind: "card", id }));
+      // Nothing to choose in sight: turn to the first board that has something.
+      if (!overview && !near(watched) && !near(home) && !now.stack.some((item) => fits({ kind: "stack", id: item.id }))) {
+        const seat = now.players.find((player) => near(player.seat))?.seat;
+        if (seat !== undefined) set({ pinned: seat });
+        else if (!targeting.plan.graveyard) set({ targeting: { ...targeting, picked: [], title: `${targeting.title}. Nothing in play fits` } });
+      }
       if (!targeting.plan.graveyard) return;
-      const { view: now } = latest.current;
       const cards = now.players.flatMap((player) => player.graveyard).filter((id) => targeting.plan.fits({ kind: "card", id }));
       if (cards.length) set({ dialog: { kind: "pick", title: targeting.title, cards, count: 1, label: targeting.verb, run: (ids) => { set({ targeting: null }); targeting.finish(ids.map((id) => ({ kind: "card", id }))); } } });
     };
@@ -144,7 +152,10 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (options.face === undefined && faces.length > 1) return set({ dialog: { kind: "face", card: id, faces, pick: (face) => play(id, { ...options, face }) } });
       const face = options.face ?? faces[0];
       if (face === undefined) return void toast("This card can't be cast. Drag it to the board to put it there", { tone: "bad" });
-      if (lands.includes(face)) return void act({ type: "playLand", card: id, face });
+      if (lands.includes(face)) {
+        const run = () => void act({ type: "playLand", card: id, face });
+        return now.players[seat].landsPlayed > 0 && !options.free ? void toast("You already played a land this turn", { action: { label: "Play anyway", run } }) : run();
+      }
       const { name } = def.faces[face];
       const canPay = (x: number) => { const cost = castCost(now, card, face, x); return cost !== null && payment(now.players[seat], cost, manaSources(now, seat)) !== null; };
       if (/\{X\}/.test(costText(now, card, face) ?? "") && options.x === undefined) {
@@ -269,7 +280,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
     };
     const undo = async () => { const result = await room.undo(); if (!result.ok) toast(result.error, { tone: "bad" }); };
     return { act, giveUp, target, play, activate, openMenu, tapForMana, pickTarget, attackWith, attackAll, aimNow, block, chooseBlocker, toggleSelected, inspect, cancel, undo };
-  }, [room, set]);
+  }, [room, set, home]);
 
   const host: HostOps | undefined = room.host;
   return { room, snapshot, view, me, home, focus, role, ui, set, host, latest, ...intents };

@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from "react";
 
-export interface DragItem { readonly image: string; readonly count: number }
+interface DragItem { readonly image: string; readonly count: number }
 const HOLD_MS = 320;
 const TOP = 170;
 const BOTTOM = 190;

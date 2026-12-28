@@ -74,6 +74,8 @@ export interface StackItem {
   targets: TargetRef[];
   /** Value chosen for X. */
   readonly x?: number;
+  /** Spell: where it was cast from. */
+  readonly from?: Zone;
   /** Ability: what its source was, in case it left. */
   readonly defId?: string;
   readonly face?: number;
@@ -161,6 +163,8 @@ export interface ResolvedItem {
   readonly x: number;
   /** Actions this player has taken since. */
   done: number;
+  /** The table already carried out everything it says. */
+  applied?: boolean;
 }
 
 export interface GameState {
@@ -173,6 +177,9 @@ export interface GameState {
   revision: number;
   turn: number;
   active: Seat; // giant teams: first seat of the active team
+  /** Times around the table, counted from `first`, who took the first turn. Missing in games saved before it was kept. */
+  round?: number;
+  first?: Seat;
   phase: Phase;
   combatStep: CombatStep | null;
   /** Defending seats that finished declaring blocks. */
@@ -217,7 +224,7 @@ export type Action =
   | { type: "tap"; cards: CardId[]; tapped: boolean }
   | { type: "tapForMana"; card: CardId; color: ManaKind }
   | { type: "untapAll" }
-  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat }
+  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat; /** battlefield only: the side that is up */ face?: number }
   | { type: "reorder"; card: CardId; index: number } // own hand, or own battlefield row
   | { type: "counters"; card: CardId; name: string; delta: number }
   | { type: "damageCard"; card: CardId; amount: number }

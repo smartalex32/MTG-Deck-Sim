@@ -6,7 +6,8 @@ import type { LobbySeat, Result, RoomClient, RoomSnapshot } from "../../net/inde
 import { Button, Dialog, toast, type MenuEntry } from "../../ui/index.tsx";
 import { allDecks, coverFace, kindOf, loadGameDeck, pickRandom, RANDOM, useDecks, useNamedArt, type DeckKind } from "../shared/decks.ts";
 import { DeckPicker } from "../shared/DeckPicker.tsx";
-import { copy, LobbySide } from "./LobbySide.tsx";
+import { copyText } from "../shared/output.ts";
+import { LobbySide } from "./LobbySide.tsx";
 import { RulesDialog } from "./RulesDialog.tsx";
 import { SeatMap, type SeatFace } from "./SeatMap.tsx";
 import { botName, leaveTable, modeKind, oddDeck, readSetup, writeSetup } from "./setup.ts";
@@ -79,7 +80,7 @@ export function Lobby({ room, snapshot }: { room: RoomClient; snapshot: RoomSnap
       seat.kind === "open" && { label: me === null ? "Sit here" : "Move here", onSelect: () => void room.claimSeat(seat.index).then(say) },
       host && seat.kind === "open" && { label: "Add a bot", icon: <Bot />, onSelect: () => setPicking({ seat: seat.index, bot: true }) },
       seat.index === me && { label: seat.deckName ? "Change deck" : "Choose deck", onSelect: () => setPicking({ seat: seat.index, bot: false }) },
-      seat.index === me && recovery !== null && { label: "Copy link for my other device", icon: <KeyRound />, onSelect: () => void copy(recovery, "Private link copied. Anyone who opens it takes your seat.") },
+      seat.index === me && recovery !== null && { label: "Copy link for my other device", icon: <KeyRound />, onSelect: () => void copyText(recovery, "Private link copied. Anyone who opens it takes your seat.") },
       seat.index === me && !host && { label: "Leave seat", onSelect: () => void room.leaveSeat().then(say) },
       host && seat.kind === "bot" && { label: "Change deck", onSelect: () => setPicking({ seat: seat.index, bot: true }) },
       host && seat.kind !== "open" && seat.index !== me && { label: seat.kind === "bot" ? "Remove bot" : `Remove ${seat.name}`, danger: true, onSelect: () => void say(host.kick(seat.index)) },

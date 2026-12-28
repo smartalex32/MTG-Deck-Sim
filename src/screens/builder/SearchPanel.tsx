@@ -15,7 +15,7 @@ import { buildQuery, countFilters, NO_FILTERS, ORDERS, searchFix, type Filters }
 interface Results { cards: readonly CardData[]; total: number; page: number; more: boolean; busy: boolean; error: string | null; /** Trying again can't help, the search itself has to change. */ unreadable?: boolean; warnings: readonly string[] }
 const EMPTY: Results = { cards: [], total: 0, page: 0, more: false, busy: true, error: null, warnings: [] };
 
-export function useDebounced<T>(value: T, ms: number): T {
+function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => { const timer = setTimeout(() => setSettled(value), ms); return () => clearTimeout(timer); }, [value, ms]);
   return settled;

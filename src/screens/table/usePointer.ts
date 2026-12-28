@@ -1,7 +1,7 @@
 // All pointer work happens here, once for the whole table: click, drag, lasso, long press and right-click.
 import { useEffect, useRef, type RefObject } from "react";
 import { cardElement, releasedAt } from "./motion.ts";
-import { hovered } from "./signals.ts";
+import { hovered, mouse, underMouse } from "./signals.ts";
 import { livingOpponents } from "../../game/presets.ts";
 import { isType } from "../../game/text.ts";
 import { manaChoices } from "../../game/mana.ts";
@@ -61,7 +61,9 @@ export function clickStack(table: TableApi, id: string) {
 }
 
 export function clickSeat(table: TableApi, seat: Seat) {
-  if (table.ui.targeting) return table.pickTarget({ kind: "seat", seat });
+  const { targeting } = table.ui;
+  if (targeting?.plan.fits({ kind: "seat", seat })) return table.pickTarget({ kind: "seat", seat });
+  if (targeting) return table.set({ overview: false, ...(seat !== table.home && { pinned: seat }) }); // look for the target on their board
   const attacked = table.role === "attack" && livingOpponents(table.view, table.me!).includes(seat);
   if (attacked) table.set({ aim: { kind: "seat", seat } });
   if (table.ui.overview) return attacked ? undefined : table.set({ overview: false, ...(seat !== table.home && { pinned: seat }) });
@@ -105,6 +107,7 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
     let press: { x: number; y: number; target: Element; ids: CardId[]; touch: boolean; timer: number } | null = null;
     let drag: Drag | null = null;
     let hoverTimer = 0;
+    let resting: CardId | null = null; // card the mouse is on, shown or not
 
     const stop = () => {
       if (press) clearTimeout(press.timer);
@@ -154,6 +157,7 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
 
     const move = (event: PointerEvent) => {
       if (!press) return;
+      if (!press.touch && !event.buttons) return stop(); // let go outside the window
       if (!drag) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
         clearTimeout(press.timer);
@@ -212,8 +216,10 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
         else if (seat !== null) addEventListener("pointerup", () => setTimeout(() => openSeatMenu(seat, event.clientX, event.clientY)), { once: true });
       };
       press = { x: event.clientX, y: event.clientY, target, ids, touch, timer: touch ? window.setTimeout(held, PRESS_MS) : 0 };
-      clearTimeout(hoverTimer);
-      hovered.set(null);
+      hide();
+      resting = ids[0] ?? null;
+      mouse.x = event.clientX;
+      mouse.y = event.clientY;
       addEventListener("pointermove", move);
       addEventListener("pointerup", up);
       addEventListener("pointercancel", stop);
@@ -225,7 +231,7 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
       if (target.closest("input, textarea, dialog")) return;
       event.preventDefault();
       stop();
-      hovered.set(null);
+      hide();
       const table = now.current;
       const ids = idsOf(target);
       const seat = seatOf(target);
@@ -236,20 +242,25 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
     };
 
     const over = (event: PointerEvent) => {
-      if (event.pointerType !== "mouse" || press) return;
+      if (event.pointerType !== "mouse" || press || (event.clientX === mouse.x && event.clientY === mouse.y)) return;
+      mouse.x = event.clientX;
+      mouse.y = event.clientY;
       const element = (event.target as Element).closest<HTMLElement>("[data-ids]");
-      if (element && hovered.get()?.id === idsOf(element)[0]) return;
-      clearTimeout(hoverTimer);
       // Hand cards grow by themselves.
-      if (!element || element.dataset.handCard) return hovered.set(null);
-      const show = () => { if (element.isConnected) hovered.set({ id: idsOf(element)[0], rect: element.getBoundingClientRect() }); };
+      const id = element && !element.dataset.handCard ? idsOf(element)[0] : null;
+      if (id === resting) return;
+      resting = id;
+      clearTimeout(hoverTimer);
+      if (!id) return hovered.set(null);
+      const show = () => { if (underMouse(id)) hovered.set({ id, rect: element!.getBoundingClientRect() }); };
       if (hovered.get() && !now.current.ui.targeting) show(); else hoverTimer = window.setTimeout(show, now.current.ui.targeting || now.current.role ? AIM_MS : HOVER_MS);
     };
-    const leave = () => { clearTimeout(hoverTimer); hovered.set(null); };
+    const hide = () => { clearTimeout(hoverTimer); hovered.set(null); };
+    const leave = () => { resting = null; hide(); };
 
     root.addEventListener("pointerdown", down);
     root.addEventListener("contextmenu", context);
-    root.addEventListener("pointerover", over);
+    root.addEventListener("pointermove", over);
     root.addEventListener("pointerleave", leave);
     // Keyboard users get the large card too.
     const focus = (event: FocusEvent) => {
@@ -263,12 +274,24 @@ export function usePointer(table: TableApi, rootRef: RefObject<HTMLElement | nul
       leave();
       root.removeEventListener("pointerdown", down);
       root.removeEventListener("contextmenu", context);
-      root.removeEventListener("pointerover", over);
+      root.removeEventListener("pointermove", over);
       root.removeEventListener("pointerleave", leave);
       root.removeEventListener("focusin", focus);
       root.removeEventListener("focusout", leave);
     };
   }, [rootRef, layerRef]);
+
+  // The large card goes once the game moves on, something opens, or its card slides away from the mouse.
+  const { view, ui: { dialog, menu } } = table;
+  useEffect(() => hovered.set(null), [view.turn, view.outcome, view.searching, dialog, menu]);
+  useEffect(() => {
+    const check = () => {
+      const id = hovered.get()?.id;
+      if (id && !underMouse(id) && !document.activeElement?.matches(`[data-ids~="${id}"]:focus-visible`)) hovered.set(null);
+    };
+    const timer = setTimeout(check, 300); // after the board has settled
+    return () => clearTimeout(timer);
+  }, [view]);
 }
 
 /** A gently bent arrow between two points. */

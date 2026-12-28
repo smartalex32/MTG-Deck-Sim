@@ -1,17 +1,17 @@
 import type { Board, Deck, DeckEntry } from "./types.ts";
 
-export interface DiffLine {
+interface DiffLine {
   readonly name: string;
   readonly board: Board;
   readonly qty: number;
 }
-export interface DiffChange {
+interface DiffChange {
   readonly name: string;
   readonly board: Board;
   /** What changed, e.g. "1 to 4", "moved from main", "printing". */
   readonly what: string;
 }
-export interface DeckDiff {
+interface DeckDiff {
   readonly added: readonly DiffLine[];
   readonly removed: readonly DiffLine[];
   readonly changed: readonly DiffChange[];

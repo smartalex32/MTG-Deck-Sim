@@ -6,6 +6,7 @@ import { cardStore } from "../../cards/store.ts";
 import type { BracketEstimate } from "../../deck/bracket.ts";
 import { FORMATS, type DeckIssue } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
+import { coverEntry } from "../../deck/model.ts";
 import type { DeckStats } from "../../deck/stats.ts";
 import type { Deck, FormatId } from "../../deck/types.ts";
 import { Button, MenuButton, useMedia } from "../../ui/index.tsx";
@@ -17,8 +18,8 @@ import type { Edit } from "./useDeckEditor.ts";
 
 export type DialogName = "export" | "history" | "compare" | "details" | "text" | "import" | "hand" | "category" | "view";
 
-export const coverArt = (deck: Deck) => {
-  const entry = deck.entries.find((item) => item.id === deck.coverEntryId) ?? deck.entries.find((item) => item.board === "commander") ?? deck.entries[0];
+const coverArt = (deck: Deck) => {
+  const entry = coverEntry(deck);
   return entry && cardStore.lookup(entry)?.faces[0].art;
 };
 

@@ -105,7 +105,7 @@ function stateShape(players: number): Record<string, Check> {
   };
   const item: ShapeOf<StackItem> = {
     id: any, kind: oneOf("spell", "ability"), controller: seat, cardId: orNull(any), text: any, targets: list(has({ kind: oneOf("card", "seat", "stack") }), 100),
-    x: opt(number), defId: opt(any), face: opt(total), holds: seats, oks: seats,
+    x: opt(number), from: opt(any), defId: opt(any), face: opt(total), holds: seats, oks: seats,
   };
   const request: ShapeOf<ConsentRequest> = { id: any, from: seat, to: seat, summary: any, action: has({ type: any }) };
   const entry: ShapeOf<LogEntry> = {
@@ -117,7 +117,7 @@ function stateShape(players: number): Record<string, Check> {
     combatStep: orNull(oneOf("attackers", "blockers", "damage")), blocksDone: seats, players: list(has(player), players), cards: each(has(card)),
     // Tokens get longer ids than the cards people bring.
     defs: each(has({ ...cardDef, id: any, oracleId: any })), stack: list(has(item), 10_000), requests: list(has(request), 1_000), log: list(has(entry), 100_000),
-    outcome, decided: outcome, searching: orNull(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any }))), drawnTurn: opt(number), rng: number,
+    outcome, decided: outcome, searching: orNull(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any, applied: opt(bool) }))), drawnTurn: opt(number), round: opt(total), first: opt(seat), rng: number,
   };
   return state;
 }

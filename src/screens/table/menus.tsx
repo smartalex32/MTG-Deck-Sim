@@ -7,6 +7,7 @@ import { livingOpponents } from "../../game/presets.ts";
 import { defOf, publicName } from "../../game/table.ts";
 import { isType } from "../../game/text.ts";
 import type { Action, CardId, Seat, Zone } from "../../game/types.ts";
+import { plural } from "../../format.ts";
 import { Mana, RulesText, toast, type MenuEntry } from "../../ui/index.tsx";
 import { abilitiesOf, MANA_NAMES, type TableApi } from "./useTable.ts";
 
@@ -133,7 +134,7 @@ export function libraryMenu(table: TableApi): MenuEntry[] {
   const size = view.players[me!].libraryCount;
   const ask = (title: string, start: number, label: (n: number) => string, run: (n: number) => void) => () => set({ dialog: { kind: "number", title, min: 1, max: Math.min(99, Math.max(1, size)), start, label, run } });
   return [
-    { heading: `Library, ${size} ${size === 1 ? "card" : "cards"}` },
+    { heading: `Library, ${plural(size, "card")}` },
     { label: "Draw a card", icon: <Plus />, end: <kbd>C</kbd>, onSelect: () => void act({ type: "draw", count: 1 }) },
     { label: "Draw several", icon: <Plus />, onSelect: ask("Draw cards", 2, (n) => `Draw ${n}`, (count) => void act({ type: "draw", count })) },
     { label: "Search", icon: <Search />, onSelect: () => void act({ type: "search", open: true }) },

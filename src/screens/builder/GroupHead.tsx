@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { cardStore } from "../../cards/store.ts";
 import { removeCategory, renameCategory, updateCategory } from "../../deck/model.ts";
 import type { CategoryDef, Deck } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 import { MenuButton } from "../../ui/index.tsx";
 import { useBuilder } from "./context.ts";
 import { isType, moveCategory, ownTypes } from "./edits.ts";
@@ -63,5 +64,5 @@ export function GroupBody({ group, children }: { group: Group; children: ReactNo
   const { collapsed, onCollapse } = useBuilder();
   if (!group.items.length) return <p className="db-hint small">Drag cards here</p>;
   if (!collapsed.has(groupKey(group))) return children;
-  return <button type="button" className="db-hint small" aria-expanded={false} onClick={() => onCollapse(groupKey(group))}>Show {group.count} card{group.count === 1 ? "" : "s"}</button>;
+  return <button type="button" className="db-hint small" aria-expanded={false} onClick={() => onCollapse(groupKey(group))}>Show {plural(group.count, "card")}</button>;
 }

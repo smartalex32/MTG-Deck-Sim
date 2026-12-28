@@ -18,6 +18,12 @@ const EASE = "cubic-bezier(0.23, 1, 0.32, 1)";
 /** Where the pointer let go of a dragged card, so it flies on from there. */
 export const releasedAt = new Map<CardId, DOMRect>();
 
+/** The main button shakes its head at a press it does not take. */
+export function refuse() {
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  document.querySelector(".tb-main")?.animate(calm ? [{ opacity: 1 }, { opacity: 0.5 }, { opacity: 1 }] : [0, -5, 5, -3, 0].map((x) => ({ translate: `${x}px 0` })), 200);
+}
+
 export const cardElement = (root: ParentNode, id: CardId) => root.querySelector<HTMLElement>(`[data-ids~="${id}"]`);
 export const seatElement = (root: ParentNode, seat: Seat) => root.querySelector<HTMLElement>(`[data-face="${seat}"]`) ?? root.querySelector<HTMLElement>(`[data-seat="${seat}"]`);
 export const targetElement = (root: ParentNode, target: AttackTarget) => (target.kind === "seat" ? seatElement(root, target.seat) : cardElement(root, target.id));

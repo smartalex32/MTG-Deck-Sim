@@ -326,10 +326,176 @@ Deck
 15 Swamp`,
   },
   {
+    id: "starter-tokens",
+    name: "Banner Charge",
+    format: "commander",
+    description: "Red-white. Fill the board with soldiers and tokens, then make them all bigger at once.",
+    list: `Commander
+1 Neyali, Suns' Vanguard
+
+Deck
+1 Adanto Vanguard
+1 Thraben Inspector
+1 Precinct Captain
+1 Seasoned Hallowblade
+1 Leonin Vanguard
+1 Goblin Instigator
+1 Young Pyromancer
+1 Blade Splicer
+1 Benalish Marshal
+1 Brimaz, King of Oreskos
+1 Mentor of the Meek
+1 Attended Knight
+1 Goblin Rabblemaster
+1 Legion Warboss
+1 Imperial Recruiter
+1 Hero of Bladehold
+1 Leonin Warleader
+1 Hanweir Garrison
+1 Emeria Angel
+1 Pia and Kiran Nalaar
+1 Hellrider
+1 Regal Caracal
+1 Cloudgoat Ranger
+1 Siege-Gang Commander
+1 Angel of Invention
+1 Captain of the Watch
+1 Geist-Honored Monk
+1 Darien, King of Kjeldor
+1 Aurelia, the Warleader
+1 Sun Titan
+1 Elspeth, Sun's Champion
+1 Raise the Alarm
+1 Dragon Fodder
+1 Krenko's Command
+1 Hordeling Outburst
+1 Spectral Procession
+1 Battle Screech
+1 Increasing Devotion
+1 Captain's Call
+1 Heroic Reinforcements
+1 Secure the Wastes
+1 Glorious Anthem
+1 Intangible Virtue
+1 Dictate of Heliod
+1 Cathars' Crusade
+1 Always Watching
+1 Shared Animosity
+1 Impact Tremors
+1 Swords to Plowshares
+1 Path to Exile
+1 Lightning Helix
+1 Boros Charm
+1 Oblivion Ring
+1 Banishing Light
+1 Wear // Tear
+1 Skullclamp
+1 Hanged Executioner
+1 Sol Ring
+1 Arcane Signet
+1 Boros Signet
+1 Talisman of Conviction
+1 Mind Stone
+1 Command Tower
+1 Clifftop Retreat
+1 Wind-Scarred Crag
+1 Battlefield Forge
+1 Boros Garrison
+1 Furycalm Snarl
+1 Windbrisk Heights
+1 Castle Ardenvale
+1 Evolving Wilds
+16 Plains
+12 Mountain`,
+  },
+  {
+    id: "starter-zombies",
+    name: "Midnight Horde",
+    format: "commander",
+    description: "Blue-black. Zombies that strengthen each other, with removal to clear the way.",
+    list: `Commander
+1 Wilhelt, the Rotcleaver
+
+Deck
+1 Gravecrawler
+1 Noxious Ghoul
+1 Cryptbreaker
+1 Champion of the Perished
+1 Dread Wanderer
+1 Undead Augur
+1 Lord of the Accursed
+1 Death Baron
+1 Diregraf Captain
+1 Undead Warchief
+1 Cemetery Reaper
+1 Lord of the Undead
+1 Zombie Master
+1 Relentless Dead
+1 Graveyard Marshal
+1 Metallic Mimic
+1 Adaptive Automaton
+1 Headless Rider
+1 Plague Belcher
+1 Mikaeus, the Unhallowed
+1 Risen Executioner
+1 Tomb Tyrant
+1 Geralf's Messenger
+1 Hordewing Skaab
+1 Overseer of the Damned
+1 Ghoulcaller Gisa
+1 Gisa and Geralf
+1 Skinrender
+1 Accursed Marauder
+1 Fleshbag Marauder
+1 Noosegraf Mob
+1 Grave Titan
+1 Gray Merchant of Asphodel
+1 Josu Vess, Lich Knight
+1 Sidisi, Undead Vizier
+1 The Scarab God
+1 Massacre Wurm
+1 Death-Priest of Myrkul
+1 Liliana's Mastery
+1 Graf Harvest
+1 Gleaming Overseer
+1 Geralf's Mindcrusher
+1 Damnation
+1 Vanquisher's Banner
+1 Murder
+1 Go for the Throat
+1 Hero's Downfall
+1 Infernal Grasp
+1 Feed the Swarm
+1 Counterspell
+1 Diregraf Colossus
+1 Night's Whisper
+1 Read the Bones
+1 Sign in Blood
+1 Moan of the Unhallowed
+1 Ravenous Chupacabra
+1 Liliana, Dreadhorde General
+1 Sol Ring
+1 Arcane Signet
+1 Dimir Signet
+1 Talisman of Dominance
+1 Mind Stone
+1 Command Tower
+1 Drowned Catacomb
+1 Dismal Backwater
+1 Sunken Hollow
+1 Choked Estuary
+1 Dimir Aqueduct
+1 Unholy Grotto
+1 Evolving Wilds
+1 Path of Ancestry
+19 Swamp
+9 Island`,
+  },
+  {
     id: "starter-red-aggro",
     name: "Red Rush",
     format: "pioneer",
-    description: "60 cards, mono-red. Cheap creatures and burn that end games fast.",
+    description: "Mono-red. Cheap creatures and burn that end games fast.",
     list: `Deck
 4 Monastery Swiftspear
 4 Ash Zealot
@@ -353,7 +519,7 @@ Sideboard
     id: "starter-green-stompy",
     name: "Green Giants",
     format: "pioneer",
-    description: "60 cards, mono-green. Mana elves into oversized creatures.",
+    description: "Mono-green. Mana elves into oversized creatures.",
     list: `Deck
 4 Llanowar Elves
 4 Elvish Mystic

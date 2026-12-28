@@ -17,7 +17,7 @@ export interface Table
 }
 
 /** Any face-down card on the table is a nameless 2/2 creature. */
-export const FACE_DOWN: CardFace = {
+const FACE_DOWN: CardFace = {
   name: "Face-down card", manaCost: "", typeLine: "Creature", oracleText: "", power: "2", toughness: "2", image: "", imageSmall: "", art: "",
 };
 

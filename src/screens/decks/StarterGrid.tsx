@@ -13,7 +13,7 @@ export function StarterGrid() {
   useStarterArt();
   const start = async (starter: StarterDeck) => { setBusy(starter.id); await addStarter(starter); setBusy(null); };
   return (
-    <ul className="dk-grid dk-starters">{STARTER_DECKS.map((starter) => {
+    <ul className="dk-grid">{STARTER_DECKS.map((starter) => {
       const card = cardStore.getByName(starterFace(starter));
       return (
         <li key={starter.id} className="dk-cover"><button type="button" disabled={busy !== null} aria-busy={busy === starter.id} onClick={() => void start(starter)}>

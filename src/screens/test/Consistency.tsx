@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
+import { percent } from "../../format.ts";
 import type { GoldfishReport } from "../../game/simulate.ts";
 import { Button } from "../../ui/index.tsx";
 import { loadGameDeck, type DeckInfo } from "../shared/decks.ts";
 import { Columns } from "./charts.tsx";
-import { percent } from "./history.ts";
 import { newSeed, simulate } from "./sim.ts";
 
 const RUNS = 500;

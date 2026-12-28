@@ -1,5 +1,6 @@
 import { primaryType, PRIMARY_TYPES, ROLES, rolesOf } from "../../cards/classify.ts";
 import type { CardData } from "../../cards/types.ts";
+import { COLOR_NAMES, COLORS } from "../../cards/types.ts";
 import type { Board, CardLookup, CategoryDef, Deck, DeckEntry } from "../../deck/types.ts";
 import type { Settings } from "../../app/settings.ts";
 import { autoCategory, entryPrice, isType, sameName } from "./edits.ts";
@@ -22,8 +23,7 @@ export interface Group {
   readonly tagged?: number;
 }
 
-const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green" } as const;
-const COLOR_ORDER = [...Object.values(COLOR_NAMES), "Multicolor", "Colorless", "Lands"];
+const COLOR_ORDER = [...COLORS.map((color) => COLOR_NAMES[color]), "Multicolor", "Colorless", "Lands"];
 const RARITIES = ["mythic", "rare", "uncommon", "common", "special", "bonus"];
 const RARITY_ORDER = RARITIES.map((rarity) => rarity[0].toUpperCase() + rarity.slice(1));
 const sum = (items: readonly Item[]) => items.reduce((total, { entry }) => total + entry.qty, 0);
@@ -62,7 +62,7 @@ function groupRank(name: string, by: GroupBy, own: readonly CategoryDef[]): numb
   return 0;
 }
 
-export function sortItems(items: readonly Item[], by: SortBy, down: boolean, currency: Settings["currency"]): Item[] {
+function sortItems(items: readonly Item[], by: SortBy, down: boolean, currency: Settings["currency"]): Item[] {
   const value = ({ entry, card }: Item): number | string => {
     switch (by) {
       case "name": return entry.name;

@@ -13,7 +13,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 
 ## Next
 
-- Try multiplayer across real networks, phones, Safari and Firefox. So far it has only been checked between browsers on one computer.
+- Try multiplayer across real networks and devices, and with Safari and Firefox as organizer. So far Chrome and simulated iPhone Safari have connected on one computer.
 - A relay server for networks that block direct connections. This needs a paid or self-hosted service.
 - More card text recognized at the table: cost reductions, kicker, convoke and similar.
 - Bots that understand more combos and board states

@@ -60,15 +60,20 @@ export function Actions({ step, prompts, lead, brief }: { step: Step | null; pro
   const all = role === "attack" && !ui.targeting ? attackAllLabel(table) : null;
   // With one defender there is nothing to aim, so phones keep it beside the main button.
   const inline = brief && all !== null && attackTargets(view, me!).length < 2;
+  const plan = all !== null && !inline && !step?.ask;
+  const question = step?.ask ? <p className="tb-ask" role="alert">{step.ask}</p>
+    : step && lead && <div className="tb-stepfor"><p className="truncate">{lead.card}</p>{!brief && lead.text && <p className="tb-steptext"><RulesText text={lead.text} /></p>}</div>;
   return (
     <div className="tb-actions">
-      <div className="tb-prompts scroll">
-        {prompts.map((prompt) => <PromptRow key={prompt.key} prompt={prompt} brief={brief} />)}
-      </div>
-      {all && !inline && <AttackPlan label={all} />}
+      {(prompts.length > 0 || plan || question) && (
+        <div className="tb-asks">
+          {prompts.length > 0 && <div className="tb-prompts scroll">{prompts.map((prompt) => <PromptRow key={prompt.key} prompt={prompt} brief={brief} />)}</div>}
+          {plan && <AttackPlan label={all} />}
+          {question}
+        </div>
+      )}
       {step && (
         <div className="tb-step">
-          {step.ask ? <p className="tb-ask" role="alert">{step.ask}</p> : lead && <div className="tb-stepfor"><p className="truncate">{lead.card}</p>{!brief && lead.text && <p className="tb-steptext"><RulesText text={lead.text} /></p>}</div>}
           {inline && <Button className="tb-alt" onClick={table.attackAll}>{all}</Button>}
           {step.alts?.map((alt) => <Button key={alt.label} className="tb-alt" onClick={alt.run}>{alt.label}</Button>)}
           {step.run

@@ -79,7 +79,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
   };
 
   return (
-    <div className="ts-matchups">
+    <div>
       <section aria-label="Opponents">
         <ul className="ts-field">
           {chosen.map((opponent) => (

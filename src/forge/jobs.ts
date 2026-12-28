@@ -1,4 +1,4 @@
-// Local Forge job manager for the Lab: validates run requests from the browser,
+// Local Forge job manager: validates run requests from the browser,
 // writes their decks into a fresh run folder, and runs one Forge matchup at a time.
 // Forge stays an external process (ADR 0001); this only orchestrates the existing runner.
 
@@ -9,13 +9,13 @@ import { basename, join } from "node:path";
 import { runSimulation, type SimulationOptions } from "./simulation.ts";
 import type { SimulationReport } from "./types.ts";
 
-export const MAX_GAMES_PER_RUN = 100;
+const MAX_GAMES_PER_RUN = 100;
 const MAX_DECK_BYTES = 64 * 1024;
 const MAX_NAME_LENGTH = 80;
 /** Games per Forge JVM; keeps one slow game from costing the whole run. */
 const BATCH_SIZE = 5;
 
-export interface ForgeLabConfig {
+interface ForgeLabConfig {
   readonly forgeJar: string | null;
   readonly java: string;
   readonly runsDirectory: string;
@@ -28,12 +28,12 @@ export interface ForgeLabStatus {
   readonly problems: readonly string[];
 }
 
-export interface RunDeckInput {
+interface RunDeckInput {
   readonly name: string;
   readonly dck: string;
 }
 
-export interface RunRequest {
+interface RunRequest {
   readonly primary: RunDeckInput;
   readonly opponent: RunDeckInput;
   readonly games: number;

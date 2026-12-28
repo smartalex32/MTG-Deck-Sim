@@ -21,7 +21,7 @@ function lifeAfter(view: GameView, seat: Seat, preview: CombatPreview | null): n
   return lost || gained ? view.players[seat].life - lost + gained : null;
 }
 
-export function Avatar({ view, seat }: { view: GameView; seat: Seat }) {
+function Avatar({ view, seat }: { view: GameView; seat: Seat }) {
   const art = coverArt(view, seat);
   return <span className="tb-avatar">{art ? <img src={art} alt="" draggable={false} /> : <span aria-hidden>{view.players[seat].name.slice(0, 1).toUpperCase()}</span>}</span>;
 }
@@ -106,7 +106,7 @@ export function PlayerPanel({ seat, far = false, preview }: { seat: Seat; far?: 
   );
 }
 
-export const SeatTile = memo(function SeatTile({ view, seat, home, watched, legal, preview, aimed }: { view: GameView; seat: Seat; home: Seat; watched: boolean; legal: boolean; preview: CombatPreview | null; aimed: boolean }) {
+export const SeatTile = memo(function SeatTile({ view, seat, home, watched, legal, holds, preview, aimed }: { view: GameView; seat: Seat; home: Seat; watched: boolean; legal: boolean; /** Something on this board can be chosen. */ holds: boolean; preview: CombatPreview | null; aimed: boolean }) {
   const player = view.players[seat];
   const cards = player.battlefield.map((id) => view.cards[id]);
   const lands = cards.filter((card) => isType(view, card, "land")).length;
@@ -116,7 +116,7 @@ export const SeatTile = memo(function SeatTile({ view, seat, home, watched, lega
   const note = status(view, seat);
   const relation = view.preset === "pinnacle" && opponentsOf(view, home).includes(seat) ? "Your opponent" : player.team !== null ? (player.team === view.players[home].team ? "Your team" : `Team ${TEAM_NAMES[player.team]}`) : null;
   return (
-    <div className={`tb-tile ${active ? "active" : ""} ${watched ? "watched" : ""} ${legal ? "can" : ""} ${aimed ? "aimed" : ""} ${player.eliminated ? "out" : ""}`} data-seat={seat} role="button" tabIndex={0} aria-pressed={watched}
+    <div className={`tb-tile ${active ? "active" : ""} ${watched ? "watched" : ""} ${legal ? "can" : ""} ${holds ? "holds" : ""} ${aimed ? "aimed" : ""} ${player.eliminated ? "out" : ""}`} data-seat={seat} role="button" tabIndex={0} aria-pressed={watched}
       aria-label={`${player.name}${relation ? `, ${relation}` : ""}, ${player.life} life, ${player.handCount} cards in hand, ${creatures} creatures, ${lands} lands${active ? ", taking their turn" : ""}${note ? `, ${note}` : ""}`}>
       <Avatar view={view} seat={seat} />
       <span className="tb-tile-text">

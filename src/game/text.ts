@@ -4,7 +4,7 @@ import type { CardFace } from "../cards/types.ts";
 import { activeSeats, groupOf, opponentsOf } from "./presets.ts";
 import { battlefield, cardAt, defOf, faceOf, handSize, isNew } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
-import type { CardDef, CardId, Seat } from "./types.ts";
+import type { CardDef, CardId, Seat, StackItem } from "./types.ts";
 
 /* ---------- filters: "nonblack creature an opponent controls" ---------- */
 
@@ -146,11 +146,11 @@ const KEYWORDS = [
 const KEYWORD_START = new RegExp(`^(${KEYWORDS.join("|")})\\b`);
 const KEYWORD_ANYWHERE = new RegExp(`\\b(${KEYWORDS.join("|")})\\b`, "g");
 
-export type Moment = "upkeep" | "draw" | "combat" | "end" | "attack" | "cast" | "landfall" | "enters" | "dies";
+export type Moment = "upkeep" | "draw" | "combat" | "end" | "attack" | "block" | "cast" | "landfall" | "enters" | "dies" | "chapter";
 
 interface Trigger {
   readonly moment: Moment;
-  /** Lowercase text between "whenever" and the first comma. */
+  /** Lowercase text between "whenever" and the first comma. For a chapter: its numbers. */
   readonly event: string;
   /** Lowercase effect, ready for the effect reader. */
   readonly effect: string;
@@ -173,7 +173,7 @@ interface Boost {
   readonly blank: boolean;
 }
 
-export interface FaceInfo {
+interface FaceInfo {
   /** Lowercase, reminder text removed, the card's own name written as "~". */
   readonly text: string;
   readonly lines: readonly string[];
@@ -190,6 +190,8 @@ export interface FaceInfo {
   readonly attached: Boost | null;
   readonly statics: readonly (Boost & { readonly filter: CardFilter })[];
   readonly triggers: readonly Trigger[];
+  /** Last chapter of a Saga, 0 for everything else. */
+  readonly chapters: number;
 }
 
 const infoCache = new WeakMap<CardFace, FaceInfo>();
@@ -267,15 +269,16 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
   // Data without rules text still lists its keywords.
   if (def?.faces.length === 1) for (const keyword of def.keywords) if (!text.includes(keyword.toLowerCase())) keywords.add(keyword.toLowerCase());
 
+  const triggers = lines.flatMap((_, i) => (types.has("saga") ? readChapter(withChoices(lines, i), withChoices(printed, i)) : null) ?? readTriggers(withChoices(lines, i), withChoices(printed, i)));
   return {
-    text, lines, printed, types, keywords, protection, toxic,
+    text, lines, printed, types, keywords, protection, toxic, triggers,
     entersTapped: /(?:^|[.\n] ?)~ enters(?: the battlefield)? tapped(?=\.|$|\n| with | and )/.test(text),
     cantAttack: /(?:^|[.\n] ?)~ can't attack(?: or block)?(?=\.|$|\n)/.test(text) || (keywords.has("defender") && !text.includes("didn't have defender")),
     cantBlock: /(?:^|[.\n] ?)~ can't (?:attack or )?block(?=\.|$|\n)/.test(text) || keywords.has("decayed"),
     unblockable: /(?:^|[.\n] ?)~ can't be blocked(?=\.|$|\n)/.test(active.join("\n")),
     attached: readAttached(active),
     statics: readStatics(active),
-    triggers: lines.flatMap((line, i) => readTriggers(line, printed[i])),
+    chapters: Math.max(0, ...triggers.flatMap((trigger) => (trigger.moment === "chapter" ? trigger.event.split(" ").map(Number) : []))),
   };
 }
 
@@ -326,6 +329,21 @@ const STEP_EVENTS: readonly [Moment, RegExp][] = [
   ["upkeep", /\bupkeep$/], ["draw", /\bdraw step$/], ["combat", /\bcombat\b/], ["end", /\bend step$/],
 ];
 
+/** A line that ends in "choose one —" together with the choices below it. */
+function withChoices(lines: readonly string[], at: number): string {
+  let end = at + 1;
+  if (lines[at].endsWith("—")) while (lines[end]?.startsWith("•")) end++;
+  return lines.slice(at, end).join("\n");
+}
+
+const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
+export const CHAPTER = /^([ivx]+(?:, [ivx]+)*) — /i;
+
+function readChapter(line: string, text: string): Trigger[] | null {
+  const marks = text.match(CHAPTER)?.[1];
+  return marks ? [{ moment: "chapter", event: marks.split(", ").map((mark) => ROMAN.indexOf(mark) + 1).join(" "), effect: line.replace(CHAPTER, ""), text }] : null;
+}
+
 function readTriggers(line: string, text: string): Trigger[] {
   const comma = line.indexOf(", ");
   const head = line.match(/^(at the beginning of|when|whenever) /);
@@ -338,6 +356,7 @@ function readTriggers(line: string, text: string): Trigger[] {
     if (step) moments.push(step[0]);
   } else {
     if (/\battacks?\b/.test(event)) moments.push("attack");
+    if (/\bblocks?\b/.test(event)) moments.push("block");
     if (/\bcasts?\b/.test(event)) moments.push("cast");
     if (/\bdies\b|put into a graveyard from the battlefield/.test(event)) moments.push("dies");
     if (/\benters?\b/.test(event)) moments.push(/^(?:a|another|one or more) (?:nontoken )?lands?\b/.test(event) ? "landfall" : "enters");
@@ -416,13 +435,13 @@ function boostsOn(table: Table, card: TableCard): { boost: Boost; times: number 
   return out;
 }
 
-export interface PowerToughness {
+interface PowerToughness {
   /** Null when the printed "*" could not be worked out. */
   readonly power: number | null;
   readonly toughness: number | null;
 }
 
-export interface Restrictions {
+interface Restrictions {
   readonly cantAttack: boolean;
   readonly cantBlock: boolean;
   readonly staysTapped: boolean;
@@ -525,21 +544,25 @@ export interface Reminder {
   readonly controller: Seat;
   /** Lowercase effect part, for the effect reader. */
   readonly effect: string;
+  /** Who "that player" is: whose step it is, who cast the spell, whose permanent it was. */
+  readonly player?: Seat;
 }
 
 /**
  * Abilities on the table that probably trigger now. For "enters", "dies", "landfall"
- * and "cast", `subject` is the card it happened to.
+ * and "cast", `subject` is the card it happened to. For "chapter" it is the Saga.
  */
 export function triggers(table: Table, moment: Moment, subject?: CardId): Reminder[] {
   const top = table.stack[table.stack.length - 1];
   const subjectCard = cardAt(table, subject ?? (moment === "cast" ? top?.cardId : undefined));
+  const spell = moment === "cast" ? table.stack.find((item) => item.kind === "spell" && item.cardId === subjectCard?.id) : undefined;
+  const player = moment === "upkeep" || moment === "draw" || moment === "combat" || moment === "end" ? table.active : moment === "attack" || moment === "block" ? undefined : spell?.controller ?? subjectCard?.controller;
   const out: Reminder[] = [];
   const read = (card: TableCard) => {
     if (card.faceDown || card.phasedOut) return;
     for (const trigger of infoOf(table, card).triggers) {
-      if (trigger.moment === moment && happens(table, card, trigger, subjectCard)) {
-        out.push({ cardId: card.id, text: trigger.text, controller: card.controller, effect: trigger.effect });
+      if (trigger.moment === moment && happens(table, card, trigger, subjectCard, spell)) {
+        out.push({ cardId: card.id, text: trigger.text, controller: card.controller, effect: trigger.effect, player });
       }
     }
   };
@@ -548,7 +571,15 @@ export function triggers(table: Table, moment: Moment, subject?: CardId): Remind
   return out;
 }
 
-function happens(table: Table, card: TableCard, { moment, event }: Trigger, subject?: TableCard): boolean {
+const SPELL_FROM = /\bfrom (anywhere other than )?(?:(?:a|an opponent's|your|their) )?(hand|graveyard|exile|library|command zone)\b/;
+
+/** Whether a spell came from where "from a graveyard" asks for. Unknown counts as yes. */
+function castFrom(event: string, spell?: StackItem): boolean {
+  const m = event.match(SPELL_FROM);
+  return !m || !spell?.from || (spell.from === m[2].replace(" zone", "")) !== Boolean(m[1]);
+}
+
+function happens(table: Table, card: TableCard, { moment, event }: Trigger, subject?: TableCard, spell?: StackItem): boolean {
   const you = card.controller;
   switch (moment) {
     case "upkeep": case "draw": case "combat": case "end": {
@@ -559,8 +590,8 @@ function happens(table: Table, card: TableCard, { moment, event }: Trigger, subj
       return true;
     }
     case "cast": {
-      if (!subject) return false;
-      const m = event.match(/^(you|a player|any player|an opponent) casts? (.*?spells?)(?: |$)/);
+      if (!subject || !castFrom(event, spell)) return false;
+      const m = event.match(/^(you|a player|any player|an opponent) casts? (.*?spells?(?: with (?:mana value|power) \d+ or (?:less|greater))?)(?: |$)/);
       if (!m) return event.includes("~") && subject.id === card.id;
       if (subject.id === card.id) return false; // a permanent spell does not see itself being cast
       if (m[1] === "you" && subject.controller !== you) return false;
@@ -573,6 +604,11 @@ function happens(table: Table, card: TableCard, { moment, event }: Trigger, subj
       if (/^you attack/.test(event)) return attackers.some((c) => c.controller === you);
       return attackers.some((c) => isSubject(table, card, event.replace(/ (?:enters (?:or )?)?attacks?.*/, ""), c));
     }
+    case "block": {
+      const blockers = subject ? [subject] : battlefield(table).filter((c) => c.blocking);
+      return blockers.some((c) => isSubject(table, card, event.replace(/ (?:attacks? or )?blocks?\b.*/, ""), c));
+    }
+    case "chapter": return (!subject || subject.id === card.id) && event.split(" ").includes(String(card.counters.Lore ?? 0));
     default: {
       const phrase = event.replace(/ (?:enters?|dies|attacks|is put into|are put into)\b.*/, "") + (/under your control/.test(event) ? " you control" : "");
       return subject !== undefined && isSubject(table, card, phrase, subject);
@@ -590,5 +626,3 @@ function isSubject(table: Table, card: TableCard, phrase: string, subject: Table
   const filter = parseFilter(phrase);
   return filter !== null && matchesFilter(table, card.controller, subject, filter, card.id);
 }
-
-export { suggestedActions } from "./effects.ts";

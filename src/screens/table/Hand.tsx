@@ -6,7 +6,7 @@ import type { CardId, GameView, Seat } from "../../game/types.ts";
 import { CardImage, useSize } from "../../ui/index.tsx";
 import { readableFace } from "./faces.ts";
 import { RATIO } from "./model.ts";
-import { paying } from "./signals.ts";
+import { paying, underMouse } from "./signals.ts";
 
 /** Lights up the permanents that would pay for this card. */
 function showPayment(view: GameView, me: Seat, id: CardId | null) {
@@ -16,7 +16,7 @@ function showPayment(view: GameView, me: Seat, id: CardId | null) {
   paying.set(cost ? (payment(view.players[me], cost, manaSources(view, me))?.taps ?? []).map((tap) => tap.card).join(" ") : "");
 }
 
-export const Hand = memo(function Hand({ view, me, armed, flat }: { view: GameView; me: Seat; armed: CardId | null; flat: boolean }) {
+export const Hand = memo(function Hand({ view, me, armed, aiming, flat }: { view: GameView; me: Seat; armed: CardId | null; /** Being cast: waits for its target. */ aiming: CardId | null; flat: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const { width, height } = useSize(ref);
   const [over, setOver] = useState<CardId | null>(null);
@@ -26,13 +26,18 @@ export const Hand = memo(function Hand({ view, me, armed, flat }: { view: GameVi
   const w = flat ? Math.round(height / RATIO) : Math.max(84, Math.min(168, height * 1.02));
   const h = w * RATIO;
   const lifted = over && ids.includes(over) ? over : armed;
-  useEffect(() => showPayment(view, me, lifted), [view, me, lifted]);
+  useEffect(() => showPayment(view, me, lifted ?? aiming), [view, me, lifted, aiming]);
+  useEffect(() => setOver(null), [aiming]); // out of the way of the targets
   // When the focused card is played, the keyboard goes on with the one that took its place.
   const focusedAt = useRef(-1);
   useEffect(() => {
     const cards = ref.current?.querySelectorAll<HTMLElement>("[data-hand-card]");
     if (focusedAt.current >= 0 && document.activeElement === document.body && cards?.length) cards[Math.min(focusedAt.current, cards.length - 1)].focus();
+    // Cards moved up: the raised one may no longer be under the mouse.
+    const timer = setTimeout(() => setOver((id) => (id && !underMouse(id) && !document.activeElement?.matches(`[data-hand-card="${id}"]:focus-visible`) ? null : id)), 300);
+    return () => clearTimeout(timer);
   }, [ids.join()]);
+  useEffect(() => () => paying.set(""), []);
   const at = lifted ? ids.indexOf(lifted) : -1;
   // The commander stands apart from the hand.
   const gap = command.length && hand.length ? w * 0.3 : 0;
@@ -59,9 +64,9 @@ export const Hand = memo(function Hand({ view, me, armed, flat }: { view: GameVi
         const playable = isPlayable(view, me, id);
         const tax = commanderTax(card);
         return (
-          <div key={id} className={`tb-handcard ${playable ? "can" : ""} ${armed === id ? "armed" : ""} ${lifted === id ? "lifted" : ""}`} style={style(index, id)} data-ids={id} data-hand-card={id} role="button" tabIndex={0} aria-pressed={armed === id}
+          <div key={id} className={`tb-handcard ${playable ? "can" : ""} ${armed === id || aiming === id ? "armed" : ""} ${lifted === id ? "lifted" : ""}`} style={style(index, id)} data-ids={id} data-hand-card={id} role="button" tabIndex={0} aria-pressed={armed === id}
             aria-label={`${face?.name ?? "Card"}${card.zone === "command" ? ", commander" : ""}${playable ? ", playable" : ""}${tax ? `, ${tax} tax` : ""}`}
-            onPointerEnter={(event) => { if (event.pointerType === "mouse" && !event.buttons) setOver(id); }} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setOver(id); focusedAt.current = index; } }} onBlur={() => { setOver(null); focusedAt.current = -1; }}>
+            onPointerMove={(event) => { if (event.pointerType === "mouse" && !event.buttons && (event.movementX || event.movementY)) setOver(id); }} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setOver(id); focusedAt.current = index; } }} onBlur={() => { setOver(null); focusedAt.current = -1; }}>
             <CardImage face={face} eager />
             {card.zone === "command" && <span className="tb-crown num"><Crown />{tax > 0 && `+${tax}`}</span>}
           </div>

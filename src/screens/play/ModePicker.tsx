@@ -33,7 +33,7 @@ export function ModePicker({ preset, seats, onChange }: { preset: PresetId; seat
         {PRESET_IDS.map((id) => (
           <button key={id} type="button" role="radio" className="pl-mode" aria-checked={id === preset} tabIndex={id === preset ? 0 : -1} onClick={() => onChange(id, seats)}>
             <Diagram preset={id} count={id === "ffa" ? seats : PRESETS[id].defaultSeats} />
-            <span><strong><span className="pl-long">{PRESETS[id].label}</span><span className="pl-short" aria-hidden>{SHORT[id] ?? PRESETS[id].label}</span></strong><span className="pl-mode-about">{PRESETS[id].summary}</span></span>
+            <span><strong><span className="pl-long">{PRESETS[id].label}</span><span className="pl-short">{SHORT[id] ?? PRESETS[id].label}</span></strong><span className="pl-mode-about">{PRESETS[id].summary}</span></span>
           </button>
         ))}
       </div>

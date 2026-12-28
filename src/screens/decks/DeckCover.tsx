@@ -5,13 +5,10 @@ import { cardStore } from "../../cards/store.ts";
 import { COLORS, type Color } from "../../cards/types.ts";
 import { FORMATS } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
-import { deckSize, duplicateDeck } from "../../deck/model.ts";
+import { coverEntry, deckSize, duplicateDeck } from "../../deck/model.ts";
 import type { Deck } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 import { Mana, MenuButton, toast } from "../../ui/index.tsx";
-
-export function coverEntry(deck: Deck) {
-  return deck.entries.find((entry) => entry.id === deck.coverEntryId) ?? deck.entries.find((entry) => entry.board === "commander") ?? deck.entries[0];
-}
 
 /** The commander's color identity, or the colors of the cards. */
 export function deckColors(deck: Deck): Color[] {
@@ -22,13 +19,13 @@ export function deckColors(deck: Deck): Color[] {
 
 const UNITS = [["year", 31_536_000], ["month", 2_592_000], ["week", 604_800], ["day", 86_400], ["hour", 3600], ["minute", 60]] as const;
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-export function ago(date: string): string {
+function ago(date: string): string {
   const seconds = (Date.now() - Date.parse(date)) / 1000;
   const unit = UNITS.find(([, size]) => seconds >= size);
   return unit ? relative.format(-Math.floor(seconds / unit[1]), unit[0]) : "just now";
 }
 
-export function removeDeck(deck: Deck) {
+function removeDeck(deck: Deck) {
   library.remove(deck.id);
   toast(`Deleted ${deck.name}`, { action: { label: "Undo", run: () => library.restore(deck.id) } });
 }
@@ -44,7 +41,7 @@ export function DeckCover({ deck, onExport, onMove }: { deck: Deck; onExport: ()
       <a href={href({ name: "deck", id: deck.id })}>
         <span className="dk-art">{art && art !== failed ? <img src={art} alt="" loading="lazy" decoding="async" onError={() => setFailed(art)} /> : <span className="dk-blank">{entry?.name ?? "No cards yet"}</span>}</span>
         <span className="dk-name"><strong className="truncate" title={deck.name}>{deck.name}</strong>{colors.length > 0 && <Mana cost={colors.map((color) => `{${color}}`).join("")} />}</span>
-        <span className="dk-meta small muted num"><span>{FORMATS[deck.format].name}, {size} card{size === 1 ? "" : "s"}</span><span>{ago(deck.updatedAt)}</span>{deck.unresolved.length > 0 && <span className="dk-fix"><TriangleAlert />{deck.unresolved.length} to fix</span>}</span>
+        <span className="dk-meta small muted num"><span>{FORMATS[deck.format].name}, {plural(size, "card")}</span><span>{ago(deck.updatedAt)}</span>{deck.unresolved.length > 0 && <span className="dk-fix"><TriangleAlert />{deck.unresolved.length} to fix</span>}</span>
       </a>
       <MenuButton className="icon dk-more" label={`Actions for ${deck.name}`} items={[
         { label: "Play", icon: <Swords />, onSelect: () => navigate({ name: "play", deck: deck.id }) },

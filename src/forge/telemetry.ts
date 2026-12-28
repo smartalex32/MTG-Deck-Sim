@@ -1,6 +1,6 @@
 export type TelemetryEventType = "TURN_STARTED" | "MULLIGAN" | "LAND_PLAYED" | "SPELL_CAST" | "ABILITY_ACTIVATED" | "COMBAT_DAMAGE" | "LIFE_CHANGED" | "CARD_TO_GRAVEYARD";
 
-export interface TelemetryEvent {
+interface TelemetryEvent {
   readonly turn: number | null;
   readonly actor: "primary" | "opponent" | null;
   readonly type: TelemetryEventType;

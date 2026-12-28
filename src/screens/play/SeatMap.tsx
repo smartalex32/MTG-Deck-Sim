@@ -6,7 +6,7 @@ import type { PresetId, Seat } from "../../game/types.ts";
 import { Button, MenuButton, type MenuEntry } from "../../ui/index.tsx";
 import { Art } from "../shared/DeckPicker.tsx";
 
-export interface Place { readonly x: number; readonly y: number }
+interface Place { readonly x: number; readonly y: number }
 
 /** Center of each seat in percent. Teams face each other; otherwise play goes clockwise. */
 export function places(preset: PresetId, count: number, me: Seat): Place[] {

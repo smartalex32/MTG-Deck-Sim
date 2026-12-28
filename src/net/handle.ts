@@ -65,7 +65,6 @@ export interface RoomClient extends RoomSnapshot {
   undo(): Promise<Result>;
   claimSeat(seat: Seat): Promise<Result>;
   leaveSeat(): Promise<Result>;
-  rename(name: string): Promise<Result>;
   /** Null removes the deck. Changing it means getting ready again. */
   setDeck(deck: GameDeckCopy | null): Promise<Result>;
   setReady(ready: boolean): Promise<Result>;
@@ -177,7 +176,6 @@ export function openRoom(make: (sink: Sink) => Core): RoomClient {
     undo: () => request({ t: "undo" }),
     claimSeat: (seat) => request({ t: "claim", seat }),
     leaveSeat: () => request({ t: "leaveSeat" }),
-    rename: (name) => request({ t: "rename", name }),
     setDeck: async (deck) =>
       deck && !deckFits(deck) ? fail("This deck is too big for a table. The limit is 500 cards.") : request({ t: "deck", deck }),
     setReady: (ready) => request({ t: "ready", ready }),

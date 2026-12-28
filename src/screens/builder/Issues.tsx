@@ -3,6 +3,7 @@ import { cardStore } from "../../cards/store.ts";
 import { copyLimit, type DeckIssue } from "../../deck/formats.ts";
 import { moveBoard } from "../../deck/model.ts";
 import type { Deck } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 import { Button } from "../../ui/index.tsx";
 import { removeEntries, trimCopies } from "./edits.ts";
 import { PopoverButton } from "./Popover.tsx";
@@ -14,7 +15,7 @@ const SHOWN = 8;
 export function Issues({ deck, issues, edit, onShow }: { deck: Deck; issues: readonly DeckIssue[]; edit: Edit; onShow: (issue: DeckIssue) => void }) {
   if (!issues.length) return null;
   return (
-    <PopoverButton className="db-warn" label={<><TriangleAlert />{issues.length} {issues.length === 1 ? "issue" : "issues"}</>}>
+    <PopoverButton className="db-warn" label={<><TriangleAlert />{plural(issues.length, "issue")}</>}>
       <ul className="db-issues">{issues.map((issue) => {
         const extras = issue.code === "copies" || issue.code === "restricted";
         const fixable = extras || /^(banned|not-legal|color-identity)$/.test(issue.code);

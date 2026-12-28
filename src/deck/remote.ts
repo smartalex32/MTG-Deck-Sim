@@ -1,3 +1,4 @@
+import { plural } from "../format.ts";
 import type { Board, CategoryDef } from "./types.ts";
 import { asFormat, isObject } from "./json.ts";
 import { boardFromCategories, formatFromName, type ParsedDeck, type ParsedLine } from "./parsed.ts";
@@ -62,8 +63,8 @@ const SITES = {
   },
 } as const satisfies Record<string, Site>;
 
-export type DeckSite = keyof typeof SITES;
-export interface DeckLink {
+type DeckSite = keyof typeof SITES;
+interface DeckLink {
   readonly site: DeckSite;
   readonly id: string;
 }
@@ -84,7 +85,7 @@ export function parseDeckUrl(input: string): DeckLink | null {
   return null;
 }
 
-export type FetchDeckResult =
+type FetchDeckResult =
   | { readonly kind: "deck"; readonly parsed: ParsedDeck }
   /** The site can't be read from here. `howTo` are short steps to export the deck by hand. */
   | { readonly kind: "needs-paste"; readonly site: string; readonly howTo: readonly string[]; readonly detail?: string }
@@ -111,7 +112,7 @@ const deckPageUrl = ({ site, id }: DeckLink) => `https://${site}.com/decks/${id}
 
 /* ---------- site data to our import format ---------- */
 
-export interface RemoteDeck extends ParsedDeck {
+interface RemoteDeck extends ParsedDeck {
   readonly decklab: "import";
   readonly version: 1;
 }
@@ -182,7 +183,7 @@ export function normalizeArchidekt(raw: Json): RemoteDeck {
     ...(description && description !== "Add a description..." && { description }),
     categories: categories.filter((category) => used.has(category.name)),
     lines,
-    notes: custom ? [`Left out ${custom} custom ${custom === 1 ? "card" : "cards"}.`] : [],
+    notes: custom ? [`Left out ${plural(custom, "custom card")}.`] : [],
   };
 }
 

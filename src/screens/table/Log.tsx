@@ -7,7 +7,7 @@ import { Button, IconButton, MenuButton, RulesText, toast } from "../../ui/index
 import { speakTo } from "./model.ts";
 import { useTableApi } from "./useTable.ts";
 
-export const EMOTES = ["Hello", "Nice play", "Thinking", "Oops", "Your turn", "Good game"];
+const EMOTES = ["Hello", "Nice play", "Thinking", "Oops", "Your turn", "Good game"];
 
 const Line = memo(function Line({ kind, name, text }: { kind: LogEntry["kind"]; name: string | null; text: string }) {
   return <li className={kind}>{kind === "chat" ? <><strong>{name}: </strong>{text}</> : <RulesText text={text} />}</li>;

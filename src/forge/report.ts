@@ -5,12 +5,12 @@ import type { FixtureMetadata, ForgeDiagnostic, GameResult, SimulationSummary } 
 export const maxReportBytes = 16 * 1024 * 1024;
 export const FORGE_BUILD_NOT_RECORDED = "not recorded";
 
-export interface SanitizedDeckPin {
+interface SanitizedDeckPin {
   readonly sha256: string;
   readonly fixture: FixtureMetadata | null;
 }
 
-export interface ReportProvenance {
+interface ReportProvenance {
   readonly schemaVersion: 1;
   readonly startedAt: string | null;
   readonly completedAt: string;
@@ -40,7 +40,7 @@ export interface ReportGame {
   readonly hasCardScriptWarning: boolean;
 }
 
-export interface ImportedReport {
+interface ImportedReport {
   readonly primary: string;
   readonly opponent: string;
   readonly completedAt: string;
@@ -134,7 +134,7 @@ export function sanitizeForgeJarLabel(forgeJar: unknown): string {
   return fileName;
 }
 
-export function shortSha256(sha256: string): string {
+function shortSha256(sha256: string): string {
   if (sha256.length <= 12) return sha256;
   return `${sha256.slice(0, 6)}…${sha256.slice(-4)}`;
 }

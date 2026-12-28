@@ -36,8 +36,6 @@ export interface SeatStats {
 export interface GameResult {
   /** Winning seats; empty for a draw or an unfinished game. */
   readonly winners: readonly Seat[];
-  /** The first winning seat, or null. */
-  readonly winner: Seat | null;
   readonly turns: number;
   readonly reason: "win" | "draw" | "turn limit" | "stuck";
   /** Actions the table refused; 0 in a healthy game. */
@@ -106,7 +104,7 @@ export function playGame(decks: readonly GameDeckCopy[], { preset = defaultPrese
 
   const winners = state.outcome?.kind === "win" ? state.outcome.seats : [];
   return {
-    winners, winner: winners[0] ?? null, turns: Math.min(state.turn, maxTurns), refused,
+    winners, turns: Math.min(state.turn, maxTurns), refused,
     reason: state.outcome?.kind ?? (stuck ? "stuck" : "turn limit"),
     perSeat: stats.map((own, seat) => ({
       mulligans: state.players[seat].mulligans, landsByTurn4: own.landsByTurn4, commanderTurn: own.commanderTurn, damageDealt: own.damageDealt, cardsCast: own.cardsCast,
@@ -156,16 +154,13 @@ export function wilson(wins: number, games: number): [low: number, high: number]
 }
 
 export interface DeckSummary {
-  readonly deck: number; // index in the given list
   readonly wins: number;
-  readonly winRate: number;
   readonly interval: [low: number, high: number];
   readonly averages: {
     readonly mulligans: number;
     readonly landsByTurn4: number | null;
     readonly commanderTurn: number | null;
     readonly damageDealt: number;
-    readonly cardsCast: number;
   };
   /** Fractions of games. */
   readonly colorScrew: number;
@@ -199,10 +194,10 @@ export function aggregate(results: readonly GameResult[], deckCount: number): Ma
       const own = results.map((r) => r.perSeat[deck]);
       const share = (test: (stats: SeatStats) => boolean) => mean(own.map((stats) => (test(stats) ? 1 : 0)));
       return {
-        deck, wins, winRate: results.length ? wins / results.length : 0, interval: wilson(wins, results.length),
+        wins, interval: wilson(wins, results.length),
         averages: {
           mulligans: mean(own.map((s) => s.mulligans)), landsByTurn4: meanOf(own.map((s) => s.landsByTurn4)), commanderTurn: meanOf(own.map((s) => s.commanderTurn)),
-          damageDealt: mean(own.map((s) => s.damageDealt)), cardsCast: mean(own.map((s) => s.cardsCast)),
+          damageDealt: mean(own.map((s) => s.damageDealt)),
         },
         colorScrew: share((s) => s.colorScrew), manaScrew: share((s) => s.manaScrew), flood: share((s) => s.flood),
       };
@@ -227,7 +222,7 @@ export function simulateMatch(
 
 /* ---------- goldfish ---------- */
 
-export const GOLDFISH_TURNS = 10;
+const GOLDFISH_TURNS = 10;
 
 export interface GoldfishRun {
   readonly keepable: boolean;

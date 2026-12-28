@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { closeRoom, getRoom, reopenRoom, useRoom } from "../../app/room.ts";
 import { navigate } from "../../app/router.ts";
 import { Button, Dialog } from "../../ui/index.tsx";
-import { saveFile } from "../shared/files.ts";
+import { saveFile } from "../shared/output.ts";
 import { Table } from "./Table.tsx";
 import { TransferPrompt } from "./TransferPrompt.tsx";
 import "./table.css";

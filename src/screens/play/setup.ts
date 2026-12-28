@@ -64,7 +64,7 @@ export function withMode(setup: Setup, preset: PresetId, seats: number): Setup {
   return deck ? withDeck(next, deck.id) : next;
 }
 
-export interface Plan { readonly preset: PresetId; readonly mine: DeckInfo; readonly others: readonly string[] }
+interface Plan { readonly preset: PresetId; readonly mine: DeckInfo; readonly others: readonly string[] }
 
 /** The last setup, with a playable deck in it: the one asked for, the last one, or the newest. */
 export function startingSetup(deckId?: string): Setup {
@@ -98,8 +98,9 @@ export async function startLocal({ preset, mine: { id }, others }: Plan, signal:
   const [[mine, ...rest]] = await Promise.all([Promise.all([id, ...others].map(loadGameDeck)), import("../table/TableScreen.tsx")]);
   signal.throwIfAborted();
   const { playerName, fastBots } = getSettings();
-  const room = createHost({ name: playerName || "You", preset, seatCount: others.length + 1, transport: null });
+  const room = createHost({ name: playerName || (byHand ? "Player 1" : "You"), preset, seatCount: others.length + 1, transport: null });
   try {
+    must(room.host!.setRules({ consent: "trust" })); // alone at the table, a bot's removal needs no permission
     preloadDeck(mine);
     must(await room.setDeck(mine));
     must(await room.setReady(true));
@@ -129,8 +130,13 @@ export async function createTable(plan: Plan, signal: AbortSignal): Promise<void
   signal.throwIfAborted();
   const room = createHost({ name: getSettings().playerName || "Organizer", preset: plan.preset, seatCount: plan.others.length + 1, transport: defaultTransport() });
   preloadDeck(deck);
-  must(await room.setDeck(deck));
-  must(await room.setReady(true)); // The organizer decides when to start, so they never hold it up.
+  try {
+    must(await room.setDeck(deck));
+    must(await room.setReady(true)); // The organizer decides when to start, so they never hold it up.
+  } catch (error) {
+    room.leave();
+    throw error;
+  }
   openRoom(room);
   followGame(room);
   await rememberHost(room, true);

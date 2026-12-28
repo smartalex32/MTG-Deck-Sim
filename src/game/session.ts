@@ -1,4 +1,4 @@
-// The authoritative table on the host: one state, its undo history and its listeners.
+// The authoritative table on the host: one state and its undo history.
 import { apply, setConnected } from "./engine.ts";
 import { addLog, cloneState } from "./state.ts";
 import type { Action, ApplyResult, GameState, Seat } from "./types.ts";
@@ -9,12 +9,8 @@ export interface Session {
   undo(seat: Seat): ApplyResult;
   canUndo(seat: Seat): boolean;
   setConnected(seat: Seat, connected: boolean): void;
-  /** Called after every change. Returns a function that stops it. */
-  subscribe(listener: (state: GameState) => void): () => void;
   /** Contains every hidden card: keep it on the host's own device. */
   serialize(): string;
-  /** False when the text is not a saved game; nothing changes then. */
-  restore(text: string): boolean;
 }
 
 interface Step {
@@ -24,6 +20,7 @@ interface Step {
 }
 
 const HISTORY = 30;
+export const UNDID = "undoes the last action";
 /** Talk around the table: undo looks past these. */
 const PASSED_OVER = new Set<Action["type"]>(["chat", "respond", "delegate", "passOrganizer"]);
 const LEAVING = new Set<Action["type"]>(["concede", "eliminate", "removeMyCards"]);
@@ -32,11 +29,6 @@ const RANDOM = new Set<Action["type"]>(["random", "shuffle", "mulligan", "mill"]
 export function createSession(initial: GameState): Session {
   let state = initial;
   let history: Step[] = [];
-  const listeners = new Set<(state: GameState) => void>();
-  const update = (next: GameState) => {
-    state = next;
-    for (const listener of [...listeners]) listener(state);
-  };
 
   /** Index of the step this seat would undo, or why it cannot. */
   const findUndo = (seat: Seat): number | string => {
@@ -66,7 +58,7 @@ export function createSession(initial: GameState): Session {
       const result = apply(state, seat, action);
       if (result.ok) {
         history = [...history, { before: state, seat, type: action.type }].slice(-HISTORY);
-        update(result.state);
+        state = result.state;
       }
       return result;
     },
@@ -84,28 +76,16 @@ export function createSession(initial: GameState): Session {
       next.organizer = state.organizer;
       const lastSeq = next.log[next.log.length - 1]?.seq ?? 0;
       for (const entry of state.log) if (entry.kind === "chat" && entry.seq > lastSeq) addLog(next, entry.seat, entry.text, { kind: "chat" });
-      addLog(next, seat, `${next.players[seat].name} undoes the last action`, { kind: "notice" });
+      addLog(next, seat, `${next.players[seat].name} ${UNDID}`, { kind: "notice" });
       next.revision = state.revision + 1;
       history = history.slice(0, index);
-      update(next);
-      return { ok: true, state: next };
+      state = next;
+      return { ok: true, state };
     },
     setConnected(seat, connected) {
-      const next = setConnected(state, seat, connected);
-      if (next !== state) update(next);
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      state = setConnected(state, seat, connected);
     },
     serialize: () => JSON.stringify(state),
-    restore(text) {
-      const saved = parseSaved(text);
-      if (!saved) return false;
-      history = [];
-      update(saved);
-      return true;
-    },
   };
 }
 

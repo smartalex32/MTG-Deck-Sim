@@ -1,6 +1,7 @@
 import { Check, FileDown, Search, Shuffle } from "lucide-react";
 import { useState } from "react";
 import { FORMATS } from "../../deck/formats.ts";
+import { plural } from "../../format.ts";
 import { Button, Dialog, Mana, Segmented } from "../../ui/index.tsx";
 import { coverFace, deckColors, findDeck, kindOf, RANDOM, useDecks, type DeckInfo, type DeckKind } from "./decks.ts";
 import { ImportDialog } from "./import/ImportDialog.tsx";
@@ -42,7 +43,7 @@ export function DeckPicker({ title, chosen = [], kind, multiple, random, onPick,
 
   return (
     <Dialog title={title} width={920} className="pk-dialog" onClose={onClose}
-      footer={multiple && <Button variant="primary" disabled={!marked.length} onClick={() => { onPick([...marked]); onClose(); }}>{marked.length ? `Use ${marked.length} ${marked.length === 1 ? "deck" : "decks"}` : "Pick a deck"}</Button>}>
+      footer={multiple && <Button variant="primary" disabled={!marked.length} onClick={() => { onPick([...marked]); onClose(); }}>{marked.length ? `Use ${plural(marked.length, "deck")}` : "Pick a deck"}</Button>}>
       <div className="pk-filters">
         <label className="input-icon"><Search /><input data-autofocus={matchMedia("(pointer: fine)").matches || undefined} className="input" type="search" placeholder="Search decks or commanders" aria-label="Search decks" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <Segmented label="Kind of deck" value={show} onChange={setShow} options={[{ value: "all", label: "All" }, { value: "commander", label: "Commander" }, { value: "sixty", label: "60 cards" }]} />

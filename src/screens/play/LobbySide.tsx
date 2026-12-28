@@ -2,16 +2,8 @@ import { Copy, Lock, LockOpen, RefreshCw, Send, Share2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { MAX_CHAT, type LobbyState, type RoomClient } from "../../net/index.ts";
 import { Button, IconButton, toast } from "../../ui/index.tsx";
+import { copyText } from "../shared/output.ts";
 import { say } from "./Lobby.tsx";
-
-export async function copy(text: string, done: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(done);
-  } catch {
-    toast("The browser did not allow copying. Select the text and copy it by hand.", { tone: "bad" });
-  }
-}
 
 export function LobbySide({ room, lobby, inviting }: { room: RoomClient; lobby: LobbyState; inviting: boolean }) {
   const { host } = room;
@@ -21,11 +13,11 @@ export function LobbySide({ room, lobby, inviting }: { room: RoomClient; lobby: 
     <aside className="pl-aside">
       <section className="pl-invite" aria-label="Invitation">
         <span className="field-label">Table code</span>
-        <button type="button" className="pl-code num" title="Copy code" aria-label={`Table code ${lobby.code}. Copy`} onClick={() => void copy(lobby.code, "Code copied")}>{lobby.code}<Copy /></button>
+        <button type="button" className="pl-code num" title="Copy code" aria-label={`Table code ${lobby.code}. Copy`} onClick={() => void copyText(lobby.code, "Code copied")}>{lobby.code}<Copy /></button>
         <div className="row">
           {"share" in navigator && matchMedia("(pointer: coarse)").matches
             ? <Button variant={variant} className="pl-grow" onClick={() => void navigator.share({ title: "DeckLab table", url: invite }).catch(() => {})}><Share2 />Share link</Button>
-            : <Button variant={variant} className="pl-grow" onClick={() => void copy(invite, "Invitation link copied")}><Copy />Copy link</Button>}
+            : <Button variant={variant} className="pl-grow" onClick={() => void copyText(invite, "Invitation link copied")}><Copy />Copy link</Button>}
           {host && <IconButton label={lobby.locked ? "Unlock table" : "Lock table: nobody new can sit down"} pressed={lobby.locked} onClick={() => host.setLocked(!lobby.locked)}>{lobby.locked ? <Lock /> : <LockOpen />}</IconButton>}
           {host && <IconButton label="New code: the old one stops working" onClick={() => { if (say(host.newInvitation())) toast("New code. The old one no longer works."); }}><RefreshCw /></IconButton>}
         </div>

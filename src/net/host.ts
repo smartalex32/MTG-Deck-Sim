@@ -35,7 +35,7 @@ const MAX_STRIKES = 50;
 const PERSONAL = new Set<Action["type"]>(["setRules", "passOrganizer", "eliminate", "concede", "removeMyCards", "declareOutcome", "reopen", "delegate", "chat"]);
 
 /** Milliseconds. */
-export interface BotPace {
+interface BotPace {
   /** Before each bot action. */
   readonly action: () => number;
   /** How long people can respond before a bot resolves its own spell. Saying "no response" ends the wait. */
@@ -44,7 +44,7 @@ export interface BotPace {
 const NORMAL_PACE: BotPace = { action: () => 600 + Math.random() * 300, response: 3_000 };
 const FAST_PACE: BotPace = { action: () => 120, response: 1_000 };
 
-export interface HostOptions {
+interface HostOptions {
   /** Null for solo and hot-seat play. */
   readonly transport: Transport | null;
   readonly store?: GameStore;
@@ -76,7 +76,7 @@ interface Peer extends Actor {
   replies: HostMessage[];
 }
 
-export class HostCore implements Core {
+class HostCore implements Core {
   readonly host: HostOps;
   private readonly sink: Sink;
   private readonly room: Room;
@@ -346,11 +346,6 @@ export class HostCore implements Core {
         rooms.clearSeat(room, index);
         actor.key = peer ? null : (room.local[0] ?? null);
         if (peer) peer.secret = null;
-        return OK;
-      case "rename":
-        if (session) return started;
-        actor.name = cleanName(request.name);
-        if (seat) seat.name = actor.name;
         return OK;
       case "deck":
         if (session) return started;

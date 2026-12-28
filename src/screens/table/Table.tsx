@@ -30,7 +30,7 @@ import { Preview } from "./Preview.tsx";
 import { usePrompts } from "./prompts.ts";
 import { Armed, Selection } from "./Selection.tsx";
 import { Stack } from "./Stack.tsx";
-import { useAutopilot } from "./useAutopilot.ts";
+import { useAutoDamage, useAutopilot, useSeatInPlay } from "./useAutopilot.ts";
 import { useKeys } from "./useKeys.ts";
 import { usePointer } from "./usePointer.ts";
 import { TableProvider, useTable, type TableApi } from "./useTable.ts";
@@ -128,7 +128,10 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
   const touch = useMedia("(pointer: coarse)");
   const { lead, rest } = usePrompts(table);
   const auto = useAutopilot(table);
-  const step = useSteady(nextStep(table, lead, auto));
+  useSeatInPlay(table);
+  const next = nextStep(table, lead, auto);
+  useAutoDamage(table, rest.length ? null : next);
+  const step = useSteady(next);
   const preview = usePreview(table);
   useTokenPictures();
   useMotion(room, view, root, layer);
@@ -157,7 +160,7 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
     );
   };
   const tile = (seat: Seat) => (
-    <SeatTile key={seat} view={view} seat={seat} home={home} watched={!ui.overview && seat === focus} legal={ui.targeting?.plan.fits({ kind: "seat", seat }) ?? false} preview={preview}
+    <SeatTile key={seat} view={view} seat={seat} home={home} watched={!ui.overview && seat === focus} legal={ui.targeting?.plan.fits({ kind: "seat", seat }) ?? false} holds={ui.targeting !== null && view.players[seat].battlefield.some((id) => ui.targeting!.plan.fits({ kind: "card", id }))} preview={preview}
       aimed={role === "attack" && [...ui.attacks.values()].some((target) => target.kind === "seat" && target.seat === seat)} />
   );
   const mulligan = view.status === "mulligan";
@@ -188,7 +191,7 @@ export function Table({ room, snapshot, view }: { room: RoomClient; snapshot: Ro
         )}
         <Phases />
         <PlayerPanel seat={home} preview={preview} />
-        {me !== null && !mulligan ? <Hand view={view} me={me} armed={ui.armed} flat={flat} /> : <div className="tb-hand" />}
+        {me !== null && !mulligan ? <Hand view={view} me={me} armed={ui.armed} aiming={ui.targeting?.source ?? null} flat={flat} /> : <div className="tb-hand" />}
         <aside className="tb-rail">
           <div className="tb-tools">
             <IconButton label="Undo" disabled={!view.canUndo} onClick={() => void table.undo()}><Undo2 /></IconButton>

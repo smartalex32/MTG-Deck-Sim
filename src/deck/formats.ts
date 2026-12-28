@@ -1,27 +1,27 @@
 import type { CardData, Legality } from "../cards/types.ts";
 import { isBasicLand } from "../cards/classify.ts";
+import { plural } from "../format.ts";
 import { canBeCommander, canPair } from "./commander.ts";
 import { deckSize, isPlayed } from "./model.ts";
 import type { CardLookup, Deck, DeckEntry, FormatId } from "./types.ts";
 
-export interface FormatRules {
+interface FormatRules {
   readonly name: string;
   readonly min: number;
   readonly max: number | null;
   readonly copies: number;
   readonly commander: boolean;
   readonly sideboard: number;
-  readonly life: number;
 }
 
-const sixty = (name: string): FormatRules => ({ name, min: 60, max: null, copies: 4, commander: false, sideboard: 15, life: 20 });
-const led = (name: string, size: number, life: number): FormatRules => ({ name, min: size, max: size, copies: 1, commander: true, sideboard: 0, life });
+const sixty = (name: string): FormatRules => ({ name, min: 60, max: null, copies: 4, commander: false, sideboard: 15 });
+const led = (name: string, size: number): FormatRules => ({ name, min: size, max: size, copies: 1, commander: true, sideboard: 0 });
 
 export const FORMATS: Readonly<Record<FormatId, FormatRules>> = {
-  commander: led("Commander", 100, 40),
-  brawl: led("Brawl", 100, 25),
-  oathbreaker: led("Oathbreaker", 60, 20),
-  paupercommander: led("Pauper Commander", 100, 30),
+  commander: led("Commander", 100),
+  brawl: led("Brawl", 100),
+  oathbreaker: led("Oathbreaker", 60),
+  paupercommander: led("Pauper Commander", 100),
   standard: sixty("Standard"),
   pioneer: sixty("Pioneer"),
   modern: sixty("Modern"),
@@ -55,7 +55,7 @@ function list(names: readonly string[]): string {
   return `${unique.slice(0, 3).join(", ")} and ${unique.length - 3} more`;
 }
 
-const cards = (count: number) => `${count} card${count === 1 ? "" : "s"}`;
+const cards = (count: number) => plural(count, "card");
 
 /** Everything about the deck that departs from its format, worded for the player. */
 export function checkDeck(deck: Deck, lookup: CardLookup): DeckIssue[] {

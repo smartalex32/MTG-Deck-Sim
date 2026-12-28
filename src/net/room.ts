@@ -1,10 +1,9 @@
 // The table before and around a game: seats, people, decks. Plain data plus operations on it.
 // Everything here is the host's own copy; lobbyOf() is what other people may see.
-import type { Color } from "../cards/types.ts";
-import { COLORS } from "../cards/types.ts";
 import type { GameDeckCopy } from "../deck/types.ts";
 import type { PresetId, Seat, TableRules } from "../game/types.ts";
 import { defaultRules, PRESETS, teamOf } from "../game/presets.ts";
+import { plural } from "../format.ts";
 import type { Result } from "./protocol.ts";
 import { fail, newCode, OK } from "./protocol.ts";
 
@@ -17,8 +16,6 @@ export interface LobbySeat {
   readonly commanders: readonly string[];
   /** A card whose art stands for the deck; null without a deck. */
   readonly cover: string | null;
-  readonly colors: readonly Color[];
-  readonly cardCount: number;
   /** Non-empty: a house-rule deck. */
   readonly warnings: readonly string[];
   readonly ready: boolean;
@@ -130,7 +127,7 @@ export function setSeatCount(room: Room, count: number): Result {
 /** Everyone keeps their place where possible. People move up before bots are dropped. */
 function fitSeats(room: Room, count: number): Result {
   const people = room.seats.filter((seat) => seat.kind === "human").length;
-  if (people > count) return fail(`Remove ${people - count} ${people - count === 1 ? "player" : "players"} first.`);
+  if (people > count) return fail(`Remove ${plural(people - count, "player")} first.`);
   const seats = room.seats.slice(0, count);
   while (seats.length < count) seats.push(openSeat());
   const free = (kind: RoomSeat["kind"]) => seats.findIndex((seat) => seat.kind === kind);
@@ -218,8 +215,6 @@ export function lobbyOf(
         deckName: deck?.name ?? null,
         commanders: deck?.commanders.map(({ card }) => card.name) ?? [],
         cover: lead[0]?.card.name ?? null,
-        colors: COLORS.filter((color) => lead.some(({ card }) => card.colorIdentity.includes(color))),
-        cardCount: deck ? cardCount(deck) : 0,
         warnings: deck?.warnings.slice(0, 20) ?? [],
         ready: seat.ready,
         connected: seat.kind === "bot" || (seat.key !== null && live.connected(seat.key)),

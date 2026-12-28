@@ -210,7 +210,7 @@ export const commanderTax = (card: TableCard): number => (card.isCommander && ca
 
 /* ---------- solver ---------- */
 
-export interface Payment {
+interface Payment {
   readonly taps: readonly { readonly card: CardId; readonly sacrifice: boolean }[];
   readonly life: number;
   /** Pool after paying; surplus from big sources stays here. */

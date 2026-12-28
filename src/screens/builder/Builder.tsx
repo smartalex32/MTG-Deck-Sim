@@ -10,6 +10,7 @@ import { library } from "../../deck/library.ts";
 import { addCategory, canBeCommander, dropUnresolved, duplicateDeck, resolveUnresolved, updateCategory } from "../../deck/model.ts";
 import { deckStats } from "../../deck/stats.ts";
 import type { Board, Deck } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 import { Button, IconButton, Menu, Segmented, toast, useMedia, type MenuAnchor } from "../../ui/index.tsx";
 import { ImportDialog } from "../shared/import/ImportDialog.tsx";
 import { UnresolvedList } from "../shared/import/UnresolvedList.tsx";
@@ -58,7 +59,7 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
   const root = useRef<HTMLDivElement>(null);
 
   const { actions, selected, clear } = useCardActions(root, { deck, edit, openSheet: setSheet, openMenu: (id, anchor) => setMenu({ id, anchor }), categorize: setCategorizing });
-  useEffect(() => { void cardStore.ensureDeck(deck); }, []);
+  useEffect(() => { void cardStore.ensureDeck(deck); }, [deck]); // Another tab can add a card this one has not loaded.
 
   const stats = useMemo(() => deckStats(deck, cardStore.lookup), [deck, cardVersion]);
   const issues = useMemo(() => checkDeck(deck, cardStore.lookup), [deck, cardVersion]);
@@ -123,7 +124,7 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
   const categorize = () => {
     const { count } = categorizeByRole(deck, cardStore.lookup);
     if (!count) return toast("Every card has a category, or no clear role.");
-    edit((current) => categorizeByRole(current, cardStore.lookup).deck, `Categorized ${count} card${count === 1 ? "" : "s"}`);
+    edit((current) => categorizeByRole(current, cardStore.lookup).deck, `Categorized ${plural(count, "card")}`);
     setPrefs({ group: "category" });
   };
   const duplicate = () => { const copy = library.save(duplicateDeck(deck)); navigate({ name: "deck", id: copy.id }); toast(`This is the copy, ${copy.name}`); };
@@ -160,7 +161,7 @@ export function Builder({ deck, editor }: { deck: Deck; editor: ReturnType<typeo
         <Toolbar prefs={prefs} onChange={setPrefs} panel={panel} onPanel={setPanel} editor={editor} onNewCategory={() => setDialog("category")} into={into} onClearInto={() => setInto(null)} />
         <div className="db-board scroll" data-scroller>
           {focus && <p className="db-focus" role="status"><span>{focus.label}</span><Button onClick={() => setFocus(null)}><X />Show all cards</Button></p>}
-          {deck.unresolved.length > 0 && <section id="db-unresolved" className="db-unresolved"><h2>{deck.unresolved.length} line{deck.unresolved.length === 1 ? "" : "s"} to fix</h2>
+          {deck.unresolved.length > 0 && <section id="db-unresolved" className="db-unresolved"><h2>{plural(deck.unresolved.length, "line")} to fix</h2>
             <UnresolvedList lines={deck.unresolved} onResolve={(id, card) => edit((current) => resolveUnresolved(current, id, card))} onDrop={(id) => edit((current) => dropUnresolved(current, id), "Line removed")} /></section>}
           {needsCommander && deck.entries.length > 0 && !only && (
             <button type="button" className="db-lead" data-drop="commander|" onClick={() => setPanel("search")}><Crown /><span><strong>Choose a commander</strong><span className="muted">Your card search then shows only what fits its colors.</span></span></button>

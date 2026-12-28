@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { publicName } from "../../../game/table.ts";
 import { matchesFilter } from "../../../game/text.ts";
 import type { CardId, GameView, Seat, Zone } from "../../../game/types.ts";
+import { plural } from "../../../format.ts";
 import { Button, CardImage, Dialog, Switch } from "../../../ui/index.tsx";
 import { readableFace } from "../faces.ts";
 import { useTableApi } from "../useTable.ts";
@@ -56,7 +57,7 @@ export function ZoneDialog({ seat, zone, onClose }: { seat: Seat; zone: "graveya
   const send = (to: Place, position?: "top" | "bottom") => { void act({ type: "move", cards: chosen, to, position }); clear(); };
   const own = seat === me ? "Your" : `${view.players[seat].name}'s`;
   return (
-    <Dialog title={`${own} ${TITLES[zone]}, ${all.length} ${all.length === 1 ? "card" : "cards"}`} onClose={onClose} width={920} footer={me !== null && chosen.length > 0 && (
+    <Dialog title={`${own} ${TITLES[zone]}, ${plural(all.length, "card")}`} onClose={onClose} width={920} footer={me !== null && chosen.length > 0 && (
       <>
         <span className="tb-footnote num">{chosen.length} selected</span>
         {chosen.length === 1 && <Button variant="ghost" onClick={() => inspect(chosen[0])}>Open</Button>}

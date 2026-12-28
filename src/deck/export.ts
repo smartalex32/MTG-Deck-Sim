@@ -14,7 +14,7 @@ export const EXPORT_FORMATS = {
 } as const;
 export type ExportFormat = keyof typeof EXPORT_FORMATS;
 
-export interface ExportOptions {
+interface ExportOptions {
   /** Include the maybeboard where the format has one. Default true. */
   readonly maybe?: boolean;
   /** Plain text only: write lines without a card exactly as they came in, for editing. */

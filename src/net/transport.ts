@@ -17,9 +17,9 @@ export interface Channel {
 }
 
 /** "taken": the id is still held, usually by this same table before a page refresh. */
-export type HostStatus = "connecting" | "online" | "offline" | "taken";
+type HostStatus = "connecting" | "online" | "offline" | "taken";
 
-export interface EndpointHandlers {
+interface EndpointHandlers {
   /** Left out: channels wait for the next listen(). */
   channel?(channel: Channel): void;
   status(status: HostStatus): void;
@@ -201,7 +201,7 @@ function peerChannel(connection: DataConnection, maxIncoming: number, onClose?: 
   return channel;
 }
 
-export class PeerTransport implements Transport {
+class PeerTransport implements Transport {
   host(roomId: string): Endpoint {
     let peer: PeerType | null = null;
     let stopped = false;
@@ -291,7 +291,7 @@ interface Packet {
 }
 
 /** Turned on with ?net=local. */
-export class LocalTransport implements Transport {
+class LocalTransport implements Transport {
   host(roomId: string): Endpoint {
     const bus = new BroadcastChannel(roomId);
     const links = new Map<string, ReturnType<typeof frame>>();

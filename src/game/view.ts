@@ -59,7 +59,7 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
   if (state.resolved) defs[state.resolved.defId] = state.defs[state.resolved.defId];
 
   return {
-    schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn,
+    schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn, round: state.round, first: state.first,
     active: state.active, phase: state.phase, combatStep: state.combatStep, blocksDone: state.blocksDone, defs, stack: state.stack, outcome: state.outcome, decided: state.decided,
     searching: state.searching, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
     viewer: seat, players, cards, log: state.log.map((entry) => filterEntry(entry, me)), canUndo,

@@ -5,13 +5,16 @@ import { importDecklist } from "../../deck/import.ts";
 import { library } from "../../deck/library.ts";
 import { STARTER_DECKS } from "../../deck/starters.ts";
 import { Button, toast } from "../../ui/index.tsx";
+import { useLeaveFirst } from "./LeaveFirst.tsx";
 
 /** Runs one start at a time. Render `node`; leaving the screen cancels. */
 export function useStarting() {
   const [job, setJob] = useState<{ ids: readonly string[]; control: AbortController } | null>(null);
   const current = useRef<AbortController | null>(null);
   useEffect(() => () => current.current?.abort(), []);
-  const run = (ids: readonly string[], begin: (signal: AbortSignal) => Promise<void>) => {
+  const leave = useLeaveFirst();
+  const run = (ids: readonly string[], begin: (signal: AbortSignal) => Promise<void>) => leave.ask(() => start(ids, begin));
+  const start = (ids: readonly string[], begin: (signal: AbortSignal) => Promise<void>) => {
     const control = new AbortController();
     current.current = control;
     setJob({ ids, control });
@@ -19,7 +22,7 @@ export function useStarting() {
       .catch((error) => { if (!control.signal.aborted) toast(error instanceof Error ? error.message : "The game could not start. Try again.", { tone: "bad" }); })
       .finally(() => setJob((now) => (now?.control === control ? null : now)));
   };
-  return { run, busy: job !== null, node: job && <Starting ids={job.ids} onCancel={() => { job.control.abort(); setJob(null); }} /> };
+  return { run, busy: job !== null, node: job ? <Starting ids={job.ids} onCancel={() => { job.control.abort(); setJob(null); }} /> : leave.node };
 }
 
 /** One test per card slot: is it here yet? */

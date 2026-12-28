@@ -6,11 +6,11 @@ import { FORMATS } from "../../../deck/formats.ts";
 import type { BuildResult } from "../../../deck/import.ts";
 import { canBeCommander, combineDecks, countCards, dropUnresolved, resolveUnresolved, setCommander } from "../../../deck/model.ts";
 import type { Deck, FormatId } from "../../../deck/types.ts";
+import { plural } from "../../../format.ts";
 import { Button, CardImage, Dialog, Segmented } from "../../../ui/index.tsx";
 import { UnresolvedList } from "./UnresolvedList.tsx";
 
 const total = (deck: Deck) => countCards(deck.entries.filter((entry) => entry.board !== "maybe"));
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 const merge = (into: Deck, from: Deck, mode: "add" | "replace") =>
   combineDecks(mode === "add" ? into : { ...into, entries: [], unresolved: [], coverEntryId: null }, from);
@@ -18,9 +18,12 @@ const merge = (into: Deck, from: Deck, mode: "add" | "replace") =>
 export function ImportReview({ results, into, picking, onBack, onDone, onClose }: {
   results: readonly BuildResult[]; into?: Deck; /** Chosen for a game, not opened. */ picking?: boolean; onBack: () => void; onDone: (decks: readonly Deck[]) => void; onClose: () => void;
 }) {
-  const [decks, setDecks] = useState<readonly Deck[]>(() => results.map((result) => result.deck));
+  const [decks, setDecks] = useState<readonly Deck[]>(() => {
+    const found = results.map((result) => result.deck);
+    return into ? [found.reduce(combineDecks)] : found; // Several files all go into the open deck.
+  });
   const [mode, setMode] = useState<"add" | "replace">("add");
-  if (decks.length > 1 && !into) return (
+  if (decks.length > 1) return (
     <Dialog title={`${decks.length} decks found`} width={680} onClose={onClose} footer={<><Button onClick={onBack}>Back</Button><Button variant="primary" onClick={() => onDone(decks)}>Add {decks.length} decks</Button></>}>
       <ul className="im-decks">{decks.map((deck) => (
         <li key={deck.id}><strong className="truncate">{deck.name}</strong><span className="small muted">{FORMATS[deck.format].name}, {plural(total(deck), "card")}</span>
@@ -29,7 +32,9 @@ export function ImportReview({ results, into, picking, onBack, onDone, onClose }
   );
 
   const deck = decks[0];
-  const { corrected, notes, guessedCommander } = results[0];
+  const { guessedCommander } = results[0];
+  const corrected = new Map(results.flatMap((result) => result.corrected).map(({ from, to }) => [from, to]));
+  const notes = [...new Set(results.flatMap((result) => result.notes))];
   const set = (next: Deck) => setDecks([next, ...decks.slice(1)]);
   const leader = deck.entries.find((entry) => entry.board === "commander");
   const leads = FORMATS[deck.format].commander;
@@ -45,7 +50,7 @@ export function ImportReview({ results, into, picking, onBack, onDone, onClose }
       <Button onClick={onBack}>Back</Button>
       <Button variant="primary" onClick={() => onDone([into ? merge(into, deck, mode) : deck])}>{into ? (mode === "add" ? "Add cards" : "Replace deck") : picking ? "Save deck" : lines ? "Open and fix later" : "Open deck"}</Button></>}>
       <div className="im-review">
-        <div className="im-cover"><CardImage face={cover} eager /></div>
+        <div><CardImage face={cover} eager /></div>
         <div className="im-facts">
           {into
             ? <Segmented label="How to import" value={mode} onChange={setMode} options={[{ value: "add", label: "Add to deck" }, { value: "replace", label: "Replace deck" }]} />
@@ -62,8 +67,8 @@ export function ImportReview({ results, into, picking, onBack, onDone, onClose }
             </>}
           <ul className="im-counts">
             <li><Check className="im-good" />{plural(total(deck), "card")} found</li>
-            {corrected.map(({ from, to }) => <li key={from}><Check className="im-good" /><span>{from} is now <strong>{to}</strong></span></li>)}
-            {lines > 0 && <li><TriangleAlert className="im-warn" />{offline ? `You're offline. ${plural(lines, "card")} will be looked up when you're back.` : `${plural(lines, "line")} to fix`}</li>}
+            {[...corrected].map(([from, to]) => <li key={from}><Check className="im-good" /><span>{from} is now <strong>{to}</strong></span></li>)}
+            {lines > 0 && <li><TriangleAlert className="im-warn" />{offline ? `Scryfall can't be reached. ${plural(lines, "card")} will be looked up later.` : `${plural(lines, "line")} to fix`}</li>}
             {notes.map((note) => <li key={note} className="muted">{note}</li>)}
           </ul>
         </div>

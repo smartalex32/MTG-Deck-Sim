@@ -54,7 +54,7 @@ export function Dialog({ title, onClose, children, footer, width, className = ""
     const opener = document.activeElement;
     if (!dialog.open) dialog.showModal();
     // React's autoFocus runs before the dialog is visible, so fields ask for focus this way.
-    dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    (dialog.querySelector<HTMLElement>("[data-autofocus]") ?? dialog.querySelector<HTMLElement>(".dialog-foot .primary:not(:disabled)"))?.focus();
     const overflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = "hidden";
     return () => {
@@ -62,10 +62,12 @@ export function Dialog({ title, onClose, children, footer, width, className = ""
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
+  // Fields that save when they lose focus still get to: a removed field never reports that.
+  const close = () => { (document.activeElement as HTMLElement | null)?.blur(); onClose(); };
   return (
     <dialog ref={ref} className={`dialog ${className}`} aria-labelledby={titleId} style={width ? ({ "--dialog-w": `${width}px` } as CSSProperties) : undefined}
-      onCancel={(event) => { if (event.target === ref.current) { event.preventDefault(); onClose(); } }}
-      onPointerDown={(event) => { if (event.target === ref.current) onClose(); }}>
+      onCancel={(event) => { if (event.target === ref.current) { event.preventDefault(); close(); } }}
+      onPointerDown={(event) => { if (event.target === ref.current) close(); }}>
       <div className="dialog-head"><h2 id={titleId}>{title}</h2><IconButton label="Close" onClick={onClose}><X /></IconButton></div>
       <div className="dialog-body scroll">{children}</div>
       {footer && <div className="dialog-foot">{footer}</div>}
@@ -77,6 +79,11 @@ export interface MenuItem { label: ReactNode; icon?: ReactNode; end?: ReactNode;
 export type MenuEntry = MenuItem | { heading: string } | "separator" | false | null | undefined;
 export interface MenuAnchor { x: number; y: number; /** rect to open beside instead of a point */ rect?: DOMRect }
 
+let pressed = false;
+addEventListener("pointerdown", () => { pressed = true; document.documentElement.dataset.pointer = ""; }, true);
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => { pressed = false; }, true);
+addEventListener("keydown", () => { delete document.documentElement.dataset.pointer; }, true);
+
 /** Menu at a point or beside a rect, in the top layer. Mount it to open it. */
 export function Menu({ anchor, items, onClose }: { anchor: MenuAnchor; items: readonly MenuEntry[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -85,20 +92,27 @@ export function Menu({ anchor, items, onClose }: { anchor: MenuAnchor; items: re
   useLayoutEffect(() => {
     const menu = ref.current!;
     const opener = document.activeElement;
-    menu.showPopover();
-    const { offsetWidth: width, offsetHeight: height } = menu;
-    const rect = anchor.rect;
-    const wantX = rect ? (rect.left + width > innerWidth - 8 ? rect.right - width : rect.left) : anchor.x;
-    const below = rect ? rect.bottom + 6 : anchor.y;
-    const flip = below + height > innerHeight - 8;
-    const top = flip ? Math.max(8, (rect ? rect.top - 6 : anchor.y) - height) : below;
-    menu.style.left = `${Math.max(8, Math.min(wantX, innerWidth - width - 8))}px`;
-    menu.style.top = `${top}px`;
-    menu.style.transformOrigin = `${wantX < (rect?.left ?? anchor.x) ? "right" : "left"} ${flip ? "bottom" : "top"}`;
-    menu.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus({ preventScroll: true });
+    const open = () => {
+      menu.showPopover();
+      const { offsetWidth: width, offsetHeight: height } = menu;
+      const rect = anchor.rect;
+      const wantX = rect ? (rect.left + width > innerWidth - 8 ? rect.right - width : rect.left) : anchor.x;
+      const below = rect ? rect.bottom + 6 : anchor.y;
+      const flip = below + height > innerHeight - 8;
+      const top = flip ? Math.max(8, (rect ? rect.top - 6 : anchor.y) - height) : below;
+      menu.style.left = `${Math.max(8, Math.min(wantX, innerWidth - width - 8))}px`;
+      menu.style.top = `${top}px`;
+      menu.style.transformOrigin = `${wantX < (rect?.left ?? anchor.x) ? "right" : "left"} ${flip ? "bottom" : "top"}`;
+      menu.querySelector<HTMLElement>(".menu-item:not(:disabled)")?.focus({ preventScroll: true });
+    };
+    // A right-click opens the menu on press on a Mac, and Safari and Firefox close it again on release.
+    const waiting = new AbortController();
+    if (pressed) for (const type of ["pointerup", "pointercancel"]) addEventListener(type, () => setTimeout(() => { if (menu.isConnected) open(); }), { once: true, signal: waiting.signal });
+    else open();
     const onToggle = (event: Event) => { if ((event as ToggleEvent).newState === "closed") closeRef.current(); };
     menu.addEventListener("toggle", onToggle);
     return () => {
+      waiting.abort();
       menu.removeEventListener("toggle", onToggle);
       if (opener instanceof HTMLElement && opener.isConnected && (document.activeElement === document.body || menu.contains(document.activeElement))) opener.focus({ preventScroll: true });
     };
@@ -140,17 +154,17 @@ export function MenuButton({ items, children, label, ...rest }: Omit<ButtonProps
 }
 
 /* Toasts: call toast() from anywhere. */
-interface ToastItem { id: number; key?: string; text: string; tone?: "bad"; action?: { label: string; run: () => void } }
+interface ToastItem { id: number; key: string; text: string; tone?: "bad"; action?: { label: string; run: () => void } }
 let toasts: readonly ToastItem[] = [];
 let nextToast = 1;
 const toastListeners = new Set<() => void>();
 const setToasts = (next: readonly ToastItem[]) => { toasts = next; toastListeners.forEach((listener) => listener()); };
 
-/** A new toast replaces the one with the same `key`. */
+/** A new toast replaces the one with the same `key`, or the same text. */
 export function toast(text: string, options: { tone?: "bad"; action?: ToastItem["action"]; ms?: number; key?: string } = {}) {
   const id = nextToast++;
-  const others = options.key ? toasts.filter((item) => item.key !== options.key) : toasts;
-  setToasts([...others.slice(-2), { id, key: options.key, text, tone: options.tone, action: options.action }]);
+  const key = options.key ?? text;
+  setToasts([...toasts.filter((item) => item.key !== key).slice(-2), { id, key, text, tone: options.tone, action: options.action }]);
   setTimeout(() => setToasts(toasts.filter((item) => item.id !== id)), options.ms ?? (options.action ? 7000 : 3500));
 }
 
@@ -207,12 +221,14 @@ export function CardImage({ face, small, foil, back, className = "", eager }: { 
 
 /** Large card beside a hovered element, or beside the side panel it is in for `left`. Mouse only; phones open the card instead. */
 export function useCardPreview(side: "left" | "right" = "right") {
-  const [preview, setPreview] = useState<{ face: CardFace; rect: DOMRect } | null>(null);
+  const [preview, setPreview] = useState<{ face: CardFace; rect: DOMRect; from: Element } | null>(null);
+  // A card that is taken away never reports that the mouse left it.
+  useEffect(() => { if (preview && !preview.from.isConnected) setPreview(null); });
   const bind = useCallback((face: CardFace | undefined) => ({
     onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === "mouse" && face) {
       const box = event.currentTarget.getBoundingClientRect();
       const panel = side === "left" && event.currentTarget.closest("aside")?.getBoundingClientRect();
-      setPreview({ face, rect: panel ? new DOMRect(panel.left, box.top, panel.width, box.height) : box });
+      setPreview({ face, from: event.currentTarget, rect: panel ? new DOMRect(panel.left, box.top, panel.width, box.height) : box });
     } },
     onPointerLeave: () => setPreview(null),
     onPointerDown: () => setPreview(null),

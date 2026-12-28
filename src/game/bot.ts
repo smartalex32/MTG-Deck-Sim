@@ -7,7 +7,7 @@ import { abilityEffect, effectActions, effectText, parseEffects } from "./effect
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, plusGeneric, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
-import { commanderReturnable, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
+import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
 import { activeHolds, battlefield, cardAt, defOf, faceOf } from "./table.ts";
 import type { TableCard } from "./table.ts";
@@ -16,7 +16,7 @@ import type { CardFilter, Moment } from "./text.ts";
 import type { Action, ApplyResult, AttackTarget, CardDef, CardId, GameState, GameView, ResolvedItem, Seat, TargetRef } from "./types.ts";
 import { viewFor } from "./view.ts";
 
-export type BotSkill = "easy" | "normal";
+type BotSkill = "easy" | "normal";
 
 /** Does nothing on purpose: marks a step of a resolving card as done. */
 const PASS_STEP: Action = { type: "mana", color: "C", delta: 0 };
@@ -51,8 +51,10 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
   if (view.combatStep === "blockers" && defendingSeats(view).includes(seat) && !view.blocksDone.includes(seat)) {
     return { type: "declareBlockers", blocks: chooseBlocks(view, seat) };
   }
+  const triggersNow = view.combatStep === "blockers" || view.combatStep === "damage" ? triggered(view, seat, "block") : null;
+  if (triggersNow) return triggersNow;
   const team = activeSeats(view);
-  if (!team.includes(seat)) return null;
+  if (!team.includes(seat)) return view.phase === "upkeep" || view.phase === "draw" || view.phase === "end" ? triggered(view, seat, view.phase) : null;
   if (ownPlaysThisTurn(view, seat) < PLAYS_PER_TURN) {
     const own = turnAction(view, seat, rng, skill);
     if (own) return own;
@@ -60,7 +62,7 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
     if (team.some((other) => other !== seat && view.players[other].kind === "bot" && turnAction(view, other, rng, skill))) return null;
   }
   const leader = team.find((other) => view.players[other].kind === "human") ?? team[0];
-  return leader === seat ? advance(view, seat) : null;
+  return leader === seat ? advance(view) : null;
 }
 
 /** What to do when the table refused the bot's choice, so a game never gets stuck on it. */
@@ -90,12 +92,15 @@ function whoActs(state: GameState): Seat[] {
     if (state.resolved) order.push(state.resolved.seat);
     if (state.combatStep === "blockers") for (const p of players) if (!state.blocksDone.includes(p.seat)) order.push(p.seat);
     const active = activeSeats(state);
+    // Blocks and other players' steps can set off something of anyone's.
+    if (state.combatStep === "blockers" || state.combatStep === "damage") order.push(...triggers(state, "block").map((t) => t.controller));
+    if (state.phase === "upkeep" || state.phase === "draw" || state.phase === "end") order.push(...triggers(state, state.phase).map((t) => t.controller).filter((seat) => !active.includes(seat)));
     order.push(...active.slice(1), ...active.slice(0, 1));
   }
   return [...new Set(order)].filter((seat) => !players[seat].eliminated);
 }
 
-export interface BotStep {
+interface BotStep {
   readonly seat: Seat;
   readonly action: Action;
   /** Choices the table did not accept before this one. */
@@ -218,7 +223,7 @@ const KEYWORD_WORTH: Readonly<Record<string, number>> = {
 };
 
 /** Rough worth of a permanent; about 1 per mana spent on a fair card. */
-export function cardWorth(view: GameView, card: TableCard): number {
+function cardWorth(view: GameView, card: TableCard): number {
   const cost = defOf(view, card)?.cmc ?? 0;
   if (isType(view, card, "creature")) {
     const pt = effectivePT(view, card);
@@ -287,7 +292,11 @@ interface Source {
   readonly cardId: CardId | null;
   readonly def: CardDef;
   readonly targets: readonly TargetRef[];
+  /** Who "that player" is, when a trigger names one. */
+  readonly player?: Seat;
 }
+
+const thatSeat = ({ targets, player }: Source): Seat | undefined => player ?? targets.flatMap((t) => (t.kind === "seat" ? t.seat : []))[0];
 
 /** Picks the targets for one effect: the ones chosen on casting when they still fit, otherwise the best now. */
 function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { worth: number; target: TargetRef | null } | null {
@@ -308,6 +317,13 @@ function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { wort
   };
   const me = view.players[seat];
 
+  if ("who" in effect && effect.who === "that") {
+    const that = thatSeat(source);
+    if (that === undefined) return null;
+    const target = { kind: "seat", seat: that } as const;
+    const aimed = aim(view, seat, { ...effect, who: that === seat ? "you" : "target" }, { ...source, targets: [target] });
+    return aimed && { worth: groupOf(view, seat).includes(that) && that !== seat ? -aimed.worth : aimed.worth, target };
+  }
   switch (effect.kind) {
     case "draw":
       if (effect.who === "opponents" || effect.who === "targetOpponent") return null;
@@ -366,6 +382,7 @@ function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { wort
     case "scry": case "surveil": return { worth: 0.4 * Math.min(3, effect.n), target: null };
     case "shuffle": return { worth: 0, target: null };
     case "proliferate": return { worth: me.battlefield.flatMap((id) => Object.keys(view.cards[id].counters)).length * 0.6, target: null };
+    case "transform": return { worth: 2, target: null };
     case "mana": case "counterSpell": return null;
   }
 }
@@ -404,7 +421,7 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
   const me = view.players[seat];
   const hand = () => me.hand.map((id) => view.cards[id]);
   switch (effect.kind) {
-    case "discard": return effect.who === "you" || effect.who === "each" ? [() => (me.hand.length ? { type: "move", cards: worstCards(view, hand(), effect.n), to: "graveyard" } : null)] : [];
+    case "discard": return effect.who === "you" || effect.who === "each" || (effect.who === "that" && thatSeat(source) === seat) ? [() => (me.hand.length ? { type: "move", cards: worstCards(view, hand(), effect.n), to: "graveyard" } : null)] : [];
     case "search": {
       const pick = () => (me.library ?? []).map((id) => view.cards[id]).filter((card) => matchesFilter(view, seat, card, effect.what, undefined, true))
         .sort((a, b) => findWorth(view, seat, b) - findWorth(view, seat, a)).slice(0, effect.n).map((card) => card.id);
@@ -427,7 +444,7 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
     ];
     default: {
       const all = "all" in effect ? effect.all : "on" in effect ? effect.on === "all" : false;
-      const many = all || effect.kind === "proliferate" || effect.kind === "mana" || ("who" in effect && (effect.who === "each" || effect.who === "opponents"));
+      const many = all || effect.kind === "proliferate" || effect.kind === "transform" || effect.kind === "mana" || ("who" in effect && (effect.who === "each" || effect.who === "opponents"));
       const context = (): EffectContext => {
         const target = many ? null : aim(view, seat, effect, source)?.target;
         return { seat, table: view, targets: target ? [target] : effect.kind === "counterSpell" ? source.targets : [], cardId: source.cardId };
@@ -461,7 +478,7 @@ function findWorth(view: GameView, seat: Seat, card: TableCard): number {
 
 function resolvedPlan(view: GameView, seat: Seat): (() => Action | null)[] {
   const item = view.resolved;
-  if (!item || item.seat !== seat || !view.defs[item.defId]) return [];
+  if (!item || item.applied || item.seat !== seat || !view.defs[item.defId]) return [];
   const source: Source = { cardId: item.cardId, def: view.defs[item.defId], targets: item.targets };
   const text = resolvedText(item, source.def);
   if (!text) return [];
@@ -494,7 +511,12 @@ function turnAction(view: GameView, seat: Seat, rng: () => number, skill: BotSki
   const me = view.players[seat];
   switch (view.phase) {
     case "upkeep": case "draw": return triggered(view, seat, view.phase);
-    case "main1": case "main2": return mainAction(view, seat, rng, skill);
+    case "main1": case "main2": {
+      const chapter = triggered(view, seat, "chapter");
+      if (chapter) return chapter;
+      const over = finishedSagas(view, seat);
+      return over.length ? { type: "move", cards: over, to: "graveyard" } : mainAction(view, seat, rng, skill);
+    }
     case "combat": {
       if (view.combatStep === null) return null;
       const attacking = me.battlefield.some((id) => view.cards[id].attacking);
@@ -514,7 +536,7 @@ function turnAction(view: GameView, seat: Seat, rng: () => number, skill: BotSki
   }
 }
 
-function advance(view: GameView, seat: Seat): Action | null {
+function advance(view: GameView): Action | null {
   switch (view.phase) {
     case "main1": return activeSeats(view).some((other) => chooseAttacks(view, other, "normal").length > 0 || triggers(view, "combat").some((t) => t.controller === other)) ? { type: "nextPhase" } : { type: "setPhase", phase: "end" };
     case "combat": {
@@ -532,7 +554,7 @@ function triggered(view: GameView, seat: Seat, moment: Moment): Action | null {
   for (const trigger of triggers(view, moment)) {
     if (trigger.controller !== seat || usedThisTurn(view, seat, trigger.cardId, trigger.text)) continue;
     const def = defOf(view, view.cards[trigger.cardId]);
-    const best = def && bestModes(view, seat, trigger.effect, { cardId: trigger.cardId, def, targets: [] });
+    const best = def && bestModes(view, seat, trigger.effect, { cardId: trigger.cardId, def, targets: [], player: trigger.player });
     if (!best || best.modes.some((mode) => mode.unknown.length > 0) || (best.worth <= 0 && trigger.effect.includes("you may"))) continue;
     return { type: "activate", card: trigger.cardId, text: trigger.text, targets: best.targets, free: true };
   }
@@ -576,7 +598,6 @@ function castPlay(view: GameView, seat: Seat, card: TableCard, sources: readonly
   if (!def) return null;
   let best: Play | null = null;
   for (const index of castableFaces(view, card)) {
-    const face = def.faces[index];
     const text = costText(view, card, index);
     if (!text) continue;
     const base = plusGeneric(parseCost(text), commanderTax(card));

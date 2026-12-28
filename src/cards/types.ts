@@ -2,6 +2,7 @@
 export type Color = "W" | "U" | "B" | "R" | "G";
 export type ManaKind = Color | "C";
 export const COLORS: readonly Color[] = ["W", "U", "B", "R", "G"];
+export const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" } as const;
 
 export type Legality = "legal" | "not_legal" | "banned" | "restricted";
 export type Rarity = "common" | "uncommon" | "rare" | "mythic" | "special" | "bonus";
@@ -35,7 +36,6 @@ export interface CardPrices {
   readonly usd: number | null;
   readonly usdFoil: number | null;
   readonly eur: number | null;
-  readonly tix: number | null;
 }
 
 export interface CardData {

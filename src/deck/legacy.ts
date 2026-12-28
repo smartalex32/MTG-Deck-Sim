@@ -1,13 +1,12 @@
 // Decks saved by DeckLab before the 2026 rewrite.
 import { isPrintingId } from "../cards/scryfall.ts";
 import type { Board, Deck, DeckEntry, UnresolvedLine } from "./types.ts";
-import { isObject } from "./json.ts";
+import { objects } from "./json.ts";
 import { createDeck, mergeSame } from "./model.ts";
 
 export const LEGACY_KEY = "decklab.commander.drafts.v1";
 
 const BOARD: Readonly<Record<string, Board>> = { commander: "commander", mainboard: "main", sideboard: "side", maybeboard: "maybe" };
-const objects = (value: unknown) => (Array.isArray(value) ? value.filter(isObject) : []);
 const boardOf = (raw: Record<string, unknown>): Board => (raw.commander === true ? "commander" : (BOARD[String(raw.section)] ?? "main"));
 
 function convertCard(raw: Record<string, unknown>, newId: () => string): (DeckEntry | UnresolvedLine)[] {

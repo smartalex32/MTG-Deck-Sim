@@ -13,6 +13,13 @@ const emit = () => listeners.forEach((listener) => listener());
 
 export const getRoom = () => room;
 
+/** Whether other people sit at, or can still walk up to, a table this browser runs. */
+export function hostingOthers(): boolean {
+  const { lobby, controls } = room?.getSnapshot() ?? {};
+  if (!room?.host || !lobby) return false;
+  return lobby.spectators.length > 0 || lobby.seats.some((seat) => seat.kind === "open" || (seat.kind === "human" && !controls!.includes(seat.index)));
+}
+
 /** Replaces the open room. The previous one is left first. */
 export function openRoom(next: RoomClient) {
   if (room && room !== next) room.leave();

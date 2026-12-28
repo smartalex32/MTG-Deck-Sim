@@ -50,7 +50,7 @@ export function SuggestionsPanel({ onFindCommander }: { onFindCommander: () => v
   if (sections && !sections.length) return <div className="empty"><p>No suggestions for {leaders.join(" and ")}. EDHREC has none, or can't be reached.</p><Button onClick={() => { setSections(null); setAttempt(attempt + 1); }}>Try again</Button></div>;
   return (
     <div className="db-results scroll" aria-busy={!sections}>
-      {(sections ?? [{ name: "High Synergy Cards", cards: Array.from({ length: 9 }, (_, index) => ({ name: String(index), synergy: 0, inclusion: 0, category: "" })) }]).map((section) => (
+      {(sections ?? [{ name: "High Synergy Cards", cards: Array.from({ length: 9 }, (_, index) => ({ name: String(index), synergy: 0, category: "" })) }]).map((section) => (
         <section key={section.name} className="db-suggestions">
           <h3>{section.name[0] + section.name.slice(1).toLowerCase()}</h3>
           <ul className="db-result-grid">{section.cards.map((item) => {

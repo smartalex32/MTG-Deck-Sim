@@ -23,7 +23,6 @@ export function SetupPane({ deckId }: { deckId?: string }) {
   const starting = useStarting();
   const { against } = setup;
   const plan = planOf(findDeck(setup.deck) ? setup : startingSetup()); // the deck may be deleted in another tab
-  const count = plan.others.length + 1;
   const change = (patch: Partial<Setup>) => setSetup({ ...setup, ...patch });
 
   const go = () => {

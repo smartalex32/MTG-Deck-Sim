@@ -37,6 +37,7 @@
 .tb-tile.watched { background: var(--s4); }
 .tb-tile.active::after { content: ""; position: absolute; inset: auto 12px 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--text); }
 .tb-tile.aimed { box-shadow: 0 0 0 2px var(--bad); }
+.tb-tile.holds:not(.can) { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--glow) 70%, transparent); }
 .tb-tile.out { opacity: 0.45; }
 .tb-tile .tb-life em, .tb-person .tb-life em { font-style: normal; font-size: 0.62em; margin-left: 5px; }
 .tb-life em.bad { color: var(--bad); }
@@ -115,7 +116,7 @@
 .tb-card.phased { opacity: 0.35; }
 /* Shaded, not see-through: a card may lie on another one that can be chosen. */
 .targeting .tb-board .tb-card:not(.can, .picked) .tb-turn::after { opacity: 0.6; }
-.targeting .tb-board .tb-card:not(.can, .picked) > :not(.tb-turn), .targeting .tb-tile:not(.can) { opacity: 0.5; }
+.targeting .tb-board .tb-card:not(.can, .picked) > :not(.tb-turn), .targeting .tb-tile:not(.can, .holds) { opacity: 0.5; }
 .tb-size { position: absolute; right: -4%; bottom: -2.5%; min-width: 2.3em; padding: 0.1em 0.4em; border-radius: 0.45em; background: var(--bg); box-shadow: 0 0 0 1px var(--line-strong), 0 2px 5px rgb(0 0 0 / 0.5); text-align: center; font-weight: 700; font-size: max(11px, 1.08em); line-height: 1.25; }
 .tb-pile.tiny :is(.tb-size, .tb-sick, .tb-noted, .tb-chips) { display: none; }
 .tb-size.up { color: var(--good); }
@@ -141,7 +142,7 @@
 .tb-handcard .mtg { box-shadow: 0 -2px 12px rgb(0 0 0 / 0.5); overflow: visible; }
 .tb-handcard .mtg img { border-radius: var(--r-card); }
 .tb-handcard.can .mtg { box-shadow: 0 0 0 2px var(--glow), 0 0 16px color-mix(in srgb, var(--glow) 50%, transparent); }
-.targeting .tb-handcard.can:not(.lifted) .mtg { box-shadow: none; }
+.targeting .tb-handcard.can:not(.lifted, .armed) .mtg { box-shadow: none; }
 .tb-handcard.lifted .mtg { box-shadow: 0 18px 50px rgb(0 0 0 / 0.7); }
 .tb-handcard.can.lifted .mtg { box-shadow: 0 0 0 2px var(--glow), 0 18px 50px rgb(0 0 0 / 0.7); }
 .tb-handcard.armed .mtg { box-shadow: 0 0 0 3px var(--ember), 0 14px 40px rgb(0 0 0 / 0.6); }
@@ -165,7 +166,7 @@
 .tb-item.can { outline: 2px solid var(--glow); outline-offset: 2px; }
 .tb-actions { margin-top: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 0 1 auto; }
 .tb-prompts { display: flex; flex-direction: column; gap: 6px; min-height: 0; max-height: 50dvh; }
-.tb-prompts:empty { display: none; }
+.tb-asks { display: flex; flex-direction: column; gap: 6px; min-height: 0; }
 .tb-prompt { flex: none; padding: 4px 6px 9px 11px; border-radius: 12px; background: var(--s2); font-size: var(--fs-xs); }
 .tb-prompt-head { display: flex; align-items: center; font-size: var(--fs-sm); }
 .tb-prompt-head strong { flex: 1; line-height: 1.25; }
@@ -196,6 +197,8 @@
 .tb-notice p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tb-notice .btn:not(.ghost) { background: var(--text); color: var(--bg); }
 .tb-banner { grid-area: mid; position: relative; z-index: 44; place-self: center; max-width: 100%; padding: 0 12px; font-weight: 700; font-size: 1.0625rem; line-height: 1.2; text-align: center; text-wrap: balance; text-shadow: 0 1px 8px var(--bg); pointer-events: none; }
+.wide .tb-banner { padding-left: var(--side); }
+.over .tb-banner { grid-area: strip; }
 .targeting .tb-mid, .tb-root:has(.tb-selection, .tb-opening) .tb-mid { visibility: hidden; }
 .tb-selection { grid-area: mid; place-self: center; position: relative; z-index: 44; margin: -10px 0; display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 16px; border-radius: 14px; background: var(--s3); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
 .tb-selection .num { margin-right: 6px; }
@@ -217,6 +220,7 @@
 .tb-drag { position: absolute; left: 0; top: 0; will-change: transform; box-shadow: 0 24px 60px rgb(0 0 0 / 0.7); }
 .tb-lasso { position: absolute; border-radius: 6px; background: color-mix(in srgb, var(--glow) 12%, transparent); box-shadow: inset 0 0 0 1.5px var(--glow); }
 [data-drag="hand"] .tb-half.near, [data-drag="command"] .tb-half.near { border-radius: 18px; box-shadow: inset 0 0 0 2px var(--line-strong); background: rgb(255 255 255 / 0.03); }
+[data-drag] .tb-handcard.lifted { opacity: 0 !important; }
 [data-drag] .tb-pilebtn .mtg { box-shadow: 0 0 0 2px var(--line-strong) !important; }
 .tb-burst { opacity: 0; position: absolute; width: min(190px, 34vw); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, var(--text) 0 8%, var(--ember) 22%, transparent 62%); mix-blend-mode: screen; }
 .tb-float { position: absolute; font-weight: 800; font-size: 2.4rem; font-variation-settings: "wdth" 86; line-height: 1; color: var(--bad); text-shadow: 0 0 3px rgb(0 0 0), 0 2px 14px rgb(0 0 0); }
@@ -237,6 +241,7 @@
 .over .tb-mid { grid-area: strip; min-height: 48px; }
 .tb-cell .tb-tile { flex: none; height: 46px; border-radius: 0; background: none; }
 .tb-cell .tb-tile .tb-avatar { width: 34px; height: 34px; }
+.tb-cell .tb-tile.holds:not(.can) { box-shadow: none; }
 .tb-cell .tb-tile:is(.can, .aimed) { margin: 2px; height: 42px; border-radius: 12px; }
 .tb-cell .tb-board { margin: 0 8px 6px; }
 
@@ -306,7 +311,7 @@
 }
 
 /* Portrait: tablets and phones */
-.tb-root.tall { --hand: clamp(104px, 17dvh, 200px); --act: calc(68px + var(--safe-b)); display: grid; grid-template: "strip strip" auto "farp farp" auto "far far" minmax(0, 1fr) "mid tools" auto "near near" minmax(0, 1fr) "nearp nearp" auto "hand hand" var(--hand) "act act" var(--act) / minmax(0, 1fr) auto; padding-top: env(safe-area-inset-top); }
+.tb-root.tall { --hand: clamp(104px, 17dvh, 200px); --act: calc(68px + var(--safe-b)); display: grid; grid-template: "strip strip" auto "farp farp" auto "far far" minmax(0, 1fr) "mid tools" auto "near near" minmax(0, 1fr) "nearp nearp" auto "ask ask" auto "hand hand" var(--hand) "act act" var(--act) / minmax(0, 1fr) auto; padding-top: env(safe-area-inset-top); }
 .tall .tb-rail { display: contents; }
 .tall .tb-tools { grid-area: tools; position: relative; z-index: 3; padding-right: 4px; }
 .tall .tb-strip { padding: 6px 8px 2px; overflow-x: auto; }
@@ -336,9 +341,11 @@
 .tall .tb-item.top.spell:has(~ .tb-item) { width: 54%; }
 .tall .tb-item-row { gap: 7px; padding: 5px; }
 .tall .tb-item-row > img { width: 32px; height: 32px; }
-.tall .tb-actions { grid-area: act; margin: 0; padding: 4px 10px calc(8px + var(--safe-b)); position: relative; z-index: 7; justify-content: flex-end; }
+/* Questions get their own line above the hand: the boards make room, the cards and the button stay put. */
+.tall .tb-actions { display: contents; }
+.tall .tb-asks { grid-area: ask; position: relative; z-index: 7; padding: 4px 10px 0; }
 .tall .tb-item-by { width: fit-content; max-width: 100%; margin: 4px auto 0; padding: 2px 8px; border-radius: 7px; background: var(--bg); }
-.tall .tb-prompts { flex: none; flex-direction: row; align-items: flex-end; max-height: 40dvh; overflow: auto; scrollbar-width: none; }
+.tall .tb-prompts { flex: none; flex-direction: row; align-items: flex-end; max-height: 26dvh; overflow: auto; scrollbar-width: none; }
 .tall .tb-prompt { min-width: 100%; max-width: 100%; }
 .tall .tb-prompt:has(~ .tb-prompt), .tall .tb-prompt ~ .tb-prompt { min-width: 88%; max-width: 88%; }
 .tall .tb-prompt { padding: 4px 4px 4px 14px; box-shadow: var(--shadow-pop); }
@@ -346,13 +353,11 @@
 .tall .tb-prompt-head { min-height: 36px; gap: 6px; }
 .tall .tb-prompt-head .btn:not(.icon) { --ctl: 36px; flex: 0 1 auto; min-width: 0; max-width: 58%; }
 .tall .tb-chipsrow { margin: 2px 10px 6px 0; }
-.tall .tb-aims { position: fixed; inset: auto 0 calc(var(--hand) + var(--act)); z-index: 9; display: flex; align-items: center; justify-content: flex-end; gap: 8px; height: 52px; padding: 0 10px; }
-.tall .tb-aims:has(.tb-aimlist) { background: var(--s1); }
+.tall .tb-aims { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .tall .tb-aimlist { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; }
 .tall .tb-aimlist button { flex: none; max-width: 160px; }
 .tall .tb-aims > .btn { flex: none; }
-.tall .tb-step { display: flex; flex-wrap: wrap; align-items: center; }
-.tall :is(.tb-stepfor, .tb-ask) { order: -2; flex: 1 1 100%; box-shadow: var(--shadow-pop); }
+.tall .tb-step { grid-area: act; position: relative; z-index: 7; display: flex; align-items: center; padding: 4px 10px calc(8px + var(--safe-b)); }
 .tall .tb-stepfor { padding: 5px 12px; border-radius: 10px; background: var(--s3); text-align: left; }
 .tall .tb-main { min-height: 52px; flex: 1; }
 .tall.targeting .tb-waiting { display: none; } /* the line above already says it */
@@ -376,7 +381,7 @@
   .tall .tb-phases li:has(.now) { display: block; }
   .tall .tb-phases button { font-size: var(--fs-sm); }
   .tall .tb-turnname > .num { display: none; }
-  .tall .tb-openhand { --cw: min(calc((100vw - 24px - 16px) / 3), 23dvh); }
+  .tall .tb-openhand { --cw: min(calc((100vw - 24px - 16px) / 3), calc((100dvh - 270px) / 4.18)); } /* three rows and the buttons */
   .tb-notice { flex-wrap: wrap; justify-content: flex-end; }
   .tb-notice:has(.btn ~ .btn) p { flex: 1 1 100%; }
 }

@@ -1,13 +1,13 @@
 import type { GameStatus } from "./types.ts";
 
-export interface ParsedForgeOutput {
+interface ParsedForgeOutput {
   readonly status: GameStatus;
   readonly winner: "primary" | "opponent" | null;
   readonly turns: number | null;
   readonly failureReason: string | null;
 }
 
-export interface ParsedBatchGame {
+interface ParsedBatchGame {
   readonly gameNumber: number;
   readonly output: string;
   readonly elapsedMs: number;

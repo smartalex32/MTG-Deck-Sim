@@ -10,7 +10,7 @@ import { useBuilder } from "./context.ts";
 import { addCopies, addToGroup, copiesOf, misfit, placeEntries } from "./edits.ts";
 
 /** "4 lightning bolt" or "4x lightning bolt". */
-export function readQuickAdd(text: string): { qty: number; name: string } {
+function readQuickAdd(text: string): { qty: number; name: string } {
   const match = /^\s*(\d{1,3})\s*x?\s+(.*)$/i.exec(text);
   return match ? { qty: Math.max(1, Number(match[1])), name: match[2].trim() } : { qty: 1, name: text.trim() };
 }

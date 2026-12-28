@@ -5,8 +5,9 @@ import { library } from "../../deck/library.ts";
 import { PRESETS } from "../../game/presets.ts";
 import { Button } from "../../ui/index.tsx";
 import { AlreadyStarted, JoinPane, retryJoin, Stopped, Waiting } from "./JoinPane.tsx";
+import { useLeaveFirst } from "./LeaveFirst.tsx";
 import { Lobby } from "./Lobby.tsx";
-import { saveFile } from "../shared/files.ts";
+import { saveFile } from "../shared/output.ts";
 import { SavedGames } from "./SavedGames.tsx";
 import { SetupPane } from "./SetupPane.tsx";
 import { followGame, leaveTable } from "./setup.ts";
@@ -41,15 +42,17 @@ export default function PlayScreen({ deckId, joinCode, recoverySecret }: { deckI
 }
 
 function Start({ deckId, open }: { deckId?: string; open?: { title: string; over: boolean; /** Set when this browser could not store the game. */ save?: () => string } }) {
+  const leave = useLeaveFirst();
   return (
     <>
+      {leave.node}
       {open && (
         <div className="pl-notice">
           <span><strong>{open.over ? "Your last game is finished." : "Your game is still open."}</strong> {open.title}{open.save && ". Not saved in this browser."}</span>
           <span className="spacer" />
           {open.save && <Button onClick={() => saveFile("decklab-game.json", open.save!())}>Export game</Button>}
           <Button onClick={() => navigate({ name: "table" })}>Return to table</Button>
-          <Button variant="ghost" onClick={closeRoom}>Close</Button>
+          <Button variant="ghost" onClick={() => leave.ask(closeRoom)}>Close</Button>
         </div>
       )}
       <SetupPane key={deckId} deckId={deckId} />

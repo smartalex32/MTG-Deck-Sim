@@ -9,8 +9,6 @@ export interface Recommendation {
   readonly name: string;
   /** How much more often this commander's decks play it than others in its colors, -1..1. */
   readonly synergy: number;
-  /** Share of this commander's decks that play it, 0..1. */
-  readonly inclusion: number;
   /** EDHREC's list: "High Synergy Cards", "Creatures"... */
   readonly category: string;
 }
@@ -54,9 +52,7 @@ function readPage(page: unknown, owned: ReadonlySet<string>): Recommendation[] {
       if (typeof card.name !== "string") continue;
       const key = nameKey(card.name);
       if (owned.has(key) || found.has(key)) continue;
-      const decks = Number(card.num_decks) || 0;
-      const possible = Number(card.potential_decks) || 0;
-      found.set(key, { name: card.name, synergy: Number(card.synergy) || 0, inclusion: possible ? decks / possible : 0, category: String(list.header ?? "") });
+      found.set(key, { name: card.name, synergy: Number(card.synergy) || 0, category: String(list.header ?? "") });
     }
   }
   return [...found.values()];

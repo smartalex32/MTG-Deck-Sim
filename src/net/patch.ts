@@ -51,7 +51,7 @@ export function applyPatch(value: unknown, patch: Patch): unknown {
 /* ---------- views ---------- */
 
 type Defs = GameView["defs"];
-export interface ViewUpdate {
+interface ViewUpdate {
   readonly patch: Patch;
   readonly defs: Defs;
 }

@@ -98,7 +98,7 @@ export function newCard(state: GameState, defId: string, owner: Seat, zone: Zone
   return card;
 }
 
-export function zoneList(state: GameState, card: GameCard): CardId[] {
+function zoneList(state: GameState, card: GameCard): CardId[] {
   if (card.zone === "stack") return [];
   return card.zone === "battlefield" ? state.players[card.controller].battlefield : state.players[card.owner][card.zone];
 }
@@ -133,7 +133,7 @@ export function clearCombat(state: GameState): void {
   state.blocksDone = [];
 }
 
-export interface Placement {
+interface Placement {
   readonly controller?: Seat;
   /** Position from the top for the library; default is the top there and the end elsewhere. */
   readonly index?: number;

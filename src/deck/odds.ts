@@ -23,7 +23,7 @@ export function atLeast(k: number, population: number, successes: number, draws:
 }
 
 /** Cards seen by your turn `turn`: opening seven plus one draw a turn, minus the first draw when going first. */
-export const cardsSeen = (turn: number, onThePlay = false) => 7 + turn - (onThePlay ? 1 : 0);
+const cardsSeen = (turn: number, onThePlay = false) => 7 + turn - (onThePlay ? 1 : 0);
 
 export interface OddsRow {
   readonly turn: number;

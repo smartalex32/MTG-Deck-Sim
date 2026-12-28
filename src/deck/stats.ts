@@ -3,7 +3,7 @@ import { PRIMARY_TYPES, ROLES, isLand, primaryType, rolesOf, type PrimaryType, t
 import { pips } from "../cards/mana.ts";
 import { FORMATS } from "./formats.ts";
 import { isPlayed, isPriced } from "./model.ts";
-import { atLeast, cardsSeen, oddsByTurn, type OddsRow } from "./odds.ts";
+import { atLeast, oddsByTurn, type OddsRow } from "./odds.ts";
 import type { CardLookup, Deck, DeckEntry } from "./types.ts";
 
 export type CurveColor = Color | "multi" | "colorless";
@@ -29,11 +29,8 @@ export interface ColorBalance {
 
 export interface DeckStats {
   readonly cards: number;
-  /** Cards still loading, left out of the numbers below. */
-  readonly missing: number;
   readonly curve: readonly CurveBucket[];
   readonly averageManaValue: number;
-  readonly averageWithLands: number;
   readonly types: readonly { readonly type: PrimaryType; readonly count: number }[];
   readonly roles: readonly { readonly role: Role; readonly count: number; readonly target: number | null }[];
   readonly colors: readonly ColorBalance[];
@@ -140,10 +137,8 @@ export function deckStats(deck: Deck, lookup: CardLookup): DeckStats {
 
   return {
     cards,
-    missing: cards - sum(known),
     curve,
     averageManaValue,
-    averageWithLands: share(sum(known, ({ card }) => card.cmc), sum(known)),
     types: PRIMARY_TYPES.map((type) => ({ type, count: sum(known.filter(({ card }) => primaryType(card) === type)) })).filter(({ count }) => count > 0),
     roles: ROLES.map((role) => ({ role, count: sum(known.filter(({ entry, card }) => entryRoles(entry, card).includes(role))), target: targetFor(role) })).filter(({ count, target }) => count > 0 || target !== null),
     colors,
@@ -155,5 +150,3 @@ export function deckStats(deck: Deck, lookup: CardLookup): DeckStats {
     tokens: [...tokens.values()].sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
-
-export { atLeast, cardsSeen };

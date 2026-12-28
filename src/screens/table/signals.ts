@@ -15,5 +15,8 @@ function signal<T>(value: T) {
 
 /** Card under the mouse, shown large beside it. */
 export const hovered = signal<{ readonly id: CardId; readonly rect: DOMRect } | null>(null);
+/** Where the mouse last really was. The browser also reports moves when cards slide under a mouse at rest. */
+export const mouse = { x: -1, y: -1 };
+export const underMouse = (id: CardId) => document.elementFromPoint(mouse.x, mouse.y)?.closest<HTMLElement>("[data-ids]")?.dataset.ids?.split(" ").includes(id) ?? false;
 /** Permanents that would be tapped for the card you are looking at, as "id id". */
 export const paying = signal("");

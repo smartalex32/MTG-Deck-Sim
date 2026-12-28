@@ -7,15 +7,13 @@ import { LEGACY_KEY, readLegacyDecks } from "./legacy.ts";
 import { mergeDecks } from "./merge.ts";
 import { newId } from "./model.ts";
 
-export { captureGameDeck } from "./capture.ts";
-export { diff, type DeckDiff } from "./diff.ts";
-
 const DB = "decklab-library";
 const COALESCE_MS = 30_000;
 const MAX_COALESCE_MS = 5 * 60_000; // Long steady editing still leaves a trail.
 const KEEP_REVISIONS = 50;
 const KEEP_REMOVED_MS = 30 * 24 * 60 * 60_000;
 const RETRY_MS = 5_000;
+const LOOKUP_RETRY_MS = 60_000;
 
 interface DeckRecord {
   readonly deck: Deck;
@@ -32,11 +30,11 @@ export interface DeckRevision {
   readonly deck: Deck;
 }
 
-export type SaveState = "saved" | "saving" | "error";
+type SaveState = "saved" | "saving" | "error";
 type WebStorage = Parameters<typeof webStorageKv>[0];
 type Channel = Pick<BroadcastChannel, "postMessage" | "onmessage">;
 
-export interface LibraryOptions {
+interface LibraryOptions {
   readonly backend?: Promise<KvBackend | null>;
   readonly storage?: WebStorage | null;
   readonly channel?: Channel | null;
@@ -78,6 +76,7 @@ export function createLibrary(options: LibraryOptions = {}) {
   let saveState: SaveState = "saved";
   let flushing: Promise<void> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lookupTimer: ReturnType<typeof setTimeout> | undefined;
 
   function changed() {
     version += 1;
@@ -293,6 +292,14 @@ export function createLibrary(options: LibraryOptions = {}) {
         break;
       }
     }
+    lookupLater();
+  }
+
+  /** Scryfall can also be too busy to answer while the browser never went offline. */
+  function lookupLater() {
+    if (lookupTimer || ![...records.values()].some(({ deck, removedAt }) => removedAt === null && deck.unresolved.some((line) => line.reason === "offline" && line.query.trim()))) return;
+    lookupTimer = setTimeout(() => { lookupTimer = undefined; void fixOffline(); }, LOOKUP_RETRY_MS);
+    (lookupTimer as { unref?: () => void }).unref?.();
   }
   if (typeof window !== "undefined") window.addEventListener("online", () => void fixOffline());
 
@@ -333,6 +340,7 @@ export function createLibrary(options: LibraryOptions = {}) {
     const saved = { ...deck, updatedAt: new Date(now()).toISOString() };
     queue(setRecord({ deck: saved, removedAt: null }), revisionChange(saved, label));
     changed();
+    lookupLater();
     return saved;
   }
 
@@ -424,7 +432,5 @@ export function createLibrary(options: LibraryOptions = {}) {
     requestPersistence: async (): Promise<boolean> => (await globalThis.navigator?.storage?.persist?.().catch(() => false)) ?? false,
   };
 }
-
-export type Library = ReturnType<typeof createLibrary>;
 
 export const library = createLibrary();

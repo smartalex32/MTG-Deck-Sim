@@ -2,14 +2,15 @@ import type { CardData } from "../cards/types.ts";
 import { isBasicLand } from "../cards/classify.ts";
 import type { CardStore } from "../cards/store.ts";
 import type { CardMatch, CardMiss, CardRef } from "../cards/scryfall.ts";
+import { plural } from "../format.ts";
 import type { Board, CategoryDef, Deck, FormatId, UnresolvedLine } from "./types.ts";
 import { addCard, canBeCommander, createDeck, newId, resolveUnresolved } from "./model.ts";
 import { boardFromCategories, type ParsedDeck, type ParsedLine } from "./parsed.ts";
 import { parseCategoryList, parseText } from "./parse-text.ts";
-import { asFormat, isObject, readDeckFile } from "./json.ts";
+import { isObject, readDeckFile } from "./json.ts";
 import { normalizeArchidekt, normalizeMoxfield, readRemoteDeck } from "./remote.ts";
 
-export type { ParsedDeck, ParsedLine } from "./parsed.ts";
+export type { ParsedDeck } from "./parsed.ts";
 export { fetchDeckUrl, parseDeckUrl } from "./remote.ts";
 
 /* ---------- CSV and TSV ---------- */
@@ -135,7 +136,7 @@ function parseForge(text: string): ParsedDeck {
       ...(!valid && { error: "Use a whole number from 1 to 999." }),
     });
   });
-  return { ...(name && { name }), lines, detected: "Forge deck", categories: [], notes: skipped ? [`Left out ${skipped} avatar, plane or scheme ${skipped === 1 ? "line" : "lines"}.`] : [] };
+  return { ...(name && { name }), lines, detected: "Forge deck", categories: [], notes: skipped ? [`Left out ${plural(skipped, "avatar, plane or scheme line")}.`] : [] };
 }
 
 const ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
@@ -185,7 +186,7 @@ function parseCockatrice(text: string): ParsedDeck {
       else lines.push(xmlLine(tag, lines.length, zone === "side" ? "side" : "main", { qty: attr.number, name: attr.name, set: attr.setshortname, number: attr.collectornumber, id: attr.uuid }));
     }
   }
-  return { ...(name && { name }), lines, detected: "Cockatrice deck", categories: [], notes: tokens ? [`Left out ${tokens} token ${tokens === 1 ? "line" : "lines"}. Tokens are added for you in a game.`] : [] };
+  return { ...(name && { name }), lines, detected: "Cockatrice deck", categories: [], notes: tokens ? [`Left out ${plural(tokens, "token line")}. Tokens are added for you in a game.`] : [] };
 }
 
 /* ---------- detection ---------- */
@@ -224,7 +225,7 @@ export function importDecklist(source: string): ParsedDeck {
 
 /* ---------- building ---------- */
 
-export interface BuildOptions {
+interface BuildOptions {
   readonly name?: string;
   readonly format?: FormatId;
   readonly signal?: AbortSignal;

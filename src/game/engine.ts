@@ -12,23 +12,23 @@ import {
 } from "./state.ts";
 import { activeHolds, battlefield, faceOf, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
-import { entersTapped, entersWith, faceInfo, hasKeyword, isLandFace, isSick, isType, matchesFilter, parseFilter, restrictions, selfNames, triggers } from "./text.ts";
+import { certainActions } from "./effects.ts";
+import { entersTapped, entersWith, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, matchesFilter, parseFilter, restrictions, selfNames, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, Seat, StackItem, TableRules, TargetRef, Zone,
 } from "./types.ts";
 import { EVERYONE, PHASES } from "./types.ts";
 import { clean, parseAction } from "./validate.ts";
 
-export { toCardDef } from "./state.ts";
 
 /* ---------- setup ---------- */
 
-export interface NewPlayer {
+interface NewPlayer {
   readonly name: string;
   readonly kind: "human" | "bot";
   readonly deck: GameDeckCopy;
 }
-export interface NewGame {
+interface NewGame {
   readonly id: string;
   readonly preset: PresetId;
   /** Any whole number up to 2^53. Use a random one for real games. */
@@ -91,7 +91,7 @@ export function setConnected(state: GameState, seat: Seat, connected: boolean): 
 
 /* ---------- helpers the interface can use too ---------- */
 
-export interface ThresholdNotice {
+interface ThresholdNotice {
   readonly seat: Seat;
   readonly kind: "life" | "poison" | "commander" | "library";
   /** "lost": the threshold is reached; the player still confirms. */
@@ -134,7 +134,16 @@ export function commanderReturnable(table: Table, seat: Seat): CardId[] {
   return [...graveyard, ...exile].filter((id) => table.cards[id]?.isCommander);
 }
 
-export type Outcome = NonNullable<GameState["outcome"]>;
+/** Sagas whose last chapter has come and is not waiting on the stack: they are sacrificed once it is carried out. */
+export function finishedSagas(table: Table, seat: Seat): CardId[] {
+  return table.players[seat].battlefield.filter((id) => {
+    const card = table.cards[id];
+    const { chapters } = infoOf(table, card);
+    return chapters > 0 && (card.counters.Lore ?? 0) >= chapters && !table.stack.some((item) => item.cardId === id);
+  });
+}
+
+type Outcome = NonNullable<GameState["outcome"]>;
 
 /** The result the eliminations so far point to, or null while the game goes on. */
 export function suggestedOutcome(table: Table): Outcome | null {
@@ -331,7 +340,7 @@ function findCard(state: GameState, id: CardId): GameCard {
 }
 
 /** The viewer is searching this library or was shown this card. */
-export const knowsCard = (state: GameState, seat: Seat, card: GameCard): boolean =>
+const knowsCard = (state: GameState, seat: Seat, card: GameCard): boolean =>
   shownTo(card, seat) || (card.zone === "library" && state.searching === seat);
 
 /** A card this seat may handle: public ones, their own hand, and library cards they are looking at. */
@@ -496,7 +505,8 @@ function enterPhase(state: GameState, phase: Phase): void {
     else if (drawCards(state, player, 1) > 0) addLog(state, seat, `${player.name} draws a card`);
     for (const id of player.battlefield) {
       const card = state.cards[id];
-      if (isType(state, card, "saga") && !card.faceDown) addLog(state, seat, `${publicName(state, card)} goes to chapter ${addCounters(card, "Lore", 1)}`, { cardId: id });
+      const { chapters } = infoOf(state, card);
+      if (isType(state, card, "saga") && (chapters === 0 || (card.counters.Lore ?? 0) < chapters)) addLog(state, seat, `${publicName(state, card)} goes to chapter ${addCounters(card, "Lore", 1)}`, { cardId: id });
     }
   }
 }
@@ -525,6 +535,8 @@ function startTurn(state: GameState, seat: Seat): void {
   for (const card of battlefield(state)) Object.assign(card, { damage: 0, pumpP: 0, pumpT: 0 });
   state.searching = null;
   state.turn++;
+  if (state.turn === 1) Object.assign(state, { first: seat, round: 1 });
+  else if (state.round !== undefined && fromFirst(state, seat) <= fromFirst(state, state.active)) state.round++;
   state.active = seat;
   for (const player of state.players) player.landsPlayed = 0;
   addLog(state, null, `Turn ${state.turn}: ${turnName(state)}`, { kind: "turn" });
@@ -532,6 +544,9 @@ function startTurn(state: GameState, seat: Seat): void {
   for (const active of activeSeats(state)) if (automatic(state, active)) untapStep(state, state.players[active]);
   settle(state);
 }
+
+/** How far round the table a seat is from whoever went first. */
+const fromFirst = (state: GameState, seat: Seat): number => (seat - state.first! + state.players.length) % state.players.length;
 
 /** First living seat of the next living player or team. */
 function nextActive(state: GameState): Seat {
@@ -710,6 +725,23 @@ function hostFor(state: GameState, card: GameCard, item: StackItem): GameCard | 
   return there && (!filter || matchesFilter(state, item.controller, host, filter)) ? host : "lost";
 }
 
+/** Carries out what just resolved when nothing about it is left to its player. Bots do theirs step by step. */
+function carryOut(state: GameState): void {
+  const item = state.resolved!;
+  if (!state.rules.autoSteps || state.players[item.seat].kind === "bot") return;
+  const actions = (certainActions(state, item) ?? []).map((action) => parseAction(action, state));
+  if (actions.length === 0) return;
+  const act = (on: GameState) => { for (const action of actions) perform(on, item.seat, action ?? refuse("That is too much at once")); };
+  try {
+    act(cloneState(state));
+  } catch (error) {
+    if (error instanceof Refusal) return;
+    throw error;
+  }
+  act(state);
+  item.applied = true;
+}
+
 function resolveSpell(ctx: Context, item: StackItem): CardId | null {
   const { state } = ctx;
   const card = state.cards[item.cardId!];
@@ -802,6 +834,7 @@ const HANDLERS: Handlers = {
     player.landsPlayed++;
     state.resolved = { seat: who, kind: "land", cardId: moved.id, defId, face, text: "", targets: [], x: 0, done: 0 };
     say(ctx, `${actor(ctx, who)} plays ${faces[face].name}${player.landsPlayed > 1 ? " (extra land)" : ""}`, { cardId: moved.id });
+    if (who === ctx.seat) carryOut(state);
   },
   cast(ctx, action) {
     const { state } = ctx;
@@ -818,11 +851,12 @@ const HANDLERS: Handlers = {
     const name = action.faceDown ? "a face-down card" : printed.name;
     if (!action.free && automatic(state, who)) pay(ctx, who, action.faceDown ? parseCost("{3}") : castCost(state, card, face, action.x), name);
     const tax = commanderTax(card);
+    const from = card.zone;
     const flashback = card.zone === "graveyard" && faceInfo(printed).text.includes("flashback");
     if (card.isCommander && card.zone === "command") card.commanderCasts++;
     const onStack = moveCard(state, card, "stack", { controller: who, face, faceDown: action.faceDown })!;
     if (flashback) onStack.note = "Flashback";
-    state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: action.x ?? 0 });
+    state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: action.x ?? 0, from });
     const extras = [
       action.x !== undefined && printed.manaCost.includes("{X}") ? ` with X = ${action.x}` : "",
       aimed ? ` targeting ${aimed}` : "", action.free ? " without paying" : tax ? ` (commander tax ${tax})` : "",
@@ -873,6 +907,7 @@ const HANDLERS: Handlers = {
     if (holding.length > 0 && !organizer) refuse(`${names(state, holding)} asked to wait`);
     const forced = holding.length > 0 || !mayActFor(state, ctx.seat, item.controller);
     const as = forced ? { ...ctx, override: true } : ctx;
+    const earlier = state.resolved;
     let cardId = item.cardId;
     if (item.kind === "spell") {
       cardId = resolveSpell(as, item);
@@ -886,10 +921,11 @@ const HANDLERS: Handlers = {
     }
     const label = item.text.length > 80 ? `${item.text.slice(0, 77)}...` : item.text;
     say(as, `${label} resolves`, cardId ? { cardId } : {});
+    if (!forced && state.resolved !== earlier) carryOut(state);
   },
   counterItem(ctx, { item: id }) {
     const item = stackItem(ctx.state, id);
-    dropItem(ctx.state, item, "graveyard");
+    dropItem(ctx.state, item, item.cardId && ctx.state.cards[item.cardId]?.note === "Flashback" ? "exile" : "graveyard");
     say(ctx, `${nameOf(ctx.state, ctx.seat)} counters ${item.text}`);
   },
   respond(ctx, { item: id, response }) {
@@ -944,6 +980,11 @@ const HANDLERS: Handlers = {
     if (found.some((card) => card.zone === to && !reorders)) refuse("That card is already there");
     if (action.controller !== undefined && state.players[action.controller].eliminated) refuse("That player is out of the game");
     if (faceDown && to !== "battlefield" && to !== "exile") refuse("Cards can only be face down on the battlefield or in exile");
+    if (action.face !== undefined) {
+      if (to !== "battlefield" || faceDown) refuse("Only a card on the battlefield shows a side");
+      if (!found.every((card) => seesFace(card, seat))) refuse("You cannot see what that card is");
+      if (!found.every((card) => state.defs[card.defId].faces[action.face!])) refuse("That card has no such side");
+    }
     const before = found.map((card) => ({ open: isPublic(card), name: isPublic(card) ? publicName(state, card) : state.defs[card.defId].name, faceDown: card.faceDown, from: card.zone }));
     // The first card listed ends up on top.
     const position = action.position ?? "top";
@@ -952,7 +993,7 @@ const HANDLERS: Handlers = {
       const size = state.players[card.owner].library.length - (card.zone === "library" ? 1 : 0);
       const index = to !== "library" ? undefined : position === "bottom" ? size : position === "top" ? 0 : Math.min(size, position);
       const placed = moveCard(state, card, to, {
-        controller: action.controller ?? seat, index, faceDown, tapped: action.tapped ?? (to === "battlefield" && !faceDown && entersTapped(state.defs[card.defId].faces[0])),
+        controller: action.controller ?? seat, index, faceDown, face: action.face, tapped: action.tapped ?? (to === "battlefield" && !faceDown && entersTapped(state.defs[card.defId].faces[action.face ?? 0])),
       });
       if (placed && faceDown && knew && to === "exile") placed.revealedTo = [seat];
       return placed;

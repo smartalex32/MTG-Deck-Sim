@@ -9,6 +9,7 @@ import { library } from "../../deck/library.ts";
 import { deckSize } from "../../deck/model.ts";
 import { STARTER_DECKS } from "../../deck/starters.ts";
 import type { Deck, FormatId, GameDeckCopy } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 
 export interface DeckInfo {
   readonly id: string;
@@ -43,7 +44,7 @@ function describe(deck: Deck): DeckInfo {
   const cards = deckSize(deck);
   return {
     id: deck.id, name: deck.name || "Untitled deck", format: deck.format, starter: false, commanders: commanders.map((entry) => entry.name), cards, cover, updatedAt: deck.updatedAt,
-    problem: unknown ? `${unknown} unknown ${unknown === 1 ? "card" : "cards"} to fix` : cards ? null : "No cards yet",
+    problem: unknown ? `${plural(unknown, "unknown card")} to fix` : cards ? null : "No cards yet",
   };
 }
 

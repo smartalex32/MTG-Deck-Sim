@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import { library, type DeckRevision } from "../../deck/library.ts";
 import { countCards } from "../../deck/model.ts";
 import type { Deck } from "../../deck/types.ts";
+import { dateTime } from "../../format.ts";
 import { Button, Dialog } from "../../ui/index.tsx";
 import { CompareView, DiffView } from "./DiffView.tsx";
 
-export const when = (date: string) => new Date(date).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-export const revisionName = (revision: DeckRevision) => revision.label ?? when(revision.savedAt);
+const revisionName = (revision: DeckRevision) => revision.label ?? dateTime(revision.savedAt);
 
-export function useRevisions(deckId: string) {
+function useRevisions(deckId: string) {
   const [revisions, setRevisions] = useState<readonly DeckRevision[] | null>(null);
   const load = () => library.flush().then(() => library.revisions(deckId)).then(setRevisions);
   useEffect(() => { void load(); }, [deckId]);
@@ -21,7 +21,7 @@ export function HistoryDialog({ deck, onRestore, onClose }: { deck: Deck; onRest
   const [name, setName] = useState("");
   const revision = revisions?.find((item) => item.id === picked);
   return (
-    <Dialog title="History" width={820} className="db-history" onClose={onClose} footer={revision && <Button variant="primary" onClick={() => { onClose(); onRestore(revision.id); }}>Restore this version</Button>}>
+    <Dialog title="History" width={820} onClose={onClose} footer={revision && <Button variant="primary" onClick={() => { onClose(); onRestore(revision.id); }}>Restore this version</Button>}>
       <form className="row" onSubmit={(event) => { event.preventDefault(); library.snapshot(deck.id, name); setName(""); void reload(); }}>
         <input className="input" aria-label="Name for this version" placeholder="Name the deck as it is now" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
         <Button type="submit" disabled={!name.trim()}>Save version</Button>
@@ -30,7 +30,7 @@ export function HistoryDialog({ deck, onRestore, onClose }: { deck: Deck; onRest
         <ul className="db-versions" aria-busy={!revisions}>
           {revisions?.map((item) => (
             <li key={item.id}><button type="button" aria-pressed={item.id === picked} onClick={() => setPicked(item.id)}>
-              <span className="truncate">{revisionName(item)}</span><span className="small muted num">{item.label && `${when(item.savedAt)}, `}{countCards(item.deck.entries)} cards</span></button></li>
+              <span className="truncate">{revisionName(item)}</span><span className="small muted num">{item.label && `${dateTime(item.savedAt)}, `}{countCards(item.deck.entries)} cards</span></button></li>
           ))}
           {revisions && !revisions.length && <li className="muted">Versions appear here as you edit.</li>}
         </ul>

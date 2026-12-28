@@ -11,7 +11,7 @@ const REASONS: Record<UnresolvedLine["reason"], string> = {
   unknown: "No card has this name",
   ambiguous: "Several cards match",
   invalid: "This line can't be read",
-  offline: "Not looked up yet, no connection",
+  offline: "Not looked up yet. DeckLab keeps trying",
 };
 
 /** Lines that are not cards yet, each with a way to fix it. */

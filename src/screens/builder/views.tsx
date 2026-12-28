@@ -10,7 +10,7 @@ import { autoCategory, entryPrice, money } from "./edits.ts";
 import { GroupBody, GroupHead } from "./GroupHead.tsx";
 import { groupKey, placeGroups, type Group, type Item, type Placement, type SortBy } from "./grouping.ts";
 
-export interface ViewProps {
+interface ViewProps {
   groups: readonly Group[];
   size: number;
   selected: ReadonlySet<string>;

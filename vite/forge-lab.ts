@@ -30,7 +30,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 }
 
 /** Local-only Forge endpoints: GET /api/forge/status, POST /api/forge/runs, GET and DELETE /api/forge/runs/:id. */
-export function forgeLabMiddleware(manager: ForgeJobManager): Connect.NextHandleFunction {
+function forgeLabMiddleware(manager: ForgeJobManager): Connect.NextHandleFunction {
   return (req, res, next) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     if (!url.pathname.startsWith("/api/forge/")) return next();

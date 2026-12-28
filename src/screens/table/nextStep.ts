@@ -6,7 +6,9 @@ import { activeSeats, groupOf } from "../../game/presets.ts";
 import { activeHolds, defOf } from "../../game/table.ts";
 import { isLandFace, triggers } from "../../game/text.ts";
 import type { GameView, Seat } from "../../game/types.ts";
+import { plural } from "../../format.ts";
 import { decisions, isMyTurn, OUT, readyAttackers } from "./model.ts";
+import { refuse } from "./motion.ts";
 import type { Prompt } from "./prompts.ts";
 import type { TableApi } from "./useTable.ts";
 
@@ -27,7 +29,8 @@ export function useSteady(step: Step | null): Step | null {
   useEffect(() => {
     const { current } = times;
     if (current.label === step?.label) return;
-    current.automatic = /^(?:Resolve|OK|Waiting)/.test(current.label ?? "");
+    // Nobody presses "Deal damage" by mistake while waiting for blocks.
+    current.automatic = (step?.label === "Deal damage" ? /^(?:Resolve|OK)/ : /^(?:Resolve|OK|Waiting)/).test(current.label ?? "");
     current.label = step?.label;
     current.changed = performance.now();
   }, [step?.label]);
@@ -37,9 +40,9 @@ export function useSteady(step: Step | null): Step | null {
     ...step, run: () => {
       const { current } = times;
       const now = performance.now();
-      if (current.label === "Allow" && now - current.changed < 600) return; // a question can come up under a press
-      if (current.label === OUT && now - current.changed < 1200) return;
-      if (current.automatic && now - current.changed < 350 && current.changed - current.pressed > 500) return;
+      if (current.label === "Allow" && now - current.changed < 600) return refuse(); // a question can come up under a press
+      if (current.label === OUT && now - current.changed < 1200) return refuse();
+      if (current.automatic && now - current.changed < 350 && current.changed - current.pressed > 500) return refuse();
       current.pressed = now;
       run();
     },
@@ -89,7 +92,7 @@ export function nextStep(table: TableApi, lead: Prompt | null, auto: number | nu
     const { picked, skip, verb, finish } = ui.targeting;
     const done = () => { set({ targeting: null }); finish([...picked]); };
     const cancel = { label: "Cancel", run: () => set({ targeting: null }) };
-    if (picked.length) return { label: `${verb} with ${picked.length} ${picked.length === 1 ? "target" : "targets"}`, run: done, alts: [cancel] };
+    if (picked.length) return { label: `${verb} with ${plural(picked.length, "target")}`, run: done, alts: [cancel] };
     // Going on without a target is possible, but never what Space does.
     return { label: "Choose a target", alts: skip ? [{ label: skip, run: done }, cancel] : [cancel] };
   }
@@ -135,7 +138,7 @@ export function nextStep(table: TableApi, lead: Prompt | null, auto: number | nu
     const open = defendingSeats(view).filter((seat) => !view.blocksDone.includes(seat));
     return forAbsent(table, open, `Skip blocks for ${listNames(view, open)}`, () => void act({ type: "declareBlockers", blocks: [] }));
   }
-  if (isMyTurn(view, me)) return ownTurn(table);
+  if (isMyTurn(view, me)) return ownTurn(table, auto);
 
   const seats = activeSeats(view);
   const mine = snapshot.controls.find((seat) => seats.includes(seat));
@@ -143,7 +146,7 @@ export function nextStep(table: TableApi, lead: Prompt | null, auto: number | nu
   return forAbsent(table, seats, `Move on for ${listNames(view, seats)}`, () => void act({ type: view.phase === "end" ? "endTurn" : "nextPhase" }));
 }
 
-function ownTurn(table: TableApi): Step {
+function ownTurn(table: TableApi, auto: number | null): Step {
   const { view, me, act } = table;
   const next = () => void act({ type: "nextPhase" });
   const finish = () => endTurn(table);
@@ -159,7 +162,7 @@ function ownTurn(table: TableApi): Step {
     case "combat": {
       if (view.combatStep === null) return { label: "To second main", run: () => void act({ type: "endCombat" }), alts: [end] };
       if (view.combatStep === "damage") {
-        return { label: "Deal damage", run: () => void act({ type: "combatDamage" }).then((ok) => ok && act({ type: "endCombat" })) };
+        return { label: "Deal damage", auto, run: () => void act({ type: "combatDamage" }).then((ok) => ok && act({ type: "endCombat" })) };
       }
       return { label: "Skip combat", run: () => void act({ type: "endCombat" }) };
     }

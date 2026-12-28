@@ -1,5 +1,6 @@
 import type { ParsedDeck } from "../../../deck/import.ts";
 import { fetchDeckUrl, importDecklist, parseDeckUrl } from "../../../deck/import.ts";
+import { plural } from "../../../format.ts";
 
 export interface Source { readonly name: string; readonly text: string }
 export const FILE_TYPES = ".txt,.csv,.dck,.dek,.cod,.json,text/plain,text/csv,application/json";
@@ -11,7 +12,7 @@ export const fitsField = (source: Source) => source.text.length <= SHOW_LIMIT;
 export const readFiles = (files: readonly File[]): Promise<Source[]> =>
   Promise.all(files.map(async (file) => ({ name: file.name.replace(/\.[^.]+$/, ""), text: await file.text() })));
 
-export const isLink = (text: string) => parseDeckUrl(text) !== null || /^https?:\/\/\S+$/.test(text.trim());
+const isLink = (text: string) => parseDeckUrl(text) !== null || /^https?:\/\/\S+$/.test(text.trim());
 
 const countOf = (parsed: ParsedDeck) =>
   parsed.decks ? parsed.decks.reduce((sum, deck) => sum + deck.entries.reduce((total, entry) => total + entry.qty, 0), 0) : parsed.lines.reduce((sum, line) => sum + (line.error ? 0 : line.qty ?? 0), 0);
@@ -27,10 +28,10 @@ export function describe(text: string): { text: string; ok: boolean } | null {
   if (!count) return { text: "No cards found. Use one card per line, like 1 Sol Ring.", ok: false };
   const bad = parsed.lines.filter((line) => line.error).length;
   const decks = parsed.decks && parsed.decks.length > 1 ? `${parsed.decks.length} decks, ` : "";
-  return { text: `${parsed.detected}, ${decks}${count} card${count === 1 ? "" : "s"}${bad ? `, ${bad} line${bad === 1 ? "" : "s"} to check` : ""}`, ok: true };
+  return { text: `${parsed.detected}, ${decks}${plural(count, "card")}${bad ? `, ${plural(bad, "line")} to check` : ""}`, ok: true };
 }
 
-export type ReadResult = { decks: ParsedDeck[] } | { steps: readonly string[]; site: string; detail?: string } | { message: string };
+type ReadResult = { decks: ParsedDeck[] } | { steps: readonly string[]; site: string; detail?: string } | { message: string };
 
 /** Turns pasted text, files or a link into parsed decks. A saved library becomes one per deck. */
 export async function readSources(sources: readonly Source[], signal: AbortSignal): Promise<ReadResult> {

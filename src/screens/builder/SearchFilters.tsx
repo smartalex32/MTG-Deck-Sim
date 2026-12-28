@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
-import { COLORS, type Rarity } from "../../cards/types.ts";
+import { COLOR_NAMES, COLORS, type Rarity } from "../../cards/types.ts";
 import { Button, Mana } from "../../ui/index.tsx";
 import { CARD_TYPES, countFilters, ROLE_TAGS, type Filters } from "./search-query.ts";
 
-const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colorless" } as const;
 const RARITIES: readonly Rarity[] = ["common", "uncommon", "rare", "mythic"];
 
 function Toggles<T extends string | number>({ label, values, chosen, onChange, show, name = String }: {

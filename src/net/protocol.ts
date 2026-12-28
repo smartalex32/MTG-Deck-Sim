@@ -27,7 +27,6 @@ export interface EmoteEvent {
 export type Request =
   /** soft: only take the seat back if nobody is using it right now. */
   | { t: "hello"; v: number; name: string; secret?: string; soft?: boolean }
-  | { t: "rename"; name: string }
   | { t: "claim"; seat: Seat }
   | { t: "leaveSeat" }
   | { t: "deck"; deck: GameDeckCopy | null }
@@ -178,7 +177,6 @@ const secret: Check = (value) => typeof value === "string" && SECRET.test(value)
 
 const REQUESTS: { readonly [T in Request["t"]]: ShapeOf<Extract<Request, { t: T }>, "t"> } = {
   hello: { v: int(0, 1_000), name: str(200), secret: opt(secret), soft: opt(bool) },
-  rename: { name: str(200) },
   claim: { seat },
   leaveSeat: {},
   deck: { deck: (value) => value === null || deck(value) },
@@ -209,7 +207,7 @@ export function deckFits(deck: GameDeckCopy): boolean {
   return size < MAX_FROM_GUEST - 1_000 && parseRequest(message, size) !== null;
 }
 
-const COST: Partial<Record<Request["t"], number>> = { chat: 5, ping: 5, emote: 5, claim: 3, rename: 5 };
+const COST: Partial<Record<Request["t"], number>> = { chat: 5, ping: 5, emote: 5, claim: 3 };
 
 /** Allows bursts, then about 20 ordinary messages a second. Large messages cost more. */
 export class RateLimit {

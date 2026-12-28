@@ -1,9 +1,10 @@
 // What the cards ask for: effects of what just resolved, and triggers worth remembering.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { abilityEffect, ANY_CARD, ANY_SEAT, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
-import { defOf, faceOf, publicName } from "../../game/table.ts";
-import { isType, readNumber, triggers, type Moment, type Reminder } from "../../game/text.ts";
-import type { Action, CardDef, CardId, GameView, ResolvedItem, Seat, TargetRef } from "../../game/types.ts";
+import { finishedSagas } from "../../game/engine.ts";
+import { defOf, publicName } from "../../game/table.ts";
+import { isType, triggers, type Moment, type Reminder } from "../../game/text.ts";
+import type { Action, CardDef, CardId, GameView, ResolvedItem, TargetRef } from "../../game/types.ts";
 import { chipTargets } from "./targeting.ts";
 import type { TableApi } from "./useTable.ts";
 
@@ -15,7 +16,7 @@ export interface Prompt {
   readonly dismiss: () => void;
 }
 
-interface Found { readonly reminder: Reminder; readonly moment: Moment; /** Who "that player" is. */ readonly player?: Seat; readonly chapter?: boolean }
+interface Found { readonly reminder: Reminder; readonly moment: Moment }
 interface Pending extends Found { readonly key: string; readonly times: number; readonly turn: number }
 
 function fill(action: Action, target: TargetRef): Action {
@@ -65,39 +66,12 @@ function perform(table: TableApi, suggestion: Suggestion, name: string, cardId: 
 
 const sameItem = (a: ResolvedItem, b: ResolvedItem) => a.cardId === b.cardId && a.defId === b.defId && a.kind === b.kind && a.text === b.text && a.done <= b.done;
 
-/** Life lost by "that player" in an effect like "~ deals 2 damage to that player". */
-export function lossOf(effect: string): number {
-  const [, damage, life] = effect.match(/deals (\w+) damage to that player|that player loses (\w+) life/i) ?? [];
-  return readNumber(damage ?? life ?? "") || 0;
-}
-
-/** What a Saga does at this many lore counters, and whether that was its last chapter. */
-export function chapterOf(text: string, lore: number): { text: string; last: boolean } {
-  const chapters = text.split("\n").flatMap((line) => {
-    const [, marks, effect] = line.match(/^([IVX]+(?:, [IVX]+)*) — (.+)$/) ?? [];
-    return marks ? [{ numbers: marks.split(", ").map((mark) => ROMAN.indexOf(mark) + 1), effect }] : [];
-  });
-  const final = Math.max(0, ...chapters.flatMap((chapter) => chapter.numbers));
-  return { text: chapters.find((chapter) => chapter.numbers.includes(lore))?.effect ?? "", last: final > 0 && lore >= final };
-}
-/** A trigger that ends in "choose one —", with the choices listed below it. */
-export function withChoices(oracle: string, text: string): string {
-  if (!text.endsWith("—")) return text;
-  const lines = oracle.split("\n");
-  const after = lines.slice(lines.indexOf(text) + 1);
-  const end = after.findIndex((line) => !line.startsWith("•"));
-  return [text, ...(end < 0 ? after : after.slice(0, end))].join("\n");
-}
-const ROMAN = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
-
 function newReminders(before: GameView, now: GameView, me: number): Found[] {
   const found: Found[] = [];
   const add = (moment: Moment, subject?: CardId) => {
-    const player = moment === "cast" ? now.stack.at(-1)!.controller : moment === "upkeep" || moment === "draw" || moment === "end" ? now.active : undefined;
     for (const reminder of triggers(now, moment, subject)) {
       const itself = reminder.cardId === subject && moment === "enters" && now.resolved?.cardId === subject;
-      const elsewhere = moment === "cast" && /^[^,]* from a graveyard,/i.test(reminder.text) && before.cards[now.stack.at(-1)!.cardId!]?.zone !== "graveyard";
-      if (reminder.controller === me && !itself && !elsewhere) found.push({ reminder: { ...reminder, text: withChoices(faceOf(now, now.cards[reminder.cardId]).oracleText, reminder.text) }, moment, player });
+      if (reminder.controller === me && !itself) found.push({ reminder, moment });
     }
   };
   if (now.phase !== before.phase || now.turn !== before.turn) {
@@ -115,10 +89,8 @@ function newReminders(before: GameView, now: GameView, me: number): Found[] {
       if (isType(now, card, "land")) add("landfall", id);
     } else if (card.zone === "graveyard" && was === "battlefield") add("dies", id);
     const lore = card.zone === "battlefield" && card.controller === me && isType(now, card, "saga") ? card.counters.Lore ?? 0 : 0;
-    if (lore > (was === "battlefield" ? before.cards[id].counters.Lore ?? 0 : 0)) {
-      const { text, last } = chapterOf(faceOf(now, card).oracleText, lore);
-      if (text || last) found.push({ reminder: { cardId: id, text: text || "Its last chapter is over.", controller: me, effect: "" }, moment: "draw", chapter: true });
-    }
+    if (lore > (was === "battlefield" ? before.cards[id].counters.Lore ?? 0 : 0)) add("chapter", id);
+    if (card.blocking && !before.cards[id]?.blocking) add("block", id);
   }
   return found;
 }
@@ -132,7 +104,7 @@ export function usePrompts(table: TableApi) {
   const before = useRef(view);
   const item = useRef<{ value: ResolvedItem | null; n: number; turn: number }>({ value: null, n: 0, turn: 0 });
 
-  const resolved = view.resolved && view.resolved.seat === me ? view.resolved : null;
+  const resolved = view.resolved && view.resolved.seat === me && !view.resolved.applied ? view.resolved : null;
   if (resolved !== item.current.value) {
     if (resolved && !(item.current.value && sameItem(item.current.value, resolved))) { item.current.n++; item.current.turn = view.turn; }
     item.current.value = resolved;
@@ -149,10 +121,10 @@ export function usePrompts(table: TableApi) {
       const kept = now.filter((entry) => entry.turn === view.turn && view.cards[entry.reminder.cardId]);
       if (!fresh.length && kept.length === now.length) return now;
       const next = [...kept];
-      for (const { reminder, moment, player, chapter } of fresh) {
-        const at = next.findIndex((entry) => (entry.reminder.cardId === reminder.cardId || lossOf(reminder.effect) > 0) && entry.reminder.text === reminder.text && entry.player === player);
+      for (const { reminder, moment } of fresh) {
+        const at = next.findIndex((entry) => (entry.reminder.cardId === reminder.cardId || reminder.effect.includes("that player")) && entry.reminder.text === reminder.text && entry.reminder.player === reminder.player);
         if (at >= 0) next[at] = { ...next[at], times: next[at].times + 1 };
-        else next.push({ key: `${view.revision}:${reminder.cardId}:${moment}:${next.length}`, reminder, moment, player, chapter, times: 1, turn: view.turn });
+        else next.push({ key: `${view.revision}:${reminder.cardId}:${moment}:${next.length}`, reminder, moment, times: 1, turn: view.turn });
       }
       return next.slice(-8);
     });
@@ -186,32 +158,29 @@ export function usePrompts(table: TableApi) {
       const words = !def ? "" : !permanent ? text ?? def.faces[resolved.face].oracleText : triggers(view, "enters", resolved.cardId!).find((reminder) => reminder.cardId === resolved.cardId)?.text;
       if (!suggestions.length && words && !/^(?:equip|fortify|reconfigure)\b/i.test(words) && recent && !used.has(byHand)) main = { key: byHand, card: name, text: words, chips: [], dismiss: () => use(byHand) };
     }
-    const reminders = pending.filter(({ reminder, chapter }) => view.cards[reminder.cardId] && (!chapter || isType(view, view.cards[reminder.cardId], "saga"))).map(({ key, reminder, moment, times, player }): Prompt => {
+    const reminders = pending.filter(({ reminder, moment }) => view.cards[reminder.cardId] && (moment !== "chapter" || isType(view, view.cards[reminder.cardId], "saga"))).map(({ key, reminder, moment, times }): Prompt => {
       const card = view.cards[reminder.cardId];
       const def = defOf(view, card);
       const done = () => setPending((now) => now.flatMap((entry) => (entry.key !== key ? [entry] : entry.times > 1 ? [{ ...entry, times: entry.times - 1 }] : [])));
       const name = def?.faces[card.face]?.name ?? "";
-      const chips = def && me !== null ? suggestedActions(def, moment, { seat: me, table: view, cardId: card.id, face: card.face, text: reminder.text }) : [];
+      const suggestions = def && me !== null ? suggestedActions(def, moment, { seat: me, table: view, cardId: card.id, face: card.face, player: reminder.player, text: reminder.text }) : [];
       const pickOne = /choose one —/.test(reminder.text);
-      const more: { label: string; actions: Action[] }[] = [];
-      const loss = player === undefined ? 0 : lossOf(reminder.effect);
-      if (loss) more.push({ label: `${/damage/.test(reminder.effect) ? `Deal ${loss} damage to` : `Take ${loss} life from`} ${player === me ? "yourself" : view.players[player!].name}`, actions: [{ type: "life", seat: player!, delta: -loss }] });
-      const lore = card.counters.Lore ?? 0;
-      if (me !== null && lore && isType(view, card, "saga") && chapterOf(faceOf(view, card).oracleText, lore).last) {
-        const { id } = card;
-        more.push(/transformed/.test(reminder.text) && def!.faces.length > 1
-          ? { label: "Transform", actions: [{ type: "move", cards: [id], to: "exile" }, { type: "move", cards: [id], to: "battlefield" }, { type: "flip", card: id, face: 1 }, { type: "counters", card: id, name: "Lore", delta: -1 }] }
-          : { label: "Sacrifice it", actions: [{ type: "move", cards: [id], to: "graveyard" }] });
-      }
+      const chips = suggestions.filter((chip) => chip.actions.length || chip.label.startsWith("Discard")).slice(0, 4).map((suggestion, i) => ({ suggestion, key: `${key}:${times}:${i}` })).filter((chip) => !used.has(chip.key));
       return {
         key, card: times > 1 ? `${name} ×${times}` : name, text: reminder.text,
-        chips: [
-          ...chips.filter((chip) => chip.actions.length || chip.label.startsWith("Discard")).slice(0, 3).map((suggestion, _, all) => ({ label: say(suggestion.label), run: () => { if (pickOne || all.length + more.length === 1) done(); perform(table, suggestion, name, card.id, def!, card.face, moment, reminder.text); } })),
-          ...more.map(({ label, actions }) => ({ label, run: () => { done(); void inOrder(table, actions); } })),
-        ],
+        chips: chips.map(({ suggestion, key: chip }) => ({ label: say(suggestion.label), run: () => { use(chip); if (pickOne || chips.length === 1) done(); perform(table, suggestion, name, card.id, def!, card.face, moment, reminder.text); } })),
         dismiss: () => setPending((now) => now.filter((entry) => entry.key !== key)),
       };
     });
+    // A Saga goes once its last chapter has been dealt with, also when that takes until a later turn.
+    for (const id of me === null || main ? [] : finishedSagas(view, me)) {
+      const key = `saga:${id}`;
+      if (used.has(key) || pending.some((entry) => entry.moment === "chapter" && entry.reminder.cardId === id)) continue;
+      reminders.push({
+        key, card: publicName(view, view.cards[id]), text: "Its last chapter is over.",
+        chips: [{ label: "Sacrifice it", run: () => void table.act({ type: "move", cards: [id], to: "graveyard" }) }], dismiss: () => use(key),
+      });
+    }
     // One clear effect becomes the main button, triggers included; a real choice stays as chips.
     const lead = main?.chips.length && !choose ? main : reminders.find((prompt) => prompt.chips.length === 1) ?? null;
     return { lead, rest: [...(main ? [main] : []), ...reminders].filter((prompt) => prompt !== lead) };

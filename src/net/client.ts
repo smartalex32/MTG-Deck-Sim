@@ -18,7 +18,7 @@ const HELLO_MS = 15_000;
 const RETRY_MAX_MS = 15_000;
 const TAKEOVER_MS = 40_000;
 
-export interface RemoteOptions {
+interface RemoteOptions {
   readonly code: string;
   readonly name: string;
   readonly transport: Transport;

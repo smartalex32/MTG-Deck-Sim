@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
-import { percent, type Rate } from "./history.ts";
+import { percent } from "../../format.ts";
+import { type Rate } from "./history.ts";
 
 const at = (share: number) => `${share * 100}%`;
 

@@ -2,8 +2,7 @@
 // circle keeps its original order after eliminations.
 import type { PlayerState, PresetId, Seat, TableRules } from "./types.ts";
 
-export interface Preset {
-  readonly id: PresetId;
+interface Preset {
   readonly label: string;
   readonly summary: string;
   readonly minSeats: number;
@@ -18,11 +17,11 @@ export interface Preset {
 }
 
 export const PRESETS: Readonly<Record<PresetId, Preset>> = {
-  duel: { id: "duel", label: "Duel", summary: "2 players, 20 life", minSeats: 2, maxSeats: 2, defaultSeats: 2, teamSize: 0, life: 20, poison: 10, commanderDamage: 0 },
-  ffa: { id: "ffa", label: "Commander", summary: "2 to 6 players, 40 life", minSeats: 2, maxSeats: 6, defaultSeats: 4, teamSize: 0, life: 40, poison: 10, commanderDamage: 21 },
-  "2hg": { id: "2hg", label: "Two-Headed Giant", summary: "2 teams of 2, 60 life per team", minSeats: 4, maxSeats: 4, defaultSeats: 4, teamSize: 2, life: 60, poison: 15, commanderDamage: 21 },
-  "3hg": { id: "3hg", label: "Three-Headed Giant", summary: "2 teams of 3, 60 life per team", minSeats: 6, maxSeats: 6, defaultSeats: 6, teamSize: 3, life: 60, poison: 20, commanderDamage: 21 },
-  pinnacle: { id: "pinnacle", label: "Pinnacle", summary: "5 players, 2 fixed opponents each", minSeats: 5, maxSeats: 5, defaultSeats: 5, teamSize: 0, life: 40, poison: 10, commanderDamage: 21 },
+  duel: { label: "Duel", summary: "2 players, 20 life", minSeats: 2, maxSeats: 2, defaultSeats: 2, teamSize: 0, life: 20, poison: 10, commanderDamage: 0 },
+  ffa: { label: "Commander", summary: "2 to 6 players, 40 life", minSeats: 2, maxSeats: 6, defaultSeats: 4, teamSize: 0, life: 40, poison: 10, commanderDamage: 21 },
+  "2hg": { label: "Two-Headed Giant", summary: "2 teams of 2, 60 life per team", minSeats: 4, maxSeats: 4, defaultSeats: 4, teamSize: 2, life: 60, poison: 15, commanderDamage: 21 },
+  "3hg": { label: "Three-Headed Giant", summary: "2 teams of 3, 60 life per team", minSeats: 6, maxSeats: 6, defaultSeats: 6, teamSize: 3, life: 60, poison: 20, commanderDamage: 21 },
+  pinnacle: { label: "Pinnacle", summary: "5 players, 2 fixed opponents each", minSeats: 5, maxSeats: 5, defaultSeats: 5, teamSize: 0, life: 40, poison: 10, commanderDamage: 21 },
 };
 
 export const PRESET_IDS: readonly PresetId[] = ["duel", "ffa", "2hg", "3hg", "pinnacle"];
@@ -38,7 +37,7 @@ export function teamOf(preset: PresetId, seat: Seat): number | null {
   return teamSize === 0 ? null : Math.floor(seat / teamSize);
 }
 
-export interface SeatTable {
+interface SeatTable {
   readonly preset: PresetId;
   readonly players: readonly Pick<PlayerState, "seat" | "team" | "eliminated" | "name">[];
 }
@@ -59,12 +58,6 @@ export function livingOpponents(table: SeatTable, seat: Seat): Seat[] {
 export function teammatesOf(table: SeatTable, seat: Seat): Seat[] {
   const team = table.players[seat]?.team ?? null;
   return team === null ? [] : table.players.filter((p) => p.seat !== seat && p.team === team).map((p) => p.seat);
-}
-
-/** The seats directly left and right in the original circle. */
-export function neighboursOf(table: SeatTable, seat: Seat): Seat[] {
-  const count = table.players.length;
-  return [...new Set([(seat + count - 1) % count, (seat + 1) % count])].filter((other) => other !== seat);
 }
 
 export function seatLabel(table: SeatTable, seat: Seat): string {

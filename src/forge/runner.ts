@@ -6,7 +6,7 @@ import { parseForgeDiagnostics } from "./diagnostics.ts";
 import { normalizeForgeLog } from "./telemetry.ts";
 import type { GameResult } from "./types.ts";
 
-export interface RunGameInput {
+interface RunGameInput {
   readonly gameNumber: number;
   readonly primaryDeck: string;
   readonly opponentDeck: string;
@@ -25,7 +25,7 @@ export interface RunGameInput {
 
 export type ForgeFormat = "constructed" | "commander";
 
-export interface ForgeUserEnvironment {
+interface ForgeUserEnvironment {
   /** Environment overrides for the Forge process. */
   readonly env: NodeJS.ProcessEnv;
   /** JVM arguments placed before `-jar`. */
@@ -146,7 +146,7 @@ function countTelemetryEvents(events: ReturnType<typeof normalizeForgeLog>): Gam
   return counts;
 }
 
-export interface Executed {
+interface Executed {
   readonly stdout: string;
   readonly stderr: string;
   readonly exitCode: number | null;

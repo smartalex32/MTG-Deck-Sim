@@ -1,5 +1,6 @@
 import { Swords, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { dateTime, percent } from "../../format.ts";
 import type { MatchSummary } from "../../game/simulate.ts";
 import { Button, IconButton } from "../../ui/index.tsx";
 import { useStarting } from "../play/Starting.tsx";
@@ -7,11 +8,10 @@ import { startLocal } from "../play/setup.ts";
 import { findDeck, kindOf, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt } from "../shared/DeckPicker.tsx";
 import { RateBar } from "./charts.tsx";
-import { matchKey, overall, percent, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
+import { matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
 
-const when = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result?.games ? rateOf(result.decks[index].wins, result.games) : null);
-const label = (run: Run) => { const { rate: share, games } = overall(run); return `${run.mode === "pod" ? "4 players" : "1v1"}, ${percent(share)} of ${games} games, ${when.format(new Date(run.at))}`; };
+const label = (run: Run) => { const { rate: share, games } = overall(run); return `${run.mode === "pod" ? "4 players" : "1v1"}, ${percent(share)} of ${games} games, ${dateTime(run.at)}`; };
 
 /** Points gained or lost, and whether that is more than chance. */
 function change(now: Rate, before: Rate): string {
@@ -50,7 +50,7 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
       <ul className="ts-rows">
         {run.matches.map((match) => <MatchRow key={matchKey(match)} deck={deck} run={run} match={match} even={even} busy={live !== null} earlier={rate(against?.matches.find((other) => matchKey(other) === matchKey(match))?.result)} />)}
       </ul>
-      <p className="ts-key small muted"><span className="ts-key-range" />Likely range<span className="ts-key-even" />Even, {percent(even)}{against && <><span className="ts-key-earlier" />{when.format(new Date(against.at))}</>}</p>
+      <p className="ts-key small muted"><span className="ts-key-range" />Likely range<span className="ts-key-even" />Even, {percent(even)}{against && <><span className="ts-key-earlier" />{dateTime(against.at)}</>}</p>
       <Details run={run} deck={deck} />
     </section>
   );

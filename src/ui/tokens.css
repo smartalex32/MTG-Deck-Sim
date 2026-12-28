@@ -15,13 +15,10 @@
   --ember: #ff8b3e;
   --ember-hi: #ffa260;
   --ember-ink: #1f0f02;
-  --ember-soft: rgb(255 139 62 / 0.14);
   --glow: #62c8ff; /* playable / focus */
   --good: #74d194;
   --warn: #f2c456;
   --bad: #ff7b75;
-  --good-soft: rgb(116 209 148 / 0.14);
-  --warn-soft: rgb(242 196 86 / 0.13);
   --bad-soft: rgb(255 123 117 / 0.14);
 
   /* Mana colors identify cards and charts, never status. */
@@ -49,7 +46,6 @@
   --shadow-pop: 0 0 0 1px var(--line-strong), 0 18px 50px rgb(0 0 0 / 0.6);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
   --nav-h: 56px;

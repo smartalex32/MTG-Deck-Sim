@@ -113,7 +113,6 @@ export function toCardData(raw: RawCard): CardData {
       usd: price(prices.usd),
       usdFoil: price(prices.usd_foil) ?? price(prices.usd_etched),
       eur: price(prices.eur),
-      tix: price(prices.tix),
     },
     gameChanger: raw.game_changer ?? false,
     edhrecRank: raw.edhrec_rank ?? null,
@@ -152,21 +151,21 @@ export interface CardMiss {
   readonly suggestions: readonly string[];
 }
 
-export interface NamesResult {
+interface NamesResult {
   readonly cards: readonly CardData[];
   readonly notFound: readonly CardMiss[];
   readonly matches: readonly CardMatch[];
 }
 
 export type SearchOrder = "name" | "set" | "released" | "rarity" | "color" | "usd" | "eur" | "tix" | "cmc" | "power" | "toughness" | "edhrec" | "penny" | "artist" | "review";
-export interface SearchOptions {
+interface SearchOptions {
   readonly page?: number;
   readonly unique?: "cards" | "art" | "prints";
   readonly order?: SearchOrder;
   readonly dir?: "auto" | "asc" | "desc";
   readonly signal?: AbortSignal;
 }
-export interface SearchResult {
+interface SearchResult {
   readonly cards: readonly CardData[];
   readonly total: number;
   readonly hasMore: boolean;
@@ -174,7 +173,7 @@ export interface SearchResult {
   readonly warnings: readonly string[];
 }
 
-export interface ScryfallOptions {
+interface ScryfallOptions {
   readonly fetch?: FetchLike;
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
@@ -386,16 +385,11 @@ export function createScryfall(options: ScryfallOptions = {}) {
     }
   }
 
-  async function fetchToken(id: string, signal?: AbortSignal): Promise<CardData> {
-    const response = await request(`/cards/${encodeURIComponent(id)}`, { signal });
-    return toCardData((await response.json()) as RawCard);
-  }
-
-  return { fetchByIds, fetchByNames, searchCards, autocomplete, fetchPrintings, fetchToken };
+  return { fetchByIds, fetchByNames, searchCards, autocomplete, fetchPrintings };
 }
 
 export type Scryfall = ReturnType<typeof createScryfall>;
 
 /** One shared client, so request spacing holds across the whole app. */
 export const scryfall = createScryfall();
-export const { fetchByIds, fetchByNames, searchCards, autocomplete, fetchPrintings, fetchToken } = scryfall;
+export const { fetchByNames, searchCards, autocomplete, fetchPrintings } = scryfall;

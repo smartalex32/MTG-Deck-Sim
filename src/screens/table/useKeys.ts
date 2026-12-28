@@ -1,5 +1,6 @@
 // Keyboard: Space always presses the main button.
 import { useEffect, useRef, type RefObject } from "react";
+import { refuse } from "./motion.ts";
 import type { Step } from "./nextStep.ts";
 import { seatsAround } from "./model.ts";
 import { clickCard, clickSeat, clickStack } from "./usePointer.ts";
@@ -26,7 +27,7 @@ export function useKeys(table: TableApi, step: Step | null, rootRef: RefObject<H
         if (event.repeat) return;
         // Past the hand: the raised card makes way for the board.
         if (!table.ui.armed && target.matches("[data-hand-card]")) target.blur();
-        step?.run?.();
+        if (step?.run) step.run(); else refuse();
         return;
       }
       if (event.repeat) return;

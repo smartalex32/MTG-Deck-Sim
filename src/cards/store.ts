@@ -13,7 +13,7 @@ interface CachedCard {
   readonly isDefault: boolean;
 }
 
-export interface CardStoreOptions {
+interface CardStoreOptions {
   readonly api?: Pick<Scryfall, "fetchByIds" | "fetchByNames">;
   /** null result = memory only. */
   readonly backend?: Promise<KvBackend | null>;
@@ -24,7 +24,8 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
   const cards = new Map<string, CachedCard>();
   const byOracle = new Map<string, CardData>();
   const byName = new Map<string, CardData>();
-  const byFace = new Map<string, CardData>();
+  /** By front name. Other parts can carry the name of a card of their own ("Cheerful Osteomancer // Raise Dead"). */
+  const byFront = new Map<string, CardData>();
   const listeners = new Set<() => void>();
   const gone = new Set<string>(); // ids Scryfall does not know
   const stored = new Set<string>(); // ids in the backend
@@ -39,7 +40,7 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
       byOracle.set(card.oracleId, card);
       if (isExtra(card)) return; // A Storm Crow token must not answer for the card.
       byName.set(nameKey(card.name), card);
-      if (card.faces.length > 1) for (const face of card.faces) byFace.set(nameKey(face.name), card);
+      if (card.faces.length > 1 && !/^(split|aftermath)$/.test(card.layout)) byFront.set(nameKey(card.faces[0]!.name), card);
     }
   }
 
@@ -82,7 +83,7 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
   const getByOracle = (oracleId: string) => byOracle.get(oracleId);
   const getByName = (name: string) => {
     const key = nameKey(collapseName(name));
-    return byName.get(key) ?? byFace.get(key);
+    return byName.get(key) ?? byFront.get(key);
   };
   const lookup = (entry: Pick<DeckEntry, "printingId" | "oracleId">) => get(entry.printingId) ?? getByOracle(entry.oracleId);
 

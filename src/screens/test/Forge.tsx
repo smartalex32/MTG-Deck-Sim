@@ -5,6 +5,7 @@ import { cardStore } from "../../cards/store.ts";
 import { groupImportedReports, parseReport, validateReportFileSize, type ImportedReportGroup } from "../../forge/report.ts";
 import { exportDeck } from "../../deck/export.ts";
 import type { ForgeJob, ForgeLabStatus } from "../../forge/jobs.ts";
+import { errorText } from "../../format.ts";
 import { Button, IconButton, Segmented, toast } from "../../ui/index.tsx";
 import { defaultOpponents, findDeck, kindOf, loadDeck, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt, DeckPicker } from "../shared/DeckPicker.tsx";
@@ -20,7 +21,6 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) throw new Error(data.error ?? "Forge refused the request.");
   return data;
 }
-const message = (error: unknown) => (error instanceof Error ? error.message : "That did not work. Try again.");
 
 interface ReportFile { readonly fileName: string; readonly text: string }
 /** The latest reports stay with the deck they were opened for. */
@@ -60,7 +60,7 @@ export function Forge({ deck }: { deck: DeckInfo }) {
     try {
       open(await Promise.all(files.map(async (item) => { validateReportFileSize(item.name, item.size); return { fileName: item.name, text: await item.text() }; })));
     } catch (error) {
-      toast(message(error), { tone: "bad", ms: 7000 });
+      toast(errorText(error), { tone: "bad", ms: 7000 });
     }
   };
 
@@ -135,14 +135,14 @@ function Runner({ deck, onReport }: { deck: DeckInfo; onReport: (job: ForgeJob) 
       setJob(started);
       follow(started.id);
     } catch (error) {
-      toast(message(error), { tone: "bad" });
+      toast(errorText(error), { tone: "bad" });
     }
     setBusy(false);
   };
 
   const stop = () => {
     setStopping(true);
-    api<ForgeJob>(`runs/${jobId}`, { method: "DELETE" }).catch((error) => { setStopping(false); toast(message(error), { tone: "bad" }); });
+    api<ForgeJob>(`runs/${jobId}`, { method: "DELETE" }).catch((error) => { setStopping(false); toast(errorText(error), { tone: "bad" }); });
   };
 
   return (

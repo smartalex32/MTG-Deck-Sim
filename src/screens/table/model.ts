@@ -3,6 +3,7 @@ import { cannotAttack, lethalCards } from "../../game/combat.ts";
 import { commanderReturnable, losingSeats, thresholdNotices } from "../../game/engine.ts";
 import { isPlayable, MANA_KINDS, manaSources } from "../../game/mana.ts";
 import { activeSeats, livingOpponents, opponentsOf, teammatesOf } from "../../game/presets.ts";
+import { UNDID } from "../../game/session.ts";
 import { activeHolds, publicName } from "../../game/table.ts";
 import { isType } from "../../game/text.ts";
 import type { Action, AttackTarget, CardId, CardView, GameView, Seat, StackItem, TargetRef } from "../../game/types.ts";
@@ -20,7 +21,7 @@ export interface Group {
   readonly attached: readonly CardId[];
 }
 
-export type Drafts = ReadonlyMap<CardId, AttackTarget> | ReadonlyMap<CardId, CardId>;
+type Drafts = ReadonlyMap<CardId, AttackTarget> | ReadonlyMap<CardId, CardId>;
 
 export const targetKey = (target: AttackTarget | TargetRef): string => (target.kind === "seat" ? `seat:${target.seat}` : `${target.kind}:${target.id}`);
 
@@ -60,7 +61,7 @@ export function groupBoard(view: GameView, seat: Seat, drafts?: Drafts): Group[]
 }
 
 /** `y` is the top of the pile, attached cards included. */
-export interface Placed { readonly group: Group; readonly x: number; readonly y: number; readonly w: number }
+interface Placed { readonly group: Group; readonly x: number; readonly y: number; readonly w: number }
 
 const LAYER = 0.13; // how far each hidden card of a pile sticks out
 const STRIP = 0.155; // attached cards show their name bar above their host
@@ -148,7 +149,7 @@ export function readyAttackers(view: GameView, seat: Seat): CardId[] {
 export const poolSize = (view: GameView, seat: Seat): number => MANA_KINDS.reduce((sum, kind) => sum + view.players[seat].mana[kind], 0);
 
 /** People besides you who could still answer something on the stack. */
-export function humansWatching(view: GameView, mine: readonly Seat[]): boolean {
+function humansWatching(view: GameView, mine: readonly Seat[]): boolean {
   return view.players.some((player) => player.kind === "human" && !player.eliminated && player.connected && !mine.includes(player.seat));
 }
 
@@ -157,24 +158,26 @@ const mayCounter = (view: GameView, me: Seat, item: StackItem) =>
   view.players.some((player) => player.kind === "bot" && player.seat !== me && !player.eliminated && !item.oks.includes(player.seat) && player.handCount > 0 &&
     manaSources(view, player.seat).some((source) => source.options.some((option) => option.units.some((unit) => unit & 2))));
 
-/** Milliseconds until the top of the stack goes on without a press, or null when the player decides. */
+/** Milliseconds until the top of the stack, or combat damage, goes on without a press, or null when the player decides. */
 export function autoDelay(view: GameView, me: Seat | null, mine: readonly Seat[], { autoResolve, fast }: { autoResolve: boolean; fast: boolean }): number | null {
   const top = view.stack.at(-1);
-  if (!top || me === null || view.status !== "playing") return null;
+  if (me === null || view.status !== "playing") return null;
+  // Whoever just took something back does not want it to happen again by itself.
+  if (view.log.filter((entry) => entry.seat === me).at(-1)?.text.endsWith(UNDID)) return null;
+  const canAnswer = () => [...view.players[me].hand, ...view.players[me].command].some((id) => isPlayable(view, me, id));
+  // Blocks are in and there is no trick left to play: a moment to see them, then the blow.
+  if (!top) return view.combatStep === "damage" && isMyTurn(view, me) && autoResolve && !humansWatching(view, mine) && !canAnswer() ? 1000 : null;
   if (top.controller === me) return !autoResolve || activeHolds(view, top).length || humansWatching(view, mine) ? null : mayCounter(view, me, top) ? 2600 : 750;
   // Nothing to answer with: let a bot's spell go after a moment to read it.
   if (view.players[top.controller].kind !== "bot" || top.oks.includes(me) || top.holds.includes(me)) return null;
-  return [...view.players[me].hand, ...view.players[me].command].some((id) => isPlayable(view, me, id)) ? null : fast ? 500 : 1100;
+  return canAnswer() ? null : fast ? 500 : 1100;
 }
 
-/** Times around the table. Null in a duel, and once someone is out: turns no longer divide evenly then. */
-export function roundOf(view: Pick<GameView, "turn"> & { players: readonly Pick<GameView["players"][number], "seat" | "team" | "eliminated">[] }): number | null {
-  if (view.players.length < 3 || !view.turn || view.players.some((player) => player.eliminated)) return null;
-  return Math.ceil(view.turn / new Set(view.players.map((player) => player.team ?? `seat ${player.seat}`)).size);
-}
+/** Times around the table. Null in a duel, where turns say it, and in games saved before rounds were counted. */
+export const roundOf = (view: Pick<GameView, "round" | "players">): number | null => (view.players.length < 3 ? null : view.round ?? null);
 
 /** Something the rules want settled now. The main button asks it; "no" keeps it quiet for as long as it stays true. */
-export interface Decision { readonly key: string; readonly text: string; readonly yes: string; readonly no: string; /** Missing = leave the game. */ readonly action?: Action }
+interface Decision { readonly key: string; readonly text: string; readonly yes: string; readonly no: string; /** Missing = leave the game. */ readonly action?: Action }
 
 export function decisions(view: GameView, me: Seat): Decision[] {
   const lost = thresholdNotices(view).filter((notice) => notice.level === "lost" && losingSeats(view, notice).includes(me));

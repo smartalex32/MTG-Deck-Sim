@@ -1,12 +1,7 @@
 export { createHost, resumeGame } from "./host.ts";
-export type { BotPace, CreateHostOptions, HostOptions } from "./host.ts";
 export { joinRoom } from "./client.ts";
-export type { JoinOptions } from "./client.ts";
 export type { HostOps, RoomClient, RoomSnapshot } from "./handle.ts";
-export { joinLink, MAX_CHAT, parseInvite } from "./protocol.ts";
-export type { EmoteEvent, PingEvent, PingTarget, Result } from "./protocol.ts";
-export type { LobbyChat, LobbySeat, LobbyState } from "./room.ts";
-export { deleteGame, exportGame, importGame, listSavedGames } from "./saves.ts";
-export type { SavedGameSummary } from "./saves.ts";
+export { MAX_CHAT, parseInvite, type Result } from "./protocol.ts";
+export type { LobbySeat, LobbyState } from "./room.ts";
+export { deleteGame, exportGame, importGame, listSavedGames, type SavedGameSummary } from "./saves.ts";
 export { defaultTransport } from "./transport.ts";
-export type { Transport } from "./transport.ts";

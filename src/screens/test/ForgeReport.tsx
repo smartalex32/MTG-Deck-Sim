@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from "react";
 import { summarizeReportGames, type ImportedReportGroup, type ReportGame } from "../../forge/report.ts";
+import { percent } from "../../format.ts";
 import { Segmented } from "../../ui/index.tsx";
 import { RateBar } from "./charts.tsx";
-import { percent, rateOf } from "./history.ts";
+import { rateOf } from "./history.ts";
 
 const FILTERS = {
   all: { label: "All", test: () => true },

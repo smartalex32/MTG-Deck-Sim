@@ -1,6 +1,7 @@
 // Commander bracket estimate, from the rules Wizards published on December 14, 2026.
 import type { CardData } from "../cards/types.ts";
 import { rolesOf } from "../cards/classify.ts";
+import { plural } from "../format.ts";
 import { isPlayed } from "./model.ts";
 import type { CardLookup, Deck } from "./types.ts";
 
@@ -10,17 +11,14 @@ export interface BracketEstimate {
   /** Why it is not lower. */
   readonly reasons: readonly string[];
   readonly gameChangers: readonly string[];
-  readonly fastMana: readonly string[];
   readonly extraTurns: readonly string[];
-  readonly landDenial: readonly string[];
-  readonly combos: readonly string[];
   /** For information: tutors no longer decide a bracket. */
   readonly tutors: readonly string[];
   /** Always show this next to the number. */
   readonly note: string;
 }
 
-export const BRACKET_NAMES = { 1: "Exhibition", 2: "Battlecruiser", 3: "Clash", 4: "High-Power", 5: "Unlimited" } as const;
+const BRACKET_NAMES = { 1: "Exhibition", 2: "Battlecruiser", 3: "Clash", 4: "High-Power", 5: "Unlimited" } as const;
 
 const FAST_MANA = new Set([
   "Ancient Tomb", "Chrome Mox", "Gaea's Cradle", "Gemstone Caverns", "Grim Monolith", "Lion's Eye Diamond",
@@ -64,7 +62,7 @@ const textOf = (card: CardData) => card.faces.map((face) => face.oracleText).joi
 const deniesLands = (card: CardData) =>
   LAND_DENIAL.has(card.name) || /destroy all (?:[\w-]+,? )*?(?:lands|islands|plains|forests|swamps|mountains)|each player sacrifices [^.]*lands/i.test(textOf(card));
 
-const count = (names: readonly string[], noun: string) => `${names.length} ${noun}${names.length === 1 ? "" : "s"}`;
+const count = (names: readonly string[], noun: string) => plural(names.length, noun);
 
 export function estimateBracket(deck: Deck, lookup: CardLookup): BracketEstimate {
   const cards = [...new Map(deck.entries.filter((entry) => isPlayed(deck, entry)).flatMap((entry) => {
@@ -97,10 +95,7 @@ export function estimateBracket(deck: Deck, lookup: CardLookup): BracketEstimate
     name: BRACKET_NAMES[bracket],
     reasons,
     gameChangers,
-    fastMana,
     extraTurns,
-    landDenial,
-    combos,
     tutors: pick((card) => rolesOf(card).includes("Tutor")),
     note: "Estimate from the card list. How the deck plays is for you to judge: a themed deck can be bracket 1, a very fast one higher.",
   };

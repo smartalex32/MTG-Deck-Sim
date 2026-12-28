@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { diff } from "../../deck/library.ts";
+import { diff } from "../../deck/diff.ts";
 import type { Board, Deck } from "../../deck/types.ts";
+import { plural } from "../../format.ts";
 import { BOARD_NAMES } from "./entry-actions.tsx";
 
 const where = (board: Board) => (board === "main" ? "" : BOARD_NAMES[board]);
@@ -40,7 +41,7 @@ export function CompareView({ deck, other }: { deck: Deck; other: Deck }) {
   const shared = total(deck.entries) - total(added) - counts.reduce((sum, item) => sum + Math.max(0, Number(item.here) - Number(item.there)), 0);
   return (
     <>
-      <p className="muted">{shared ? `${shared} card${shared === 1 ? "" : "s"} in both.` : "No cards in both."}</p>
+      <p className="muted">{shared ? `${plural(shared, "card")} in both.` : "No cards in both."}</p>
       <div className="db-diff db-diff-sides">
         <Section title={`Only in ${deck.name}`} count={total(added)}><Rows items={added} /></Section>
         <Section title={`Only in ${other.name}`} count={total(removed)}><Rows items={removed} /></Section>

@@ -7,7 +7,7 @@ import type { CardData, Color } from "../../../cards/types.ts";
 import { COLORS } from "../../../cards/types.ts";
 import { library } from "../../../deck/library.ts";
 import { tokenDef } from "../../../game/effects.ts";
-import { toCardDef } from "../../../game/engine.ts";
+import { toCardDef } from "../../../game/state.ts";
 import type { CardDef } from "../../../game/types.ts";
 import { Button, CardImage, Dialog, Mana, Segmented, Switch } from "../../../ui/index.tsx";
 import { MANA_NAMES, useTableApi } from "../useTable.ts";

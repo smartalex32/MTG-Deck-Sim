@@ -13,6 +13,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button { touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 a { color: inherit; }
 :focus-visible { outline: 2px solid var(--glow); outline-offset: 2px; }
+/* Safari also rings buttons that get focus from script after a tap. */
+[data-pointer] :is(button, a):focus-visible { outline: none; }
 ::selection { background: var(--ember); color: var(--ember-ink); }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--text-2); }
@@ -63,15 +65,8 @@ select.input { appearance: none; padding-right: 32px; background: var(--bg) url(
 .dialog .seg { background: var(--s1); }
 .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: calc(var(--ctl) - 6px); padding: 0 12px; border: 0; border-radius: 7px; background: none; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .seg button svg { width: 16px; height: 16px; }
-.seg button[aria-checked="true"], .seg button[aria-selected="true"] { background: var(--s4); color: var(--text); }
+.seg button[aria-checked="true"] { background: var(--s4); color: var(--text); }
 
-/* Small labels */
-.tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px; background: var(--s3); color: var(--text-2); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-.tag.good { background: var(--good-soft); color: var(--good); }
-.tag.warn { background: var(--warn-soft); color: var(--warn); }
-.tag.bad { background: var(--bad-soft); color: var(--bad); }
-.tag.ember { background: var(--ember-soft); color: var(--ember-hi); }
-.tag svg { width: 13px; height: 13px; }
 kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; background: var(--s3); color: var(--text-2); font: 600 0.6875rem/1 var(--font); }
 
 /* Mana */

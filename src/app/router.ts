@@ -10,7 +10,7 @@ export type Route =
   | { name: "test"; deck?: string }
   | { name: "settings" };
 
-export function parseRoute(hash: string): Route {
+function parseRoute(hash: string): Route {
   const [path, ...rest] = hash.replace(/^#\/?/, "").split("/").map((part) => { try { return decodeURIComponent(part); } catch { return part; } });
   switch (path) {
     case "deck": return rest[0] ? { name: "deck", id: rest[0] } : { name: "decks" };

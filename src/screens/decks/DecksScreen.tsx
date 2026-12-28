@@ -1,21 +1,21 @@
 import { ChevronDown, Import, Plus, Search } from "lucide-react";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { cardStore } from "../../cards/store.ts";
-import { COLORS, type Color } from "../../cards/types.ts";
+import { COLOR_NAMES, COLORS, type Color } from "../../cards/types.ts";
 import { FORMATS } from "../../deck/formats.ts";
 import { library } from "../../deck/library.ts";
+import { coverEntry } from "../../deck/model.ts";
 import type { Deck, FormatId } from "../../deck/types.ts";
 import { Button, Dialog, Mana, MenuButton, toast } from "../../ui/index.tsx";
 import { ExportDialog } from "../builder/ExportDialog.tsx";
 import { ImportDialog, type ImportSeed } from "../shared/import/ImportDialog.tsx";
-import { coverEntry, DeckCover, deckColors } from "./DeckCover.tsx";
+import { DeckCover, deckColors } from "./DeckCover.tsx";
 import { FirstRun } from "./FirstRun.tsx";
 import { StarterGrid } from "./StarterGrid.tsx";
 import { newDeck } from "./starters.ts";
 import "./decks.css";
 
 const SORTS = { edited: "Last edited", name: "Name", created: "Newest" } as const;
-const COLOR_NAMES = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green" } as const;
 
 export function DecksScreen() {
   useSyncExternalStore(library.subscribe, library.version);

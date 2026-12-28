@@ -1,6 +1,7 @@
 // Spells and abilities waiting to resolve. The next one is on top and large.
 import { defOf } from "../../game/table.ts";
 import type { GameView, StackItem } from "../../game/types.ts";
+import { plural } from "../../format.ts";
 import { CardImage, Mana, RulesText } from "../../ui/index.tsx";
 import { onePicture, pictured, shownFace } from "./faces.ts";
 import { useTableApi } from "./useTable.ts";
@@ -24,7 +25,7 @@ export function Stack() {
   if (!view.stack.length) return null;
   const items = [...view.stack].reverse();
   return (
-    <section className="tb-stack" aria-label={`Stack, ${items.length} ${items.length === 1 ? "item" : "items"}`}>
+    <section className="tb-stack" aria-label={`Stack, ${plural(items.length, "item")}`}>
       {items.map((item, index) => {
         const face = faceOfItem(view, item);
         const legal = ui.targeting?.plan.fits({ kind: "stack", id: item.id });

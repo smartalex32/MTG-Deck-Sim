@@ -1,3 +1,4 @@
+import { plural } from "../format.ts";
 import type { Board, CategoryDef } from "./types.ts";
 import { boardFromCategories, formatFromName, type ParsedDeck, type ParsedLine } from "./parsed.ts";
 
@@ -12,7 +13,7 @@ const SECTIONS: readonly (readonly [RegExp, Section])[] = [
 ];
 
 /** A trailing card count on a header: "Creatures (30)", "Lands [36]", "Ramp: 10", "Sideboard - 5". */
-const HEADER_COUNT = /\s*(?:\(\s*\d+\s*\)|\[\s*\d+\s*\]|[-–—:]\s*\d+)\s*$/;
+const HEADER_COUNT = /\s*(?:\(\s*\d+\s*\)|\[\s*\d+\s*\]|:\s*\d+|(?<=\s)[-–—]\s*\d+)\s*$/;
 
 function cleanHeader(line: string): { text: string; marked: boolean } {
   const bare = line.trim().replace(/^(?:\/\/+|#+)\s*/, "").trim();
@@ -73,7 +74,7 @@ interface CardText extends Omit<ParsedLine, "line" | "raw" | "board"> {
 }
 
 /** Reads one card line in any of the common notations. */
-export function parseCardText(text: string): CardText {
+function parseCardText(text: string): CardText {
   let rest = text.trim().replace(/^[-*•–]+\s+(?=\S)/, "");
   let board: Board | undefined;
   const sideMark = /^SB:\s*/i.exec(rest);
@@ -84,7 +85,7 @@ export function parseCardText(text: string): CardText {
 
   let qty: number | null = 1;
   let error: string | undefined;
-  const lead = /^(-?\d+(?:\.\d+)?)\s*(?:x(?=\s|$)|[,;\t])?\s*(?:(?<=[\s,;])(.*))?$/i.exec(rest);
+  const lead = /^(-?\d+(?:\.\d+)?)\s*(?:x(?=\s+[^\s(])|,(?!\d{3}\b)|[;\t])?\s*(?:(?<=[\s,;])(.*))?$/i.exec(rest);
   if (lead) {
     const value = Number(lead[1]);
     rest = lead[2] ?? "";
@@ -133,7 +134,9 @@ export function parseCardText(text: string): CardText {
     take(/\s+#!?([^#\s][^#]*)$/, (tag) => defs.unshift({ name: tag.trim(), inDeck: true, inPrice: true }));
   }
   const printing = /^(.+?)\s+(?:\(([A-Za-z0-9]{2,6})\)|\[([A-Z0-9]{2,6})\])(?:\s+([^\s()[\]]+))?$/.exec(rest);
-  if (printing) {
+  // Set codes are all capitals or all small. "(Rank)" is part of a card's name.
+  const partOfName = printing?.[2] && !printing[4] && /[a-z]/.test(printing[2]) && /[A-Z]/.test(printing[2]);
+  if (printing && !partOfName) {
     rest = printing[1]!;
     set = printing[2] ?? printing[3];
     collectorNumber = printing[4];
@@ -158,11 +161,12 @@ export function parseCardText(text: string): CardText {
 const count = (lines: readonly ParsedLine[]) => lines.reduce((sum, line) => sum + (line.qty ?? 0), 0);
 
 export function parseText(text: string): ParsedDeck {
-  const lines: (ParsedLine & { readonly block: number })[] = [];
+  const lines: (ParsedLine & { readonly block: number; readonly companion?: boolean })[] = [];
   const defs = new Map<string, CategoryDef>();
   let name: string | undefined;
   let format: ParsedDeck["format"];
   let section: Section = "main";
+  let companion = false;
   let heading: string | null = null;
   let anyHeader = false;
   let about = false;
@@ -197,6 +201,7 @@ export function parseText(text: string): ParsedDeck {
     const nextSection = parseSectionHeader(core);
     if (nextSection) {
       section = nextSection;
+      companion = /^\W*companion/i.test(core);
       heading = null;
       anyHeader = true;
       cardsInBlock = 0;
@@ -218,13 +223,15 @@ export function parseText(text: string): ParsedDeck {
     const { board, defs: found, categories, ...card } = parseCardText(core);
     for (const def of found) if (!defs.has(def.name)) defs.set(def.name, def);
     const own = categories.length || !heading ? categories : [heading];
-    lines.push({ line: index + 1, raw: core, ...card, categories: own, board: board ?? section, block });
+    lines.push({ line: index + 1, raw: core, ...card, categories: own, board: board ?? section, block, companion });
     cardsInBlock += 1;
   });
 
   // Without headers, a blank line is what sets the sideboard or the commander apart.
   const marked = anyHeader || lines.some((line) => line.board !== "main");
-  let parsed: ParsedLine[] = lines.map(({ block: _, ...line }) => line);
+  // Arena lists a companion under its own heading and again in the sideboard.
+  const twice = (line: ParsedLine) => lines.some((other) => !other.companion && other.board === "side" && other.name === line.name);
+  let parsed: ParsedLine[] = lines.filter((line) => !(line.companion && twice(line))).map(({ block: _, companion: __, ...line }) => line);
   if (!marked && new Set(lines.map((line) => line.block)).size === 2) {
     const first = lines.filter((line) => line.block === lines[0]!.block);
     const second = lines.filter((line) => line.block !== lines[0]!.block);
@@ -242,6 +249,6 @@ export function parseText(text: string): ParsedDeck {
     lines: parsed,
     detected: about || (/^Deck$/m.test(text) && lines.some((line) => line.collectorNumber)) ? "Arena list" : defs.size ? "Archidekt list" : "Card list",
     categories: [...defs.values()],
-    notes: tokens ? [`Left out ${tokens} token ${tokens === 1 ? "line" : "lines"}. Tokens are added for you in a game.`] : [],
+    notes: tokens ? [`Left out ${plural(tokens, "token line")}. Tokens are added for you in a game.`] : [],
   };
 }

@@ -97,7 +97,7 @@ const ACTIONS: Record<Action["type"], Fields> = {
   tap: { cards, tapped: flag }, tapForMana: { card, color: oneOf(MANA_KINDS) }, untapAll: {},
   move: {
     cards, to: oneOf(["library", "hand", "battlefield", "graveyard", "exile", "command"]), position: optional(either(oneOf(["top", "bottom"]), int(0, 10_000))),
-    faceDown: optional(flag), tapped: optional(flag), controller: optional(seat),
+    faceDown: optional(flag), tapped: optional(flag), controller: optional(seat), face: faceIndex,
   },
   reorder: { card, index: int(0, 10_000) }, counters: { card, name: label, delta }, damageCard: { card, amount: delta }, pump: { card, power: delta, toughness: delta },
   attach: { card, to: orNull(id) }, flip: { card, face: faceIndex, faceDown: optional(flag) }, phase: { card, out: flag }, note: { card, text: text(120) },

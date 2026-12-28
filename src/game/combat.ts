@@ -9,7 +9,7 @@ import type { AttackTarget, CardId, Seat } from "./types.ts";
 /* ---------- legality ---------- */
 
 /** Creatures, vehicles, and anything a player gave power and toughness by hand. */
-export function canFight(table: Table, card: TableCard): boolean {
+function canFight(table: Table, card: TableCard): boolean {
   if (isType(table, card, "creature") || isType(table, card, "vehicle")) return true;
   return effectivePT(table, card) !== null;
 }
@@ -99,7 +99,7 @@ export function minBlockers(table: Table, attacker: TableCard): number {
 
 /* ---------- damage ---------- */
 
-export interface CombatPlan {
+interface CombatPlan {
   readonly attacks: readonly { readonly card: CardId; readonly target: AttackTarget }[];
   readonly blocks: readonly { readonly blocker: CardId; readonly attacker: CardId }[];
 }
@@ -130,7 +130,7 @@ interface Fighter {
   dead: boolean;
 }
 
-export const commanderKey = (table: Table, card: TableCard): string => `${card.owner}:${defOf(table, card)?.name ?? ""}`;
+const commanderKey = (table: Table, card: TableCard): string => `${card.owner}:${defOf(table, card)?.name ?? ""}`;
 
 export function currentPlan(table: Table): CombatPlan {
   const attacks: { card: CardId; target: AttackTarget }[] = [];

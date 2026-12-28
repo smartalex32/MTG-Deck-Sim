@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
-import { COLORS } from "../../cards/types.ts";
+import { COLOR_NAMES, COLORS } from "../../cards/types.ts";
 import type { ColorBalance, CurveBucket, CurveColor } from "../../deck/stats.ts";
 import type { OddsRow } from "../../deck/odds.ts";
+import { percent } from "../../format.ts";
 import { Mana } from "../../ui/index.tsx";
 
 const CURVE_COLORS: readonly CurveColor[] = [...COLORS, "multi", "colorless"];
-const CURVE_NAMES: Readonly<Record<CurveColor, string>> = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", multi: "Multicolor", colorless: "Colorless" };
+const CURVE_NAMES: Readonly<Record<CurveColor, string>> = { ...COLOR_NAMES, multi: "Multicolor", colorless: "Colorless" };
 const tone = (color: CurveColor) => `var(--mana-${color === "multi" ? "M" : color === "colorless" ? "C" : color})`;
-const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 export function Curve({ curve, active, onPick }: { curve: readonly CurveBucket[]; active: number | null; onPick: (manaValue: number) => void }) {
   const totals = curve.map((bucket) => bucket.permanents + bucket.spells);
@@ -51,7 +51,7 @@ export function ColorBars({ colors }: { colors: readonly ColorBalance[] }) {
   );
 }
 
-export interface Bar { readonly name: string; readonly value: number; readonly label?: string; readonly target?: number | null }
+interface Bar { readonly name: string; readonly value: number; readonly label?: string; readonly target?: number | null }
 /** Horizontal bars; a tick marks the target. */
 export function Bars({ bars, active, onPick }: { bars: readonly Bar[]; active?: string | null; onPick?: (name: string) => void }) {
   const top = Math.max(1, ...bars.map((bar) => Math.max(bar.value, bar.target ?? 0)));
