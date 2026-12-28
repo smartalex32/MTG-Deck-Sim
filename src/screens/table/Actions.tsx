@@ -5,6 +5,8 @@ import { attackTargets } from "../../game/combat.ts";
 import { publicName } from "../../game/table.ts";
 import { Button, IconButton, RulesText } from "../../ui/index.tsx";
 import { readyAttackers, targetKey } from "./model.ts";
+import { Hint } from "./Hint.tsx";
+import { hintFor } from "./hint.ts";
 import type { Step } from "./nextStep.ts";
 import type { Prompt } from "./prompts.ts";
 import { useTableApi, type TableApi } from "./useTable.ts";
@@ -63,10 +65,12 @@ export function Actions({ step, prompts, lead, brief }: { step: Step | null; pro
   const plan = all !== null && !inline && !step?.ask;
   const question = step?.ask ? <p className="tb-ask" role="alert">{step.ask}</p>
     : step && lead && <div className="tb-stepfor"><p className="truncate">{lead.card}</p>{!brief && lead.text && <p className="tb-steptext"><RulesText text={lead.text} /></p>}</div>;
+  const hint = ui.hint ? hintFor(table, lead, prompts) : null;
   return (
     <div className="tb-actions">
-      {(prompts.length > 0 || plan || question) && (
+      {(hint || prompts.length > 0 || plan || question) && (
         <div className="tb-asks">
+          {hint && <Hint advice={hint} onClose={() => table.set({ hint: false })} />}
           {prompts.length > 0 && <div className="tb-prompts scroll">{prompts.map((prompt) => <PromptRow key={prompt.key} prompt={prompt} brief={brief} />)}</div>}
           {plan && <AttackPlan label={all} />}
           {question}

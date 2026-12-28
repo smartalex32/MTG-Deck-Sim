@@ -8,7 +8,7 @@ import type { TableApi } from "./useTable.ts";
 
 export const SHORTCUTS: readonly [keys: string, what: string][] = [
   ["Space", "Main button"], ["Enter", "Use the focused card"], ["Esc", "Cancel"], ["A / D", "Watch the previous or next player"], ["O", "All boards at once"], ["F", "Attack with everything"],
-  ["C", "Draw a card"], ["U", "Untap everything"], ["T", "Create a token"], ["G", "Your graveyard"], ["L", "Log and chat"], ["Shift + click", "Select several"], ["⌘ / Ctrl + Z", "Undo"], ["?", "Shortcuts"],
+  ["C", "Draw a card"], ["U", "Untap everything"], ["T", "Create a token"], ["G", "Your graveyard"], ["L", "Log and chat"], ["H", "What should I do?"], ["Shift + click", "Select several"], ["⌘ / Ctrl + Z", "Undo"], ["?", "Shortcuts"],
 ];
 
 export function useKeys(table: TableApi, step: Step | null, rootRef: RefObject<HTMLElement | null>) {
@@ -59,6 +59,7 @@ export function useKeys(table: TableApi, step: Step | null, rootRef: RefObject<H
         }
         case "o": return set({ overview: !table.ui.overview });
         case "l": return set({ log: !table.ui.log });
+        case "h": return me === null ? undefined : set({ hint: !table.ui.hint });
         case "?": return set({ dialog: { kind: "shortcuts" } });
         case "f": return table.role === "attack" ? table.attackAll() : undefined;
         case "c": return me === null ? undefined : void act({ type: "draw", count: 1 });

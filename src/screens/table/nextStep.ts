@@ -1,6 +1,7 @@
 // The one button. It always names what happens next.
 import { useEffect, useRef } from "react";
 import { defendingSeats } from "../../game/combat.ts";
+import { overHandLimit } from "../../game/engine.ts";
 import { commanderTax } from "../../game/mana.ts";
 import { activeSeats, groupOf } from "../../game/presets.ts";
 import { activeHolds, defOf } from "../../game/table.ts";
@@ -54,10 +55,9 @@ const waiting = (view: GameView, seats: readonly Seat[]): Step => ({ label: `Wai
 
 function endTurn(table: TableApi): void {
   const { view, me, act, set } = table;
-  const { hand, handCount } = view.players[me!];
-  const over = handCount - 7;
-  const free = view.players[me!].battlefield.some((id) => /no maximum hand size/i.test(defOf(view, view.cards[id])?.faces[0].oracleText ?? ""));
-  if (over <= 0 || free) return void act({ type: "endTurn" });
+  const { hand } = view.players[me!];
+  const over = overHandLimit(view, me!);
+  if (over <= 0) return void act({ type: "endTurn" });
   set({
     dialog: {
       kind: "pick", title: `Discard down to 7`, cards: hand, count: over, label: `Discard ${over} and end turn`, skip: { label: "Keep all", run: () => void act({ type: "endTurn" }) },

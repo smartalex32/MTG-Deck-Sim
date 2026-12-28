@@ -5,6 +5,7 @@ import type { GameState, Seat } from "../../src/game/types.ts";
 import { createSession } from "../../src/game/session.ts";
 import { viewFor } from "../../src/game/view.ts";
 import { addressYou, autoDelay, BOARD_RATIO, groupBoard, layoutBoard, layersOf, riseOf, roundOf } from "../../src/screens/table/model.ts";
+import { hintFor } from "../../src/screens/table/hint.ts";
 import { nextStep } from "../../src/screens/table/nextStep.ts";
 import type { TableApi } from "../../src/screens/table/useTable.ts";
 import { C, lands, must, put, table } from "../game/helpers.ts";
@@ -129,6 +130,35 @@ test("the log speaks to a player called You", () => {
   assert.equal(addressYou("Ash draws a card."), "Ash draws a card.");
   assert.equal(addressYou("You is at -2 life"), "You are at -2 life");
   assert.equal(addressYou("You's turn"), "Your turn");
+});
+
+test("End turn ends the turn, and first asks what to discard above seven cards", async () => {
+  const state = started();
+  const run = () => {
+    const done: { sent: string[]; dialog?: { kind: string; count: number } } = { sent: [] };
+    const view = viewFor(state, 0);
+    const step = nextStep({ view, me: 0, ui: { targeting: null, armed: null, attacks: new Map(), blocks: new Map(), settled: new Set() }, set: (patch: object) => Object.assign(done, patch), act: async ({ type }: { type: string }) => { done.sent.push(type); return true; }, role: null, host: null, snapshot: { controls: [0] } } as unknown as TableApi, null);
+    assert.equal(step?.label, "End turn");
+    step!.run!();
+    return done;
+  };
+  assert.deepEqual(run().sent, ["endTurn"]);
+  for (let i = 0; i < 9; i++) put(state, 0, C.wurm, "hand");
+  const full = run();
+  assert.deepEqual([full.sent, full.dialog?.kind, full.dialog?.count], [[], "pick", 2]);
+});
+
+test("the hint answers what the table is asking before it plans the turn", () => {
+  const state = started();
+  lands(state, 0, C.swamp, 2);
+  const angel = put(state, 1, C.angel);
+  const blade = put(state, 0, C.doomBlade, "hand");
+  const hint = (ui: object = {}) => hintFor({ view: viewFor(state, 0), me: 0, ui: { targeting: null, settled: new Set(), ...ui } } as unknown as TableApi, null, []);
+  assert.equal(hint()?.title, "Cast Doom Blade on Serra Angel");
+  assert.equal(hint({ targeting: { source: blade.id } })?.title, "Choose Serra Angel");
+  must(state, 0, { type: "damageCard", card: put(state, 0, C.bear).id, amount: 2 });
+  assert.equal(hint()?.title, "To graveyard");
+  assert.equal(state.cards[angel.id].zone, "battlefield");
 });
 
 test("a lost game is the next step until the player goes on", () => {

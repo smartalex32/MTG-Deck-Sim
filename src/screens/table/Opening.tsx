@@ -1,25 +1,29 @@
 // The opening hand, and the end of the game.
+import { Lightbulb } from "lucide-react";
 import { useEffect, useState } from "react";
 import { closeRoom, hostingOthers } from "../../app/room.ts";
 import { navigate } from "../../app/router.ts";
+import { adviseOpening } from "../../game/advice.ts";
 import { mulliganBottom, suggestedOutcome } from "../../game/engine.ts";
 import { TEAM_NAMES } from "../../game/presets.ts";
 import type { CardId } from "../../game/types.ts";
 import { plural } from "../../format.ts";
 import { Button, CardImage, toast } from "../../ui/index.tsx";
 import { readableFace } from "./faces.ts";
+import { Hint } from "./Hint.tsx";
 import { speakTo } from "./model.ts";
 import { useTableApi } from "./useTable.ts";
 
 export function Mulligan() {
   const { view, me, act, snapshot } = useTableApi();
   const [bottom, setBottom] = useState<readonly CardId[]>([]);
+  const [hint, setHint] = useState(false);
   const seat = me ?? snapshot.seat;
   const player = seat === null ? null : view.players[seat];
   const first = view.players[view.active];
   const starts = first.team !== null ? `Team ${TEAM_NAMES[first.team]} goes first` : view.active === me ? "You go first" : `${first.name} goes first`;
   const count = seat === null ? 0 : Math.min(player!.hand.length, mulliganBottom(view, seat));
-  useEffect(() => setBottom([]), [player?.mulligans]);
+  useEffect(() => { setBottom([]); setHint(false); }, [seat, player?.mulligans]);
   if (!player || me === null || player.kept) {
     const open = view.players.filter((each) => !each.kept && !each.eliminated).map((each) => each.name);
     return <div className="tb-opening wait"><h1>{starts}</h1><p className="muted" role="status">Waiting for {open.join(", ")}</p></div>;
@@ -44,6 +48,7 @@ export function Mulligan() {
         <Button size="lg" disabled={mulliganBottom(view, me) >= view.rules.startingHand} onClick={() => void act({ type: "mulligan" })}>{free ? "Free mulligan" : `Mulligan to ${view.rules.startingHand - mulliganBottom(view, me) - (free ? 0 : 1)}`}</Button>
         <Button size="lg" variant="primary" disabled={left > 0} onClick={() => void act({ type: "keep", bottom: [...bottom] })}>{left > 0 ? `Choose ${left} more` : `Keep ${player.hand.length - count}`}</Button>
       </div>
+      {hint ? <Hint advice={adviseOpening(view, me)} onClose={() => setHint(false)} /> : <Button variant="ghost" onClick={() => setHint(true)}><Lightbulb />Should I keep this?</Button>}
     </div>
   );
 }

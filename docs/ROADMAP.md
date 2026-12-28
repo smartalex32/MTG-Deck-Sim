@@ -7,6 +7,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Deck builder with categories, printings, statistics, history, suggestions and bracket estimate
 - Import from and export to Arena, MTGO, Moxfield, Archidekt, CSV, Forge and DeckLab files
 - Table for all agreed formats: duel, Commander for 2 to 6, Two- and Three-Headed Giant, Pinnacle
+- Hints on the opening hand and every turn, with reasons
 - Bots in any seat, and bot-against-bot testing in the browser
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
 - Forge matchups from the local server and the command line

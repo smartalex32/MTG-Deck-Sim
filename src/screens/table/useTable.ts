@@ -42,6 +42,8 @@ export interface Ui {
   readonly pinned: Seat | null;
   readonly overview: boolean;
   readonly log: boolean;
+  /** Shows what to do now and why, until it is switched off. */
+  readonly hint: boolean;
   readonly selected: ReadonlySet<CardId>;
   /** Hand card that the main button will play. */
   readonly armed: CardId | null;
@@ -62,7 +64,7 @@ const NOTHING: ReadonlySet<CardId> = new Set();
 const NO_ATTACKS: Ui["attacks"] = new Map();
 const NO_BLOCKS: Ui["blocks"] = new Map();
 const START: Ui = {
-  pinned: null, overview: false, log: false, selected: NOTHING, armed: null, targeting: null, attacks: NO_ATTACKS, aim: null, blocks: NO_BLOCKS, blocker: null, settled: new Set(), search: null, dialog: null, menu: null,
+  pinned: null, overview: false, log: false, hint: false, selected: NOTHING, armed: null, targeting: null, attacks: NO_ATTACKS, aim: null, blocks: NO_BLOCKS, blocker: null, settled: new Set(), search: null, dialog: null, menu: null,
 };
 
 export type CombatRole = "attack" | "block" | null;

@@ -10,7 +10,7 @@ import { activeSeats, defaultRules, groupOf, opponentsOf, PRESETS, teammatesOf, 
 import {
   addLog, changeController, clearCombat, cloneState, moveCard, nameOf, newCard, notice, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
 } from "./state.ts";
-import { activeHolds, battlefield, faceOf, publicName, seesFace, shownTo } from "./table.ts";
+import { activeHolds, battlefield, faceOf, handSize, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
 import { certainActions } from "./effects.ts";
 import { entersTapped, entersWith, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, matchesFilter, parseFilter, restrictions, selfNames, triggers } from "./text.ts";
@@ -574,6 +574,12 @@ function startIfReady(state: GameState): void {
   if (state.players.every((p) => p.eliminated)) return;
   state.status = "playing";
   startTurn(state, state.players[state.active].eliminated ? nextActive(state) : state.active);
+}
+
+/** Cards to discard when the turn ends now. */
+export function overHandLimit(table: Table, seat: Seat): number {
+  const free = table.players[seat].battlefield.some((id) => infoOf(table, table.cards[id]).text.includes("no maximum hand size"));
+  return free ? 0 : Math.max(0, handSize(table.players[seat]) - 7);
 }
 
 /** Cards to put on the bottom when keeping now. */

@@ -19,7 +19,7 @@ import { viewFor } from "./view.ts";
 type BotSkill = "easy" | "normal";
 
 /** Does nothing on purpose: marks a step of a resolving card as done. */
-const PASS_STEP: Action = { type: "mana", color: "C", delta: 0 };
+export const PASS_STEP: Action = { type: "mana", color: "C", delta: 0 };
 const PLAYS_PER_TURN = 60;
 /** The table makes this many tokens in one go. */
 const MOST_AT_ONCE = 100;
@@ -164,7 +164,7 @@ export function isKeepable(hand: readonly CardDef[], mulligans: number, size = 7
   return lands.length > 2 || cheap >= 2;
 }
 
-function mulligan(view: GameView, seat: Seat): Action {
+export function mulligan(view: GameView, seat: Seat): Action {
   const me = view.players[seat];
   const hand = me.hand.map((id) => view.cards[id]);
   const back = Math.min(hand.length, mulliganBottom(view, seat));
@@ -173,7 +173,7 @@ function mulligan(view: GameView, seat: Seat): Action {
 }
 
 /** Cards to discard or put back: surplus lands first, then the most expensive spells. */
-function worstCards(view: GameView, cards: readonly TableCard[], count: number): CardId[] {
+export function worstCards(view: GameView, cards: readonly TableCard[], count: number): CardId[] {
   const rest = [...cards];
   const out: CardId[] = [];
   const isLand = (card: TableCard) => isLandFace(faceOf(view, card));
@@ -205,12 +205,18 @@ function housekeeping(view: GameView, seat: Seat): Action | null {
   if (dead.length > 0) return { type: "move", cards: dead, to: "graveyard" };
   const commanders = commanderReturnable(view, seat);
   if (commanders.length > 0) return { type: "move", cards: commanders, to: "command" };
+  const extra = extraLegend(view, seat);
+  return extra === null ? null : { type: "move", cards: [extra], to: "graveyard" };
+}
+
+/** The newer of two legendary permanents with the same name: only one may stay. */
+export function extraLegend(view: GameView, seat: Seat): CardId | null {
   const legends = new Set<string>();
   for (const id of view.players[seat].battlefield) {
     const card = view.cards[id];
     if (card.faceDown || !isType(view, card, "legendary")) continue;
     const { name } = faceOf(view, card);
-    if (legends.has(name)) return { type: "move", cards: [id], to: "graveyard" };
+    if (legends.has(name)) return id;
     legends.add(name);
   }
   return null;
@@ -299,7 +305,7 @@ interface Source {
 const thatSeat = ({ targets, player }: Source): Seat | undefined => player ?? targets.flatMap((t) => (t.kind === "seat" ? t.seat : []))[0];
 
 /** Picks the targets for one effect: the ones chosen on casting when they still fit, otherwise the best now. */
-function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { worth: number; target: TargetRef | null } | null {
+export function aim(view: GameView, seat: Seat, effect: Effect, source: Source): { worth: number; target: TargetRef | null } | null {
   const chosen = (what: CardFilter) => source.targets.flatMap((t) => (t.kind === "card" ? cardAt(view, t.id) ?? [] : [])).find((c) => c.zone === "battlefield" && matchesFilter(view, seat, c, what));
   const one = (what: CardFilter, side: "own" | "foe", worth: (card: TableCard) => number, accept: (card: TableCard) => boolean = () => true) => {
     const card = chosen(what) ?? candidates(view, seat, what, side).find((c) => c.id !== source.cardId && accept(c));
@@ -408,7 +414,7 @@ function parseCounted(view: GameView, seat: Seat, text: string, self: CardId | n
   return where && count !== null ? parseEffects(text.replace(where[0], ""), Math.min(count, MOST_AT_ONCE)) : parseEffects(text, x);
 }
 
-function bestModes(view: GameView, seat: Seat, text: string, source: Source, x = 0): { worth: number; targets: TargetRef[]; modes: Mode[] } | null {
+export function bestModes(view: GameView, seat: Seat, text: string, source: Source, x = 0): { worth: number; targets: TargetRef[]; modes: Mode[] } | null {
   const parsed = parseCounted(view, seat, text, source.cardId, x);
   const rated = parsed.modes.flatMap((mode) => { const value = appraise(view, seat, mode, source); return value ? [{ mode, ...value }] : []; })
     .sort((a, b) => b.worth - a.worth).slice(0, parsed.choose);
@@ -498,7 +504,7 @@ function resolvedText(item: ResolvedItem, def: CardDef): string {
   return effectText(def, item.face, types.has("instant") || types.has("sorcery") ? "resolve" : "enters");
 }
 
-function resolvedStep(view: GameView, seat: Seat): Action | null {
+export function resolvedStep(view: GameView, seat: Seat): Action | null {
   if (view.resolved?.seat !== seat) return null;
   const plan = resolvedPlan(view, seat);
   const { done } = view.resolved;
@@ -536,7 +542,7 @@ function turnAction(view: GameView, seat: Seat, rng: () => number, skill: BotSki
   }
 }
 
-function advance(view: GameView): Action | null {
+export function advance(view: GameView): Action | null {
   switch (view.phase) {
     case "main1": return activeSeats(view).some((other) => chooseAttacks(view, other, "normal").length > 0 || triggers(view, "combat").some((t) => t.controller === other)) ? { type: "nextPhase" } : { type: "setPhase", phase: "end" };
     case "combat": {
@@ -561,7 +567,7 @@ function triggered(view: GameView, seat: Seat, moment: Moment): Action | null {
   return null;
 }
 
-interface Play {
+export interface Play {
   readonly action: Action;
   readonly cost: number;
   readonly worth: number;
@@ -570,15 +576,19 @@ interface Play {
 }
 
 function mainAction(view: GameView, seat: Seat, rng: () => number, skill: BotSkill): Action | null {
+  const sources = manaSources(view, seat);
+  const land = chooseLand(view, seat, manaCapacity(view.players[seat].mana, sources));
+  if (land) return land;
+  return plannedSpells(view, seat, skill === "easy" ? () => rng() * 4 : undefined)[0]?.action ?? activation(view, seat, sources);
+}
+
+/** The spells to cast with this turn's mana, in order. */
+export function plannedSpells(view: GameView, seat: Seat, wobble: () => number = () => 0): Play[] {
   const me = view.players[seat];
   const sources = manaSources(view, seat);
   const capacity = manaCapacity(me.mana, sources);
-  const land = chooseLand(view, seat, capacity);
-  if (land) return land;
   const plays = [...me.hand, ...me.command].flatMap((id) => castPlay(view, seat, view.cards[id], sources, capacity) ?? []);
-  const wobble = skill === "easy" ? () => rng() * 4 : () => 0;
-  const best = bestSet(plays.map((play) => ({ ...play, worth: play.worth + wobble() })), capacity).sort((a, b) => b.rank - a.rank)[0];
-  return best ? best.action : activation(view, seat, sources);
+  return bestSet(plays.map((play) => ({ ...play, worth: play.worth + wobble() })), capacity).sort((a, b) => b.rank - a.rank);
 }
 
 /** The most valuable plays that fit in this turn's mana together. */
@@ -593,7 +603,7 @@ function bestSet(plays: readonly Play[], mana: number): Play[] {
   return sets[mana].plays;
 }
 
-function castPlay(view: GameView, seat: Seat, card: TableCard, sources: readonly ManaSource[], capacity: number): Play | null {
+export function castPlay(view: GameView, seat: Seat, card: TableCard, sources: readonly ManaSource[], capacity: number): Play | null {
   const def = defOf(view, card);
   if (!def) return null;
   let best: Play | null = null;
@@ -659,7 +669,7 @@ function auraHost(view: GameView, seat: Seat, face: CardFace, text: string): { c
 
 /* ---------- lands and abilities ---------- */
 
-const unitsMask = (face: CardFace, def?: CardDef): number => manaAbilities(face, def?.producedMana).reduce((mask, option) => option.units.reduce((m, unit) => m | unit, mask), 0);
+export const unitsMask = (face: CardFace, def?: CardDef): number => manaAbilities(face, def?.producedMana).reduce((mask, option) => option.units.reduce((m, unit) => m | unit, mask), 0);
 
 function landWorth(view: GameView, seat: Seat, card: TableCard, faceIndex?: number): number {
   const me = view.players[seat];
@@ -681,7 +691,7 @@ function landWorth(view: GameView, seat: Seat, card: TableCard, faceIndex?: numb
   return worth;
 }
 
-function chooseLand(view: GameView, seat: Seat, capacity: number): Action | null {
+export function chooseLand(view: GameView, seat: Seat, capacity: number): Extract<Action, { type: "playLand" }> | null {
   const me = view.players[seat];
   if (me.landsPlayed > 0) return null;
   const costs = [...me.hand, ...me.command].map((id) => view.cards[id]).filter((card) => !isType(view, card, "land")).map((card) => (defOf(view, card)?.cmc ?? 0) + commanderTax(card));
@@ -703,7 +713,7 @@ function chooseLand(view: GameView, seat: Seat, capacity: number): Action | null
 }
 
 /** Planeswalkers, equipment and other activated abilities, once each per turn. */
-function activation(view: GameView, seat: Seat, sources: readonly ManaSource[]): Action | null {
+export function activation(view: GameView, seat: Seat, sources: readonly ManaSource[]): Action | null {
   const me = view.players[seat];
   let best: { action: Action; worth: number } | null = null;
   const offer = (action: Action, worth: number) => { if (worth > 0.5 && (!best || worth > best.worth)) best = { action, worth }; };
@@ -742,7 +752,7 @@ function activation(view: GameView, seat: Seat, sources: readonly ManaSource[]):
 
 /* ---------- counterspells ---------- */
 
-function counterspell(view: GameView, seat: Seat): Action | null {
+export function counterspell(view: GameView, seat: Seat): Action | null {
   const top = view.stack[view.stack.length - 1];
   const spell = top.kind === "spell" ? cardAt(view, top.cardId) : undefined;
   if (!spell || groupOf(view, seat).includes(top.controller) || (defOf(view, spell)?.cmc ?? 0) < 3) return null;
@@ -763,7 +773,7 @@ function counterspell(view: GameView, seat: Seat): Action | null {
 type Duel = (attacker: TableCard, blocker: TableCard) => { attackerDies: boolean; blockerDies: boolean };
 
 /** One attacker against one blocker, worked out by the same code that deals the real damage. */
-function duels(view: GameView): Duel {
+export function duels(view: GameView): Duel {
   const cache = new Map<string, { attackerDies: boolean; blockerDies: boolean }>();
   const signature = (card: TableCard) => (card.attachedTo === null && !card.isCommander ? `${card.defId}/${JSON.stringify(card.counters)}/${card.pumpP}/${card.pumpT}/${card.damage}/${card.controller}` : card.id);
   // Attached cards make otherwise equal creatures differ.
@@ -780,12 +790,12 @@ function duels(view: GameView): Duel {
   };
 }
 
-const powerOf = (view: GameView, card: TableCard): number => {
+export const powerOf = (view: GameView, card: TableCard): number => {
   const power = Math.max(0, effectivePT(view, card)?.power ?? 0);
   return hasKeyword(view, card, "double strike") ? power * 2 : power;
 };
 
-const creaturesOf = (view: GameView, seats: readonly Seat[]): TableCard[] =>
+export const creaturesOf = (view: GameView, seats: readonly Seat[]): TableCard[] =>
   seats.flatMap((other) => view.players[other].battlefield.map((id) => view.cards[id])).filter((card) => isType(view, card, "creature") && !card.phasedOut);
 
 const sum = (values: readonly number[]): number => values.reduce((total, value) => total + value, 0);
@@ -810,7 +820,7 @@ function unstopped(powers: readonly number[], blockers: number, stops: (attacker
  * Tries groups of attackers, the safest first, against the blocks that hurt most (each blocker once),
  * and weighs the damage that gets through against losses and the swing back at whoever stays home.
  */
-function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { card: CardId; target: AttackTarget }[] {
+export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { card: CardId; target: AttackTarget }[] {
   const ready = creaturesOf(view, [seat]).filter((card) => powerOf(view, card) > 0 && cannotAttack(view, card) === null);
   if (ready.length === 0) return [];
   const duel = duels(view);
@@ -895,7 +905,7 @@ function assignTargets(view: GameView, seat: Seat, attackers: readonly TableCard
   return [...out, ...left.map((card) => ({ card: card.id, target: { kind: "seat" as const, seat: opponent } }))];
 }
 
-function chooseBlocks(view: GameView, seat: Seat): { blocker: CardId; attacker: CardId }[] {
+export function chooseBlocks(view: GameView, seat: Seat): { blocker: CardId; attacker: CardId }[] {
   const team = groupOf(view, seat);
   const attackers = battlefield(view).filter((card) => card.attacking && team.includes(defenderOf(view, card.attacking) ?? -1)).sort((a, b) => cardWorth(view, b) - cardWorth(view, a));
   const free = creaturesOf(view, [seat]).filter((card) => !card.tapped).sort((a, b) => cardWorth(view, a) - cardWorth(view, b));
