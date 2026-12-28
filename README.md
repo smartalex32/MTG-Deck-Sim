@@ -10,7 +10,7 @@ Build Magic: The Gathering decks, play them against bots or friends, and measure
 
 **Import and export.** Paste a list or drop files from Arena, MTGO, Moxfield, Archidekt, a CSV or Forge. The review shows every line, and anything it can't match stays in the deck until you fix it. Archidekt and Moxfield links import directly when you run DeckLab locally. The hosted site can't read those sites, so it shows you how to copy the list instead. Export to all of those formats, or to a DeckLab file that keeps everything.
 
-**Play.** Duels, 2 to 6 player Commander, Two- and Three-Headed Giant, and five-player Pinnacle, with any mix of friends and bots. Not sure what to do? The light bulb says what a sensible player would do now and why, from the opening hand on. The table pays mana, moves cards, tracks turns, combat, counters and commander damage, and offers buttons for common card text. You decide everything else by hand: DeckLab is not a full rules engine.
+**Play.** Duels, 2 to 6 player Commander, Two- and Three-Headed Giant, and five-player Pinnacle, with any mix of friends and bots. Not sure what to do? The light bulb says what a sensible player would do now and why, from the opening hand on. Cards that react to draws, life loss, discards and the like do so by themselves, and the table asks when there is something to choose. It pays mana, moves cards, tracks turns, combat, counters and commander damage, and offers buttons for common card text. You decide everything else by hand: DeckLab is not a full rules engine.
 
 **Test.** Run hundreds of bot games between your decks for win rates and opening-hand statistics. On your own computer you can also run matchups through [Forge](https://github.com/Card-Forge/forge), a full rules engine.
 

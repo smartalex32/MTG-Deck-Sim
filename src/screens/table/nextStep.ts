@@ -150,7 +150,7 @@ function ownTurn(table: TableApi, auto: number | null): Step {
   const { view, me, act } = table;
   const next = () => void act({ type: "nextPhase" });
   const finish = () => endTurn(table);
-  const endsWithTriggers = triggers(view, "end").some((reminder) => groupOf(view, me!).includes(reminder.controller));
+  const endsWithTriggers = view.delayed?.some(({ seat }) => seat === null || groupOf(view, me!).includes(seat)) || triggers(view, "end").some((reminder) => groupOf(view, me!).includes(reminder.controller));
   const end = endsWithTriggers && view.phase !== "end" ? { label: "To end step", run: () => void act({ type: "setPhase", phase: "end" }) } : { label: "End turn", run: finish };
   switch (view.phase) {
     case "untap": case "upkeep": return { label: "To draw", run: next };

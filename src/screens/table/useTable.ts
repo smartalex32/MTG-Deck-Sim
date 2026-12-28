@@ -2,7 +2,7 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ManaKind } from "../../cards/types.ts";
 import { attackTargets, cannotAttack, cannotBlock, defendingSeats } from "../../game/combat.ts";
-import type { Effect } from "../../game/effects.ts";
+import { EXTRA_COST, type Effect } from "../../game/effects.ts";
 import { FREE_CAST_HINT, suggestedOutcome } from "../../game/engine.ts";
 import { castableFaces, castCost, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
 import { defOf, faceOf, publicName } from "../../game/table.ts";
@@ -168,6 +168,11 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (!options.free && now.rules.autoSteps && !canPay(options.x ?? 0)) {
         return void toast(`Not enough mana for ${name}`, { action: { label: "Cast anyway", run: () => play(id, { ...options, face, free: true }) } });
       }
+      const life = faceInfo(def.faces[face], def).lines.some((line) => line.match(EXTRA_COST)?.[1] === "x");
+      if (life && options.x === undefined && !options.free) {
+        const most = Math.max(0, now.players[seat].life);
+        return set({ dialog: { kind: "number", title: `Choose X for ${name}`, note: "You pay that much life", min: 0, max: most, start: Math.min(3, most), label: (x) => `Cast with X = ${x}`, run: (x) => play(id, { ...options, face, x }) } });
+      }
       const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free });
       const plan = castTargets(now, seat, def, face);
       if (plan) target({ title: `Choose a target for ${name}`, source: id, plan, skip: "Cast without target", verb: "Cast", finish: send });
@@ -311,6 +316,6 @@ export function abilitiesOf(view: GameView, id: CardId): string[] {
     if (hand) return later.test(line);
     if (card.zone !== "battlefield") return false;
     if (/^(?:equip|fortify|reconfigure|level up)\b/i.test(line)) return true;
-    return /^[^"“]+:/.test(line) && !later.test(line) && !(/^[^:]*:\s*Add /.test(line) && manaChoices(view, card).length > 0) && !/^(?:When|Whenever|At)\b/.test(line) && (isType(view, card, "planeswalker") || !/^\[?[+−-]?\d/.test(line));
+    return /^[^"“]+:/.test(line) && !later.test(line) && !(/^[^:]*:\s*Add /.test(line) && !/^[^:]*sacrifice an? /i.test(line) && manaChoices(view, card).length > 0) && !/^(?:When|Whenever|At)\b/.test(line) && (isType(view, card, "planeswalker") || !/^\[?[+−-]?\d/.test(line));
   });
 }

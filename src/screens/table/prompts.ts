@@ -1,10 +1,12 @@
 // What the cards ask for: effects of what just resolved, and triggers worth remembering.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { abilityEffect, ANY_CARD, ANY_SEAT, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
-import { finishedSagas } from "../../game/engine.ts";
+import { abilityEffect, ANY_CARD, ANY_SEAT, certainActions, effectLabel, effectsNow, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
+import { choicesFor, finishedSagas } from "../../game/engine.ts";
+import { livingOpponents } from "../../game/presets.ts";
 import { defOf, publicName } from "../../game/table.ts";
 import { isType, triggers, type Moment, type Reminder } from "../../game/text.ts";
-import type { Action, CardDef, CardId, GameView, ResolvedItem, TargetRef } from "../../game/types.ts";
+import type { Action, CardDef, CardId, GameView, ResolvedItem, TargetRef, Waiting } from "../../game/types.ts";
+import { plural } from "../../format.ts";
 import { chipTargets } from "./targeting.ts";
 import type { TableApi } from "./useTable.ts";
 
@@ -34,12 +36,15 @@ async function inOrder(table: TableApi, actions: readonly Action[]) {
 }
 
 /** Carries out one suggestion, asking for a target or a card when it needs one. */
-function perform(table: TableApi, suggestion: Suggestion, name: string, cardId: CardId | null, def: CardDef, face: number, moment: "resolve" | Moment, text?: string) {
+function perform(table: TableApi, suggestion: Suggestion, name: string, cardId: CardId | null, def: CardDef, face: number, moment: "resolve" | Moment, text?: string, again?: (target: TargetRef) => Suggestion | undefined) {
   const { view, me, act, set } = table;
   if (suggestion.needs) {
     table.target({
       title: `${say(suggestion.label)}: choose for ${name}`, source: cardId !== null && view.cards[cardId]?.zone === "battlefield" ? cardId : null, plan: chipTargets(view, me!, suggestion.needs, def, face, moment, text), skip: null, verb: "Choose",
       finish: ([target]) => {
+        // Read once more with the target known: numbers like "equal to its mana value" depend on it.
+        const settled = again?.(target);
+        if (settled && !settled.needs) return void inOrder(table, settled.actions);
         // "Any target" suggests damage to a card; the same amount hits a player as life.
         const actions = suggestion.actions.filter((action) => suggestion.needs !== "target" || (target.kind === "seat") === (action.type === "life"));
         const [only] = suggestion.actions;
@@ -95,6 +100,63 @@ function newReminders(before: GameView, now: GameView, me: number): Found[] {
   return found;
 }
 
+/** Something the table wants this player to choose, as buttons. */
+function waitingPrompt(table: TableApi, item: Waiting): Prompt {
+  const { view, act, set } = table;
+  const seat = item.seat;
+  const def = view.defs[item.defId];
+  const name = def?.faces[item.face]?.name ?? "Your choice";
+  const { hand } = view.players[seat];
+  const answer = (more: Partial<Extract<Action, { type: "answerTrigger" }>> = {}) => void act({ type: "answerTrigger", id: item.id, ...more });
+  const base = { key: `waiting:${item.id}:${item.times}:${item.used?.length ?? 0}`, card: item.times > 1 ? `${name} ×${item.times}` : name, dismiss: () => answer({ skip: true }) };
+  const pick = (verb: string, cards: readonly CardId[], count: number) => () => set({
+    dialog: { kind: "pick", title: `${verb} for ${name}`, cards, count, label: `${verb} ${count}`, run: (ids) => answer({ targets: ids.map((id) => ({ kind: "card", id })) }) },
+  });
+  if (item.kind !== "trigger") {
+    const options = choicesFor(view, item);
+    const count = Math.min(item.count ?? 1, options.length);
+    if (item.kind === "discard") return { ...base, text: "", chips: count ? [{ label: `Discard ${count}`, run: pick("Discard", options, count) }] : [] };
+    if (item.kind === "sacrifice") return { ...base, text: "", chips: count ? [{ label: `Sacrifice ${plural(count, item.what?.replace(/^an? /, "").split(" of ")[0] ?? "permanent")}`, run: pick("Sacrifice", options, count) }] : [] };
+    const fodder = options.filter((id) => view.cards[id].zone === "battlefield");
+    return {
+      ...base, text: `Lose ${item.count} life, or give something up instead.`,
+      chips: [
+        { label: `Lose ${item.count} life`, run: () => answer() },
+        ...(hand.length ? [{ label: "Discard a card", run: pick("Discard", hand, 1) }] : []),
+        ...(fodder.length ? [{ label: "Sacrifice a permanent", run: pick("Sacrifice", fodder, 1) }] : []),
+      ],
+    };
+  }
+  if (!def) return { ...base, text: item.text, chips: [] };
+  const context = { seat, table: view, cardId: item.cardId, face: item.face, text: item.text, player: item.player, amount: item.amount, subject: item.subject };
+  const { modes } = effectsNow(def, "resolve", context);
+  const subject = item.subject && view.cards[item.subject]?.zone === "graveyard" ? publicName(view, view.cards[item.subject]) : null;
+  const does = (targets: readonly TargetRef[], mode?: number) => certainActions(view, { seat, kind: "ability", cardId: item.cardId, defId: item.defId, face: item.face, text: item.text, targets, x: 0, done: 0, player: item.player, amount: item.amount }, { subject: item.subject, agreed: true, ...(mode !== undefined && { modes: [mode] }) }) !== null;
+  const chips: { label: string; run: () => void }[] = [];
+  const aimsAtFoe = /\btarget opponent\b/i.test(item.text);
+  modes.forEach(({ effects }, index) => {
+    if (item.used?.includes(index) || !effects.length) return;
+    const mode = modes.length > 1 ? { modes: [index] } : {};
+    const each = modes.length > 1 ? index : undefined;
+    const label = say(effects.map(effectLabel).map((part, i) => (i ? part[0].toLowerCase() + part.slice(1) : part)).join(", "));
+    if (aimsAtFoe) {
+      // One button per opponent saves a trip over the board.
+      for (const foe of livingOpponents(view, seat)) {
+        const targets: TargetRef[] = [{ kind: "seat", seat: foe }];
+        if (view.players[foe].life > 0 && does(targets, each)) chips.push({ label: label.replace(/^target opponent/i, view.players[foe].name), run: () => answer({ ...mode, targets }) });
+      }
+    } else if (/\btarget\b/i.test(item.text)) {
+      const needs = /\bany target\b/i.test(item.text) ? "target" as const : effects.some((effect) => "who" in effect && effect.who === "target") ? "player" as const : "card" as const;
+      chips.push({ label, run: () => table.target({
+        title: `${label}: choose for ${name}`, source: item.cardId !== null && view.cards[item.cardId]?.zone === "battlefield" ? item.cardId : null, plan: chipTargets(view, seat, needs, def, item.face, "resolve", item.text), skip: null, verb: "Choose",
+        finish: ([target]) => answer({ ...mode, targets: [target] }),
+      }) });
+    } else if (does([], each)) chips.push({ label: subject ? label.replace(/\bit\b/i, subject) : label, run: () => answer(mode) });
+  });
+  // What the table cannot do itself is shown in words, to be carried out by hand.
+  return { ...base, text: item.text, chips };
+}
+
 const say = (label: string) => label.replace(/^\d+ damage/, "Deal $&").replace(/^(Create|Add) 1 /, "$1 ");
 
 export function usePrompts(table: TableApi) {
@@ -139,7 +201,7 @@ export function usePrompts(table: TableApi) {
       const permanent = resolved.kind === "land" || (resolved.kind === "spell" && resolved.cardId !== null && view.cards[resolved.cardId]?.zone === "battlefield");
       const moment = permanent ? "enters" as const : "resolve" as const;
       const text = resolved.text || undefined;
-      const context = { seat: me, table: view, targets: resolved.targets, x: resolved.x, cardId: resolved.cardId, face: resolved.face, text };
+      const context = { seat: me, table: view, targets: resolved.targets, x: resolved.x, cardId: resolved.cardId, face: resolved.face, text, player: resolved.player, amount: resolved.amount };
       const name = def?.faces[resolved.face]?.name ?? "";
       const suggestions = def ? suggestedActions(def, moment, context).filter((suggestion) => suggestion.actions.length > 0 || suggestion.label.startsWith("Discard")) : [];
       const chips = suggestions.map((suggestion, i) => ({ suggestion, key: `${batch}:${i}` })).filter(({ key }) => !used.has(key));
@@ -150,7 +212,7 @@ export function usePrompts(table: TableApi) {
       const aimed = (label: string, { needs, actions }: Suggestion) => (!victim || needs || !JSON.stringify(actions).includes(first.kind === "seat" ? `"seat":${first.seat}` : `"${first.id}"`) ? label : / target$/.test(label) ? label.replace(/target$/, victim) : /^Deal \d+ damage$/.test(label) ? `${label} to ${victim}` : label);
       if (chips.length) main = {
         key: `resolved:${batch}`, card: name, text: "",
-        chips: chips.map(({ suggestion, key }) => ({ label: aimed(say(suggestion.label), suggestion), run: () => { use(key); perform(table, suggestion, name, resolved.cardId, def, resolved.face, moment, text); } })),
+        chips: chips.map(({ suggestion, key }) => ({ label: aimed(say(suggestion.label), suggestion), run: () => { use(key); perform(table, suggestion, name, resolved.cardId, def, resolved.face, moment, text, (target) => suggestedActions(def, moment, { ...context, targets: [target] }).find(({ label }) => label === suggestion.label)); } })),
         dismiss: () => chips.forEach(({ key }) => use(key)),
       };
       // Nothing to offer: show the text, so the player remembers to carry it out.
@@ -178,9 +240,10 @@ export function usePrompts(table: TableApi) {
       if (used.has(key) || pending.some((entry) => entry.moment === "chapter" && entry.reminder.cardId === id)) continue;
       reminders.push({
         key, card: publicName(view, view.cards[id]), text: "Its last chapter is over.",
-        chips: [{ label: "Sacrifice it", run: () => void table.act({ type: "move", cards: [id], to: "graveyard" }) }], dismiss: () => use(key),
+        chips: [{ label: "Sacrifice it", run: () => void table.act({ type: "move", cards: [id], to: "graveyard", sacrifice: true }) }], dismiss: () => use(key),
       });
     }
+    for (const waits of me === null ? [] : view.waiting ?? []) if (waits.seat === me) reminders.unshift(waitingPrompt(table, waits));
     // One clear effect becomes the main button, triggers included; a real choice stays as chips.
     const lead = main?.chips.length && !choose ? main : reminders.find((prompt) => prompt.chips.length === 1) ?? null;
     return { lead, rest: [...(main ? [main] : []), ...reminders].filter((prompt) => prompt !== lead) };

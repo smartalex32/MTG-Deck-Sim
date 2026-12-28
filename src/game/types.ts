@@ -103,6 +103,10 @@ export interface PlayerState {
   mulligans: number;
   kept: boolean;
   eliminated: boolean;
+  /** Life lost and gained and cards drawn this turn, for cards that ask. */
+  lostLife?: number;
+  gainedLife?: number;
+  drewCards?: number;
   /** Tried to draw from an empty library. */
   drewEmpty?: boolean;
   /** Cards still to be removed by "Remove all my cards". */
@@ -161,10 +165,69 @@ export interface ResolvedItem {
   readonly text: string;
   readonly targets: readonly TargetRef[];
   readonly x: number;
+  /** For a triggered ability: who "that player" is and how much "that much" is. */
+  readonly player?: Seat;
+  readonly amount?: number;
   /** Actions this player has taken since. */
   done: number;
   /** The table already carried out everything it says. */
   applied?: boolean;
+}
+
+/** What an ability can wait for besides steps, attacks and cards entering or leaving. */
+export type EventKind = "draws" | "gains" | "loses" | "discards" | "buried" | "sacrifices" | "damages";
+
+/** Something that just happened, for the abilities that watch for it. */
+export interface GameEvent {
+  readonly kind: EventKind;
+  /** Who drew, lost life, was hit, or whose card it was. */
+  readonly seat: Seat;
+  /** Life or damage each time. */
+  readonly amount: number;
+  readonly times: number;
+  /** The card it happened to, or the source of the damage, as it was then. */
+  readonly card?: GameCard;
+  readonly from?: Zone;
+  /** draws: cards this player had drawn this turn before, and whether the first is the regular one of their draw step. */
+  readonly before?: number;
+  readonly regular?: boolean;
+}
+
+/** Something a player still has to choose: how a triggered ability goes, or what to give up. Public. */
+export interface Waiting {
+  readonly id: string;
+  /** Who chooses. */
+  readonly seat: Seat;
+  /**
+   * trigger: use the ability, on something or not at all. discard, sacrifice: `count` cards.
+   * punish: lose `count` life unless they sacrifice a nonland permanent or discard a card.
+   */
+  readonly kind: "trigger" | "discard" | "sacrifice" | "punish";
+  /** The card that asks. */
+  readonly cardId: CardId | null;
+  readonly defId: string;
+  readonly face: number;
+  readonly text: string;
+  readonly player?: Seat;
+  readonly amount?: number;
+  /** The card that was discarded, sacrificed... */
+  readonly subject?: CardId;
+  readonly count?: number;
+  /** sacrifice: what kind of permanent, "creature". */
+  readonly what?: string;
+  times: number;
+  /** Bullets already chosen, of "choose any number". */
+  used?: number[];
+}
+
+/** Cards in exile that come back to hand at an end step, as for Necropotence and Memory Jar. */
+export interface Delayed {
+  /** Whose end step; null: the next one. */
+  readonly seat: Seat | null;
+  readonly cards: readonly { readonly id: CardId; readonly to: Seat }[];
+  /** These players discard their hands first. */
+  readonly discard: readonly Seat[];
+  readonly name: string;
 }
 
 export interface GameState {
@@ -200,6 +263,14 @@ export interface GameState {
   resolved?: ResolvedItem | null;
   /** Last turn whose draw step was done automatically. */
   drawnTurn?: number;
+  /** Happened during this action and not looked at yet. Never kept between actions. */
+  events?: GameEvent[];
+  waiting?: Waiting[];
+  /** Beginning-of-step abilities the table already carried out this turn. */
+  handled?: string[];
+  /** Seats that took the regular draw of this draw step. */
+  drew?: Seat[];
+  delayed?: Delayed[];
   rng: number;
 }
 
@@ -224,7 +295,7 @@ export type Action =
   | { type: "tap"; cards: CardId[]; tapped: boolean }
   | { type: "tapForMana"; card: CardId; color: ManaKind }
   | { type: "untapAll" }
-  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat; /** battlefield only: the side that is up */ face?: number }
+  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat; /** battlefield only: the side that is up */ face?: number; /** to the graveyard as a sacrifice */ sacrifice?: boolean }
   | { type: "reorder"; card: CardId; index: number } // own hand, or own battlefield row
   | { type: "counters"; card: CardId; name: string; delta: number }
   | { type: "damageCard"; card: CardId; amount: number }
@@ -238,15 +309,24 @@ export type Action =
   | { type: "createToken"; def: CardDef; count: number; tapped?: boolean }
   | { type: "copyCard"; card: CardId; count: number }
   // library
-  | { type: "draw"; count: number }
+  | { type: "draw"; count: number; seat?: Seat }
   | { type: "mill"; count: number; seat?: Seat }
+  /** Gives up the whole hand and draws as many cards, minus `less`. */
+  | { type: "redraw"; seat: Seat; how: "discard" | "bottom"; less: number }
+  /** Exiles cards face down until an end step: their own next one, or simply the next. `discard`: the hand goes first. */
+  | { type: "setAside"; seat: Seat; from: "top" | "hand"; count: number; until: "own" | "next"; discard?: boolean }
+  | { type: "exileGraveyard"; seat: Seat }
+  /** Asks a player to choose cards to give up. */
+  | { type: "demand"; seat: Seat; kind: "discard" | "sacrifice" | "punish"; count: number; what?: string; times?: number }
+  /** Answers something that waits for this player. `modes`: the bullets chosen. */
+  | { type: "answerTrigger"; id: string; targets?: TargetRef[]; modes?: number[]; skip?: boolean }
   | { type: "shuffle" }
   | { type: "search"; open: boolean }
   /** Look at the top N (scry/surveil/look). Then `arrange` puts them back. */
   | { type: "lookTop"; count: number }
   | { type: "arrange"; top: CardId[]; bottom: CardId[]; graveyard: CardId[]; hand: CardId[] }
   // players
-  | { type: "life"; seat: Seat; delta: number }
+  | { type: "life"; seat: Seat; delta: number; /** separate gains or losses of this much */ times?: number }
   | { type: "poison"; seat: Seat; delta: number }
   | { type: "playerCounter"; seat: Seat; name: string; delta: number }
   | { type: "commanderDamage"; seat: Seat; key: string; delta: number }
@@ -289,7 +369,7 @@ export interface PlayerView extends Omit<PlayerState, "library" | "hand"> {
   readonly library: CardId[] | null;
 }
 
-export interface GameView extends Omit<GameState, "players" | "cards" | "log" | "rng" | "requests"> {
+export interface GameView extends Omit<GameState, "players" | "cards" | "log" | "rng" | "requests" | "events" | "drew"> {
   readonly viewer: Seat | null;
   readonly players: PlayerView[];
   /** Every card the viewer can see as an object. Hidden hand/library cards are not listed. */

@@ -80,7 +80,7 @@ export function cardMenu(table: TableApi, id: CardId, brief = false): MenuEntry[
     (def?.faces.length ?? 1) > 1 && { label: "Turn over", icon: <FlipHorizontal2 />, onSelect: () => void act({ type: "flip", card: id }) },
     { label: "Copy", icon: <Copy />, onSelect: () => void act({ type: "copyCard", card: id, count: 1 }) },
     { label: "Ping", icon: <MapPin />, onSelect: () => table.room.ping({ kind: "card", id }) },
-    "separator", ...moveEntries(table, [id]), "separator",
+    "separator", mine && { label: "Sacrifice", icon: <Skull />, onSelect: () => void act({ type: "move", cards: [id], to: "graveyard", sacrifice: true }) }, ...moveEntries(table, [id]), "separator",
     { ...details, label: "Counters and more" },
   ];
 }

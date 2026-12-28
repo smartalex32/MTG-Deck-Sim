@@ -1,10 +1,11 @@
 // Reads characteristics from printed text. Best effort: it covers the common
 // templates and stays silent on the rest, because players have the last word.
 import type { CardFace } from "../cards/types.ts";
-import { activeSeats, groupOf, opponentsOf } from "./presets.ts";
+import { counterName } from "./counter-names.ts";
+import { activeSeats, groupOf, livingOpponents, opponentsOf } from "./presets.ts";
 import { battlefield, cardAt, defOf, faceOf, handSize, isNew } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
-import type { CardDef, CardId, Seat, StackItem } from "./types.ts";
+import type { CardDef, CardId, EventKind, GameEvent, Seat, StackItem, TargetRef } from "./types.ts";
 
 /* ---------- filters: "nonblack creature an opponent controls" ---------- */
 
@@ -86,7 +87,7 @@ function matchesWord(table: Table, card: TableCard, word: string): boolean {
     case "multicolored": return colorsOf(table, card).length > 1;
     case "historic": return ["artifact", "legendary", "saga"].some((t) => hasType(infoOf(table, card), t));
   }
-  return hasType(infoOf(table, card), word);
+  return hasType(infoOf(table, card), word) || (/^(?:plains|islands?|swamps?|mountains?|forests?)$/.test(word) && isType(table, card, word === "plains" ? word : word.replace(/s$/, "")));
 }
 
 function hasType(info: FaceInfo, word: string): boolean {
@@ -146,7 +147,7 @@ const KEYWORDS = [
 const KEYWORD_START = new RegExp(`^(${KEYWORDS.join("|")})\\b`);
 const KEYWORD_ANYWHERE = new RegExp(`\\b(${KEYWORDS.join("|")})\\b`, "g");
 
-export type Moment = "upkeep" | "draw" | "combat" | "end" | "attack" | "block" | "cast" | "landfall" | "enters" | "dies" | "chapter";
+export type Moment = "upkeep" | "draw" | "combat" | "end" | "attack" | "block" | "cast" | "landfall" | "enters" | "dies" | "chapter" | EventKind;
 
 interface Trigger {
   readonly moment: Moment;
@@ -206,7 +207,18 @@ export function infoOf(table: Table, card: TableCard): FaceInfo {
   return faceInfo(faceOf(table, card), defOf(table, card));
 }
 
-export const isType = (table: Table, card: TableCard, type: string): boolean => infoOf(table, card).types.has(type);
+export function isType(table: Table, card: TableCard, type: string): boolean {
+  const { types } = infoOf(table, card);
+  return types.has(type) || (LAND_TYPES.has(type) && types.has("land") && card.zone === "battlefield" && addedLandTypes(table).includes(type));
+}
+
+const LAND_TYPES = new Set(["plains", "island", "swamp", "mountain", "forest"]);
+
+/** Basic land types every land has because of a card like Urborg, Tomb of Yawgmoth. */
+export function addedLandTypes(table: Table): string[] {
+  return battlefield(table).flatMap((card) => (card.faceDown || card.phasedOut ? [] : infoOf(table, card).text.match(/(?:^|\n)each land is an? (plains|island|swamp|mountain|forest) in addition to its other land types/)?.[1] ?? []));
+}
+
 export const isLandFace = (face: CardFace): boolean => faceInfo(face).types.has("land");
 
 export function colorsOf(table: Table, card: TableCard): readonly string[] {
@@ -225,7 +237,7 @@ export function readNumber(word: string, x = 0): number {
 /** Lowercase, no reminder text, self references as "~". Line breaks stay. */
 export function normalize(text: string, names: readonly string[] = []): string {
   let out = text.replace(/\([^)]*\)/g, "").replace(/−/g, "-").replace(/’/g, "'");
-  for (const name of names) if (name) out = out.split(name).join("~");
+  for (const name of [...names].sort((a, b) => b.length - a.length)) if (name) out = out.split(name).join("~");
   return out
     .toLowerCase()
     .replace(/\bthis (?:creature|land|artifact|enchantment|permanent|vehicle|equipment|aura|token|spell|card|planeswalker|saga|battle|siege)\b/g, "~")
@@ -269,7 +281,7 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
   // Data without rules text still lists its keywords.
   if (def?.faces.length === 1) for (const keyword of def.keywords) if (!text.includes(keyword.toLowerCase())) keywords.add(keyword.toLowerCase());
 
-  const triggers = lines.flatMap((_, i) => (types.has("saga") ? readChapter(withChoices(lines, i), withChoices(printed, i)) : null) ?? readTriggers(withChoices(lines, i), withChoices(printed, i)));
+  const triggers = lines.flatMap((line, i) => line === "extort" ? readTriggers(normalize(EXTORT), EXTORT) : (types.has("saga") ? readChapter(withChoices(lines, i), withChoices(printed, i)) : null) ?? readTriggers(withChoices(lines, i), withChoices(printed, i)));
   return {
     text, lines, printed, types, keywords, protection, toxic, triggers,
     entersTapped: /(?:^|[.\n] ?)~ enters(?: the battlefield)? tapped(?=\.|$|\n| with | and )/.test(text),
@@ -344,14 +356,26 @@ function readChapter(line: string, text: string): Trigger[] | null {
   return marks ? [{ moment: "chapter", event: marks.split(", ").map((mark) => ROMAN.indexOf(mark) + 1).join(" "), effect: line.replace(CHAPTER, ""), text }] : null;
 }
 
+const EXTORT = "Whenever you cast a spell, you may pay {W/B}. If you do, each opponent loses 1 life and you gain that much life.";
+
 function readTriggers(line: string, text: string): Trigger[] {
-  const comma = line.indexOf(", ");
+  // The comma in "a noncreature, nonland card" belongs to the event.
+  const comma = line.search(/, (?!non[a-z]+ )/);
   const head = line.match(/^(at the beginning of|when|whenever) /);
   if (!head || comma < 0) return [];
-  const event = line.slice(head[0].length, comma);
   const effect = line.slice(comma + 2);
+  // "When ~ enters and whenever an opponent draws a card, ..." is two abilities in one.
+  return line.slice(head[0].length, comma).split(/ and when(?:ever)? /).flatMap((event) => momentsOf(head[1], event).map((moment) => ({ moment, event, effect, text })));
+}
+
+const EVENTS: readonly [EventKind, RegExp][] = [
+  ["draws", /\bdraws?\b/], ["gains", /\bgains?\b.*\blife\b/], ["loses", /\bloses?\b.*\blife\b/], ["discards", /\bdiscards?\b/], ["sacrifices", /\bsacrifices?\b/],
+  ["buried", /\b(?:is|are) put into (?!a graveyard from the battlefield).*\bgraveyards?\b|\bmills?\b/], ["damages", /\bdeals?\b.*\bdamage to\b/],
+];
+
+function momentsOf(head: string, event: string): Moment[] {
   const moments: Moment[] = [];
-  if (head[1] === "at the beginning of") {
+  if (head === "at the beginning of") {
     const step = STEP_EVENTS.find(([, pattern]) => pattern.test(event));
     if (step) moments.push(step[0]);
   } else {
@@ -360,8 +384,9 @@ function readTriggers(line: string, text: string): Trigger[] {
     if (/\bcasts?\b/.test(event)) moments.push("cast");
     if (/\bdies\b|put into a graveyard from the battlefield/.test(event)) moments.push("dies");
     if (/\benters?\b/.test(event)) moments.push(/^(?:a|another|one or more) (?:nontoken )?lands?\b/.test(event) ? "landfall" : "enters");
+    for (const [moment, pattern] of EVENTS) if (pattern.test(event)) moments.push(moment);
   }
-  return moments.map((moment) => ({ moment, event, effect, text }));
+  return moments;
 }
 
 export const entersTapped = (face: CardFace): boolean => faceInfo(face).entersTapped;
@@ -546,7 +571,17 @@ export interface Reminder {
   readonly effect: string;
   /** Who "that player" is: whose step it is, who cast the spell, whose permanent it was. */
   readonly player?: Seat;
+  /** How much life or damage "that much" is, each time. */
+  readonly amount?: number;
+  /** The card that was drawn, discarded, sacrificed... */
+  readonly subject?: CardId;
+  readonly times?: number;
+  /** The event has a condition the table cannot check. */
+  readonly unsure?: boolean;
 }
+
+/** Marks a beginning-of-step ability the table already took care of this turn. */
+export const stepKey = (step: string, { cardId, text }: Pick<Reminder, "cardId" | "text">): string => `${step}:${cardId}:${text}`;
 
 /**
  * Abilities on the table that probably trigger now. For "enters", "dies", "landfall"
@@ -559,11 +594,12 @@ export function triggers(table: Table, moment: Moment, subject?: CardId): Remind
   const player = moment === "upkeep" || moment === "draw" || moment === "combat" || moment === "end" ? table.active : moment === "attack" || moment === "block" ? undefined : spell?.controller ?? subjectCard?.controller;
   const out: Reminder[] = [];
   const read = (card: TableCard) => {
-    if (card.faceDown || card.phasedOut) return;
+    if (card.faceDown || card.phasedOut || table.players[card.controller].eliminated) return;
     for (const trigger of infoOf(table, card).triggers) {
-      if (trigger.moment === moment && happens(table, card, trigger, subjectCard, spell)) {
-        out.push({ cardId: card.id, text: trigger.text, controller: card.controller, effect: trigger.effect, player });
-      }
+      if (trigger.moment !== moment || !happens(table, card, trigger, subjectCard, spell)) continue;
+      if (table.handled?.includes(stepKey(moment, { cardId: card.id, text: trigger.text }))) continue;
+      const effect = settle(table, trigger.effect, { seat: card.controller, cardId: card.id, player, triggered: true });
+      if (effect !== null) out.push({ cardId: card.id, text: trigger.text, controller: card.controller, effect, player });
     }
   };
   for (const card of battlefield(table)) read(card);
@@ -584,6 +620,7 @@ function happens(table: Table, card: TableCard, { moment, event }: Trigger, subj
   switch (moment) {
     case "upkeep": case "draw": case "combat": case "end": {
       const active = activeSeats(table);
+      if (moment === "draw" && active.every((seat) => skipsDraw(table, seat))) return false;
       if (/\byour\b/.test(event)) return active.includes(you);
       if (/opponent's/.test(event)) return active.some((seat) => opponentsOf(table, you).includes(seat));
       if (/enchanted (?:creature|permanent)'s controller/.test(event)) return active.includes(cardAt(table, card.attachedTo)?.controller ?? -1);
@@ -625,4 +662,210 @@ function isSubject(table: Table, card: TableCard, phrase: string, subject: Table
   if (/^(?:enchanted|equipped) /.test(phrase)) return card.attachedTo === subject.id;
   const filter = parseFilter(phrase);
   return filter !== null && matchesFilter(table, card.controller, subject, filter, card.id);
+}
+
+/** "Skip your draw step." */
+export const skipsDraw = (table: Table, seat: Seat): boolean =>
+  table.players[seat].battlefield.some((id) => !table.cards[id].phasedOut && /(?:^|\n)skip your draw step/.test(infoOf(table, table.cards[id]).text));
+
+/* ---------- abilities that watch for draws, life, discards, graveyards and damage ---------- */
+
+const WATCHED = "(you|a player|any player|each player|an opponent|each opponent|one or more opponents|another player|one or more players)";
+const DRAWS = new RegExp(`^${WATCHED} draws? (?:(an?|one or more) cards?|(?:your|their) (second|third|fourth|fifth) card each turn)( except the first one (?:you|they) draw in each of (?:your|their) draw steps)?(.*)$`);
+const LIFE_EVENT = new RegExp(`^${WATCHED} (?:gains?|loses?|gains? or loses?|loses? or gains?) life(.*)$`);
+const DISCARDS = new RegExp(`^${WATCHED} (?:sacrifices? .+? or )?discards? (.+)$`);
+const SACRIFICES = new RegExp(`^${WATCHED} sacrifices? (.+?)(?: or discards? .+)?$`);
+const MILLS = new RegExp(`^${WATCHED} mills? (.+)$`);
+const BURIED = /^(?:an?|one or more) (.*?)cards? (?:is|are) put into (your|an opponent's|a|a player's) graveyards?(?: from (anywhere|your library|a library|their library|anywhere other than the battlefield))?$/;
+const HITS = /^(.+?) (?:enters or |attacks or )?deals? (?:combat )?damage to (a player|an opponent|one of your opponents|one or more players|one or more of your opponents|a player or planeswalker|a player or battle)$/;
+
+/** Whether `seat` is who the event speaks of, for the player who has the ability. */
+function isWatched(table: Table, you: Seat, who: string, seat: Seat): boolean {
+  if (who === "you" || who === "your") return seat === you;
+  if (/opponent/.test(who)) return opponentsOf(table, you).includes(seat);
+  return who !== "another player" || seat !== you;
+}
+
+/** The card fits "a noncreature, nonland card", "a nontoken permanent", "a Treasure". */
+function fitsPhrase(table: Table, watcher: TableCard, phrase: string, card: TableCard | undefined): boolean {
+  if (/^(?:an?|one or more) cards?$/.test(phrase)) return true;
+  if (!card) return false;
+  if (/\bpermanent cards?$/.test(phrase) && (isType(table, card, "instant") || isType(table, card, "sorcery"))) return false;
+  if (/^another /.test(phrase) && card.id === watcher.id) return false;
+  const filter = parseFilter(phrase.replace(/^(?:another|one or more|an?) /, ""));
+  return filter !== null && matchesFilter(table, watcher.controller, card, filter, undefined, true);
+}
+
+/** How often this ability triggers: a number, or "unsure" when its event says more than the reader knows. */
+function watches(table: Table, card: TableCard, { moment, event }: Trigger, what: GameEvent): number | "unsure" {
+  const you = card.controller;
+  let m: RegExpMatchArray | null;
+  const counted = (phrase: string) => (phrase.startsWith("one or more") ? 1 : what.times);
+  switch (moment) {
+    case "draws": {
+      if (!(m = event.match(DRAWS))) return "unsure";
+      if (!isWatched(table, you, m[1], what.seat)) return 0;
+      if (m[5]) return "unsure";
+      if (m[3]) { const nth = ["second", "third", "fourth", "fifth"].indexOf(m[3]) + 2; return (what.before ?? 0) < nth && (what.before ?? 0) + what.times >= nth ? 1 : 0; }
+      const times = what.times - (m[4] && what.regular ? 1 : 0);
+      return m[2] === "one or more" ? Math.min(1, times) : times;
+    }
+    case "gains": case "loses":
+      if (!(m = event.match(LIFE_EVENT))) return "unsure";
+      return !isWatched(table, you, m[1], what.seat) ? 0 : m[2] ? "unsure" : what.times;
+    case "discards":
+      if (!(m = event.match(DISCARDS))) return "unsure";
+      return isWatched(table, you, m[1], what.seat) && fitsPhrase(table, card, m[2], what.card) ? counted(m[2]) : 0;
+    case "sacrifices":
+      if (!(m = event.match(SACRIFICES))) return "unsure";
+      return isWatched(table, you, m[1], what.seat) && fitsPhrase(table, card, m[2], what.card) ? counted(m[2]) : 0;
+    case "buried": {
+      if ((m = event.match(MILLS))) return what.from === "library" && isWatched(table, you, m[1], what.seat) && fitsPhrase(table, card, m[2], what.card) ? counted(m[2]) : 0;
+      if (!(m = event.match(BURIED))) return "unsure";
+      const from = m[3] ?? "anywhere";
+      if (!isWatched(table, you, m[2], what.seat) || (/library/.test(from) && what.from !== "library") || (/other than/.test(from) && what.from === "battlefield")) return 0;
+      return fitsPhrase(table, card, `a ${m[1]}card`, what.card) ? counted(event) : 0;
+    }
+    case "damages":
+      if (!(m = event.match(HITS))) return "unsure";
+      return isWatched(table, you, m[2], what.seat) && what.card !== undefined && isSubject(table, card, m[1], what.card) ? 1 : 0;
+    default: return 0;
+  }
+}
+
+/** The abilities on the table that this event sets off. */
+export function eventTriggers(table: Table, event: GameEvent): Reminder[] {
+  const out: Reminder[] = [];
+  const read = (card: TableCard) => {
+    if (card.faceDown || card.phasedOut || table.players[card.controller].eliminated) return;
+    for (const trigger of infoOf(table, card).triggers) {
+      if (trigger.moment !== event.kind) continue;
+      const times = watches(table, card, trigger, event);
+      // An event nobody here is part of is not worth a question.
+      if (times === 0 || (times === "unsure" && !mayConcern(table, card, trigger, event))) continue;
+      const context = { player: event.seat, amount: event.amount };
+      const effect = settle(table, trigger.effect, { seat: card.controller, cardId: card.id, triggered: true, ...context });
+      if (effect === null) continue;
+      out.push({
+        cardId: card.id, text: trigger.text, controller: card.controller, effect, ...context, times: times === "unsure" ? 1 : times,
+        ...(event.card && event.kind !== "damages" && { subject: event.card.id }), ...(times === "unsure" && { unsure: true }),
+      });
+    }
+  };
+  for (const card of battlefield(table)) read(card);
+  return out;
+}
+
+const mayConcern = (table: Table, card: TableCard, { event }: Trigger, { seat }: GameEvent): boolean => {
+  const who = event.match(new RegExp(`^${WATCHED} `))?.[1];
+  return who !== undefined && isWatched(table, card.controller, who, seat);
+};
+
+/* ---------- replacements the table applies itself ---------- */
+
+export const GRAVE_GUARD = "if a card would be put into an opponent's graveyard from anywhere, instead exile it with a void counter on it";
+const DOUBLE_LOSS = "if an opponent would lose life during your turn, they lose twice that much life instead";
+
+/** What a loss of life for this player is multiplied by right now. */
+export function lossFactor(table: Table, seat: Seat): number {
+  let factor = 1;
+  const active = activeSeats(table);
+  for (const other of opponentsOf(table, seat)) if (active.includes(other)) for (const id of table.players[other].battlefield) {
+    const card = table.cards[id];
+    if (!card.faceDown && !card.phasedOut && infoOf(table, card).text.includes(DOUBLE_LOSS)) factor *= 2;
+  }
+  return factor;
+}
+
+/** Permanents that can change what an effect does, apart from what the table handles itself or what only concerns how they enter. */
+const REPLACES = /\bwould\b|\b(?:players|opponents|you) can't\b|can't be countered|don't cause abilities|\btwice\b/;
+export const interferes = (table: Table, card: TableCard): boolean =>
+  REPLACES.test(infoOf(table, card).text.replace(GRAVE_GUARD, "").replace(DOUBLE_LOSS, "").replace(/(?:^|\n)if ~ would enter[^\n]*/, ""));
+
+/* ---------- numbers and conditions that depend on the table ---------- */
+
+export interface SettleContext {
+  readonly seat: Seat;
+  readonly cardId?: CardId | null;
+  readonly player?: Seat;
+  readonly amount?: number;
+  readonly targets?: readonly TargetRef[];
+  readonly x?: number;
+  /** The text is what a triggered ability does, so an "if" in front is a condition for it. */
+  readonly triggered?: boolean;
+}
+
+/**
+ * Effect text with the numbers filled in as they are now: "that much", "for each burden counter on ~",
+ * "equal to that card's mana value". Null when a condition in front does not hold. What it cannot tell stays as it was.
+ */
+export function settle(table: Table, text: string, ctx: SettleContext): string | null {
+  let out = text.replace(/\bhave (that player|target player|target opponent|each opponent) (lose|draw|discard|mill)\b/g, "$1 $2s");
+  const condition = ctx.triggered ? out.match(/^if ([^,.]+), /) : null;
+  if (condition) {
+    const holds = conditionHolds(table, condition[1], ctx);
+    if (holds === false) return null;
+    if (holds) out = out.slice(condition[0].length);
+  }
+  if (ctx.player !== undefined) out = out.replace(/(?<!unless )\bthey (lose|draw|discard|mill|gain)\b/g, "that player $1s");
+  const seated = ctx.targets?.find((target) => target.kind === "seat");
+  const who = seated?.seat ?? ctx.player;
+  const amountOf = (phrase: string, before: string) => measure(table, phrase, before, ctx);
+  return out
+    .replace(/\beach opponent loses (\w+) life(\.|,|,? and) you gain (?:that much life|life equal to the (?:total )?life lost this way)/g, (all, n: string, link: string) => {
+      const each = readNumber(n, ctx.x);
+      return each >= 0 && (n !== "x" || ctx.x !== undefined) ? `each opponent loses ${each} life${link} you gain ${livingOpponents(table, ctx.seat).reduce((sum, seat) => sum + each * lossFactor(table, seat), 0)} life` : all;
+    })
+    .replace(/\bthat (?:much|many)\b(?! cards minus)/g, (all) => (ctx.amount === undefined ? all : String(ctx.amount)))
+    .replace(/\b(draws?|mills?) an? (?:additional )?card for each ([^.,\n]+)/g, (all, verb: string, phrase: string, at: number, whole: string) => { const n = tally(table, phrase, whole.slice(0, at), ctx); return n === null ? all : `${verb} ${n} cards`; })
+    .replace(/\b(gains?|loses?) (\w+) life for each ([^.,\n]+)/g, (all, verb: string, each: string, phrase: string, at: number, whole: string) => { const n = tally(table, phrase, whole.slice(0, at), ctx); return n === null ? all : `${verb} ${n * readNumber(each, ctx.x)} life`; })
+    .replace(/\badd ((?:\{[wubrgc]\})+) for each ([^.,\n]+)/g, (all, mana: string, phrase: string, at: number, whole: string) => { const n = tally(table, phrase, whole.slice(0, at), ctx); return n ? `add ${mana.repeat(Math.min(100, n))}` : all; })
+    .replace(/^add (?:\{[wubrgc]\})+\.\n(?:threshold — )?add ((?:\{[wubrgc]\})+) instead if there are seven or more cards in your graveyard\.?/, (all, more: string) => (table.players[ctx.seat].graveyard.length >= 7 ? `add ${more}.` : all.slice(0, all.indexOf("\n"))))
+    .replace(/\b(gains?|loses?) life equal to ([^.,\n]+?)(?=[.,\n]| and |$)/g, (all, verb: string, phrase: string, at: number, whole: string) => { const n = amountOf(phrase, whole.slice(0, at)); return n === null ? all : `${verb} ${n} life`; })
+    .replace(/\bdeals damage equal to ([^.,\n]+?) to /g, (all, phrase: string, at: number, whole: string) => { const n = amountOf(phrase, whole.slice(0, at)); return n === null ? all : `deals ${n} damage to `; })
+    .replace(/\bdraws? cards equal to half the number of cards in their library/g, (all) => (who === undefined ? all : `draws ${half(librarySize(table.players[who]), text)} cards`))
+    .replace(/\bloses half their life(?:, rounded (?:up|down))?/g, (all) => (who === undefined ? all : `loses ${Math.max(0, half(table.players[who].life, text))} life`))
+    .replace(/\s*\bround (?:up|down) each time\.?/, "");
+}
+
+const half = (n: number, text: string): number => (/\bround(?:ed)? up\b/.test(text) ? Math.ceil(n / 2) : Math.floor(n / 2));
+const librarySize = (player: Table["players"][number]): number => ("libraryCount" in player ? (player.libraryCount as number) : "library" in player ? (player.library as unknown[]).length : 0);
+
+/** How many "burden counters on ~" or "Swamps you control" there are, counters added just `before` included. */
+function tally(table: Table, phrase: string, before: string, { seat, cardId }: SettleContext): number | null {
+  const counters = phrase.match(/^([a-z]+) counters? on ~$/);
+  if (!counters) return /^opponents?(?: you have)?$/.test(phrase) ? livingOpponents(table, seat).length : countPhrase(table, seat, phrase, cardId ?? undefined);
+  const card = cardAt(table, cardId);
+  return card ? (card.counters[counterName(counters[1])] ?? 0) + (before.includes(`put a ${counters[1]} counter on ~`) ? 1 : 0) : null;
+}
+
+function measure(table: Table, phrase: string, before: string, ctx: SettleContext): number | null {
+  if (/^(?:its|that (?:permanent|card|creature|spell|artifact|enchantment|planeswalker)'s) mana value$/.test(phrase)) {
+    const target = ctx.targets?.find((each) => each.kind !== "seat");
+    const item = target?.kind === "stack" ? table.stack.find((each) => each.id === target.id) : undefined;
+    const card = cardAt(table, target?.kind === "card" ? target.id : item?.cardId);
+    const def = card && !card.faceDown ? defOf(table, card) : undefined;
+    // A token is worth nothing unless it copies a card; X counts on the stack.
+    return card && (card.faceDown || def) ? (def?.cmc ?? 0) + (item?.x ?? 0) * (def?.faces[card.face]?.manaCost.match(/\{X\}/g)?.length ?? 0) : null;
+  }
+  const own = phrase.match(/^~'s (power|toughness)$/);
+  if (own) { const card = cardAt(table, ctx.cardId); return (card && effectivePT(table, card)?.[own[1] as "power"]) ?? null; }
+  const counted = phrase.match(/^the number of (.+)$/)?.[1];
+  if (!counted) return null;
+  const drawn = /^cards? in your hand$/.test(counted) ? [...before.matchAll(/(?:^|[ .])draw (\w+) cards?/g)].reduce((sum, m) => sum + (readNumber(m[1], ctx.x) || 0), 0) : 0;
+  const n = tally(table, counted, before, ctx);
+  return n === null ? null : n + drawn;
+}
+
+/** Null when the table cannot tell. */
+function conditionHolds(table: Table, condition: string, { seat, cardId }: SettleContext): boolean | null {
+  const card = cardAt(table, cardId);
+  let m: RegExpMatchArray | null;
+  if ((m = condition.match(/^~ is (un)?tapped$/))) return card ? card.tapped !== Boolean(m[1]) : null;
+  if ((m = condition.match(/^~ has (\w+) or more ([a-z]+) counters on it$/))) return card ? (card.counters[counterName(m[2])] ?? 0) >= readNumber(m[1]) : null;
+  if ((m = condition.match(/^(an opponent|you) (lost|gained) (?:(\w+) or more )?life this turn$/))) {
+    const least = m[3] ? readNumber(m[3]) : 1;
+    return (m[1] === "you" ? [seat] : opponentsOf(table, seat)).some((who) => ((m![2] === "lost" ? table.players[who].lostLife : table.players[who].gainedLife) ?? 0) >= least);
+  }
+  return null;
 }
