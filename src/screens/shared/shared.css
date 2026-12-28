@@ -1,0 +1,23 @@
+.pk-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; -webkit-user-drag: none; }
+.pk-filters { position: sticky; top: -4px; z-index: 1; display: flex; flex-wrap: wrap; gap: 10px; padding: 4px 0 18px; background: var(--s2); }
+.pk-filters .input-icon { flex: 1 1 240px; }
+.pk-filters .seg { background: var(--s1); }
+.pk-dialog .dialog-body { min-height: min(60dvh, 560px); }
+.pk-section + .pk-section { margin-top: 28px; }
+.pk-section h3 { margin-bottom: 12px; }
+.pk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 18px 14px; }
+.pk-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; transition: transform 140ms var(--ease-out); }
+.pk-tile:active:not(:disabled) { transform: scale(0.98); }
+.pk-tile:disabled { cursor: default; }
+.pk-tile:disabled .pk-frame { opacity: 0.4; }
+.pk-tile:disabled .pk-meta { color: var(--warn); }
+.pk-grid > li { min-width: 0; }
+.pk-frame { position: relative; display: block; aspect-ratio: 626 / 457; margin-bottom: 7px; border-radius: var(--r-md); background: var(--s3); overflow: hidden; }
+.pk-tile[aria-pressed="true"] .pk-frame { outline: 2px solid var(--text); outline-offset: 2px; }
+.pk-check { position: absolute; right: 8px; top: 8px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--text); color: var(--bg); }
+.pk-check svg { width: 15px; height: 15px; stroke-width: 3; }
+.pk-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); font-weight: 650; }
+.pk-name .mana { flex: none; }
+.pk-meta { color: var(--text-2); font-size: var(--fs-xs); }
+@media (hover: hover) and (pointer: fine) { .pk-tile:hover:not(:disabled) .pk-frame img { filter: brightness(1.14); } }
+@media (max-width: 480px) { .pk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; } .pk-filters .seg { width: 100%; } .pk-filters .seg button { flex: 1; } .pk-filters > .btn { flex: 1; } }

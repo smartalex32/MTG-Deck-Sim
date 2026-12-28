@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a portable Java 17 runtime and the pinned Forge release into .tools/
-# (git-ignored) so the Lab can run Forge matchups from `npm run dev` on macOS or Linux.
+# (git-ignored) so Test > Forge works from `npm run dev` on macOS or Linux.
 # Nothing is installed system-wide. Re-running skips finished steps.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ mkdir -p "$TOOLS"
 case "$(uname -s)" in
   Darwin) os=mac ;;
   Linux) os=linux ;;
-  *) echo "Unsupported OS: $(uname -s). On Windows, follow the README's manual steps." >&2; exit 1 ;;
+  *) echo "Unsupported OS: $(uname -s). On Windows, install Java 17 and Forge yourself and use npm run simulate (see README)." >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   arm64|aarch64) arch=aarch64 ;;

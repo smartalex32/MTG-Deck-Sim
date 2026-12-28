@@ -5,7 +5,7 @@ Terms for creating decks and playing private Magic games with friends.
 ## Language
 
 **Deck library**:
-A signed-in player's saved decks, available for editing and choosing for a game.
+A player's saved decks on their device, available for editing and choosing for a game.
 _Avoid_: Collection, which could imply ownership of physical cards.
 
 **Deck draft**:
@@ -25,10 +25,10 @@ A particular published edition and presentation of a card, including its artwork
 A deck that departs from the default Commander construction rules for private play.
 
 **Guest**:
-A player who joins a private game by invitation without an account, brings a pasted decklist, and plays with default card art.
+A player who joins a private game by invitation, with a deck from their own library or a pasted decklist.
 
 **Organizer**:
-The participant responsible for managing admission to a private game and applying logged public-state corrections or fallback elimination cleanup when necessary. This role can pass to another participant and grants no special access to hidden cards or another player's seat.
+The participant responsible for managing admission to a private game and applying logged public-state corrections or fallback elimination cleanup when necessary. The organizer's browser also runs the game. This role can pass to another participant and grants no special access to hidden cards or another player's seat.
 
 **Game invitation**:
 A shareable invitation to join a private game's lobby and claim an available seat before play begins. It does not recover or transfer an occupied seat.
@@ -47,6 +47,12 @@ Explicit permission for another player to act on a player's behalf. This does no
 **Game**:
 A private shared tabletop session for a group of players using an agreed variant.
 _Avoid_: Simulation, which refers to automated play rather than this session.
+
+**Bot**:
+A computer player that can take any seat. Bots follow the same permissions as people and see only what their seat may see.
+
+**Test game**:
+An automated game between bots, played to measure decks. **Forge matchup** is the same idea run by the external Forge engine under full rules.
 
 **Seat**:
 A player's position at the table; its relationship to other seats matters in variants such as Pinnacle.

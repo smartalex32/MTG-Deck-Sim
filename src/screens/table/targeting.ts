@@ -1,0 +1,90 @@
+// Reads how many targets a text asks for and which ones fit. Only a guide: players may pick anything.
+import { abilityEffect, effectText, parseEffects } from "../../game/effects.ts";
+import { livingOpponents, opponentsOf } from "../../game/presets.ts";
+import { cardAt } from "../../game/table.ts";
+import { faceInfo, hasKeyword, matchesFilter, parseFilter, readNumber, type CardFilter, type Moment } from "../../game/text.ts";
+import type { CardDef, GameView, Seat, TargetRef } from "../../game/types.ts";
+
+export interface TargetPlan {
+  readonly max: number;
+  readonly fits: (target: TargetRef) => boolean;
+  readonly graveyard: boolean;
+}
+
+function countTargets(text: string): number {
+  let total = 0;
+  for (const [, amount] of text.matchAll(/(?:\b(any number of|\w+) )?(?:other )?\btarget\b/g)) {
+    const n = amount === "any number of" ? 99 : amount ? readNumber(amount) : NaN;
+    total += n > 0 ? n : 1;
+  }
+  return Math.min(total, 99);
+}
+
+function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
+  if (!/\btarget\b/.test(text)) return null;
+  const { modes, choose } = parseEffects(text);
+  const effects = modes.flatMap((mode) => [...mode.effects, ...mode.conditional]);
+  const cards: CardFilter[] = [];
+  let players: "any" | "opponent" | null = null;
+  let spells = false;
+  for (const effect of effects) {
+    if (effect.kind === "counterSpell") spells = true;
+    else if ("what" in effect && effect.what && !("all" in effect && effect.all) && !("on" in effect && effect.on !== "target") && effect.kind !== "search") cards.push(effect.what);
+    if ("who" in effect && (effect.who === "target" || effect.who === "targetOpponent")) players = effect.who === "target" ? "any" : players ?? "opponent";
+  }
+  // Sentences the effect reader does not know still name what they want: "target creature an opponent controls deals..."
+  let open = false;
+  for (const [, phrase] of modes.flatMap((mode) => mode.unknown).join(". ").matchAll(/\btarget ((?:(?!target )[a-z' -])+)/g)) {
+    if (/^(?:player|opponent)/.test(phrase)) { players = phrase.startsWith("player") ? "any" : players ?? "opponent"; continue; }
+    if (/^(?:[a-z]+ )*?spell/.test(phrase)) { spells = true; continue; }
+    const words = phrase.trim().split(" ").slice(0, 8);
+    let filter: CardFilter | null = null;
+    while (words.length && !(filter = parseFilter(words.join(" ")))) words.pop();
+    if (filter) cards.push(filter); else open = true;
+  }
+  open ||= !cards.length && !players && !spells;
+  const graveyard = /target [^.]*from (?:your|a|any|an opponent's) graveyard/.test(text);
+  const max = modes.length > 1 ? Math.max(...text.split(/\n?• ?/).slice(1).map(countTargets)) * choose : countTargets(text);
+  const foes = opponentsOf(view, seat);
+  return {
+    max: Math.max(1, max), graveyard,
+    fits(target) {
+      if (target.kind === "seat") return !view.players[target.seat].eliminated && (open || players === "any" || (players === "opponent" && foes.includes(target.seat)));
+      if (target.kind === "stack") return open || spells;
+      const card = cardAt(view, target.id);
+      if (!card || (card.zone !== "battlefield") === !graveyard) return false;
+      if (foes.includes(card.controller) && (hasKeyword(view, card, "hexproof") || hasKeyword(view, card, "shroud"))) return false;
+      return open || cards.some((filter) => matchesFilter(view, seat, card, filter));
+    },
+  };
+}
+
+/** Targets to choose while casting this face, or null when it has none. */
+export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number): TargetPlan | null {
+  const info = faceInfo(def.faces[face], def);
+  const enchant = info.types.has("aura") ? info.text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] : undefined;
+  if (!enchant) return planFor(view, seat, effectText(def, face, "resolve"));
+  const filter = parseFilter(enchant);
+  return {
+    max: 1, graveyard: enchant.includes("graveyard"),
+    fits: (target) => (target.kind === "seat" ? /player|opponent/.test(enchant) : target.kind === "card" && (!filter || matchesFilter(view, seat, view.cards[target.id], filter))),
+  };
+}
+
+export function abilityTargets(view: GameView, seat: Seat, text: string, def?: CardDef): TargetPlan | null {
+  if (/^(?:equip|fortify|reconfigure)\b/i.test(text)) {
+    const mine = parseFilter(/^fortify/i.test(text) ? "land you control" : "creature you control")!;
+    return { max: 1, graveyard: false, fits: (target) => target.kind === "card" && matchesFilter(view, seat, view.cards[target.id], mine) };
+  }
+  return planFor(view, seat, abilityEffect(text, def));
+}
+
+/** One choice for a chip that still needs a card, a player, or either. */
+export function chipTargets(view: GameView, seat: Seat, needs: "card" | "player" | "target", def: CardDef, face: number, moment: "resolve" | Moment, text?: string): TargetPlan {
+  const plan = planFor(view, seat, text ? abilityEffect(text, def) : effectText(def, face, moment));
+  const kinds = needs === "card" ? ["card", "stack"] : needs === "player" ? ["seat"] : ["card", "seat"];
+  return {
+    max: 1, graveyard: plan?.graveyard ?? false,
+    fits: (target) => kinds.includes(target.kind) && (plan ? plan.fits(target) : target.kind !== "seat" || livingOpponents(view, seat).includes(target.seat)),
+  };
+}

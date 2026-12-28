@@ -1,14 +1,25 @@
-# DeckLab
+# Product
 
-DeckLab is a Magic: The Gathering workspace for building Commander decks and exploring manual play. Players manage decks, review imports, inspect simulation evidence and practice at a local tabletop. **Everything here is In development.**
+DeckLab is for a group of friends who build Commander decks and want to try them out before, or instead of, sleeving them up.
 
-## Current experience
+It has three places, in the order people use them:
 
-The **Verdigris Atlas** workspace has six destinations: Home, Decks, Import, Games, Lab and System. A Depth preference (Calm, Inspect, Instrument) controls how much detail shows, and status pills mark what is sample, local, imported or planned.
+1. **Decks**: build a deck, or bring one in from another site.
+2. **Play**: try it at a table with bots or friends.
+3. **Test**: let bots play many games and see where the deck falls short.
 
-- **Decks** is a three-pane library and builder. Players paste plain-text Commander lists, review and repair them against an offline fixture catalog, pick per-copy **Card printing**s (or **Guest** default art), see **House-rule deck** notices and capture an immutable **Game deck copy**. Local **Deck revision**s keep history on this device, and client-side **Deck insights** summarize the list. Pinned Standard Forge fixtures sit alongside.
-- **Games** shows a **Planned multiplayer** private-game lobby and a Saved games preview. They are a design shell: there is no networking, server persistence or accounts.
-- **Lab** shows sample analysis or an imported local Forge `report.json`. Imported results carry provenance (schema, seeds, deck pins) and say what the report cannot answer. Queued runs are a preview; Forge still runs only through the CLI.
-- **Tabletop** is a manual Commander table with eight modes: board, team, Pinnacle, Stack, Tutor, graveyard/exile fan, commander damage and elimination. Desktop shows the battlefield, hand and rail together. Phones use a companion bar with Stack, Card and Counters sheets.
+## Principles
 
-Commander **Deck draft**s and Deck revisions use a local fixture catalog and device storage. The tabletop runs in one browser tab and resets on reload. Released multiplayer, server persistence, account services, live card-catalog sync and automated rules resolution are future work; the tabletop never decides legality.
+- **From a pasted list to an opening hand in under a minute.** No account and no setup.
+- **The cards are the interface.** See [DESIGN.md](DESIGN.md).
+- **One obvious next step.** The table's main button, and Space, always does the most likely thing.
+- **Manual, with help.** The table automates bookkeeping and common card text. Players decide everything else, and every action can be undone or corrected in the open. It never refuses a play on rules grounds it can't be sure of.
+- **Warn, never block.** House rules are normal. Only a card DeckLab can't identify stops a deck from being played.
+- **Hidden means hidden.** A player's browser only receives what that player may see.
+- **Your data is yours.** Decks and games stay on your device, and everything can be exported.
+
+## Honest limits
+
+- Bot games estimate how consistent and fast a deck is. They do not predict results against people.
+- Card text that isn't recognized has to be resolved by hand, by you and by the bots' opponents alike.
+- Decks do not sync between devices. Move them with a DeckLab file.
