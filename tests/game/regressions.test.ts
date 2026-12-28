@@ -153,7 +153,7 @@ test("effects under a condition are offered to people but not taken as given", (
   assert.deepEqual(read("exile target creature. its controller may search their library for a basic land card, put that card onto the battlefield tapped, then shuffle.").effects.map((e) => e.kind), ["exile"]);
   assert.deepEqual(read("each opponent discards a card. draw two cards.").effects.map((e) => ("who" in e ? e.who : "")), ["opponents", "you"]);
   assert.deepEqual(read("return target spell to its owner's hand.").effects, []);
-  assert.deepEqual(read("exile target player's graveyard.").effects, []);
+  assert.deepEqual(read("exile target player's graveyard.").effects, [{ kind: "exileGrave", who: "target" }]);
   const zenith = toCardDef(card({ name: "Zenith", type: "Sorcery", text: "Search your library for a green creature card with mana value X or less, put it onto the battlefield, then shuffle." }));
   assert.equal(suggestedActions(zenith, "resolve", { seat: 0 })[0].label, "Search library");
   const garruk = toCardDef(card({ name: "Uprising", type: "Enchantment", text: "When this enchantment enters, if you control a creature with power 4 or greater, draw a card." }));

@@ -56,12 +56,14 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
     if (card) list(card, seesFace(card, me));
     if (item.defId) defs[item.defId] = state.defs[item.defId];
   }
+  for (const item of state.waiting ?? []) defs[item.defId] = state.defs[item.defId];
   if (state.resolved) defs[state.resolved.defId] = state.defs[state.resolved.defId];
 
   return {
     schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn, round: state.round, first: state.first,
     active: state.active, phase: state.phase, combatStep: state.combatStep, blocksDone: state.blocksDone, defs, stack: state.stack, outcome: state.outcome, decided: state.decided,
     searching: state.searching, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
+    waiting: state.waiting, handled: state.handled, delayed: state.delayed,
     viewer: seat, players, cards, log: state.log.map((entry) => filterEntry(entry, me)), canUndo,
     requests: seat === null ? [] : state.requests.filter((r) => r.from === seat || r.to === seat || state.players[r.to].delegate === seat || (seat === state.organizer && !state.players[r.to].connected)),
   };

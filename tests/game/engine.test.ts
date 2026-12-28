@@ -181,11 +181,18 @@ test("end of turn clears damage and pumps, untaps the next player, empties mana"
   assert.match(refused(state, 0, { type: "endTurn" }), /Bob's turn/);
 });
 
-test("turns stop at upkeep only when something triggers there", () => {
+test("turns stop at upkeep only when somebody has to choose something there", () => {
   const state = table("duel");
   must(state, 0, { type: "endTurn" });
   assert.equal(state.phase, "main1");
-  put(state, 0, C.arena);
+  const arena = put(state, 0, C.arena);
+  const before = [state.players[0].hand.length, state.players[0].life];
+  must(state, 1, { type: "endTurn" });
+  assert.equal(state.phase, "main1");
+  assert.deepEqual([state.players[0].hand.length, state.players[0].life], [before[0] + 2, before[1] - 1]);
+  must(state, 0, { type: "move", cards: [arena.id], to: "exile" });
+  put(state, 0, card({ name: "Study", type: "Enchantment", text: "At the beginning of your upkeep, you may draw a card." }));
+  must(state, 0, { type: "endTurn" });
   must(state, 1, { type: "endTurn" });
   assert.equal(state.phase, "upkeep");
   const hand = state.players[0].hand.length;

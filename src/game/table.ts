@@ -10,7 +10,7 @@ export type TablePlayer = Omit<PlayerState, "library">;
 export interface Table
   extends Pick<
     GameState,
-    "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved" | "decided"
+    "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved" | "decided" | "handled"
   > {
   readonly players: readonly TablePlayer[];
   readonly cards: Readonly<Record<CardId, TableCard>>;

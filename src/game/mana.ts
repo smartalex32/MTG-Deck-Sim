@@ -3,7 +3,7 @@ import type { CardFace, ManaKind } from "../cards/types.ts";
 import { activeSeats } from "./presets.ts";
 import { cardAt, defOf, faceOf } from "./table.ts";
 import type { Table, TableCard, TablePlayer } from "./table.ts";
-import { countPhrase, faceInfo, infoOf, isSick, isType, readNumber } from "./text.ts";
+import { addedLandTypes, countPhrase, faceInfo, infoOf, isSick, isType, matchesFilter, parseFilter, readNumber } from "./text.ts";
 import type { CardId, ManaPool, Seat } from "./types.ts";
 
 export const MANA_KINDS: readonly ManaKind[] = ["W", "U", "B", "R", "G", "C"];
@@ -25,6 +25,10 @@ export interface ManaOption {
   readonly sacrifice: boolean;
   /** Needs {1} put in first, like a Signet. */
   readonly filter: boolean;
+  /** Mana to pay first, for a source like Cabal Coffers. Only when a player taps it on purpose. */
+  readonly price?: string;
+  /** What to sacrifice for it: "a creature". */
+  readonly gives?: string;
 }
 
 interface ManaAbility extends ManaOption {
@@ -68,6 +72,13 @@ export function manaAbilities(face: CardFace, producedMana: readonly ManaKind[] 
     const costs = m?.[1].split(", ") ?? [];
     // Abilities that do not use the card up, like sacrifice outlets, are activated instead.
     if (!m || !(costs.includes("{t}") || costs.includes("sacrifice ~"))) continue;
+    const price = costs.filter((cost) => /^(?:\{\d+\})+$/.test(cost) && cost !== "{1}").join("").toUpperCase();
+    const gives = costs.map((cost) => cost.match(/^sacrifice (an? .+)$/)?.[1]).find((what) => what !== undefined);
+    const more = { ...(price && { price }), ...(gives && { gives }) };
+    if (/^an amount of mana of that color equal to your devotion to that color/.test(m[3])) {
+      for (const bit of [1, 2, 4, 8, 16]) found.push({ ...plain, ...more, units: [bit], per: DEVOTION, manual: true });
+      continue;
+    }
     const added = parseAdded(m[3]);
     if (!added) {
       found.push({ ...plain, units: [producedMana.reduce((mask, kind) => mask | BIT[kind], 0) || ANY_COLOR], manual: true });
@@ -77,7 +88,7 @@ export function manaAbilities(face: CardFace, producedMana: readonly ManaKind[] 
     const known = costs.every((cost) => /^(?:\{t\}|\{1\}|sacrifice ~|pay \d+ life)$/.test(cost));
     const manual = m[2] !== undefined || /^[^:]* — /.test(line) || !known || !costs.includes("{t}") || /spend this mana only|activate/.test(m[4]);
     for (const units of added.choices) {
-      found.push({ units, per: added.per, life, sacrifice: costs.includes("sacrifice ~"), filter: costs.includes("{1}"), manual });
+      found.push({ units, per: added.per, life, sacrifice: costs.includes("sacrifice ~"), filter: costs.includes("{1}"), manual, ...more });
     }
   }
   if (found.length === 0 && producedMana.length > 0 && info.types.has("land") && !info.text.includes("add ")) {
@@ -88,15 +99,48 @@ export function manaAbilities(face: CardFace, producedMana: readonly ManaKind[] 
   return abilities;
 }
 
-function optionsNow(table: Table, card: TableCard, includeManual: boolean): ManaOption[] {
+const DEVOTION = "devotion";
+
+/** Mana symbols of these colors in the costs of what this seat controls. */
+function devotion(table: Table, seat: Seat, mask: number): number {
+  let total = 0;
+  for (const id of table.players[seat].battlefield) {
+    const card = table.cards[id];
+    if (!card.faceDown && !card.phasedOut) total += parseCost(faceOf(table, card).manaCost).pips.filter((pip) => pip.mask & mask).length;
+  }
+  return total;
+}
+
+/** What other permanents add to the lands of this seat. */
+interface LandHelp {
+  /** Kinds every land can make, thanks to a card like Urborg. */
+  readonly kinds: readonly number[];
+  /** "Whenever you tap a Swamp for mana, add an additional {B}." */
+  readonly extra: readonly { readonly type: string; readonly unit: Unit }[];
+}
+
+function landHelp(table: Table, seat: Seat): LandHelp {
+  const extra = table.players[seat].battlefield.flatMap((id) => {
+    const card = table.cards[id];
+    const m = card.faceDown || card.phasedOut ? null : infoOf(table, card).text.match(/whenever you tap an? (plains|island|swamp|mountain|forest) for mana, add an additional \{([wubrgc])\}/);
+    return m ? [{ type: m[1], unit: BIT[m[2].toUpperCase()] }] : [];
+  });
+  return { kinds: addedLandTypes(table).map((type) => BIT[BASIC_TYPES[type]]), extra };
+}
+
+function optionsNow(table: Table, card: TableCard, includeManual: boolean, help = landHelp(table, card.controller)): ManaOption[] {
   const out: ManaOption[] = [];
   for (const ability of manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana)) {
     if (ability.manual && !includeManual) continue;
     if (!ability.per) { out.push(ability); continue; }
-    const times = countPhrase(table, card.controller, ability.per, card.id) ?? 0;
+    const times = ability.per === DEVOTION ? devotion(table, card.controller, ability.units[0]) : countPhrase(table, card.controller, ability.per, card.id) ?? 0;
     if (times > 0) out.push({ ...ability, units: Array.from({ length: times }, () => ability.units).flat() });
   }
-  return out;
+  if (!isType(table, card, "land") || (!help.kinds.length && !help.extra.length)) return out;
+  // The free way first: it is what a player means by tapping the land for that color.
+  for (const kind of help.kinds) if (!out.some((option) => option.units.length === 1 && option.units[0] & kind && !option.life && !option.sacrifice && !option.filter && !option.price)) out.unshift({ units: [kind], life: 0, sacrifice: false, filter: false });
+  const extra = help.extra.flatMap(({ type, unit }) => (isType(table, card, type) ? [unit] : []));
+  return extra.length ? out.map((option) => ({ ...option, units: [...option.units, ...extra] })) : out;
 }
 
 /** What tapping this permanent for `kind` adds. Unknown abilities add one, as the player asked. */
@@ -130,11 +174,12 @@ export interface ManaSource {
 export function manaSources(table: Table, seat: Seat): ManaSource[] {
   const found: { card: TableCard; options: ManaOption[]; mask: number }[] = [];
   const perKind = [0, 0, 0, 0, 0, 0];
+  const help = landHelp(table, seat);
   for (const id of table.players[seat].battlefield) {
     const card = table.cards[id];
     if (card.tapped || card.phasedOut || card.faceDown || card.attacking) continue;
-    if (manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana).length === 0 || isSick(table, card)) continue;
-    const options = optionsNow(table, card, false);
+    if (manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana).length === 0 && !(help.kinds.length && isType(table, card, "land")) || isSick(table, card)) continue;
+    const options = optionsNow(table, card, false, help);
     if (options.length === 0) continue;
     const mask = options.reduce((all, option) => option.units.reduce((m, unit) => m | unit, all), 0);
     for (let i = 0; i < 6; i++) if (mask & (1 << i)) perKind[i]++;
@@ -203,7 +248,21 @@ export function costText(table: Table, card: TableCard, face: number): string | 
 /** Full cost to cast a card from where it is, commander tax included. */
 export function castCost(table: Table, card: TableCard, face = 0, x = 0): Cost | null {
   const text = costText(table, card, face);
-  return text === null ? null : plusGeneric(parseCost(text, x), commanderTax(card));
+  if (text === null) return null;
+  const cost = plusGeneric(parseCost(text, x), commanderTax(card));
+  return { ...cost, generic: Math.max(0, cost.generic - discount(table, card, face)) };
+}
+
+/** Generic mana saved by cards like Jet Medallion. */
+function discount(table: Table, card: TableCard, face: number): number {
+  let less = 0;
+  for (const id of table.players[card.controller].battlefield) {
+    const source = table.cards[id];
+    const m = source.faceDown || source.phasedOut ? null : infoOf(table, source).text.match(/(?:^|\n)((?:[a-z-]+ )*)spells you cast cost \{(\d+)\} less to cast\.?(?=\n|$)/);
+    const filter = m && parseFilter(m[1].trim() || "spell");
+    if (filter && matchesFilter(table, card.controller, { ...card, face }, filter, undefined, true)) less += Number(m![2]);
+  }
+  return less;
 }
 
 export const commanderTax = (card: TableCard): number => (card.isCommander && card.zone === "command" ? card.commanderCasts * 2 : 0);

@@ -80,6 +80,7 @@ const cardDef: Check<CardDef> = (v, state) => {
 const card = id;
 const cards = list(id, 500, true);
 const targets = optional(list(target, 30));
+const cards500 = list(target, 500);
 const delta = int(-1_000_000, 1_000_000);
 const faceIndex = optional(int(0, 3));
 const rules = record<Partial<TableRules>>({
@@ -97,15 +98,19 @@ const ACTIONS: Record<Action["type"], Fields> = {
   tap: { cards, tapped: flag }, tapForMana: { card, color: oneOf(MANA_KINDS) }, untapAll: {},
   move: {
     cards, to: oneOf(["library", "hand", "battlefield", "graveyard", "exile", "command"]), position: optional(either(oneOf(["top", "bottom"]), int(0, 10_000))),
-    faceDown: optional(flag), tapped: optional(flag), controller: optional(seat), face: faceIndex,
+    faceDown: optional(flag), tapped: optional(flag), controller: optional(seat), face: faceIndex, sacrifice: optional(flag),
   },
   reorder: { card, index: int(0, 10_000) }, counters: { card, name: label, delta }, damageCard: { card, amount: delta }, pump: { card, power: delta, toughness: delta },
   attach: { card, to: orNull(id) }, flip: { card, face: faceIndex, faceDown: optional(flag) }, phase: { card, out: flag }, note: { card, text: text(120) },
   giveControl: { card, to: seat }, reveal: { cards, to: either(oneOf(["all"]), list(seat, 6, true)) },
   createToken: { def: cardDef, count: int(1, 100), tapped: optional(flag) }, copyCard: { card, count: int(1, 100) },
-  draw: { count: int(1, 1000) }, mill: { count: int(1, 1000), seat: optional(seat) }, shuffle: {}, search: { open: flag }, lookTop: { count: int(1, 1000) },
+  redraw: { seat, how: oneOf(["discard", "bottom"]), less: int(0, 1000) }, exileGraveyard: { seat },
+  setAside: { seat, from: oneOf(["top", "hand"]), count: int(1, 1000), until: oneOf(["own", "next"]), discard: optional(flag) },
+  demand: { seat, kind: oneOf(["discard", "sacrifice", "punish"]), count: int(1, 1_000_000), what: optional(text(100)), times: optional(int(1, 1000)) },
+  answerTrigger: { id, targets: optional(cards500), modes: optional(list(int(0, 9), 10, true)), skip: optional(flag) },
+  draw: { count: int(1, 1000), seat: optional(seat) }, mill: { count: int(1, 1000), seat: optional(seat) }, shuffle: {}, search: { open: flag }, lookTop: { count: int(1, 1000) },
   arrange: { top: cards, bottom: cards, graveyard: cards, hand: cards },
-  life: { seat, delta }, poison: { seat, delta }, playerCounter: { seat, name: label, delta }, commanderDamage: { seat, key: text(250), delta },
+  life: { seat, delta, times: optional(int(1, 1000)) }, poison: { seat, delta }, playerCounter: { seat, name: label, delta }, commanderDamage: { seat, key: text(250), delta },
   mana: { color: oneOf(MANA_KINDS), delta: int(-1000, 1000) }, emptyMana: {},
   declareAttackers: { attacks: list(record({ card, target: attackTarget }), 500) }, declareBlockers: { blocks: list(record({ blocker: id, attacker: id }), 500) },
   combatDamage: {}, endCombat: {},

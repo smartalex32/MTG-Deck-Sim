@@ -78,9 +78,16 @@ test("that player is whose step it is, or who cast the spell", () => {
     const [found] = triggers(state, moment).filter((t) => t.cardId === id);
     return suggestedActions(state.defs[state.cards[id].defId], moment, { seat: 0, table: state, text: found.text, player: found.player });
   };
-  must(state, 0, { type: "endTurn" });
-  assert.deepEqual([state.active, state.phase], [1, "upkeep"]);
+  const { life } = state.players[1];
+  must(state, 0, { type: "setPhase", phase: "end" });
+  Object.assign(state, { active: 1, phase: "upkeep" });
   assert.deepEqual(chips("upkeep", vortex.id), [{ label: "2 damage to Bob", actions: [{ type: "life", seat: 1, delta: -2 }], needs: null }]);
+  Object.assign(state, { active: 0, phase: "end" });
+  // Nobody has to choose anything about it, so it happens as the turn begins, and once.
+  must(state, 0, { type: "endTurn" });
+  assert.deepEqual([state.active, state.phase, state.players[1].life], [1, "main1", life - 2]);
+  must(state, 1, { type: "setPhase", phase: "upkeep" });
+  assert.equal(state.players[1].life, life - 2);
   must(state, 2, { type: "cast", card: put(state, 2, C.bolt, "hand").id, free: true });
   assert.deepEqual(chips("cast", eidolon.id).map((chip) => [chip.label, chip.actions]), [["Cid: lose 3 life", [{ type: "life", seat: 2, delta: -3 }]], ["Gain 1 life", [{ type: "life", seat: 0, delta: 1 }]]]);
   // Without a trigger it is the target, and unknown means asking.
@@ -91,7 +98,7 @@ test("that player is whose step it is, or who cast the spell", () => {
 
 test("a bot's trigger reaches that player on their own turn", () => {
   const state = table("ffa", { kinds: ["human", "bot", "human", "human"] });
-  put(state, 1, card({ name: "Vortex", type: "Enchantment", text: "At the beginning of each player's upkeep, Vortex deals 2 damage to that player." }));
+  put(state, 1, card({ name: "Vortex", type: "Enchantment", text: "At the beginning of each player's upkeep, choose one —\n• Vortex deals 2 damage to that player.\n• You lose 9 life." }));
   turnOf(state, 0);
   const { life } = state.players[0];
   for (let i = 0; i < 10 && playBotStep(state, applyInPlace, half); i++);
@@ -235,7 +242,7 @@ test("anything a player has to judge stays with the player", () => {
   };
   for (const text of [
     "You may draw a card.", "Draw two cards, then discard a card.", "Scry 2.", "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.", "Proliferate.",
-    "Choose one —\n• Draw a card.\n• You gain 3 life.", "Draw a card. If you control a Swamp, you gain 2 life.", "Take an extra turn after this one.", "Each player draws a card.",
+    "Choose one —\n• Draw a card.\n• You gain 3 life.", "Draw a card. If you control a Swamp, you gain 2 life.", "Take an extra turn after this one.",
     "Kicker {2}\nDraw a card.", "Draw a card.\nStorm", "Create a 1/1 white Spirit creature token with \"When this token dies, draw a card.\"",
     "Some Spell deals 3 damage to any target.", // no target was chosen
   ]) manual(spell(text));

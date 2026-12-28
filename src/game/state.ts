@@ -1,10 +1,10 @@
 // Low-level state: random numbers, cloning, the log, and moving cards between zones.
 import type { CardData } from "../cards/types.ts";
 import { counterName } from "./counter-names.ts";
-import { seatLabel } from "./presets.ts";
+import { opponentsOf, seatLabel } from "./presets.ts";
 import { battlefield, faceOf } from "./table.ts";
-import { entersWith, isType } from "./text.ts";
-import type { CardDef, CardId, GameCard, GameState, LogEntry, PlayerState, Seat, Zone } from "./types.ts";
+import { entersWith, GRAVE_GUARD, infoOf, isType } from "./text.ts";
+import type { CardDef, CardId, GameCard, GameEvent, GameState, LogEntry, PlayerState, Seat, Zone } from "./types.ts";
 
 /* ---------- random ---------- */
 
@@ -54,7 +54,14 @@ export function cloneState(state: GameState): GameState {
     requests: state.requests.slice(),
     log: state.log.slice(),
     resolved: state.resolved && { ...state.resolved },
+    ...(state.events && { events: state.events.slice() }),
+    ...(state.waiting && { waiting: state.waiting.map((item) => ({ ...item })) }),
   };
+}
+
+/** Remembers what happened, for the abilities that watch for it. Nothing counts before the game starts. */
+export function raise(state: GameState, event: GameEvent): void {
+  if (state.status === "playing") (state.events ??= []).push(event);
 }
 
 const LOG_LIMIT = 1000;
@@ -176,6 +183,16 @@ export function removeCard(state: GameState, card: GameCard): void {
 export function moveCard(state: GameState, card: GameCard, to: Zone, place: Placement = {}): GameCard | null {
   // Its host may have left in the same move and taken this token along.
   if (state.cards[card.id] !== card) return null;
+  const from = card.zone;
+  const guard = to === "graveyard" && !card.isToken ? graveGuard(state, card.owner) : null;
+  if (guard) {
+    const discarded = from === "hand";
+    const exiled = moveCard(state, card, "exile")!;
+    exiled.counters = { Void: 1 };
+    addLog(state, null, `${faceOf(state, guard).name}: ${state.defs[exiled.defId].name} goes to exile with a void counter instead`, { cardId: exiled.id });
+    if (discarded) raise(state, { kind: "discards", seat: exiled.owner, amount: 1, times: 1, card: { ...exiled } });
+    return exiled;
+  }
   const face = place.face ?? (card.zone === "stack" && to === "battlefield" ? card.face : 0);
   lift(state, card);
   if (card.isToken && to !== "battlefield" && to !== "stack") {
@@ -198,7 +215,22 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   const list = zoneList(state, moved);
   if (to === "library") list.splice(place.index ?? 0, 0, moved.id);
   else list.push(moved.id);
+  if (to === "graveyard" && from !== "graveyard") {
+    const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from };
+    if (from === "hand") raise(state, { kind: "discards", ...event });
+    raise(state, { kind: "buried", ...event });
+  }
   return moved;
+}
+
+/** An opponent's permanent that exiles whatever would go to this player's graveyard. */
+function graveGuard(state: GameState, owner: Seat): GameCard | null {
+  if (state.status !== "playing") return null;
+  for (const seat of opponentsOf(state, owner)) for (const id of state.players[seat].battlefield) {
+    const card = state.cards[id];
+    if (!card.faceDown && !card.phasedOut && infoOf(state, card).text.includes(GRAVE_GUARD)) return card;
+  }
+  return null;
 }
 
 function enter(state: GameState, card: GameCard, place: Placement): void {

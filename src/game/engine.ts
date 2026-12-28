@@ -6,16 +6,17 @@ import { attackTargets, cannotAttack, cannotBlock, defenderOf, defendingSeats, m
 import { counterName } from "./counter-names.ts";
 import { ADVENTURE_NOTE, addUnits, castableFaces, castCost, commanderTax, emptyPool, MANA_KINDS, manaFor, manaSources, parseCost, payment } from "./mana.ts";
 import type { Cost } from "./mana.ts";
-import { activeSeats, defaultRules, groupOf, opponentsOf, PRESETS, teammatesOf, teamOf } from "./presets.ts";
+import { activeSeats, defaultRules, groupOf, livingOpponents, opponentsOf, PRESETS, teammatesOf, teamOf } from "./presets.ts";
 import {
-  addLog, changeController, clearCombat, cloneState, moveCard, nameOf, newCard, notice, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
+  addLog, changeController, clearCombat, cloneState, moveCard, nameOf, newCard, notice, raise, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
 } from "./state.ts";
 import { activeHolds, battlefield, faceOf, handSize, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
-import { certainActions } from "./effects.ts";
-import { entersTapped, entersWith, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, matchesFilter, parseFilter, restrictions, selfNames, triggers } from "./text.ts";
+import type { Reminder } from "./text.ts";
+import { certainActions, EXTRA_COST } from "./effects.ts";
+import { entersTapped, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, parseFilter, readNumber, restrictions, selfNames, skipsDraw, stepKey, triggers } from "./text.ts";
 import type {
-  Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, Seat, StackItem, TableRules, TargetRef, Zone,
+  Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
 } from "./types.ts";
 import { EVERYONE, PHASES } from "./types.ts";
 import { clean, parseAction } from "./validate.ts";
@@ -173,6 +174,8 @@ function outcomeNow(table: Table): Outcome | null {
 export const FREE_CAST_HINT = "You can still do it without paying";
 
 class Refusal extends Error {}
+/** Someone has to be asked first, and there is a question open already. */
+class Busy extends Refusal {}
 function refuse(message: string): never { throw new Refusal(message); }
 
 interface Context {
@@ -180,7 +183,10 @@ interface Context {
   readonly seat: Seat;
   /** Set when the organizer acts for a player who is away. */
   readonly override: boolean;
+  /** The card whose ability does this by itself. */
+  readonly source?: Source;
 }
+type Source = Pick<ResolvedItem, "cardId" | "defId" | "face" | "text">;
 
 /** Applies an action to a copy. The given state never changes. */
 export function apply(state: GameState, seat: Seat, action: Action): ApplyResult {
@@ -197,13 +203,17 @@ export function applyInPlace(state: GameState, seat: Seat, action: Action): Appl
     const before = state.resolved;
     const absent = TURN_ACTIONS.has(parsed.type) && standsIn(state, seat) ? turnName(state) : null;
     gate(state, player, parsed);
+    const answered = parsed.type === "answerTrigger" ? state.waiting?.find((item) => item.id === parsed.id) : undefined;
     perform(state, seat, parsed);
-    if (before && before === state.resolved && before.seat === seat) before.done++;
+    if (before && before === state.resolved && before.seat === seat && !answered) before.done++;
+    react(state, answered && parsed.type === "answerTrigger" ? { cardId: answered.cardId, text: answered.text, targets: parsed.targets ?? [] } : undefined);
     if (absent) addLog(state, seat, `${player.name} moved the game on for ${absent}`, { kind: "override" });
     state.revision++;
     return { ok: true, state };
   } catch (error) {
     return { ok: false, error: error instanceof Refusal ? error.message : "That did not work" };
+  } finally {
+    delete state.events;
   }
 }
 
@@ -230,7 +240,7 @@ export function mayActFor(table: Table, seat: Seat, other: Seat): boolean {
 const SHARED_TOTALS = new Set<Action["type"]>(["life", "poison", "commanderDamage"]);
 const MAX_REQUESTS = 20;
 
-function perform(state: GameState, seat: Seat, action: Action): void {
+function perform(state: GameState, seat: Seat, action: Action, source?: Source): void {
   const parts = splitByOwner(state, seat, action);
   const asked: [Seat, Action][] = [];
   const now: { action: Action; override: boolean }[] = [];
@@ -249,13 +259,13 @@ function perform(state: GameState, seat: Seat, action: Action): void {
   if (asked.length > 0 || now.length > 1) {
     // Try everything on a copy first, so a bad action asks nobody and changes nothing.
     const trial = cloneState(state);
-    for (const [, part] of asked) run({ state: trial, seat, override: false }, part);
-    for (const part of now) run({ state: trial, seat, override: part.override }, part.action);
+    for (const [, part] of asked) run({ state: trial, seat, override: false, source }, part);
+    for (const part of now) run({ state: trial, seat, override: part.override, source }, part.action);
     const mine = state.requests.filter((r) => r.from === seat);
-    if (mine.length + asked.length > MAX_REQUESTS) refuse("You already have many open requests");
-    if (asked.some(([to, part]) => mine.some((r) => r.to === to && JSON.stringify(r.action) === JSON.stringify(part)))) refuse("You already asked for that");
+    if (mine.length + asked.length > MAX_REQUESTS) throw new Busy("You already have many open requests");
+    if (asked.some(([to, part]) => mine.some((r) => r.to === to && JSON.stringify(r.action) === JSON.stringify(part)))) throw new Busy("You already asked for that");
   }
-  for (const part of now) run({ state, seat, override: part.override }, part.action);
+  for (const part of now) run({ state, seat, override: part.override, source }, part.action);
   for (const [to, part] of asked) {
     const request: ConsentRequest = { id: randomId(state), from: seat, to, summary: summarize(state, seat, to, part), action: part };
     state.requests.push(request);
@@ -273,7 +283,7 @@ function clearsAway(state: GameState, seat: Seat, action: Action): boolean {
 /** Changes for someone who is away stick to what is public: they never turn up a hidden card. */
 function keepSecrets(state: GameState, action: Action): void {
   const down = (id: CardId | null) => id !== null && state.cards[id]?.faceDown;
-  const reveals = action.type === "mill" || (action.type === "counterItem" && down(stackItem(state, action.item).cardId))
+  const reveals = action.type === "mill" || (action.type === "redraw" && action.how === "discard") || (action.type === "demand" && action.kind === "discard") || (action.type === "counterItem" && down(stackItem(state, action.item).cardId))
     || ((action.type === "flip" || action.type === "giveControl") && down(action.card))
     || (action.type === "move" && action.cards.some(down) && action.to !== "hand" && action.to !== "library" && !(action.to === "exile" && action.faceDown));
   if (reveals) refuse("That would show a hidden card. Only its player can do it");
@@ -282,8 +292,8 @@ function keepSecrets(state: GameState, action: Action): void {
 /** Which player each piece of this action touches. Pieces of other players may need their OK. */
 function splitByOwner(state: GameState, seat: Seat, action: Action): [Seat, Action][] {
   switch (action.type) {
-    case "life": case "poison": case "playerCounter": case "commanderDamage": return [[action.seat, action]];
-    case "mill": return [[action.seat ?? seat, action]];
+    case "life": case "poison": case "playerCounter": case "commanderDamage": case "redraw": case "setAside": case "exileGraveyard": case "demand": return [[action.seat, action]];
+    case "mill": case "draw": return [[action.seat ?? seat, action]];
     case "tap": case "move": {
       if (action.cards.length === 0) refuse("Choose a card first");
       const groups = new Map<Seat, CardId[]>();
@@ -315,6 +325,11 @@ function summarize(state: GameState, seat: Seat, to: Seat, action: Action): stri
     case "poison": return `${change(action.delta)} poison for ${nameOf(state, to)}`;
     case "playerCounter": return `${change(action.delta)} ${action.name} for ${nameOf(state, to)}`;
     case "commanderDamage": return `${change(action.delta)} commander damage for ${nameOf(state, to)}`;
+    case "draw": return `${nameOf(state, to)} draws ${plural(action.count, "card")}`;
+    case "redraw": return `${nameOf(state, to)} gives up their hand and draws again`;
+    case "setAside": return `${nameOf(state, to)} exiles ${action.from === "hand" ? "their hand" : plural(action.count, "card")} face down for now`;
+    case "exileGraveyard": return `exile ${nameOf(state, to)}'s graveyard`;
+    case "demand": return `${nameOf(state, to)} ${action.kind === "punish" ? `loses ${action.count} life or gives something up` : `${action.kind}s ${action.kind === "discard" ? plural(action.count, "card") : plural(action.count, action.what?.replace(/^an? /, "") ?? "permanent")}`}`;
     case "mill": return `mill ${action.count} for ${nameOf(state, to)}`;
     case "tap": return `${action.tapped ? "tap" : "untap"} ${listNames(state, action.cards)}`;
     case "move": return `move ${listNames(state, action.cards)} to ${action.to === "battlefield" ? "the battlefield" : action.to}`;
@@ -395,12 +410,13 @@ function actor(ctx: Context, owner: Seat = ctx.seat): string {
 }
 
 function say(ctx: Context, text: string, more: Parameters<typeof addLog>[3] = {}): void {
+  if (ctx.source) text = `${ctx.state.defs[ctx.source.defId]?.faces[ctx.source.face]?.name ?? "An ability"}: ${text}`;
   addLog(ctx.state, ctx.seat, text, ctx.override ? { kind: "override", ...more } : more);
 }
 
 const isPublic = (card: GameCard): boolean => !card.faceDown && card.zone !== "hand" && card.zone !== "library";
 const automatic = (state: GameState, seat: Seat): boolean => state.rules.autoSteps || state.players[seat].kind === "bot";
-const plural = (n: number, word: string): string => (n === 1 ? `a ${word}` : `${n} ${word}s`);
+const plural = (n: number, word: string): string => (n === 1 ? `${/^[aeiou]/i.test(word) ? "an" : "a"} ${word}` : `${n} ${word}s`);
 
 /* ---------- totals ---------- */
 
@@ -411,10 +427,19 @@ function crossed(before: number, after: number, limit: number): boolean {
   return limit > 0 && before < limit && after >= limit;
 }
 
-function changeLife(state: GameState, seat: Seat, delta: number): void {
-  const before = state.players[seat].life;
+/** Changes a total `times` over and returns by how much in all. A loss can be doubled by a card like Bloodletter of Aclazotz. */
+function changeLife(state: GameState, seat: Seat, each: number, times = 1): number {
+  const player = state.players[seat];
+  const before = player.life;
+  const one = each < 0 ? each * lossFactor(state, seat) : each;
+  const delta = one * times;
   for (const member of groupOf(state, seat)) state.players[member].life = bounded(before + delta);
+  if (delta < 0) player.lostLife = (player.lostLife ?? 0) - delta;
+  if (delta > 0) player.gainedLife = (player.gainedLife ?? 0) + delta;
+  // Whoever is out of life is about to leave: nothing comes of losing more.
+  if (delta > 0 || (delta < 0 && before > 0)) raise(state, { kind: delta > 0 ? "gains" : "loses", seat, amount: Math.abs(one), times });
   if (before > 0 && before + delta <= 0) notice(state, `${turnName(state, seat)} is at ${before + delta} life`);
+  return delta;
 }
 
 function changePoison(state: GameState, seat: Seat, delta: number): void {
@@ -452,6 +477,12 @@ function drawCards(state: GameState, player: PlayerState, count: number): number
     player.drewEmpty = true;
     notice(state, `${player.name} tried to draw from an empty library`);
   } else if (player.drewEmpty) player.drewEmpty = false;
+  if (drawn.length > 0) {
+    const regular = state.phase === "draw" && activeSeats(state).includes(player.seat) && !state.drew?.includes(player.seat);
+    raise(state, { kind: "draws", seat: player.seat, amount: 1, times: drawn.length, before: player.drewCards ?? 0, regular });
+    if (state.status === "playing") player.drewCards = (player.drewCards ?? 0) + drawn.length;
+    if (regular) state.drew = [...(state.drew ?? []), player.seat];
+  }
   return drawn.length;
 }
 
@@ -496,12 +527,51 @@ function enterPhase(state: GameState, phase: Phase): void {
   state.phase = phase;
   state.combatStep = phase === "combat" ? "attackers" : null;
   state.resolved = null;
-  if (phase !== "draw" || state.drawnTurn === state.turn) return;
+  delete state.drew;
+  if (phase === "combat" && state.handled) state.handled = state.handled.filter((key) => !key.startsWith("combat:"));
+  if (phase === "draw" && state.drawnTurn !== state.turn) regularDraw(state);
+  if (phase === "end") bringBack(state);
+  if (phase === "upkeep" || phase === "draw" || phase === "combat" || phase === "end") {
+    for (const reminder of triggers(state, phase)) {
+      if (!automatic(state, reminder.controller)) continue;
+      const actions = planned(state, reminder);
+      if (!actions) continue;
+      state.handled = [...(state.handled ?? []), stepKey(phase, reminder)];
+      carry(state, reminder, actions, 1);
+    }
+  }
+  react(state);
+}
+
+/** Cards that were set aside until this end step. */
+function bringBack(state: GameState): void {
+  const active = activeSeats(state);
+  const due = state.delayed?.filter(({ seat }) => seat === null || active.includes(seat)) ?? [];
+  if (due.length === 0) return;
+  state.delayed = state.delayed!.filter((each) => !due.includes(each));
+  if (state.delayed.length === 0) delete state.delayed;
+  for (const { cards, discard, name } of due) {
+    for (const seat of discard) {
+      const { hand, name: who, eliminated } = state.players[seat];
+      if (eliminated || hand.length === 0) continue;
+      addLog(state, seat, `${name}: ${who} discards ${plural(hand.length, "card")}`);
+      for (const id of [...hand]) moveCard(state, state.cards[id], "graveyard");
+    }
+    for (const seat of new Set(cards.map(({ to }) => to))) {
+      const back = cards.filter(({ id, to }) => to === seat && state.cards[id]?.zone === "exile");
+      for (const { id } of back) moveCard(state, state.cards[id], "hand");
+      if (back.length > 0) addLog(state, seat, `${name}: ${state.players[seat].name} puts ${plural(back.length, "exiled card")} into hand`);
+    }
+  }
+}
+
+function regularDraw(state: GameState): void {
   state.drawnTurn = state.turn;
   for (const seat of activeSeats(state)) {
     if (!automatic(state, seat)) continue;
     const player = state.players[seat];
-    if (state.turn === 1 && state.players.length === 2) addLog(state, seat, `${player.name} skips the first draw`);
+    if (skipsDraw(state, seat)) addLog(state, seat, `${player.name} skips their draw step`);
+    else if (state.turn === 1 && state.players.length === 2) addLog(state, seat, `${player.name} skips the first draw`);
     else if (drawCards(state, player, 1) > 0) addLog(state, seat, `${player.name} draws a card`);
     for (const id of player.battlefield) {
       const card = state.cards[id];
@@ -538,7 +608,13 @@ function startTurn(state: GameState, seat: Seat): void {
   if (state.turn === 1) Object.assign(state, { first: seat, round: 1 });
   else if (state.round !== undefined && fromFirst(state, seat) <= fromFirst(state, state.active)) state.round++;
   state.active = seat;
-  for (const player of state.players) player.landsPlayed = 0;
+  for (const player of state.players) {
+    player.landsPlayed = 0;
+    delete player.lostLife;
+    delete player.gainedLife;
+    delete player.drewCards;
+  }
+  delete state.handled;
   addLog(state, null, `Turn ${state.turn}: ${turnName(state)}`, { kind: "turn" });
   enterPhase(state, "untap");
   for (const active of activeSeats(state)) if (automatic(state, active)) untapStep(state, state.players[active]);
@@ -596,8 +672,8 @@ function pay(ctx: Context, seat: Seat, cost: Cost | null, what: string, { source
   if (!cost) refuse(`${what} has no mana cost. ${FREE_CAST_HINT}`);
   const paid = payment(player, cost, manaSources(state, seat).filter((option) => option.card !== source));
   if (!paid) refuse(`Not enough mana for ${what}${hint}`);
-  for (const { card, sacrifice } of paid.taps) {
-    if (sacrifice) moveCard(state, state.cards[card], "graveyard");
+  for (const { card, sacrifice: used } of paid.taps) {
+    if (used) sacrifice(state, state.cards[card]);
     else state.cards[card].tapped = true;
   }
   player.mana = paid.pool;
@@ -612,12 +688,16 @@ interface ActivationCost {
   readonly life: number;
   /** Loyalty change of a planeswalker ability; null for other abilities. */
   readonly loyalty: number | null;
+  /** Counters taken off the source. */
+  readonly counters: { readonly name: string; readonly n: number } | null;
+  /** What else is sacrificed: "a creature". */
+  readonly sacrifice: string | null;
 }
 
 const KEYWORD_COST = /^(equip|fortify|reconfigure|(?:[a-z]+ )?[a-z]*cycling|transmute|level up|unearth|ninjutsu|embalm|eternalize|scavenge|encore|morph|megamorph|disguise)\b[^{:]*((?:\{[^}]+\})+)/i;
 
 function activationCost(text: string, name: string, x: number): ActivationCost {
-  const none = { mana: "", tap: false, leavesTo: null, life: 0, loyalty: null };
+  const none = { mana: "", tap: false, leavesTo: null, life: 0, loyalty: null, counters: null, sacrifice: null };
   const keyword = text.match(KEYWORD_COST);
   if (keyword) return { ...none, mana: keyword[2], leavesTo: /cycling$|^transmute/i.test(keyword[1]) ? "graveyard" : /^(?:embalm|eternalize|scavenge|encore)/i.test(keyword[1]) ? "exile" : null };
   const cost = text.replace(/^[A-Z][A-Za-z' ]* — /, "").match(/^([^:"]+):/)?.[1];
@@ -626,11 +706,14 @@ function activationCost(text: string, name: string, x: number): ActivationCost {
   if (loyalty) return { ...none, loyalty: (loyalty[2] === "X" ? x : Number(loyalty[2])) * (loyalty[1] === "+" || loyalty[1] === "" ? 1 : -1) };
   const parts = cost.split(/, (?:then )?/);
   const names = selfNames(name);
+  const counters = cost.match(/remove (an?|one|two|three|four|five|\d+) ([a-z+/\d-]+) counters? from /i);
   const spends = (verb: RegExp) => parts.some((part) => verb.test(part) && (/^\w+ this /i.test(part) || names.includes(part.replace(/^\w+ /, ""))));
   return {
     ...none, mana: parts.filter((part) => /^(?:\{[^TQ}]+\})+$/.test(part)).join(""), tap: parts.includes("{T}"),
     leavesTo: spends(/^(?:sacrifice|discard) /i) ? "graveyard" : spends(/^exile /i) ? "exile" : null,
     life: Number(cost.match(/pay (\d+) life/i)?.[1] ?? 0),
+    counters: counters ? { name: counters[2], n: readNumber(counters[1].toLowerCase()) } : null,
+    sacrifice: parts.map((part) => part.match(/^sacrifice (an? .+)$/i)?.[1].toLowerCase()).find((what) => what && parseFilter(what)) ?? null,
   };
 }
 
@@ -653,6 +736,7 @@ function eliminate(ctx: Context, seat: Seat, reason: string): void {
   state.requests = state.requests.filter((r) => r.from !== seat && r.to !== seat);
   if (state.searching === seat) state.searching = null;
   if (state.resolved?.seat === seat) state.resolved = null;
+  if (state.waiting) state.waiting = state.waiting.filter((item) => item.seat !== seat);
   for (const item of state.stack.filter((i) => i.controller === seat)) dropItem(state, item, "graveyard", true);
   for (const item of state.stack) Object.assign(item, { holds: item.holds.filter((s) => s !== seat), oks: item.oks.filter((s) => s !== seat) });
   for (const card of battlefield(state)) {
@@ -731,12 +815,146 @@ function hostFor(state: GameState, card: GameCard, item: StackItem): GameCard | 
   return there && (!filter || matchesFilter(state, item.controller, host, filter)) ? host : "lost";
 }
 
-/** Carries out what just resolved when nothing about it is left to its player. Bots do theirs step by step. */
+/* ---------- abilities that watch for something ---------- */
+
+/** A seat this ability already aimed at in the same chain of events. */
+interface Aimed { readonly cardId: CardId | null; readonly text: string; readonly targets: readonly TargetRef[] }
+
+/** Long enough to take anyone from a high life total to nothing one point at a time. */
+const LONGEST_CHAIN = 1500;
+
+/** Carries out, or asks about, every ability set off by what just happened, and by what those do. */
+function react(state: GameState, aimed?: Aimed): void {
+  let rounds = 0;
+  while (state.events?.length && state.status === "playing") {
+    const due: { reminder: Reminder; times: number }[] = [];
+    for (const event of state.events.splice(0)) for (const reminder of eventTriggers(state, event)) {
+      const { cardId, text, player, amount, subject, effect, times = 1 } = reminder;
+      const own = /\bthat card\b/.test(effect);
+      const same = due.find(({ reminder: other }) => other.cardId === cardId && other.text === text && other.player === player && other.amount === amount && (!own || other.subject === subject));
+      if (same) same.times += times;
+      else due.push({ reminder, times });
+    }
+    for (const { reminder, times } of due) {
+      if (++rounds > LONGEST_CHAIN) {
+        state.events.length = 0;
+        return notice(state, "That goes round and round. The table stopped here, so settle the rest together");
+      }
+      const actions = automatic(state, reminder.controller) && !reminder.unsure ? planned(state, reminder, aimed) : null;
+      if (!actions || !carry(state, reminder, actions, times)) wait(state, reminder, times);
+    }
+  }
+}
+
+/** A target an ability may choose while someone at 0 life has not left yet. */
+const standing = (state: GameState, seat: Seat): Seat[] => livingOpponents(state, seat).filter((other) => state.players[other].life > 0);
+
+const itemFor = (state: GameState, { cardId, text, controller, player, amount }: Reminder, targets: readonly TargetRef[]): ResolvedItem => {
+  const { defId, face } = state.cards[cardId];
+  return { seat: controller, kind: "ability", cardId, defId, face, text, targets, x: 0, done: 0, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }) };
+};
+
+/** What this ability does when nobody has to choose anything; null when somebody does. */
+function planned(state: GameState, reminder: Reminder, aimed?: Aimed): Action[] | null {
+  if (!state.cards[reminder.cardId]) return null;
+  let targets: readonly TargetRef[] = [];
+  if (/\btarget opponent\b/.test(reminder.effect)) {
+    const foes = standing(state, reminder.controller);
+    if (foes.length === 0) return [];
+    const again = aimed?.cardId === reminder.cardId && aimed.text === reminder.text ? aimed.targets[0] : undefined;
+    if (again?.kind === "seat" && foes.includes(again.seat)) targets = [again];
+    else if (foes.length === 1) targets = [{ kind: "seat", seat: foes[0] }];
+  }
+  return certainActions(state, itemFor(state, reminder, targets), { subject: reminder.subject });
+}
+
+/** The same action `times` over, as one where that comes to the same. */
+function repeated(action: Action, times: number): Action[] {
+  if (times === 1) return [action];
+  switch (action.type) {
+    case "life": return [{ ...action, times }];
+    case "draw": case "mill": return [{ ...action, count: Math.min(1000, action.count * times) }];
+    case "createToken": return [{ ...action, count: Math.min(100, action.count * times) }];
+    case "counters": case "mana": return [{ ...action, delta: action.delta * times }];
+    default: return Array.from({ length: Math.min(times, 100) }, () => action);
+  }
+}
+
+/** Performs the actions of an ability. False when it could not even ask the player it concerns. */
+function carry(state: GameState, { cardId, text, controller }: Pick<Reminder, "cardId" | "text" | "controller">, actions: readonly Action[], times: number, from?: Source): boolean {
+  const card = state.cards[cardId];
+  const source = from ?? { cardId, defId: card.defId, face: card.face, text };
+  for (const action of actions.flatMap((each) => repeated(each, times))) {
+    const parsed = parseAction(action, state);
+    try {
+      if (parsed) perform(state, controller, parsed, source);
+    } catch (error) {
+      // An empty library cannot be milled: that part simply does nothing.
+      if (!(error instanceof Refusal)) throw error;
+      if (error instanceof Busy) return false;
+    }
+  }
+  return true;
+}
+
+const MOST_WAITING = 40;
+
+function putInLine(state: GameState, item: Omit<Waiting, "id">): void {
+  const same = (item.kind === "trigger" || item.kind === "punish") && state.waiting?.find((other) => (["seat", "kind", "cardId", "defId", "text", "player", "amount", "count"] as const).every((key) => other[key] === item[key]) && !other.used && (other.subject === item.subject || !/\bthat card\b/i.test(item.text)));
+  if (same) same.times += item.times;
+  else state.waiting = [...(state.waiting ?? []), { id: randomId(state), ...item }].slice(-MOST_WAITING);
+}
+
+/** Leaves the choice to the ability's player. */
+function wait(state: GameState, { cardId, text, controller, player, amount, subject, effect }: Reminder, times: number): void {
+  const card = state.cards[cardId];
+  if (!card || (/\bput that card\b/.test(effect) && (!subject || state.cards[subject]?.zone !== "graveyard"))) return;
+  putInLine(state, { seat: controller, kind: "trigger", cardId, defId: card.defId, face: card.face, text, times, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }), ...(subject && { subject }) });
+}
+
+/** Puts a permanent into the graveyard as a sacrifice. */
+function sacrifice(state: GameState, card: GameCard): GameCard | null {
+  const { controller } = card;
+  const before = { ...card };
+  const after = moveCard(state, card, "graveyard");
+  raise(state, { kind: "sacrifices", seat: controller, amount: 1, times: 1, card: after ? { ...after } : before });
+  return after;
+}
+
+/** Permanents this player could sacrifice to "a creature" or "a nonland permanent". */
+export const sacrificeable = (table: Table, seat: Seat, what: string): CardId[] => {
+  const filter = parseFilter(what);
+  return table.players[seat].battlefield.filter((id) => !table.cards[id].phasedOut && filter && matchesFilter(table, seat, table.cards[id], filter));
+};
+const GIVES_UP = "nonland permanent";
+
+/** What this player may choose for something that waits for them. */
+export function choicesFor(table: Table & { readonly players: readonly { readonly hand: readonly CardId[] }[] }, { seat, kind, what }: Pick<Waiting, "seat" | "kind" | "what">): CardId[] {
+  if (kind === "discard") return [...table.players[seat].hand];
+  if (kind === "sacrifice") return sacrificeable(table, seat, what ?? "permanent");
+  return kind === "punish" ? [...table.players[seat].hand, ...sacrificeable(table, seat, GIVES_UP)] : [];
+}
+
+function requireVictim(state: GameState, seat: Seat, what: string, hint = `. ${FREE_CAST_HINT}`): void {
+  if (sacrificeable(state, seat, what).length === 0) refuse(`You have ${what.replace(/^an? /, "no ")} to sacrifice${hint}`);
+}
+
+/** Asks for a sacrifice that is part of a cost. */
+function collect(ctx: Context, seat: Seat, what: string, source: Source): void {
+  HANDLERS.demand({ ...ctx, source }, { type: "demand", seat, kind: "sacrifice", count: 1, what });
+}
+
+/** Numbers that would come out differently halfway through. */
+const ALL_AT_ONCE = /\bfor each\b|\bequal to\b|\bthat (?:much|many)\b|\bhalf\b|\bunless\b|\bface down\b/i;
+
+/** Carries out what just resolved when nothing about it is left to its player. Bots do most of theirs step by step. */
 function carryOut(state: GameState): void {
   const item = state.resolved!;
-  if (!state.rules.autoSteps || state.players[item.seat].kind === "bot") return;
-  const actions = (certainActions(state, item) ?? []).map((action) => parseAction(action, state));
-  if (actions.length === 0) return;
+  const words = item.text || state.defs[item.defId].faces[item.face]?.oracleText || "";
+  if (state.players[item.seat].kind === "bot" ? !ALL_AT_ONCE.test(words) : !state.rules.autoSteps) return;
+  const certain = certainActions(state, item);
+  if (!certain) return;
+  const actions = certain.map((action) => parseAction(action, state));
   const act = (on: GameState) => { for (const action of actions) perform(on, item.seat, action ?? refuse("That is too much at once")); };
   try {
     act(cloneState(state));
@@ -822,6 +1040,8 @@ const HANDLERS: Handlers = {
   endTurn(ctx) {
     requireTurn(ctx);
     requireEmptyStack(ctx.state);
+    // The end step still comes, also when nobody stops there.
+    if (ctx.state.phase !== "end" && activeSeats(ctx.state).some((seat) => automatic(ctx.state, seat))) enterPhase(ctx.state, "end");
     finishTurn(ctx.state);
   },
 
@@ -855,6 +1075,8 @@ const HANDLERS: Handlers = {
     checkTargets(state, ctx.seat, targets);
     const aimed = targets.map((t) => targetName(state, t)).join(", ");
     const name = action.faceDown ? "a face-down card" : printed.name;
+    const extra = action.faceDown || !automatic(state, who) ? undefined : faceInfo(printed).lines.map((line) => line.match(EXTRA_COST)).find(Boolean);
+    if (extra?.[2] && !action.free) requireVictim(state, who, `a ${extra[2]}`);
     if (!action.free && automatic(state, who)) pay(ctx, who, action.faceDown ? parseCost("{3}") : castCost(state, card, face, action.x), name);
     const tax = commanderTax(card);
     const from = card.zone;
@@ -868,6 +1090,11 @@ const HANDLERS: Handlers = {
       aimed ? ` targeting ${aimed}` : "", action.free ? " without paying" : tax ? ` (commander tax ${tax})` : "",
     ];
     say(ctx, `${actor(ctx, who)} casts ${name}${extras.join("")}`, { cardId: onStack.id });
+    if (action.faceDown || !automatic(state, who)) return;
+    const instead = action.free ? faceInfo(printed).text.match(/you may pay (\d+) life rather than pay ~'s mana cost/) : null;
+    const life = instead ? Number(instead[1]) : extra?.[1] && !action.free ? readNumber(extra[1], action.x) : 0;
+    if (life > 0) say(ctx, `${nameOf(state, who)} pays ${-changeLife(state, who, -life)} life for ${name}`);
+    if (extra?.[2] && !action.free) collect(ctx, who, `a ${extra[2]}`, { cardId: onStack.id, defId: onStack.defId, face, text: printed.oracleText });
   },
   activate(ctx, action) {
     const { state } = ctx;
@@ -887,6 +1114,8 @@ const HANDLERS: Handlers = {
       if (cost.tap && card.tapped) refuse(`${name} is tapped`);
       if (cost.tap && isSick(state, card)) refuse(`${name} just arrived and cannot use {T} yet. ${FREE_CAST_HINT}`);
       if (cost.loyalty !== null && cost.loyalty < 0 && (card.counters.Loyalty ?? 0) < -cost.loyalty) refuse(`${name} does not have enough loyalty`);
+      if (cost.counters && (card.counters[counterName(cost.counters.name)] ?? 0) < cost.counters.n) refuse(`${name} has no ${cost.counters.name} counter left. ${FREE_CAST_HINT}`);
+      if (cost.sacrifice) requireVictim(state, who, cost.sacrifice);
       if (cost.mana) {
         // The source cannot also pay for itself when it has to tap.
         const source = cost.tap || cost.leavesTo ? card.id : undefined;
@@ -894,8 +1123,10 @@ const HANDLERS: Handlers = {
       }
       if (cost.tap) card.tapped = true;
       if (cost.loyalty !== null) addCounters(card, "Loyalty", cost.loyalty);
+      if (cost.counters) addCounters(card, cost.counters.name, -cost.counters.n);
+      if (cost.sacrifice) collect(ctx, who, cost.sacrifice, { cardId: card.id, defId, face, text: action.text });
       if (cost.life) changeLife(state, who, -cost.life);
-      if (cost.leavesTo) source = moveCard(state, card, cost.leavesTo)?.id ?? null;
+      if (cost.leavesTo) source = (cost.leavesTo === "graveyard" && card.zone === "battlefield" ? sacrifice(state, card) : moveCard(state, card, cost.leavesTo))?.id ?? null;
     }
     const text = action.text.length > 160 ? `${action.text.slice(0, 157)}...` : action.text;
     const item: StackItem = { id: randomId(state), kind: "ability", controller: who, cardId: source, text: action.text, targets, holds: [], oks: [], x: action.x ?? 0, ...(!card.faceDown && { defId, face }) };
@@ -966,12 +1197,15 @@ const HANDLERS: Handlers = {
     const option = manaFor(state, card, color);
     const name = publicName(state, card);
     const who = card.controller;
+    if (option.gives && automatic(state, who)) requireVictim(state, who, option.gives, "");
+    if (option.price && automatic(state, who)) pay(ctx, who, parseCost(option.price), name, { source: id, hint: "" });
     if (option.filter && automatic(state, who)) pay(ctx, who, parseCost("{1}"), name, { source: id, hint: "" });
     card.tapped = true;
     addUnits(state.players[who].mana, option.units);
     if (option.life) changeLife(state, who, -option.life);
-    if (option.sacrifice) moveCard(state, card, "graveyard");
+    if (option.sacrifice) sacrifice(state, card);
     say(ctx, `${actor(ctx, who)} taps ${name} for mana`);
+    if (option.gives && automatic(state, who)) collect(ctx, who, option.gives, { cardId: card.id, defId: card.defId, face: card.face, text: infoOf(state, card).text });
   },
   untapAll(ctx) {
     const player = ctx.state.players[ctx.seat];
@@ -998,6 +1232,7 @@ const HANDLERS: Handlers = {
       const knew = !card.faceDown || card.controller === seat || card.revealedTo.includes(seat);
       const size = state.players[card.owner].library.length - (card.zone === "library" ? 1 : 0);
       const index = to !== "library" ? undefined : position === "bottom" ? size : position === "top" ? 0 : Math.min(size, position);
+      if (action.sacrifice && to === "graveyard" && card.zone === "battlefield") return sacrifice(state, card);
       const placed = moveCard(state, card, to, {
         controller: action.controller ?? seat, index, faceDown, face: action.face, tapped: action.tapped ?? (to === "battlefield" && !faceDown && entersTapped(state.defs[card.defId].faces[action.face ?? 0])),
       });
@@ -1143,8 +1378,9 @@ const HANDLERS: Handlers = {
     say(ctx, `${nameOf(state, seat)} copies ${name}${count > 1 ? ` ${count} times` : ""}`);
   },
 
-  draw(ctx, { count }) {
-    const player = ctx.state.players[ctx.seat];
+  draw(ctx, { count, seat }) {
+    const player = ctx.state.players[seat ?? ctx.seat];
+    if (player.eliminated) refuse("That player is out of the game");
     const drawn = drawCards(ctx.state, player, count);
     say(ctx, `${player.name} draws ${plural(drawn, "card")}`);
   },
@@ -1152,6 +1388,104 @@ const HANDLERS: Handlers = {
     const who = seat ?? ctx.seat;
     if (ctx.state.players[who].eliminated) refuse("That player is out of the game");
     millCards(ctx, who, count);
+  },
+  redraw(ctx, { seat, how, less }) {
+    const { state } = ctx;
+    const player = state.players[seat];
+    if (player.eliminated) refuse("That player is out of the game");
+    const count = player.hand.length;
+    for (const id of [...player.hand]) moveCard(state, state.cards[id], how === "bottom" ? "library" : "graveyard", how === "bottom" ? { index: player.library.length } : {});
+    const drawn = count > less ? drawCards(state, player, count - less) : 0;
+    say(ctx, `${player.name} ${how === "bottom" ? "puts their hand on the bottom of their library" : `discards their hand of ${count}`} and draws ${plural(drawn, "card")}`);
+  },
+  setAside(ctx, { seat, from, count, until, discard }) {
+    const { state } = ctx;
+    const player = state.players[seat];
+    if (player.eliminated) refuse("That player is out of the game");
+    const taken = (from === "hand" ? player.hand : player.library).slice(0, count);
+    const cards = taken.map((id) => {
+      const card = moveCard(state, state.cards[id], "exile", { faceDown: true })!;
+      if (from === "hand") card.revealedTo = [seat];
+      return { id: card.id, to: seat };
+    });
+    const source = ctx.source ?? state.resolved;
+    const name = (source && state.defs[source.defId]?.faces[source.face]?.name) ?? "Set aside";
+    const owner = until === "own" ? seat : null;
+    const same = discard ? state.delayed?.find((other) => other.seat === owner && other.name === name && !other.discard.includes(seat)) : undefined;
+    const entry = { seat: owner, name, cards: [...(same?.cards ?? []), ...cards], discard: [...(same?.discard ?? []), ...(discard ? [seat] : [])] };
+    if (cards.length > 0 || discard) state.delayed = [...(state.delayed ?? []).filter((other) => other !== same), entry];
+    say(ctx, `${player.name} exiles ${plural(cards.length, "card")} face down until ${until === "own" ? "their next" : "the next"} end step`);
+  },
+  exileGraveyard(ctx, { seat }) {
+    const { state } = ctx;
+    const { graveyard, name } = state.players[seat];
+    const count = graveyard.length;
+    for (const id of [...graveyard]) moveCard(state, state.cards[id], "exile");
+    say(ctx, `${name}'s graveyard is exiled (${plural(count, "card")})`);
+  },
+  demand(ctx, { seat, kind, count, what, times = 1 }) {
+    const { state } = ctx;
+    const player = state.players[seat];
+    if (player.eliminated) refuse("That player is out of the game");
+    const options = choicesFor(state, { seat, kind, what });
+    const giveUp = kind !== "punish" && options.length <= count;
+    if (giveUp) {
+      if (options.length === 0) return;
+      const shown = listNames({ ...state, cards: Object.fromEntries(options.map((id) => [id, { ...state.cards[id], zone: "graveyard" }])) } as GameState, options);
+      for (const id of options) if (kind === "discard") moveCard(state, state.cards[id], "graveyard"); else if (state.cards[id]) sacrifice(state, state.cards[id]);
+      return say(ctx, `${player.name} ${kind}s ${shown}`);
+    }
+    if (kind === "punish" && options.length === 0) return say(ctx, `${player.name} loses ${-changeLife(state, seat, -count, times)} life`);
+    const { cardId = null, defId = "", face = 0, text = "" } = ctx.source ?? state.resolved ?? {};
+    putInLine(state, { seat, kind, cardId, defId, face, text, count, times, ...(what && { what }) });
+  },
+  answerTrigger(ctx, { id, targets = [], modes, skip }) {
+    const { state } = ctx;
+    const item = state.waiting?.find((other) => other.id === id) ?? refuse("That is already settled");
+    const { seat, kind, cardId, defId, face, text, count = 1, times } = item;
+    const player = state.players[seat];
+    if (!mayActFor(state, ctx.seat, seat) && !(ctx.seat === state.organizer && !player.connected)) refuse(`${player.name} chooses that`);
+    const settled = (left: number) => {
+      if (left > 0) item.times = left;
+      else state.waiting = state.waiting!.filter((other) => other !== item);
+      if (state.waiting!.length === 0) delete state.waiting;
+    };
+    if (skip) return settled(0);
+    const as = { ...ctx, source: { cardId, defId, face, text } };
+    if (kind === "trigger") {
+      checkTargets(state, ctx.seat, targets);
+      const asked: ResolvedItem = { seat, kind: "ability", cardId, defId, face, text, targets, x: 0, done: 0, player: item.player, amount: item.amount };
+      const actions = certainActions(state, asked, { subject: item.subject, modes, agreed: true });
+      if (!actions) refuse("The table cannot do that one. Carry it out by hand");
+      const single = targets.some((target) => target.kind === "card") || /\bany target\b/i.test(text);
+      const { length: bullets } = text.match(/^•/gm) ?? [];
+      item.used = modes && /choose any number/i.test(text) ? [...(item.used ?? []), ...modes] : undefined;
+      if (!item.used) delete item.used;
+      settled(item.used && item.used.length < bullets ? times : single ? times - 1 : 0);
+      if (!carry(state, { cardId: cardId ?? "", text, controller: seat }, actions, single ? 1 : times, as.source)) putInLine(state, { ...item, times: single ? 1 : times });
+      return;
+    }
+    if (targets.some((target) => target.kind !== "card")) refuse("Choose a card");
+    const options = choicesFor(state, item);
+    const chosen = targets.flatMap((target) => (target.kind === "card" ? target.id : []));
+    if (!chosen.every((card) => options.includes(card)) || new Set(chosen).size !== chosen.length) refuse("Choose one of your own cards");
+    const give = (card: GameCard) => (card.zone === "hand" ? moveCard(state, card, "graveyard") : sacrifice(state, card));
+    const describe = (card: GameCard) => `${card.zone === "hand" ? "discards" : "sacrifices"} ${state.defs[card.defId].name}`;
+    if (kind === "punish") {
+      if (chosen.length > 1) refuse("Choose one card at a time");
+      const [card] = chosen.map((each) => state.cards[each]);
+      say(as, `${player.name} ${card ? describe(card) : `loses ${-changeLife(state, seat, -count)} life`}`);
+      if (card) give(card);
+      return settled(times - 1);
+    }
+    if (chosen.length !== Math.min(count, options.length)) refuse(`Choose ${plural(Math.min(count, options.length), "card")}`);
+    for (const each of chosen) {
+      const card = state.cards[each];
+      if (!card) continue;
+      say(as, `${player.name} ${describe(card)}`);
+      give(card);
+    }
+    settled(0);
   },
   shuffle(ctx) {
     const player = ctx.state.players[ctx.seat];
@@ -1196,12 +1530,13 @@ const HANDLERS: Handlers = {
     say(ctx, `${player.name} puts ${parts.join(", ")}`);
   },
 
-  life(ctx, { seat, delta }) {
+  life(ctx, { seat, delta, times }) {
     const { state } = ctx;
     if (state.players[seat].eliminated) refuse("That player is out of the game");
     if (delta === 0) refuse("Nothing to change");
-    say(ctx, `${turnName(state, seat)} ${delta < 0 ? "loses" : "gains"} ${Math.abs(delta)} life (${bounded(state.players[seat].life + delta)})${seat === ctx.seat ? "" : `, by ${nameOf(state, ctx.seat)}`}`);
-    changeLife(state, seat, delta);
+    const loss = delta < 0 ? delta * lossFactor(state, seat) : delta;
+    say(ctx, `${turnName(state, seat)} ${delta < 0 ? "loses" : "gains"} ${Math.abs(loss * (times ?? 1))} life (${bounded(state.players[seat].life + loss * (times ?? 1))})${seat === ctx.seat || ctx.source ? "" : `, by ${nameOf(state, ctx.seat)}`}${loss === delta ? "" : ", doubled"}`);
+    changeLife(state, seat, delta, times);
   },
   poison(ctx, { seat, delta }) {
     if (ctx.state.players[seat].eliminated) refuse("That player is out of the game");
@@ -1491,6 +1826,7 @@ function applyCombat(ctx: Context, preview: ReturnType<typeof previewCombat>): v
     const poison = hit.poison ? ` and ${hit.poison} poison` : "";
     say(ctx, `${nameById(hit.source)} deals ${hit.infect ? "" : `${hit.amount} damage`}${hit.infect ? poison.replace(" and ", "") : poison} to ${turnName(state, hit.seat)}`, { cardId: hit.source });
     if (!hit.infect) changeLife(state, hit.seat, -hit.amount);
+    raise(state, { kind: "damages", seat: hit.seat, amount: hit.amount, times: 1, card: { ...state.cards[hit.source] } });
     if (hit.poison) changePoison(state, hit.seat, hit.poison);
     if (hit.commander) changeCommanderDamage(state, hit.seat, hit.commander, hit.amount);
   }

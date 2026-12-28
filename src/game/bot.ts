@@ -3,17 +3,17 @@
 // (`resolved.done` and the log), so any host can call it at any moment.
 import type { CardFace } from "../cards/types.ts";
 import { attackTargets, canBlock, cannotAttack, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat } from "./combat.ts";
-import { abilityEffect, effectActions, effectText, parseEffects } from "./effects.ts";
+import { abilityEffect, effectActions, effectsNow, effectText, parseEffects } from "./effects.ts";
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, plusGeneric, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
-import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
+import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, sacrificeable, thresholdNotices } from "./engine.ts";
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
 import { activeHolds, battlefield, cardAt, defOf, faceOf } from "./table.ts";
 import type { TableCard } from "./table.ts";
-import { countPhrase, effectivePT, entersTapped, faceInfo, hasKeyword, infoOf, isLandFace, isType, keywordsOf, matchesFilter, parseFilter, triggers } from "./text.ts";
+import { countPhrase, effectivePT, entersTapped, faceInfo, hasKeyword, infoOf, isLandFace, isType, keywordsOf, matchesFilter, parseFilter, settle, triggers } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
-import type { Action, ApplyResult, AttackTarget, CardDef, CardId, GameState, GameView, ResolvedItem, Seat, TargetRef } from "./types.ts";
+import type { Action, ApplyResult, AttackTarget, CardDef, CardId, GameState, GameView, ResolvedItem, Seat, TargetRef, Waiting } from "./types.ts";
 import { viewFor } from "./view.ts";
 
 type BotSkill = "easy" | "normal";
@@ -35,6 +35,8 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
   if (view.status === "mulligan") return me.kept ? null : mulligan(view, seat);
   if (view.requests.some((r) => r.from === seat)) return null;
 
+  const asked = view.waiting?.find((item) => item.seat === seat);
+  if (asked) return settleWaiting(view, seat, asked);
   const step = resolvedStep(view, seat);
   if (step) return step;
   const top = view.stack[view.stack.length - 1];
@@ -65,8 +67,42 @@ export function chooseAction(view: GameView, seat: Seat, rng: () => number, skil
   return leader === seat ? advance(view) : null;
 }
 
+/** Answers a question about one of its triggers, or gives up what it has to. */
+function settleWaiting(view: GameView, seat: Seat, item: Waiting): Action {
+  const me = view.players[seat];
+  const answer = (more: Partial<Extract<Action, { type: "answerTrigger" }>>): Action => ({ type: "answerTrigger", id: item.id, ...more });
+  const cards = (ids: readonly CardId[]) => answer({ targets: ids.map((id) => ({ kind: "card", id })) });
+  const cheapest = (what: string) => sacrificeable(view, seat, what).sort((a, b) => cardWorth(view, view.cards[a]) - cardWorth(view, view.cards[b]));
+  const worst = (count: number) => worstCards(view, me.hand.map((id) => view.cards[id]), count);
+  const { count = 1 } = item;
+  if (item.kind === "discard") return cards(worst(count));
+  if (item.kind === "sacrifice") return cards(cheapest(item.what ?? "permanent").slice(0, count));
+  if (item.kind === "punish") {
+    const [least] = cheapest("nonland permanent");
+    const worth = least === undefined ? Infinity : cardWorth(view, view.cards[least]);
+    const safe = me.life > count * item.times + 8;
+    if (me.hand.length > (safe ? 4 : 0)) return cards(worst(1));
+    return least !== undefined && (worth < 1 || !safe) ? cards([least]) : answer({});
+  }
+  const def = view.defs[item.defId];
+  const context: EffectContext = { seat, table: view, cardId: item.cardId, face: item.face, text: item.text, player: item.player, amount: item.amount, subject: item.subject };
+  const { modes, choose } = effectsNow(def, "resolve", context);
+  const source: Source = { cardId: item.cardId, def, targets: [], player: item.player, amount: item.amount, subject: item.subject };
+  const rated = modes.flatMap((mode, index) => {
+    const value = item.used?.includes(index) || mode.unknown.length || mode.conditional.length ? null : appraise(view, seat, mode, source);
+    return value ? [{ index, ...value }] : [];
+  }).filter(({ worth }) => worth > 0 || modes.length === 1).sort((a, b) => b.worth - a.worth).slice(0, choose);
+  if (rated.length === 0 || (rated[0].worth <= 0 && /\byou may\b/i.test(item.text))) return answer({ skip: true });
+  const aims = /\btarget\b/i.test(item.text);
+  return answer({ ...(aims && { targets: rated[0].targets.slice(0, 1) }), ...(modes.length > 1 && { modes: [rated[0].index] }) });
+}
+
+const isLinked = (view: GameView, { cardId }: Source): boolean => { const card = cardAt(view, cardId); return card?.zone === "battlefield" && hasKeyword(view, card, "lifelink"); };
+
 /** What to do when the table refused the bot's choice, so a game never gets stuck on it. */
 export function fallbackAction(view: GameView, seat: Seat): Action | null {
+  const asked = view.waiting?.find((item) => item.seat === seat);
+  if (asked) return { type: "answerTrigger", id: asked.id, skip: true };
   if (view.resolved?.seat === seat && view.resolved.done < resolvedPlan(view, seat).length) return PASS_STEP;
   const top = view.stack[view.stack.length - 1];
   if (top) return top.controller === seat && activeHolds(view, top).length === 0 ? { type: "resolve", item: top.id } : null;
@@ -80,7 +116,7 @@ function whoActs(state: GameState): Seat[] {
   const cleaning = players.filter((p) => p.cleanupPending);
   if (cleaning.length > 0) return cleaning.map((p) => p.seat);
   if (state.status === "mulligan") return players.filter((p) => !p.kept && !p.eliminated).map((p) => p.seat);
-  const order: Seat[] = [];
+  const order: Seat[] = (state.waiting ?? []).map((item) => item.seat);
   const top = state.stack[state.stack.length - 1];
   if (top) {
     if (state.resolved) order.push(state.resolved.seat);
@@ -121,7 +157,7 @@ export function playBotStep(
     if (!seats.includes(seat)) continue;
     // Without people watching, only a seat holding a counterspell needs to look at the stack.
     const top = state.stack[state.stack.length - 1];
-    if (!crowd && top && top.controller !== seat && state.resolved?.seat !== seat && !holdsCounterspell(state, seat)) continue;
+    if (!crowd && top && top.controller !== seat && state.resolved?.seat !== seat && !state.waiting?.some((item) => item.seat === seat) && !holdsCounterspell(state, seat)) continue;
     const view = viewFor(state, seat);
     const action = chooseAction(view, seat, rng, skill);
     if (!action || (!crowd && action.type === "respond")) continue;
@@ -300,6 +336,8 @@ interface Source {
   readonly targets: readonly TargetRef[];
   /** Who "that player" is, when a trigger names one. */
   readonly player?: Seat;
+  readonly amount?: number;
+  readonly subject?: CardId;
 }
 
 const thatSeat = ({ targets, player }: Source): Seat | undefined => player ?? targets.flatMap((t) => (t.kind === "seat" ? t.seat : []))[0];
@@ -332,10 +370,16 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
   }
   switch (effect.kind) {
     case "draw":
-      if (effect.who === "opponents" || effect.who === "targetOpponent") return null;
+      if (effect.who === "opponents" || effect.who === "targetOpponent" || effect.who === "controller") return { worth: -effect.n * 1.2, target: null };
       if (me.libraryCount <= effect.n) return { worth: -50, target: null };
       return effect.who === "target" ? player(effect.n * 2.2, true) : { worth: effect.n * (effect.who === "each" ? 1 : 2.2), target: null };
-    case "discard": return effect.who === "you" || effect.who === "each" ? { worth: -Math.min(effect.n, me.handCount), target: null } : null;
+    case "discard": {
+      const held = (other: Seat) => Math.min(effect.n, view.players[other].handCount) * 1.2;
+      if (effect.who === "you") return { worth: -Math.min(effect.n, me.handCount), target: null };
+      if (effect.who === "each" || effect.who === "opponents") return { worth: sum(livingOpponents(view, seat).map(held)) - (effect.who === "each" ? Math.min(effect.n, me.handCount) : 0), target: null };
+      const foe = mainOpponent(view, seat);
+      return player(foe === null ? 0 : held(foe), false);
+    }
     case "mill": return effect.who === "you" ? { worth: me.libraryCount > 20 ? 0.2 : -effect.n, target: null } : player(effect.n * 0.15, false);
     case "life": {
       const good = effect.n > 0;
@@ -389,6 +433,18 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
     case "shuffle": return { worth: 0, target: null };
     case "proliferate": return { worth: me.battlefield.flatMap((id) => Object.keys(view.cards[id].counters)).length * 0.6, target: null };
     case "transform": return { worth: 2, target: null };
+    case "amass": return { worth: effect.n * 1.2, target: null };
+    case "sacrifice": case "punish": {
+      const foes = effect.who === "you" ? 0 : effect.who === "each" || effect.who === "opponents" ? livingOpponents(view, seat).length : 1;
+      const worth = effect.kind === "punish" ? effect.n * effect.times * 0.4 : effect.n * 1.5;
+      return effect.who === "target" || effect.who === "targetOpponent" ? player(worth, false) : { worth: worth * foes - (effect.who === "each" ? worth : 0), target: null };
+    }
+    case "redraw": return { worth: effect.who === "opponents" ? 0 : 4 - me.handCount, target: null };
+    case "setAside": return { worth: effect.from === "hand" ? 7 - me.handCount : 1, target: null };
+    case "exileGrave": return effect.who === "target" || effect.who === "targetOpponent" ? player(0.5, false) : { worth: 0.3, target: null };
+    case "claim": return { worth: effect.to === "battlefield" ? 3 : 0, target: null };
+    case "tapSelf": return { worth: effect.tapped ? 0 : 1, target: null };
+    case "give": return { worth: -1, target: null };
     case "mana": case "counterSpell": return null;
   }
 }
@@ -408,14 +464,15 @@ function appraise(view: GameView, seat: Seat, mode: Mode, source: Source): { wor
 }
 
 /** Fills in "where X is the number of Goblins you control" as it stands now. */
-function parseCounted(view: GameView, seat: Seat, text: string, self: CardId | null, x: number): ParsedText {
-  const where = text.match(/, where x is the number of ([^.\n]+)/);
-  const count = where && countPhrase(view, seat, where[1], self ?? undefined);
-  return where && count !== null ? parseEffects(text.replace(where[0], ""), Math.min(count, MOST_AT_ONCE)) : parseEffects(text, x);
+function parseCounted(view: GameView, seat: Seat, text: string, source: Source, x: number): ParsedText {
+  const now = settle(view, text, { ...source, seat, x }) ?? "";
+  const where = now.match(/, where x is the number of ([^.\n]+)/);
+  const count = where && countPhrase(view, seat, where[1], source.cardId ?? undefined);
+  return where && count !== null ? parseEffects(now.replace(where[0], ""), Math.min(count, MOST_AT_ONCE)) : parseEffects(now, x);
 }
 
 export function bestModes(view: GameView, seat: Seat, text: string, source: Source, x = 0): { worth: number; targets: TargetRef[]; modes: Mode[] } | null {
-  const parsed = parseCounted(view, seat, text, source.cardId, x);
+  const parsed = parseCounted(view, seat, text, source, x);
   const rated = parsed.modes.flatMap((mode) => { const value = appraise(view, seat, mode, source); return value ? [{ mode, ...value }] : []; })
     .sort((a, b) => b.worth - a.worth).slice(0, parsed.choose);
   if (rated.length === 0) return null;
@@ -427,7 +484,8 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
   const me = view.players[seat];
   const hand = () => me.hand.map((id) => view.cards[id]);
   switch (effect.kind) {
-    case "discard": return effect.who === "you" || effect.who === "each" || (effect.who === "that" && thatSeat(source) === seat) ? [() => (me.hand.length ? { type: "move", cards: worstCards(view, hand(), effect.n), to: "graveyard" } : null)] : [];
+    case "discard": if (effect.who === "you") return [() => (me.hand.length ? { type: "move", cards: worstCards(view, hand(), effect.n), to: "graveyard" } : null)];
+      break;
     case "search": {
       const pick = () => (me.library ?? []).map((id) => view.cards[id]).filter((card) => matchesFilter(view, seat, card, effect.what, undefined, true))
         .sort((a, b) => findWorth(view, seat, b) - findWorth(view, seat, a)).slice(0, effect.n).map((card) => card.id);
@@ -448,17 +506,15 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
         return { type: "arrange", top: seen.filter(wanted), bottom: effect.kind === "scry" ? away : [], graveyard: effect.kind === "surveil" ? away : [], hand: [] };
       },
     ];
-    default: {
-      const all = "all" in effect ? effect.all : "on" in effect ? effect.on === "all" : false;
-      const many = all || effect.kind === "proliferate" || effect.kind === "transform" || effect.kind === "mana" || ("who" in effect && (effect.who === "each" || effect.who === "opponents"));
-      const context = (): EffectContext => {
-        const target = many ? null : aim(view, seat, effect, source)?.target;
-        return { seat, table: view, targets: target ? [target] : effect.kind === "counterSpell" ? source.targets : [], cardId: source.cardId };
-      };
-      const run = () => effectActions(effect, context(), source.def).filter((action) => !unfinished(action) && !pointless(view, effect, action));
-      return many ? run().map((_, i) => () => run()[i] ?? null) : [() => run()[0] ?? null];
-    }
   }
+  const all = "all" in effect ? effect.all : "on" in effect ? effect.on === "all" : false;
+  const many = all || effect.kind === "proliferate" || effect.kind === "transform" || effect.kind === "mana" || ("who" in effect && (effect.who === "each" || effect.who === "opponents"));
+  const context = (): EffectContext => {
+    const target = many ? null : aim(view, seat, effect, source)?.target;
+    return { seat, table: view, targets: target ? [target] : effect.kind === "counterSpell" || ("who" in effect && effect.who === "controller") ? source.targets : [], cardId: source.cardId, player: source.player, amount: source.amount, subject: source.subject };
+  };
+  const run = () => effectActions(effect, context(), source.def).filter((action) => !unfinished(action) && !pointless(view, effect, action));
+  return many || (effect.kind === "damage" && isLinked(view, source)) ? run().map((_, i) => () => run()[i] ?? null) : [() => run()[0] ?? null];
 }
 
 /** Still has an open choice, because nothing fits any more. */
@@ -485,10 +541,10 @@ function findWorth(view: GameView, seat: Seat, card: TableCard): number {
 function resolvedPlan(view: GameView, seat: Seat): (() => Action | null)[] {
   const item = view.resolved;
   if (!item || item.applied || item.seat !== seat || !view.defs[item.defId]) return [];
-  const source: Source = { cardId: item.cardId, def: view.defs[item.defId], targets: item.targets };
+  const source: Source = { cardId: item.cardId, def: view.defs[item.defId], targets: item.targets, player: item.player, amount: item.amount };
   const text = resolvedText(item, source.def);
   if (!text) return [];
-  const { modes, choose } = parseCounted(view, seat, text, item.cardId, item.x);
+  const { modes, choose } = parseCounted(view, seat, text, source, item.x);
   let chosen: readonly Mode[] = modes;
   if (modes.length > choose) {
     // Midway through a choice, only a search or scry can still be unfinished.
@@ -635,6 +691,7 @@ function spellWorth(view: GameView, seat: Seat, card: TableCard, def: CardDef, i
   const source: Source = { cardId: card.id, def, targets: [] };
   const mana = me.battlefield.filter((id) => manaAbilities(faceOf(view, view.cards[id])).length > 0 || isType(view, view.cards[id], "land")).length;
   if (info.types.has("instant") || info.types.has("sorcery")) {
+    if (info.lines.some((line) => line.startsWith("as an additional cost"))) return null;
     const best = bestModes(view, seat, effectText(def, index, "resolve"), source, x);
     if (!best) return null;
     const ramp = best.modes.some((mode) => mode.effects.some((e) => e.kind === "search" && e.to === "battlefield"));
