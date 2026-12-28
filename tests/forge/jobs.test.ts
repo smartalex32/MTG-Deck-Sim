@@ -8,6 +8,7 @@ import { createForgeJobManager, parseRunRequest, resolveForgeConfig } from "../.
 import { forgeSimArgs, forgeUserEnvironment } from "../../src/forge/runner.ts";
 import type { SimulationOptions } from "../../src/forge/simulation.ts";
 import type { SimulationReport } from "../../src/forge/types.ts";
+import { withoutFolders } from "../../vite/forge-lab.ts";
 
 test("forgeUserEnvironment isolates Forge's user folder on every platform", () => {
   const win = forgeUserEnvironment("C:/run/appdata", "win32");
@@ -130,4 +131,25 @@ test("a finished batch game has no failure reason, a missing one does", { skip: 
     outputDirectory: file("out"), engineClockSeconds: 5, hostTimeoutSeconds: 5, seed: null, includeGameLog: true,
   });
   assert.deepEqual(games.map((game) => [game.status, game.failureReason]), [["completed", null], ["failed", "batch result not found"]]);
+});
+
+test("only a few runs may wait, and a run cannot be found by guessing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "decklab-jobs-"));
+  const jar = join(root, "forge.jar");
+  await writeFile(jar, "");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const manager = createForgeJobManager({ forgeJar: jar, java: "java", runsDirectory: root }, async () => { await held; return { schemaVersion: 1, games: [] } as unknown as SimulationReport; });
+  const request = parseRunRequest({ primary: deck("A"), opponent: deck("B"), games: 1 });
+  const jobs = Array.from({ length: 4 }, () => manager.start(request));
+  assert.throws(() => manager.start(request), /busy/);
+  assert.match(jobs[0].id, /-1-[0-9a-f]{12}$/);
+  release();
+  while (manager.get(jobs[3].id)?.state !== "done") await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(manager.start(request).state, "queued");
+});
+
+test("answers do not name folders on this computer", () => {
+  assert.equal(withoutFolders(JSON.stringify({ a: "/Users/me/lab/runs/1.txt", b: "/Users/me/java" }), ["/Users/me/lab", "/Users/me"]), JSON.stringify({ a: "~/runs/1.txt", b: "~/java" }));
 });

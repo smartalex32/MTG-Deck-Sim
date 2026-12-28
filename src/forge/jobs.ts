@@ -3,6 +3,7 @@
 // Forge stays an external process (ADR 0001); this only orchestrates the existing runner.
 
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -12,6 +13,8 @@ import type { SimulationReport } from "./types.ts";
 const MAX_GAMES_PER_RUN = 100;
 const MAX_DECK_BYTES = 64 * 1024;
 const MAX_NAME_LENGTH = 80;
+/** Runs in line, the running one included. */
+const MAX_UNFINISHED = 4;
 /** Games per Forge JVM; keeps one slow game from costing the whole run. */
 const BATCH_SIZE = 5;
 
@@ -193,7 +196,9 @@ export function createForgeJobManager(config: ForgeLabConfig, simulate: Simulate
   }
 
   function start(request: RunRequest): ForgeJob {
-    const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${++sequence}`;
+    if (stops.size >= MAX_UNFINISHED) throw new Error("Forge is busy: several runs are already waiting. Try again when one is done.");
+    // Whoever knows the id can read and stop the run, so it cannot be guessed.
+    const id = `${new Date().toISOString().replace(/[:.]/g, "-")}-${++sequence}-${randomBytes(6).toString("hex")}`;
     const job: ForgeJob = {
       id,
       state: "queued",

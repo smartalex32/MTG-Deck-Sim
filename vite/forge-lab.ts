@@ -1,14 +1,20 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { homedir } from "node:os";
 import type { Connect, Plugin } from "vite";
 import { createForgeJobManager, parseRunRequest, resolveForgeConfig, type ForgeJobManager } from "../src/forge/jobs.ts";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
+/** Reports and errors name files on this computer. Whoever is let in needs no more than the last part of it. */
+export function withoutFolders(json: string, folders: readonly string[]): string {
+  return folders.reduce((text, folder) => text.replaceAll(JSON.stringify(folder).slice(1, -1), "~"), json);
+}
+
 function send(res: ServerResponse, status: number, body: unknown) {
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
   res.setHeader("Cache-Control", "no-store");
-  res.end(JSON.stringify(body));
+  res.end(withoutFolders(JSON.stringify(body), [process.cwd(), homedir()]));
 }
 
 function readBody(req: IncomingMessage): Promise<string> {
