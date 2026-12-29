@@ -27,7 +27,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: 24.14.0
+          # The check below plays games, and Node 24 can't run the engine's exception opcodes.
+          node-version: 26.15.1
       - name: Install the Web Image toolchain
         working-directory: ${{ runner.temp }}
         run: |
@@ -46,12 +47,13 @@ jobs:
           echo "$PWD/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
           npm install --global --prefix "$PWD/js" yarn@1.22.22 npm@11.10.1
           echo "$PWD/js/bin" >> "$GITHUB_PATH"
-      - name: Build and verify Manabrew (Rust pinned by its rust-toolchain.toml)
+      - name: Build Manabrew (Rust pinned by its rust-toolchain.toml)
         working-directory: manabrew
         run: |
           yarn install --frozen-lockfile
           yarn build:forge-wasm-package
-          yarn verify:forge-wasm-package
+      - name: Play games with the built engine
+        run: node scripts/forge-web/verify.mjs --release
       - name: Package the browser engine
         run: |
           node scripts/forge-web/package.mjs --release

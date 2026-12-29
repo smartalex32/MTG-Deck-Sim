@@ -14,7 +14,7 @@ The [shared headers](../../public/_headers) use COOP same-origin and COEP requir
 
 ## Evidence and limits
 
-See the [initial research](../research/forge-in-the-browser.md) for memory measurements and alternatives. The following checks used the staged test binary on this Mac in headless Chrome against a Vite production build. Its gzip stream was 24,273,879 bytes. Its exact binary provenance is unknown. The CI-built release still needs testing.
+See the [initial research](../research/forge-in-the-browser.md) for memory measurements and alternatives. The following checks used the staged test binary on this Mac in headless Chrome against a Vite production build. Its gzip stream was 24,273,879 bytes. Its exact binary provenance is unknown. The CI-built release was tested separately, as described below.
 
 | Engine | Mono-Green Landfall wins | Dimir Midrange wins | Mean turns | Draws | Failed or timed out |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -28,3 +28,5 @@ A separate 20-game duel and five two-player Commander games (Wild Stampede again
 A review added earlier samples of the same matchup, including browser-engine games run in Node. Mono-Green won 114 of 290 WebAssembly games (39%) and 59 of 130 Java games (45%). That gap is within sampling noise (z = 1.2), but it does not prove the engines are equivalent.
 
 The review also drove the built screen in headless Chrome. After Stop, both workers ended within about 2.5 seconds. A damaged cached part was fetched again, and a blocked download showed an error and recovered on retry. The tab held 1.6 to 2.2 GB after a run even with no workers left. Four runs in a row did not raise that, and a forced garbage collection brought it to about 1 GB. Closing the tab frees it.
+
+The [first release](https://github.com/smartalex32/MTG-Deck-Sim/releases/tag/forge-web-c990fc0b5b431ea4d9e1e3a7f4ed44ff17cb4992) was built by GitHub Actions on 2026-12-29 (UTC). Its three check games matched the staged binary's winners and turn counts for the same seeds. Installed with `forge:install`, it passed the same headless Chrome checks: repeated runs, Stop, a damaged cached part, a blocked download and retry. The larger comparison with Java was not repeated.
