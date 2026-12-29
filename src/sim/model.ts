@@ -1225,6 +1225,31 @@ function checkFlagCondition(b: Board, p: Seat, key: string): boolean {
       return true;
   }
 }
+export function matchPhase(spec: string, cur: string) {
+  if (spec === cur) return true;
+  if (spec === "Combat")
+    return ["BeginCombat", "Combat", "EndCombat"].includes(cur);
+  if (spec === "Declare Attackers" && cur === "Combat") return true;
+  const m = spec.match(/^(.+)->(.+)$/);
+  if (!m) return false;
+  const order = [
+    "Upkeep",
+    "Draw",
+    "Main1",
+    "BeginCombat",
+    "Declare Attackers",
+    "Declare Blockers",
+    "Combat Damage",
+    "EndCombat",
+    "Main2",
+    "End of Turn",
+  ];
+  const mapped = cur === "Combat" ? "Declare Attackers" : cur;
+  const lo = order.indexOf(m[1].trim()),
+    hi = order.indexOf(m[2].trim()),
+    at = order.indexOf(mapped);
+  return lo >= 0 && hi >= 0 && at >= lo && at <= hi;
+}
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
@@ -1243,30 +1268,6 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     (r.args.OpponentTurn === "True") !== (ctx.me !== b.active)
   )
     return false;
-  const matchPhase = (spec: string, cur: string) => {
-    if (spec === cur) return true;
-    if (spec === "Combat")
-      return ["BeginCombat", "Combat", "EndCombat"].includes(cur);
-    const m = spec.match(/^(.+)->(.+)$/);
-    if (!m) return false;
-    const order = [
-      "Upkeep",
-      "Draw",
-      "Main1",
-      "BeginCombat",
-      "Declare Attackers",
-      "Declare Blockers",
-      "Combat Damage",
-      "EndCombat",
-      "Main2",
-      "End of Turn",
-    ];
-    const mapped = cur === "Combat" ? "Declare Attackers" : cur;
-    const lo = order.indexOf(m[1].trim()),
-      hi = order.indexOf(m[2].trim()),
-      at = order.indexOf(mapped);
-    return lo >= 0 && hi >= 0 && at >= lo && at <= hi;
-  };
   if (
     r.lists.ConditionPhases &&
     b.phase &&

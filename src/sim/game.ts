@@ -10,6 +10,7 @@ import {
   compare,
   condition,
   layers,
+  matchPhase,
   matches,
   matchesAbility,
   matchesPlayer,
@@ -1700,6 +1701,7 @@ export class Game {
     // Apply ReplaceMoved redirection replacements (e.g. Rest in Peace, Leyline of the Void, Blightsteel).
     let repShuffle = false;
     let repLibPos: number | undefined;
+    let repExileHost: Card | undefined;
     if (to !== "Battlefield" && to !== "Stack") {
       const applied = new Set<Rule>();
       for (let pass = 0; pass < 8; pass++) {
@@ -1740,6 +1742,7 @@ export class Game {
           if (!["Exile", "Library", "Hand", "Graveyard"].includes(dest)) return;
           applied.add(r);
           to = dest;
+          if (dest === "Exile") repExileHost = host;
           if (dest === "Library") {
             if (r.run.args.Shuffle === "True") repShuffle = true;
             if (r.run.nums.LibraryPosition !== undefined)
@@ -1844,6 +1847,8 @@ export class Game {
       who[
         after.zone as "Command" | "Hand" | "Library" | "Graveyard" | "Exile"
       ].push(after);
+      if (after.zone === "Exile" && repExileHost && !c.token)
+        repExileHost.linked.push(after);
       if (after.zone === "Library") {
         if (repLibPos !== undefined) this.bottom(after, repLibPos);
         if (repShuffle) this.shuffle(who.Library);
@@ -1893,9 +1898,11 @@ export class Game {
       !c.token
     )
       this.pending.push({ host: c, me: c.ctrl, undying: after });
-    if (from === "Battlefield")
+    if (from === "Battlefield") {
       for (const held of c.exiled)
         if (held.owner.Exile.includes(held)) this.move(held, "Battlefield");
+      this.expire("leave");
+    }
     this.trace?.(c.def.name + " " + from + " -> " + after.zone);
     return after;
   }
@@ -2453,11 +2460,7 @@ export class Game {
             this.stack.length ||
             (this.phase !== "Main1" && this.phase !== "Main2"))) ||
         (r.lists.ActivationPhases &&
-          !r.lists.ActivationPhases.some((ph) =>
-            ph === "BeginCombat->EndCombat" || ph === "Combat"
-              ? ["BeginCombat", "Combat", "EndCombat"].includes(this.phase)
-              : ph === this.phase,
-          )) ||
+          !r.lists.ActivationPhases.some((ph) => matchPhase(ph, this.phase))) ||
         (r.args.ActivationFirstCombat === "True" &&
           this.active.combatsThisTurn > 1) ||
         (r.op === "Level" && r.level !== c.level + 1) ||
@@ -4769,6 +4772,27 @@ export class Game {
         break;
       }
       case "ChooseType": {
+        if (a.Type === "Basic Land") {
+          const basics: [string, number][] = [
+            ["Plains", 1],
+            ["Island", 2],
+            ["Swamp", 4],
+            ["Mountain", 8],
+            ["Forest", 16],
+          ];
+          const counts = basics.map(([t, bit]) => ({
+            t,
+            n:
+              me.deck.main.filter((d) => d.types.includes(t)).length * 10 +
+              (me.deck.identity & bit ? 1 : 0),
+          }));
+          host.chosen = counts.sort((a, b) => b.n - a.n)[0].t;
+          break;
+        }
+        if (a.Type === "Card" || a.Type === "CardType") {
+          host.chosen = "Creature";
+          break;
+        }
         const counts = new Map<string, number>();
         for (const d of [...me.deck.main, ...me.deck.commanders])
           if (d.types.includes("Creature"))
@@ -4783,7 +4807,7 @@ export class Game {
                 ].includes(t)
               )
                 counts.set(t, (counts.get(t) ?? 0) + 1);
-        host.chosen = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+        host.chosen = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "Human";
         break;
       }
       case "Investigate":
@@ -4998,7 +5022,13 @@ export class Game {
             if (z === "Library") return searcher.Library;
             if (z === "Command") return searcher.Command;
             if (z === "Hand") return searcher.Hand;
-            if (z === "Exile") return searcher.Exile;
+            if (z === "Exile")
+              return op === "ChangeZoneAll" &&
+                !a.DefinedPlayer &&
+                !a.Defined &&
+                !a.ValidTgts
+                ? this.players.flatMap((pl) => pl.Exile)
+                : searcher.Exile;
             if (z === "Stack")
               return this.stack.filter((i) => i.spell).map((i) => i.host);
             if (z === "Graveyard")
@@ -5185,7 +5215,8 @@ export class Game {
         // instruction. Independent targets still refer to their old objects.
         if (
           dest === "Battlefield" &&
-          r.next?.args.Defined === "Targeted" &&
+          (r.next?.args.Defined === "Targeted" ||
+            r.next?.args.AttachedTo === "Targeted") &&
           moved.length
         ) {
           ctx.target = moved[0];
@@ -5356,6 +5387,8 @@ export class Game {
                     ? num("LibraryPosition", -1)
                     : num("LibraryPosition2", -1),
                 );
+                if (a.RememberRevealed === "True")
+                  (ctx.remembered ??= []).push(c);
               } else if (
                 ["Hand", "Exile", "Battlefield", "Graveyard"].includes(zone)
               ) {
@@ -5365,7 +5398,12 @@ export class Game {
                   a.GainControl === "True" ? me : p,
                   a.Tapped === "True",
                 );
-                if (moved && (a.RememberChanged || a.RememberMilled))
+                if (
+                  moved &&
+                  (a.RememberChanged ||
+                    a.RememberMilled ||
+                    a.RememberRevealed === "True")
+                )
                   (ctx.remembered ??= []).push(moved);
                 if (moved && a.Imprint === "True") host.imprinted.push(moved);
               }

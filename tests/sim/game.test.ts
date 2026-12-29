@@ -2903,3 +2903,105 @@ test("audit round 1: PayLife<X> trigger SVar, Obzedat LKI return, player Counter
   assert.ok(!g.field.includes(r1));
   assert.ok(g.field.includes(r2));
 });
+
+test("audit round 2: AsLongAsInPlay immediate expiry, Moved Exile ExiledWithSource, ReduceCost on X, Dig RememberRevealed, ChooseType Basic Land, ChangeZone AttachedTo, ActivationPhases ranges", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // AsLongAsInPlay Effect expires immediately when host leaves the battlefield
+  const flyer = add("Name:Flyer\nTypes:Creature\nPT:2/2\nK:Flying", o);
+  const wasp = add(
+    "Types:Creature\nPT:2/1\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Tap\nSVar:Tap:DB$ Tap | ValidTgts$ Creature | SubAbility$ Eff\nSVar:Eff:DB$ Effect | StaticAbilities$ Lose | RememberObjects$ Targeted | Duration$ AsLongAsInPlay\nSVar:Lose:Mode$ Continuous | Affected$ Card.IsRemembered | RemoveAllAbilities$ True | AffectedZone$ Battlefield",
+    p,
+  );
+  g.priority();
+  g.state();
+  assert.ok(!flyer.has("Flying"));
+  g.die([wasp]);
+  g.state();
+  assert.ok(flyer.has("Flying"));
+
+  // ReplaceMoved Exile links exiled cards for ExiledWithSource across all players' exile zones
+  add(
+    "Types:Creature\nPT:4/4\nR:Event$ Moved | ActiveZones$ Battlefield | Origin$ Battlefield | Destination$ Graveyard | ValidLKI$ Creature.OppCtrl | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ret\nSVar:Ret:DB$ ChangeZoneAll | ChangeType$ Creature.ExiledWithSource | Origin$ Exile | Destination$ Battlefield | GainControl$ True",
+    p,
+  );
+  g.die([flyer]);
+  assert.ok(o.Exile.some((c) => c.def.name === "Flyer"));
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(g.field.some((c) => c.def.name === "Flyer" && c.ctrl === p));
+  g.phase = "Main1";
+
+  // Generic ReduceCost reduces X spells (CR 601.2f)
+  const reducer = add(
+    "Types:Creature\nPT:0/4\nS:Mode$ ReduceCost | ValidCard$ Card.hasXCost | Type$ Spell | Activator$ You | Amount$ 2",
+    p,
+  );
+  assert.ok(reducer);
+  add("Types:Basic Land Island", p);
+  add("Types:Basic Land Plains", p, "Library");
+  add("Types:Basic Land Plains", p, "Library");
+  const xDraw = add(
+    "Name:XDraw\nManaCost:X U\nTypes:Sorcery\nA:SP$ Draw | NumCards$ X\nSVar:X:Count$xPaid",
+    p,
+    "Hand",
+  );
+  const handBefore = p.Hand.length - 1;
+  assert.ok(g.play(xDraw));
+  g.priority();
+  assert.equal(p.Hand.length, handBefore + 2);
+
+  // Dig RememberRevealed works for both Library-staying and Graveyard-moved cards
+  add("Name:TopBear\nManaCost:1 G\nTypes:Creature Bear\nPT:2/2", p, "Library");
+  const track = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Dig | DigNum$ 1 | Reveal$ True | RememberRevealed$ True | DestinationZone$ Library | LibraryPosition$ 0 | SubAbility$ Dr\nSVar:Dr:DB$ Draw | ConditionDefined$ Remembered | ConditionPresent$ Creature",
+    p,
+    "Hand",
+  );
+  const h2 = p.Hand.length - 1;
+  assert.ok(g.play(track));
+  g.priority();
+  assert.equal(p.Hand.length, h2 + 1);
+
+  // ChooseType Type$ Basic Land chooses a real basic land subtype
+  const land = add("Types:Basic Land Plains", p);
+  const thrush = add(
+    "Types:Creature\nPT:1/1\nA:AB$ ChooseType | Cost$ 0 | Defined$ You | Type$ Basic Land | SubAbility$ An\nSVar:An:DB$ Animate | ValidTgts$ Land | Types$ ChosenType | RemoveLandTypes$ True",
+    p,
+  );
+  assert.ok(g.play(thrush, thrush.rules[0]));
+  g.priority();
+  g.state();
+  assert.ok(
+    ["Plains", "Island", "Swamp", "Mountain", "Forest"].some((t) => land.is(t)),
+  );
+
+  // ChangeZone to Battlefield updates ctx.target for follow-up AttachedTo$ Targeted
+  g.move(add("Name:SmallGuy\nManaCost:1\nTypes:Creature Squirrel\nPT:1/1", p, "Hand"), "Graveyard");
+  const reanAttach = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Squirrel.YouOwn | SubAbility$ Tok\nSVar:Tok:DB$ Token | TokenScript$ role_young_hero | TokenOwner$ You | AttachedTo$ Targeted",
+    p,
+    "Hand",
+  );
+  g.tokens.set(
+    "role_young_hero",
+    compile("Name:Young Hero\nManaCost:no cost\nTypes:Enchantment Aura Role\nK:Enchant:Creature"),
+  );
+  assert.ok(g.play(reanAttach));
+  g.priority();
+  const retGuy = g.field.find((c) => c.def.name === "SmallGuy");
+  assert.ok(retGuy && g.field.some((c) => c.is("Role") && c.attached === retGuy));
+
+  // ActivationPhases A->B ranges honor intermediate phases (Upkeep->BeginCombat in Main1)
+  const archer = add(
+    "Types:Creature\nPT:1/1\nA:AB$ GainLife | Cost$ 0 | PlayerTurn$ True | ActivationPhases$ Upkeep->BeginCombat | LifeAmount$ 1",
+    p,
+  );
+  g.phase = "Main1";
+  assert.equal(g.play(archer, archer.rules[0]), true);
+  g.phase = "Main2";
+  assert.equal(g.play(archer, archer.rules[0]), false);
+});

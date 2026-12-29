@@ -530,8 +530,11 @@ export function quote(
     if (r.args.Color) {
       for (const token of r.args.Color.split(/\s+/)) {
         if (/^\d+$/.test(token)) {
-          const cap = Math.max(0, generic + pips.length - minMana);
-          generic -= Math.min(Number(token) * n, cap);
+          const amt = Number(token) * n;
+          if (minMana > 0 && !price.x) {
+            const cap = Math.max(0, generic + pips.length - minMana);
+            generic -= Math.min(amt, cap);
+          } else generic -= amt;
         } else {
           const mask = bits[token] ?? 0;
           let left = n;
@@ -542,14 +545,18 @@ export function quote(
             }
           }
           if (left > 0 && r.args.IgnoreGeneric !== "True") {
-            const cap = Math.max(0, generic + pips.length - minMana);
-            generic -= Math.min(left, cap);
+            if (minMana > 0 && !price.x) {
+              const cap = Math.max(0, generic + pips.length - minMana);
+              generic -= Math.min(left, cap);
+            } else generic -= left;
           }
         }
       }
     } else {
-      const cap = Math.max(0, generic + pips.length - minMana);
-      generic -= Math.min(n, cap);
+      if (minMana > 0 && !price.x) {
+        const cap = Math.max(0, generic + pips.length - minMana);
+        generic -= Math.min(n, cap);
+      } else generic -= n;
     }
   }
   if (ability?.nums.ReduceCost !== undefined)
@@ -563,6 +570,7 @@ export function quote(
     pips.length = 0;
     pips.push(...colorless);
   }
+  const extraReduction = Math.max(0, -generic);
   generic = Math.max(0, generic);
   const delve: Card[] = [];
   if (!ability && !free && c.has("Delve") && generic > 0) {
@@ -575,7 +583,11 @@ export function quote(
   }
   const lifeX = !!(price.lifeX || extra?.lifeX);
   let totalLife = baseLife + extraLife;
-  const available = manaCapacity(p.pool, pool) - generic - pips.length;
+  const available =
+    manaCapacity(p.pool, pool) +
+    (price.x ? extraReduction : 0) -
+    generic -
+    pips.length;
   let x = 0;
   if (price.x && !free) {
     x = Math.floor(available / price.x);
@@ -597,15 +609,19 @@ export function quote(
       totalLife += x;
     }
   }
+  const totalGeneric = Math.max(
+    0,
+    generic + price.x * x - (price.x ? extraReduction : 0),
+  );
   const pay = payment(
     { mana: p.pool, life: p.life - totalLife },
-    { generic: generic + price.x * x, pips },
+    { generic: totalGeneric, pips },
     pool,
   );
   if (pay)
     return {
       pay,
-      manaSpent: generic + price.x * x + pips.length,
+      manaSpent: totalGeneric + pips.length,
       price:
         totalLife !== price.life ||
         needEnergy !== (price.energy ?? 0) ||
