@@ -3,7 +3,16 @@ import { test } from "node:test";
 import { compile } from "../../src/sim/compile.ts";
 import { play } from "../../src/sim/play.ts";
 import { Game } from "../../src/sim/game.ts";
-import { attack, block, land, mulligan } from "../../src/sim/ai.ts";
+import { declare, damage } from "../../src/sim/combat.ts";
+import {
+  attack,
+  block,
+  land,
+  mulligan,
+  cycleAtEnd,
+  modeValue,
+  target,
+} from "../../src/sim/ai.ts";
 const forest = compile("Name:Green\nTypes:Basic Land Forest\nManaCost:no cost");
 const scout = compile(
   "Name:Runner\nTypes:Creature Scout\nManaCost:G\nPT:2/2\nK:Haste",
@@ -79,4 +88,98 @@ test("stress invariants distinguish a physical card from a fresh object, token o
   g.check!();
   g.die([token]);
   g.check!();
+});
+
+test("danger threshold saves life before a hit becomes lethal and retains a guard against tapped attackers", () => {
+  const g = new Game([deck, deck], new Map(), 12);
+  const [p, o] = g.players;
+  const guard = g.card(scout, p, "Battlefield"),
+    threat = g.card(
+      compile("Name:Threat\nTypes:Creature\nPT:5/5"),
+      o,
+      "Battlefield",
+    );
+  g.enter(guard);
+  g.enter(threat);
+  p.life = 8;
+  threat.attacking = p;
+  assert.ok(block(g, p).has(threat));
+  guard.blocking = undefined;
+  threat.attacking = undefined;
+  threat.tapped = true;
+  assert.deepEqual(attack(g, p, o), []);
+  p.life = 20;
+  assert.deepEqual(attack(g, p, o), [guard]);
+});
+test("three blockers can take down one attacker without all dying", () => {
+  const g = new Game([deck, deck], new Map(), 12),
+    [p, o] = g.players;
+  const a = g.card(
+    compile("Name:Threat\nTypes:Creature\nPT:5/6"),
+    o,
+    "Battlefield",
+  );
+  g.enter(a);
+  a.attacking = p;
+  for (let i = 0; i < 3; i++) g.enter(g.card(scout, p, "Battlefield"));
+  assert.ok(block(g, p).has(a));
+  assert.equal(g.field.filter((c) => c.blocking === a).length, 3);
+});
+test("an attack assigned to a planeswalker reduces loyalty and deals no damage to its controller", () => {
+  const g = new Game([deck, deck], new Map(), 12),
+    [p, o] = g.players;
+  const walker = g.card(
+    compile("Name:Planner\nTypes:Planeswalker\nLoyalty:3"),
+    o,
+    "Battlefield",
+  );
+  const a = g.card(scout, p, "Battlefield");
+  g.enter(walker);
+  g.enter(a);
+  declare(g, attack(g, p, o), o);
+  damage(g, new Set());
+  assert.equal(o.life, 20);
+  assert.equal(walker.counters.LOYALTY, 1);
+});
+test("the opponent's end step cycles an uncastable card and keeps a playable spell", () => {
+  const g = new Game([deck, deck], new Map(), 12),
+    p = g.players[1];
+  for (const n of [7, 1])
+    p.Hand.push(
+      g.card(
+        compile(
+          "Name:Option" +
+            n +
+            "\nTypes:Creature\nPT:2/2\nManaCost:" +
+            n +
+            "\nK:Cycling:1",
+        ),
+        p,
+        "Hand",
+      ),
+    );
+  p.pool.C = 2;
+  cycleAtEnd(g, p);
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(p.Graveyard[0].def.mv, 7);
+});
+test("mode selection prefers removing an opposing threat over a bonus life point", () => {
+  const g = new Game([deck, deck], new Map(), 12),
+    [p, o] = g.players;
+  const card = g.card(
+    compile(
+      "Name:Choice\nTypes:Instant\nManaCost:0\nA:SP$ Charm | Choices$ Bonus,Answer\nSVar:Bonus:DB$ GainLife | LifeAmount$ 1\nSVar:Answer:DB$ Destroy | ValidTgts$ Creature",
+    ),
+    p,
+    "Hand",
+  );
+  const threat = g.card(scout, o, "Battlefield");
+  g.enter(threat);
+  p.Hand.push(card);
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  g.modeScore = (r, ctx) => modeValue(g, r, ctx);
+  assert.ok(g.play(card));
+  g.priority();
+  assert.equal(p.life, 20);
+  assert.ok(!g.field.includes(threat));
 });

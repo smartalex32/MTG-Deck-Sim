@@ -52,7 +52,11 @@ export function declare(g: Game, attackers: Card[], defender: Seat) {
   if (declared.length)
     g.emit("AttackersDeclared", { player: g.active, victim: defender });
   for (const c of declared) {
-    g.emit("Attacks", { card: c, player: g.active, victim: defender });
+    g.emit("Attacks", {
+      card: c,
+      player: g.active,
+      victim: c.walker ?? defender,
+    });
     if (c.has("Myriad"))
       for (const other of g.opponents(c.ctrl)) {
         if (other === defender) continue;
@@ -86,7 +90,8 @@ export function damage(g: Game, blocked: Set<Card>) {
         power -= n;
       }
       if (deals(a) && (!blocked.has(a) || a.has("Trample")))
-        hits.push([a, a.attacking, power]);
+        if (!a.walker || g.field.includes(a.walker))
+          hits.push([a, a.walker ?? a.attacking, power]);
     }
     g.damageBatch = new Map();
     for (const [source, target, n] of hits) g.hit(source, target, n, true);
@@ -112,6 +117,7 @@ export function endCombat(g: Game) {
     "Exile",
   );
   for (const c of g.field) {
+    c.walker = undefined;
     c.attacking = undefined;
     c.blocking = undefined;
   }

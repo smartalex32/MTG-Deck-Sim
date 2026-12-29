@@ -591,7 +591,9 @@ export class Game {
       const score = this.modeScore;
       if (score)
         options.sort((a, b) => score(b.rule, b.ctx) - score(a.rule, a.ctx));
-      item.modes = options.slice(0, n);
+      item.modes = options
+        .slice(0, n)
+        .sort((a, b) => r.choices.indexOf(a.rule) - r.choices.indexOf(b.rule));
     }
     for (let part: Rule | undefined = r; part; part = part.next) {
       if (!part.filters.ValidTgts) continue;

@@ -104,6 +104,7 @@ export class Card {
   x = 0;
   attached?: Card;
   attacking?: Seat;
+  walker?: Card;
   blocking?: Card;
   attacks = 0;
   expires?: string;

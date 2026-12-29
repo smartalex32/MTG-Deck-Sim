@@ -6,6 +6,8 @@ import { amount, condition } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
   afterAttack,
+  cycleAtEnd,
+  modeValue,
   attack,
   block,
   land,
@@ -28,6 +30,7 @@ export function play(
   if (checks) g.enableChecks();
   g.trace = trace;
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  g.modeScore = (r, ctx) => modeValue(g, r, ctx);
   g.respond = (item) => response(g, item);
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
@@ -159,6 +162,7 @@ export function play(
       if (living().length < 2) break;
       phase("End of Turn");
       if (g.monarch === p) g.draw(p);
+      for (const other of g.opponents(p)) cycleAtEnd(g, other);
       g.die(g.field.filter((c) => c.expires === "Sacrifice"));
       g.die(
         g.field.filter((c) => c.expires === "Exile"),
