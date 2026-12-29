@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { scriptIndex } from "./forge-scripts.mjs";
 import { Catalog, coverage } from "../src/sim/deck.ts";
 const [mode, folder] = process.argv.slice(2);
-if (!folder) throw Error("Expected coverage <directory with decks.json>");
+if (!folder)
+  throw Error(
+    "Expected coverage, play or combat and a directory with decks.json",
+  );
 const root = process.env.FORGE_TOOLS ?? ".tools";
 const scripts = join(root, "forge-scripts"),
   tokens = join(root, "forge-2.0.14/res/tokenscripts");
@@ -43,7 +46,10 @@ for (const d of decks) {
   }
 }
 if (mode === "coverage") console.log(JSON.stringify(coverage(decks)));
-else if (mode === "play") {
+else if (mode === "combat") {
+  const { compare } = await import("./script-combat.mjs");
+  compare(folder, decks, catalog, Number(process.argv[4] ?? 1));
+} else if (mode === "play") {
   const { play } = await import("../src/sim/play.ts");
   for (const id of ["r_1_1_goblin", "c_a_treasure_sac"]) catalog.get(id, true);
   const cardUse = process.env.CARD_USE ?? "forge";
@@ -159,4 +165,4 @@ else if (mode === "play") {
   console.error(
     JSON.stringify({ played, totals, msPerGame: elapsed / played, worst }),
   );
-} else throw Error("Expected coverage or play");
+} else throw Error("Expected coverage, combat or play");

@@ -3,7 +3,7 @@ import { summarize } from "./insights.ts";
 import { emptyPool } from "../game/mana.ts";
 import type { Deck } from "./deck.ts";
 import type { Script } from "./compile.ts";
-import { amount, condition, matches } from "./model.ts";
+import { type Card, amount, condition, matches } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
   chooseDefender,
@@ -54,6 +54,13 @@ export function play(
   trace?: (s: string) => void,
   checks = false,
   cardUse: Game["cardUse"] = "forge",
+  // Offline diagnostics only. Observers do not participate in decisions.
+  combat?: {
+    begin(g: Game): void;
+    declared(cards: readonly Card[]): void;
+    blocked(g: Game): void;
+    end(g: Game): void;
+  },
 ) {
   const g = new Game(decks, tokens, seed);
   g.cardUse = cardUse;
@@ -176,12 +183,14 @@ export function play(
         phase("BeginCombat");
         const o = chooseDefender(g, p);
         if (!o || p.lost) break;
+        combat?.begin(g);
         const send = attack(g, p, o);
-        declare(g, send, o);
+        declare(g, send, o, undefined, combat?.declared);
         if (g.field.some((c) => c.attacking)) {
           const blocked = new Set(
             g.opponents(p).flatMap((d) => [...block(g, d)]),
           );
+          combat?.blocked(g);
           for (const c of g.field)
             if (c.blocking)
               g.emit("Blocks", { card: c, player: c.ctrl, victim: c.blocking });
@@ -211,6 +220,7 @@ export function play(
             if (!x.lost) tricks(g, x);
           damage(g, blocked);
         }
+        combat?.end(g);
         endCombat(g);
         if (living().length < 2) break;
         phase("Main2");
