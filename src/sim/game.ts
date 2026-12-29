@@ -34,6 +34,7 @@ export interface Item extends Context {
   chapter?: boolean;
   cascade?: boolean;
   persist?: Card;
+  undying?: Card;
   upkeepSacrifices?: Card[];
   evoke?: boolean;
   offspring?: boolean;
@@ -1075,6 +1076,17 @@ export class Game {
           (!event.card || !matches(event.card, f.ValidSA, ctx, this))
         )
           return;
+        if (a.ValidSAonCard) {
+          const vsa = a.ValidSAonCard;
+          if (vsa.startsWith("Spell.ManaSpent ")) {
+            const m = vsa.match(/^Spell\.ManaSpent (GE|GT|LE|LT|EQ)(\d+)$/);
+            if (m && !compare(event.card?.manaSpent ?? 0, [m[1], +m[2]])) return;
+          } else if (
+            f.ValidSAonCard &&
+            (!event.card || !matches(event.card, f.ValidSAonCard, ctx, this))
+          )
+            return;
+        }
       }
       if (mode === "AbilityCast" && a.ValidSA) {
         const saOk = a.ValidSA.split(",").some((s) => {
@@ -1490,6 +1502,12 @@ export class Game {
       if (!matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this))
         return false;
       if (!condition(this, scope, r)) return false;
+      if (
+        r.filters.ValidAfterStack &&
+        !c.is("Land") &&
+        !matches(c, r.filters.ValidAfterStack, scope, this)
+      )
+        return false;
       return matches(c, r.filters.Affected, scope);
     };
     if (c.zone === "Graveyard")
@@ -1737,6 +1755,7 @@ export class Game {
       after.offspring = c.offspring;
       after.dashed = c.dashed;
       after.warped = c.warped;
+      after.converted = c.converted;
       after.kicked = c.kicked;
       after.mainCast = c.mainCast;
       after.manaSpent = c.manaSpent;
@@ -1748,7 +1767,7 @@ export class Game {
       after.tapped = tapped;
       after.attached = attach;
       after.enteredFrom = from;
-      if (entry?.transformed && after.def.transform) {
+      if ((entry?.transformed || after.converted) && after.def.transform) {
         after.front = after.def;
         after.def = after.def.transform;
         after.rules = after.def.rules;
@@ -1825,6 +1844,14 @@ export class Game {
       !c.token
     )
       this.pending.push({ host: c, me: c.ctrl, persist: after });
+    if (
+      from === "Battlefield" &&
+      after.zone === "Graveyard" &&
+      c.has("Undying") &&
+      !c.counters.P1P1 &&
+      !c.token
+    )
+      this.pending.push({ host: c, me: c.ctrl, undying: after });
     if (from === "Battlefield")
       for (const held of c.exiled)
         if (held.owner.Exile.includes(held)) this.move(held, "Battlefield");
@@ -2429,7 +2456,8 @@ export class Game {
       offspring = false,
       buyback = false,
       dashed = false,
-      warped = false;
+      warped = false,
+      converted = false;
     let q =
       spell && c.def.entwine
         ? quote(this, p, c, r, c.def.entwine, free)
@@ -2513,6 +2541,10 @@ export class Game {
       if (!q && spell && !free && c.def.dash && c.zone === "Hand") {
         q = quote(this, p, c, r, undefined, false, c.def.dash);
         dashed = !!q;
+      }
+      if (!q && spell && !free && c.def.moreThanMeets && c.zone !== "Graveyard") {
+        q = quote(this, p, c, r, undefined, false, c.def.moreThanMeets);
+        converted = !!q;
       }
       if (!q && spell && !free && c.def.evoke && c.zone !== "Graveyard") {
         q = quote(this, p, c, r, undefined, false, c.def.evoke);
@@ -2624,6 +2656,7 @@ export class Game {
       item.host.buyback = buyback;
       item.host.dashed = dashed;
       item.host.warped = warped;
+      item.host.converted = converted;
       item.host.mainCast =
         p === this.active && ["Main1", "Main2"].includes(this.phase);
       item.host.flashback =
@@ -2800,6 +2833,8 @@ export class Game {
       this.emit("Taps", { card: helper, player: p });
     }
     if (price.discardSelf) this.discard(c);
+    if (price.discardHand)
+      for (const hc of p.Hand.slice()) if (hc !== c) this.discard(hc);
     for (const x of q.exile) this.move(x, "Exile");
     for (const x of discard) this.discard(x);
     for (const x of q.returned)
@@ -2840,6 +2875,14 @@ export class Game {
         if (x.owner.Graveyard.includes(x)) {
           const next = this.move(x, "Battlefield");
           if (next) this.addCounter(next, "M1M1", 1, x.owner);
+        }
+        continue;
+      }
+      if (item.undying) {
+        const x = item.undying;
+        if (x.owner.Graveyard.includes(x)) {
+          const next = this.move(x, "Battlefield");
+          if (next) this.addCounter(next, "P1P1", 1, x.owner);
         }
         continue;
       }
@@ -3204,36 +3247,52 @@ export class Game {
       if (r.next) this.branch(ctx, r.next);
       return;
     }
-    if (r.unlessMana) {
-      const payer =
-        a.UnlessPayer === "TriggeredCardController"
-          ? event?.card?.ctrl
-          : a.UnlessPayer === "You"
-            ? me
-            : a.UnlessPayer === "Targeted" && ctx.target instanceof Seat
-              ? ctx.target
-              : a.UnlessPayer === "TriggeredActivator"
-                ? event?.player
-                : ctx.target instanceof Card
-                  ? ctx.target.ctrl
-                  : undefined;
-      if (payer) {
-        const payment =
-          r.nums.UnlessCost === undefined
-            ? r.unlessMana
-            : {
-                ...r.unlessMana,
-                price: {
-                  ...r.unlessMana.price,
-                  mana: { generic: Math.max(0, num("UnlessCost")), pips: [] },
-                },
-              };
-        const pay = quote(this, payer, host, payment);
+    if (r.unlessMana || r.unlessPrice) {
+      const payers = this.recipients(
+        ctx,
+        a.UnlessPayer ?? "TargetedController",
+      ).filter((x): x is Seat => x instanceof Seat && !x.lost);
+      const isSwitched = a.UnlessSwitched === "True";
+      const resolveSubs = a.UnlessResolveSubs;
+      const execSubsWhenPaid = !resolveSubs || resolveSubs === "WhenPaid";
+      const execSubsWhenNotPaid = !resolveSubs || resolveSubs === "WhenNotPaid";
+      const harmful = [
+        "Sacrifice",
+        "Discard",
+        "LoseLife",
+        "DealDamage",
+        "Destroy",
+        "Tap",
+        "Counter",
+        "Mill",
+      ].includes(op);
+      const costRule = r.unlessMana
+        ? r.nums.UnlessCost === undefined
+          ? r.unlessMana
+          : {
+              ...r.unlessMana,
+              price: {
+                ...r.unlessMana.price,
+                mana: { generic: Math.max(0, num("UnlessCost")), pips: [] },
+              },
+            }
+        : { ...r, price: r.unlessPrice! };
+      let paid = false;
+      for (const payer of payers) {
+        const wantsToPay =
+          payer === me ? (isSwitched ? true : harmful) : !isSwitched;
+        if (!wantsToPay) continue;
+        const pay = quote(this, payer, host, costRule);
         if (pay) {
           this.pay(payer, host, pay);
-          if (r.next) this.branch(ctx, r.next);
-          return;
+          paid = true;
+          break;
         }
+      }
+      runNext = (paid && execSubsWhenPaid) || (!paid && execSubsWhenNotPaid);
+      if (paid !== isSwitched) {
+        if (runNext && r.next) this.branch(ctx, r.next);
+        return;
       }
     }
     if (r.unlessExile) {
@@ -3247,11 +3306,16 @@ export class Game {
       for (const c of payment) this.move(c, "Exile");
       runNext = false;
     }
-    const targets = f.Defined
+    const baseTargets = f.Defined
       ? this.field.filter((c) => matches(c, f.Defined, ctx))
       : f.ValidTgts || a.Defined
         ? this.recipients(ctx, a.Defined)
         : [];
+    const targets = a.ThisDefinedAndTgts
+      ? [...this.recipients(ctx, a.ThisDefinedAndTgts), ...baseTargets].filter(
+          (x, i, arr) => arr.indexOf(x) === i,
+        )
+      : baseTargets;
     const players = targets.filter((x): x is Seat => x instanceof Seat);
     if (!players.length && !a.Defined && !f.ValidTgts) players.push(me);
     const cards =
@@ -3842,6 +3906,27 @@ export class Game {
           this.emit("RingTemptsYou", { player: p, card: pick });
         }
         break;
+      case "Incubate": {
+        const times = num("Times", 1),
+          amt = num("Amount", 1),
+          def = this.tokens.get("incubator_c_0_0_a_phyrexian");
+        if (def)
+          for (const p of players)
+            for (let i = 0; i < times; i++) {
+              const tok = this.card(def, p, "Battlefield");
+              tok.token = true;
+              this.enter(tok);
+              if (amt > 0) this.addCounter(tok, "P1P1", amt, me);
+              p.tokensCreatedThisTurn++;
+              this.emit("TokenCreated", {
+                card: tok,
+                player: p,
+                firstTime: p.tokensCreatedThisTurn === 1,
+              });
+              if (a.RememberTokens) (ctx.remembered ??= []).push(tok);
+            }
+        break;
+      }
       case "GainLife":
         for (const p of players) this.gain(p, num("LifeAmount"));
         break;

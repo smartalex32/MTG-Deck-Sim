@@ -109,6 +109,8 @@ export class Card {
   tempFlashback = false;
   warped = false;
   warpTurn?: number;
+  converted = false;
+  allCreatureTypes = false;
   earthbentBy?: Seat;
   enteredFrom?: Zone;
   manaFromTreasure = false;
@@ -243,7 +245,10 @@ export class Card {
   is(type: string) {
     return (
       this.types.includes(type) ||
-      !!(this.def.creatureTypes?.has(type) && this.has("Changeling"))
+      !!(
+        this.def.creatureTypes?.has(type) &&
+        (this.has("Changeling") || this.allCreatureTypes)
+      )
     );
   }
   has(keyword: string) {
@@ -396,6 +401,12 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       break;
     case "YourLifeTotal":
       n = me.life;
+      break;
+    case "YouDrewThisTurn":
+      n = me.drawsThisTurn;
+      break;
+    case "HasPropertyLostLifeThisTurn":
+      n = me.lifeLostThisTurn > 0 ? 1 : 0;
       break;
     case "LifeYouGainedThisTurn":
       n = me.gained;
@@ -947,7 +958,9 @@ export function amount(
                 ? b.players.flatMap((p) => p.Graveyard)
                 : a.zone === "Hand"
                   ? b.players.flatMap((p) => p.Hand)
-                  : b.field;
+                  : a.zone === "Exile"
+                    ? b.players.flatMap((p) => p.Exile)
+                    : b.field;
       const valid = cards.filter((c) => matches(c, a.filter, ctx, b));
       n =
         a.arg === "DifferentCardNames"
@@ -994,6 +1007,49 @@ export function amount(
       break;
     case "YourStartingLife":
       n = me.deck.commander ? 40 : 20;
+      break;
+    case "HighestValid": {
+      const zones = a.zone ? a.zone.split(",") : ["Battlefield"];
+      const pool = zones.flatMap((z) =>
+        z === "Battlefield"
+          ? b.field
+          : z === "Graveyard"
+            ? b.players.flatMap((p) => p.Graveyard)
+            : z === "Hand"
+              ? b.players.flatMap((p) => p.Hand)
+              : z === "Exile"
+                ? b.players.flatMap((p) => p.Exile)
+                : z === "Library"
+                  ? b.players.flatMap((p) => p.Library)
+                  : [],
+      );
+      const targets =
+        a.arg === "PlayerCountPlayers"
+          ? b.players.filter((p) => !p.lost)
+          : b.players.filter((p) => p !== me && !p.lost);
+      n = Math.max(
+        0,
+        ...targets.map(
+          (pl) =>
+            pool.filter((c) => matches(c, a.filter, { ...ctx, me: pl }, b))
+              .length,
+        ),
+      );
+      break;
+    }
+    case "HighestLifeTotal": {
+      const targets =
+        a.arg === "PlayerCountPlayers"
+          ? b.players.filter((p) => !p.lost)
+          : b.players.filter((p) => p !== me && !p.lost);
+      n = Math.max(0, ...targets.map((pl) => pl.life));
+      break;
+    }
+    case "YouDrewThisTurn":
+      n = me.drawsThisTurn;
+      break;
+    case "HasPropertyLostLifeThisTurn":
+      n = me.lifeLostThisTurn > 0 ? 1 : 0;
       break;
     case "LifeYouGainedThisTurn":
       n = me.gained;
@@ -1061,7 +1117,9 @@ export function amount(
       break;
     case "Amount":
       n =
-        a.arg === "TriggerCount" || a.arg === "TriggerObjectsAttackers"
+        a.arg === "DungeonsCompleted"
+          ? me.completed
+          : a.arg === "TriggerCount" || a.arg === "TriggerObjectsAttackers"
           ? (event?.changed?.length ?? event?.amount ?? 0)
           : a.arg === "Imprinted"
             ? host.imprinted.length
@@ -1549,6 +1607,7 @@ export function layers(b: Board) {
   const effects: Continuous[] = [];
   for (const c of b.field) {
     c.goadSource = undefined;
+    c.allCreatureTypes = false;
     c.ctrl = c.base;
     c.attackHint = false;
     c.cantAttack = false;
@@ -1683,6 +1742,7 @@ export function layers(b: Board) {
           : layer === 1
             ? l.AddType ||
               l.RemoveType ||
+              a.AddAllCreatureTypes ||
               a.RemoveCardTypes ||
               a.RemoveCreatureTypes ||
               a.RemoveLandTypes ||
@@ -1726,6 +1786,7 @@ export function layers(b: Board) {
             });
           if (l.RemoveType)
             types = types.filter((k) => !l.RemoveType.includes(k));
+          if (a.AddAllCreatureTypes === "True") c.allCreatureTypes = true;
           if (l.AddType) {
             const added: string[] = [];
             for (const t of l.AddType) {
@@ -1785,7 +1846,13 @@ export function layers(b: Board) {
           c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
         }
     if (layer === 1)
-      for (const c of b.field)
+      for (const c of b.field) {
+        if (
+          c.has("Living metal") &&
+          c.ctrl === b.active &&
+          !c.types.includes("Creature")
+        )
+          c.types = c.types.concat("Creature");
         for (const buff of c.buffs) {
           if (
             buff.removeCardTypes ||
@@ -1799,6 +1866,7 @@ export function layers(b: Board) {
             c.colors = buff.overwriteColors ? mask : c.colors | mask;
           }
         }
+      }
     if (layer === 0)
       for (const c of b.field)
         for (const buff of c.buffs)

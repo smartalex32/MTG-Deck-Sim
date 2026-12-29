@@ -2637,3 +2637,76 @@ test("Scry/RingTemptsYou triggers, CantTarget, KWChoice, AllValid GainControl, M
   g.priority();
   assert.equal(p.life, 45);
 });
+
+test("Undying, Living metal, More Than Meets the Eye, HighestValid, UnlessSwitched, SubCounter, and ThisDefinedAndTgts work", () => {
+  const { g, p, o, add } = setup();
+  // Undying returns with +1/+1 counter once, not twice
+  const und = add("Types:Creature\nPT:2/2\nK:Undying", p);
+  g.die([und]);
+  g.priority();
+  const rev = g.field.find((c) => c.def === und.def)!;
+  assert.ok(rev && rev.counters.P1P1 === 1);
+  g.die([rev]);
+  g.priority();
+  assert.ok(!g.field.some((c) => c.def === und.def));
+
+  // More Than Meets the Eye casts converted & Living metal animates on your turn
+  const bot = add(
+    "Types:Artifact Creature Robot\nManaCost:3 W\nPT:2/4\nK:More Than Meets the Eye:1 W\nAlternateMode:DoubleFaced\nALTERNATE\nName:Car\nTypes:Artifact Vehicle\nPT:3/4\nK:Living metal",
+    p,
+    "Hand",
+  );
+  p.pool.W = 2;
+  g.active = p;
+  assert.ok(g.play(bot));
+  g.priority();
+  const car = g.field.find((c) => c.def.name === "Car")!;
+  assert.ok(car && car.creature);
+  g.active = o;
+  g.state();
+  assert.equal(car.creature, false);
+  g.active = p;
+
+  // PlayerCountOpponents$HighestValid (Land Tax style)
+  add("Types:Basic Land Plains", o);
+  add("Types:Basic Land Plains", o);
+  const tax = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 5 | CheckSVar$ Y | SVarCompare$ GTX\nSVar:X:Count$Valid Land.YouCtrl\nSVar:Y:PlayerCountOpponents$HighestValid Land.YouCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(tax));
+  g.priority();
+  assert.equal(p.life, 45);
+
+  // UnlessSwitched + UnlessResolveSubs + SubCounter<N/Type/NICKNAME> + ThisDefinedAndTgts
+  const donor = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Pump | Cost$ SubCounter<2/P1P1/NICKNAME> | ValidTgts$ Creature.Other | ThisDefinedAndTgts$ Self | NumAtt$ +2 | NumDef$ +2",
+    p,
+  );
+  donor.counters.P1P1 = 2;
+  assert.ok(g.play(donor, donor.rules[0]));
+  g.priority();
+  assert.equal(donor.counters.P1P1, 0);
+  assert.equal(donor.power, 4);
+  assert.equal(car.power, 5);
+
+  // UnlessSwitched: pay 1 mana -> gain 3 life; can't pay -> skip
+  const opt = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 3 | UnlessCost$ 1 | UnlessPayer$ You | UnlessSwitched$ True",
+    p,
+    "Hand",
+  );
+  p.pool.C = 1;
+  assert.ok(g.play(opt));
+  g.priority();
+  assert.equal(p.life, 48);
+  const opt2 = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 3 | UnlessCost$ 1 | UnlessPayer$ You | UnlessSwitched$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(opt2));
+  g.priority();
+  assert.equal(p.life, 48);
+});
