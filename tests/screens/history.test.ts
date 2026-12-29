@@ -83,3 +83,40 @@ test("only problems that go with losing are reasons", () => {
   lost.games = 9;
   assert.equal(reasons(won, lost), null);
 });
+
+test("old browser history is a table result and comparisons require the same simulator", async t => {
+  const { runsOf, comparableRuns, saveRuns } = await import("../../src/screens/test/history.ts");
+  const old = {...run([11,20]), id:"old", mode:"duel" as const};
+  let data = JSON.stringify({example:[old]});
+  const previous = Object.getOwnPropertyDescriptor(globalThis,"localStorage");
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,value:{getItem:()=>data,setItem:(_key:string,value:string)=>{data=value;}}});
+  t.after(()=>{ if(previous) Object.defineProperty(globalThis,"localStorage",previous); else Reflect.deleteProperty(globalThis,"localStorage"); });
+  const [loaded] = runsOf("example");
+  assert.equal(loaded.engine,"table");
+  const next = {...old,id:"new",engine:"script" as const, partial:["Example"]};
+  assert.ok(!comparableRuns(loaded,next));
+  assert.ok(comparableRuns(loaded,{...next,engine:"table"}));
+  assert.ok(!comparableRuns(loaded,{...old,id:"pod",mode:"pod"}));
+  assert.ok(saveRuns("example",[next,loaded]));
+  assert.deepEqual(runsOf("example").map(r=>r.engine),["script","table"]);
+  assert.deepEqual(runsOf("example")[0].partial,["Example"]);
+});
+
+test("a fallback opponent gets a separate saved result and a separate average", async () => {
+  const {splitRuns} = await import("../../src/screens/test/history.ts");
+  const both = run([7,10],[2,10],[0,0]);
+  const [duel,table] = splitRuns({...both,id:"session",partial:["Example"],matches:both.matches.map((match,i)=>({...match,engine:i===0?"script":"table",fallback:i===1}))});
+  assert.notEqual(duel.id,table.id);
+  assert.equal(overall(duel).rate,0.7);
+  assert.equal(overall(table).rate,0.2);
+  assert.equal(table.matches[0].fallback,true);
+  assert.ok(table.separate && duel.separate);
+  assert.equal(table.partial,undefined);
+});
+
+test("only finished games contribute to the overall win rate", () => {
+  const sample = run([4,10],[0,4]);
+  const report = overall({...sample,matches:sample.matches.map(m=>({...m,result:{...m.result!,unfinished:4}}))});
+  assert.equal(report.games,6);
+  near(report.rate,4/6);
+});

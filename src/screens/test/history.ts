@@ -1,10 +1,15 @@
 // Finished matchup runs, kept per deck in this browser.
+import type { Simulator } from "./sim.ts";
 import { percent } from "../../format.ts";
 import { outcomeTotals, wilson, type MatchSummary, type Metric, type OutcomeTotals, type Problem } from "../../game/simulate.ts";
 
 export type Mode = "duel" | "pod";
-export interface Match { readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: MatchSummary | null }
+export interface Match { readonly engine?: Simulator; readonly fallback?: boolean; readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: MatchSummary | null }
 export interface Run {
+  /** Missing on runs made before the duel simulator was available. */
+  readonly engine?: Simulator;
+  readonly partial?: readonly string[];
+  readonly separate?: boolean;
   readonly id: string;
   readonly at: string;
   /** updatedAt of the deck that played. */
@@ -16,12 +21,32 @@ export interface Run {
   readonly matches: readonly Match[];
 }
 
+export const engineOf = (run: Run): Simulator => run.engine ?? "table";
+export const finished = (result: MatchSummary) => Math.max(0, result.games - (result.unfinished ?? 0));
+
+/** A failed opponent can switch simulators halfway through a list. Keep the
+ * two sets independent, including their averages and loss breakdowns. */
+export function splitRuns(run: Run): Run[] {
+  const played = run.matches.filter(match => match.result?.games);
+  const engines = new Set(played.map(m => m.engine ?? engineOf(run)));
+  return [...engines].map(engine => ({
+    ...run, id: run.id + "-" + engine, engine, separate: engines.size > 1,
+    partial: engine === "script" ? run.partial : undefined,
+    matches: played.filter(m => (m.engine ?? engineOf(run)) === engine),
+  }));
+}
+
+export function comparableRuns(run: Run, other: Run) {
+  return other.id !== run.id && other.mode === run.mode && engineOf(other) === engineOf(run) &&
+    other.matches.some(m => m.result && finished(m.result) && run.matches.some(n => n.result && finished(n.result) && matchKey(n) === matchKey(m)));
+}
+
 const KEY = "decklab.matchups.v1";
 const KEEP = 20;
 type Store = Record<string, readonly Run[]>;
 const read = (): Store => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Store; } catch { return {}; } };
 
-export const runsOf = (deckId: string): readonly Run[] => read()[deckId] ?? [];
+export const runsOf = (deckId: string): readonly Run[] => (read()[deckId] ?? []).map(run => ({ ...run, engine: engineOf(run) }));
 /** False when the browser could not keep them. */
 export function saveRuns(deckId: string, runs: readonly Run[]): boolean {
   const store = read();
@@ -40,7 +65,7 @@ export function rateOf(wins: number, games: number): Rate {
  * so a run that was stopped halfway still compares fairly with a full one.
  */
 export function overall(run: Run): Rate {
-  const played = run.matches.flatMap(({ result }) => (result?.games ? [{ wins: result.decks[0].wins, games: result.games }] : []));
+  const played = run.matches.flatMap(({ result }) => (result && finished(result) ? [{ wins: result.decks[0].wins, games: finished(result) }] : []));
   if (!played.length) return rateOf(0, 0);
   const mean = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const rate = mean(played.map(({ wins, games }) => wins / games));
@@ -57,13 +82,13 @@ export function overall(run: Run): Rate {
  * what a sound deck shows by chance.
  */
 export function takeaway(run: Run): string | null {
-  const played = run.matches.flatMap(({ result }) => (result?.games ? [result] : []));
-  const games = played.reduce((sum, result) => sum + result.games, 0);
+  const played = run.matches.flatMap(({ result }) => (result && finished(result) ? [result] : []));
+  const games = played.reduce((sum, result) => sum + finished(result), 0);
   if (games < 20) return null;
-  const share = (key: "manaScrew" | "colorScrew" | "flood") => played.reduce((sum, result) => sum + result.decks[0][key] * result.games, 0) / games;
+  const share = (key: "manaScrew" | "colorScrew" | "flood") => played.reduce((sum, result) => sum + result.decks[0][key] * finished(result), 0) / games;
   const [worst] = [
     { rate: share("manaScrew"), limit: 0.2, text: "Short on lands", fix: "More lands or cheap ramp should help." },
-    { rate: share("colorScrew"), limit: 0.2, text: "Missing a color", fix: "More lands of the right colors should help." },
+    { rate: engineOf(run) === "script" ? 0 : share("colorScrew"), limit: 0.2, text: "Missing a color", fix: "More lands of the right colors should help." },
     { rate: share("flood"), limit: 0.15, text: "Drew too many lands", fix: "Fewer lands or more card draw should help." },
   ].filter(({ rate, limit }) => rate >= limit).sort((a, b) => b.rate / b.limit - a.rate / a.limit);
   return worst ? `${worst.text} in ${percent(worst.rate)} of games. ${worst.fix}` : null;

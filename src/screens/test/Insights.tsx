@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { percent, plural } from "../../format.ts";
 import type { Metric, OutcomeTotals, Problem } from "../../game/simulate.ts";
 import type { DeckInfo } from "../shared/decks.ts";
-import { insights, reasons, type Run } from "./history.ts";
+import { engineOf, insights, reasons, type Run } from "./history.ts";
 
 const labels: Record<Problem, string> = {
   short: "Short on lands", flood: "Too many lands", color: "Missing a color",
@@ -33,7 +33,8 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
   const [selected, setSelected] = useState("mine");
   const decks = insights(run, deck);
   const current = decks.get(selected) ?? decks.get("mine");
-  const caveat = <p className="muted small">Bots don't understand every card, so a deck can look weaker than it is.</p>;
+  const script = engineOf(run) === "script";
+  const caveat = script ? null : <p className="muted small">The simulator can miss a play. A deck may look weaker than it is.</p>;
   if (!current) return caveat;
   const { won, lost, name } = current;
   const found = reasons(won, lost);
@@ -63,18 +64,18 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
               </li>;
             })}</ul>
             {found.also.length > 0 && <p className="small muted">No more common in losses than in wins: {found.also.map((key) => `${labels[key].toLowerCase()} (${shareText(lost.problems[key] / lost.games)} of losses)`).join(", ")}.</p>}
-            <p className="small">{shareText(lost.clear / lost.games)} of losses showed none of these. The other deck was probably just stronger.</p>
+            <p className="small">{shareText(lost.clear / lost.games)} of losses showed none of these problems.</p>
           </>}
         {cards.length > 0 && <div>
-          <h3>Cards the bots could not use</h3>
+          <h3>Cards the simulator could not use</h3>
           <p>{cards.map(({ card, count }) => `${card} (${plural(count, "game")})`).join(", ")}</p>
-          <p className="muted small">Bots had the mana two turns in a row but may have lacked a target. This excludes instants, cards with flash and legends already in play.</p>
+          <p className="muted small">The simulator had the mana two turns in a row but may have lacked a target. This excludes instants, cards with flash and legends already in play.</p>
         </div>}
         {caveat}
       </div>
       <table className="ts-table" aria-label={`Averages in wins and losses for ${name}`}>
         <thead><tr><th scope="col">Average</th><th scope="col">Wins ({won.games})</th><th scope="col">Losses ({lost.games})</th></tr></thead>
-        <tbody>{rows.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{average(won, key)}</td><td>{average(lost, key)}</td></tr>)}</tbody>
+        <tbody>{rows.filter(([key]) => !script || key !== "unspentMana").map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{average(won, key)}</td><td>{average(lost, key)}</td></tr>)}</tbody>
       </table>
     </section>
   );

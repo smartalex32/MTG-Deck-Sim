@@ -177,3 +177,10 @@
   .ts-versus .truncate { flex: 1; text-align: left; }
   .ts-results > .seg { max-width: 100%; overflow-x: auto; }
 }
+
+.ts-estimate { display: grid; gap: 6px; overflow-wrap: anywhere; }
+.ts-estimate .ts-more summary { display: flex; width: fit-content; }
+.ts-estimate .ts-more summary::before { flex: none; }
+.ts-estimate ul { columns: 220px 3; column-gap: 20px; }
+.ts-estimate li { break-inside: avoid; padding-block: 3px; }
+.ts-result-head .field, .ts-result-head select { min-width: 0; max-width: 100%; }

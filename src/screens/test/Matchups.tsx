@@ -3,13 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { Button, IconButton, Segmented, toast } from "../../ui/index.tsx";
 import { defaultOpponents, findDeck, kindOf, loadGameDeck, type DeckInfo, type DeckKind } from "../shared/decks.ts";
 import { DeckArt, DeckPicker } from "../shared/DeckPicker.tsx";
-import { runsOf, saveRuns, type Match, type Mode, type Run } from "./history.ts";
+import { runsOf, saveRuns, splitRuns, type Match, type Mode, type Run } from "./history.ts";
 import { Results } from "./Results.tsx";
 import { newSeed, simulate } from "./sim.ts";
 
 interface Prefs { readonly mode: Mode; readonly games: number; readonly opponents: Partial<Record<DeckKind, readonly string[]>> }
 const KEY = "decklab.gauntlet.v1";
-const FRESH: Prefs = { mode: "pod", games: 100, opponents: {} };
+const FRESH: Prefs = { mode: "duel", games: 100, opponents: {} };
 function readPrefs(): Prefs {
   try { return { ...FRESH, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return FRESH; }
 }
@@ -44,7 +44,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
   const setChosen = (ids: readonly string[]) => change({ opponents: { ...prefs.opponents, [kind]: ids } });
   const mode: Mode = kind === "commander" ? prefs.mode : "duel";
   const groups = chosen.length ? matchesOf(mode, chosen, deck) : [];
-  const total = live ? live.run.matches.length * live.run.games : groups.length * prefs.games;
+  const total = groups.length * prefs.games;
   const store = (next: readonly Run[]) => {
     setRuns(next);
     if (!saveRuns(deck.id, next)) toast("This result could not be saved in this browser.", { tone: "bad" });
@@ -54,6 +54,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
     const control = new AbortController();
     abort.current = control;
     let matches: Match[] = groups.map((group) => ({ opponents: group.map(({ id, name }) => ({ id, name })), result: null }));
+    let partial: readonly string[] | undefined;
     const run: Run = { id: crypto.randomUUID(), at: new Date().toISOString(), version: deck.updatedAt, mode, games: prefs.games, matches };
     setLive({ run, at: -1, done: 0 });
     // Lets Stop work while decks are still loading.
@@ -63,18 +64,20 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
       const mine = await Promise.race([loadGameDeck(deck.id), stopped]);
       for (const [index, group] of groups.entries()) {
         const others = await Promise.race([Promise.all(group.map((other) => loadGameDeck(other.id))), stopped]);
-        await simulate({ type: "match", decks: [mine, ...others], games: prefs.games, seed: newSeed(), options: { preset: kind === "commander" ? "ffa" : "duel" } }, ({ match, done }) => {
-          if (control.signal.aborted || !match) return;
-          matches = matches.map((item, at) => (at === index ? { ...item, result: match } : item));
-          setLive({ run: { ...run, matches }, at: index, done: index * prefs.games + done });
+        await simulate({ type: "match", decks: [mine, ...others], games: prefs.games, seed: newSeed(), options: { preset: kind === "commander" ? "ffa" : "duel" } }, ({ match, done, engine, partial: names, fallback }) => {
+          if (control.signal.aborted) return;
+          if (names) partial = names;
+          matches = matches.map((item, at) => at === index ? { ...item, engine, fallback, result: match ?? null } : item);
+          const visible = matches.filter(item => !item.result || item.engine === engine);
+          setLive({ run: { ...run, engine, matches: visible, partial: engine === "script" ? partial : undefined }, at: index, done: index * prefs.games + done });
         }, control.signal);
         if (control.signal.aborted) break;
       }
     } catch (error) {
       if (!control.signal.aborted) toast(error instanceof Error ? error.message : "The games could not be played.", { tone: "bad" });
     }
-    const played = matches.filter((match) => match.result?.games);
-    if (played.length) store([{ ...run, matches: played }, ...runsOf(deck.id)]);
+    const played = splitRuns({ ...run, matches, partial });
+    if (played.length) store([...played, ...runsOf(deck.id)]);
     setLive(null);
   };
 
@@ -99,13 +102,13 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
           </div>
           <span className="spacer" />
           {live
-            ? <><progress max={total} value={live.at < 0 ? undefined : live.done} aria-label="Games played" /><span className="muted small num ts-done" role="status">{live.at < 0 ? "Loading decks" : `${live.done.toLocaleString()} of ${total.toLocaleString()}`}</span><Button onClick={() => abort.current?.abort()}>Stop</Button></>
+            ? <><progress max={total} value={live.at < 0 ? undefined : live.done} aria-label="Games played" /><span className="muted small num ts-done" role="status">{live.at < 0 ? "Loading decks and simulator" : `${live.done.toLocaleString()} of ${total.toLocaleString()}`}</span><Button onClick={() => abort.current?.abort()}>Stop</Button></>
             : <Button variant="primary" size="lg" disabled={!groups.length} onClick={() => void go()}>{groups.length ? `Play ${total.toLocaleString()} games` : "Pick an opponent"}</Button>}
         </div>
         {mode === "pod" && chosen.length % POD > 0 && <p className="muted small ts-fill-note">Starter decks fill the empty seats.</p>}
       </section>
       <Results deck={deck} live={live} runs={runs} onRemove={(run) => { store(runs.filter((other) => other !== run)); toast("Result deleted", { action: { label: "Undo", run: () => store(runs) } }); }} />
-      {!runs.length && !live && <p className="muted small ts-caveat">Bots don't understand every card. Use the results to compare versions of your deck.</p>}
+      {!runs.length && !live && <p className="muted small ts-caveat">The simulator gives estimates. Use them to compare versions of your deck.</p>}
       {picking && <DeckPicker title="Choose opponents" multiple kind={kind} chosen={chosen.map((opponent) => opponent.id)} onPick={setChosen} onClose={() => setPicking(false)} />}
     </div>
   );
