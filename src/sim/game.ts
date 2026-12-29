@@ -480,7 +480,19 @@ export class Game {
         }
       }
     }
-    for (const host of observers)
+    // A run of identical token definitions often observes only land entries.
+    // Cache a failed type test for this event, never a controller or identity test.
+    let skipRules: Rule[] | undefined;
+    let doublers: Card[] | undefined;
+    const nonland = mode === "ChangesZone" && event.card && !event.card.is("Land");
+    for (const host of observers) {
+      if (host.rules === skipRules) continue;
+      if (nonland && host.token && host.rules.length === 1 &&
+          host.rules[0].op === "ChangesZone" && host.rules[0].filters.ValidCard?.every(
+            (group) => group.some((k) => k.key === "Land" && !k.not))) {
+        skipRules = host.rules;
+        continue;
+      }
       for (const r of host.rules) {
         if (
           r.kind !== "on" ||
@@ -680,7 +692,8 @@ export class Game {
           !a.ResolvedLimit &&
           host.zone === "Battlefield"
         )
-          for (const source of observers)
+          for (const source of (doublers ??= observers.filter((x) =>
+            x.rules.some((m) => m.op === "Panharmonicon"))))
             for (const mod of source.rules) {
               if (
                 mod.op !== "Panharmonicon" ||
@@ -717,6 +730,7 @@ export class Game {
                 this.pending.push({ ...ctx, rule: r.run, trigger: r });
             }
       }
+    }
   }
   // Only look at a library card when a continuous effect explicitly
   // grants permission for that top card. Never offer an entire library.
@@ -913,7 +927,8 @@ export class Game {
     );
     if (copy) this.effect(ctx, copy);
     for (const r of c.def.rules) {
-      if (r.level > c.level || !condition(this, ctx, r)) continue;
+      if ((r.kind !== "enter" && r.kind !== "replace") ||
+          r.level > c.level || !condition(this, ctx, r)) continue;
       if (r.kind === "replace" && r.op === "Moved" && r.run)
         this.effect(ctx, r.run);
       if (r.kind === "enter" && r.op !== "Clone") this.effect(ctx, r);
@@ -927,11 +942,13 @@ export class Game {
     c.enteredThisTurn = true;
     // Granted triggers can observe the very event that puts their host on
     // the battlefield. Recompute before taking the observer snapshot.
-    if (
-      this.field.some((x) => x.def.rules.some((r) => r.grants)) ||
-      this.effects.some((e) => e.r.grants)
-    )
-      layers(this);
+    const observesEntry = (r: Rule) =>
+      r.grants && (this.players.length === 2 || r.grants.some(
+        (grant) => grant.kind === "on" &&
+          (grant.op === "ChangesZone" || grant.op === "ChangesZoneAll"),
+      ));
+    if (this.field.some((x) => x.def.rules.some(observesEntry)) ||
+      this.effects.some((e) => observesEntry(e.r))) layers(this);
     if (c.def.chapters) this.lore(c);
     if (c.token || (from !== "Hand" && from !== "Stack")) this.seen(c);
     this.emit("ChangesZone", {

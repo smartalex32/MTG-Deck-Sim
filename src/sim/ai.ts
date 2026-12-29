@@ -633,6 +633,9 @@ export function response(g: Game, item: Item, priority?: Seat) {
               : item.me),
         )
       : [item.me, ...g.opponents(item.me)];
+  // Counter abilities are uncommon. Scan the battlefield once per window,
+  // not once per opponent, and preserve the battlefield-before-hand order.
+  let counters: Card[] | undefined;
   for (const p of order) {
     if (p === item.me) {
       if (
@@ -670,7 +673,8 @@ export function response(g: Game, item: Item, priority?: Seat) {
         )
           return true;
     }
-    for (const c of [...g.field, ...p.Hand]) {
+    counters ??= g.field.filter((c) => c.rules.some((r) => r.op === "Counter" && r.args.AB));
+    for (const c of counters.length ? counters.concat(p.Hand) : p.Hand) {
       if (c.ctrl !== p) continue;
       for (const r of c.rules)
         if (

@@ -188,10 +188,8 @@ export class Card {
     this.toughness = def.toughness;
   }
   is(type: string) {
-    return (
-      this.types.includes(type) ||
-      !!(this.def.creatureTypes?.has(type) && this.has("Changeling"))
-    );
+    return this.types.includes(type) ||
+      (this.keys.length > 0 && this.has("Changeling") && !!this.def.creatureTypes?.has(type));
   }
   has(keyword: string) {
     return this.keys.includes(keyword);
@@ -279,6 +277,9 @@ export function compare(n: number, [op, v]: [string, number] = ["GE", 1]) {
     default:
       return n === v;
   }
+}
+function ownOnly(filter?: Filter) {
+  return filter?.every((group) => group.some((k) => !k.not && k.key === "YouCtrl"));
 }
 export function matches(
   c: Card | Seat,
@@ -674,6 +675,21 @@ export function amount(
                 : a.zone === "Hand"
                   ? b.players.flatMap((p) => p.Hand)
                   : b.field;
+      // Simple counts dominate token and land triggers. Reject controllers
+      // before card types, and avoid materializing a list just to count it.
+      if (!a.arg || a.arg === "Amount") {
+        const own = ownOnly(a.filter);
+        const clause = a.filter?.length === 1 ? a.filter[0] : undefined;
+        const type = clause?.[0];
+        if (own && clause?.length === 2 && type && !type.not &&
+            (type.key === "Land" || type.key === "Artifact" || type.key === "Creature")) {
+          for (const c of cards) if (c.ctrl === me && c.is(type.key)) n++;
+        } else {
+          for (const c of cards)
+            if ((!own || c.ctrl === me) && matches(c, a.filter, ctx)) n++;
+        }
+        break;
+      }
       const valid = cards.filter((c) => matches(c, a.filter, ctx));
       n =
         a.arg === "DifferentCardNames"
@@ -993,8 +1009,11 @@ export function layers(b: Board) {
             ? (host.attached ?? null)
             : undefined;
       if (single === null || (single && !b.field.includes(single))) continue;
+      // Reject a different controller before checking types and keywords.
+      // Token waves can otherwise repeat every anthem check for every copy.
+      const own = ownOnly(f.Affected);
       for (const c of single ? [single] : b.field) {
-        if (!matches(c, f.Affected, ctx)) continue;
+        if ((own && c.ctrl !== ctx.me) || !matches(c, f.Affected, ctx)) continue;
 
         if (layer === 0) c.ctrl = ctx.me;
         if (layer === 1)
@@ -1064,8 +1083,10 @@ export function layers(b: Board) {
     if (r.op === "Continuous") continue;
     const ctx = { host, me: me ?? host.ctrl, remembered };
     if (!condition(b, ctx, r)) continue;
+    const filter = r.filters.ValidAttacker ?? r.filters.ValidCard;
+    const own = ownOnly(filter);
     for (const c of b.field) {
-      if (!matches(c, r.filters.ValidAttacker ?? r.filters.ValidCard, ctx))
+      if ((own && c.ctrl !== ctx.me) || !matches(c, filter, ctx))
         continue;
       if (r.op === "CantBlockBy")
         c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });

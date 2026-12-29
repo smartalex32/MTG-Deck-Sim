@@ -671,3 +671,58 @@ test("an available team pump can make an otherwise losing attack profitable", ()
   assert.equal(scout.power, 4);
   assert.deepEqual(attack(g, a, b), [scout]);
 });
+
+test("granted entry triggers still see their own host enter during a token wave", () => {
+  const { g, a, add } = pod();
+  add(
+    a,
+    compile(
+      "Name:Reward\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddTrigger$ Observe\nSVar:Observe:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 1",
+    ),
+  );
+  for (let i = 0; i < 4; i++) {
+    const token = g.card(bear, a, "Battlefield");
+    token.token = true;
+    g.enter(token);
+  }
+  g.priority();
+  assert.equal(a.life, 44);
+});
+
+test("a controller restriction applies only to its own alternatives in counts and layers", () => {
+  const { g, a, b, add } = pod();
+  const friendly = add(a), enemy = add(b);
+  const relic = add(b, compile("Name:Relic\nTypes:Artifact"));
+  const host = add(a, compile(
+    "Name:Banner\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl,Artifact | AddPower$ 2",
+  ));
+  g.priority();
+  assert.deepEqual([friendly.power, enemy.power, relic.power], [4, 2, 2]);
+  g.effect(
+    { me: a, host },
+    effect("GainLife | LifeAmount$ N\nSVar:N:Count$Valid Creature.YouCtrl,Artifact"),
+  );
+  assert.equal(a.life, 42);
+  g.effect(
+    { me: a, host },
+    effect("GainLife | LifeAmount$ N\nSVar:N:Count$Valid Creature.YouCtrl"),
+  );
+  assert.equal(a.life, 43);
+});
+
+test("copies ignore nonland entries but retain independent landfall triggers", () => {
+  const { g, a, b, add } = pod();
+  const observer = compile(
+    "Name:Watcher\nTypes:Creature\nPT:1/1\nT:Mode$ ChangesZone | ValidCard$ Land.YouCtrl | Destination$ Battlefield | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 1",
+  );
+  for (const p of [a, a, b]) {
+    const token = g.card(observer, p, "Battlefield");
+    token.token = true;
+    g.enter(token);
+  }
+  add(a);
+  assert.equal(g.pending.length, 0);
+  add(a, land);
+  g.priority();
+  assert.deepEqual([a.life, b.life], [42, 40]);
+});
