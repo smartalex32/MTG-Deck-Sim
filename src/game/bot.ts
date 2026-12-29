@@ -2,13 +2,14 @@
 // action at a time. It keeps no memory: what it already did is read from the view
 // (`resolved.done` and the log), so any host can call it at any moment.
 import type { CardFace } from "../cards/types.ts";
+import { counterName } from "./counter-names.ts";
 import { attackTargets, canBlock, cannotAttack, commanderKey, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat, protectedFrom } from "./combat.ts";
-import { FIGHT, fightDamage, abilityEffect, additionalCost, answerActions, cyclingCost, landcycling, effectActions, effectsNow, effectText, graveCards, kicker, parseEffects } from "./effects.ts";
+import { FIGHT, fightDamage, abilityEffect, additionalCost, answerActions, cyclingCost, landcycling, outlastCost, effectActions, effectsNow, effectText, graveCards, kicker, parseEffects } from "./effects.ts";
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, commanderFree, reserving, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, reductions, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
 import { BARGAIN, attackingFromHand, choicesFor, costOf, onArrival, sacrificeable, specialOf, specialText } from "./choices.ts";
-import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
+import { activationCost, commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresholdNotices } from "./engine.ts";
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
 import { activeHolds, battlefield, cardAt, defOf, faceOf, isProtected, landRules, permitFor, permitted } from "./table.ts";
 import type { TableCard } from "./table.ts";
@@ -483,6 +484,10 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
       const worth = (card: TableCard) => (lasting(card) ? cardWorth(view, card) * share : 0);
       return effect.all ? every(effect.what, worth) : one(effect.what, "foe", worth, lasting);
     }
+    case "populate": {
+      const token = toPopulate(view, seat);
+      return token ? { worth: cardWorth(view, token), target: null } : null;
+    }
     case "copy": {
       const pool = source.targets.length ? [chosen(effect.what)] : [...candidates(view, seat, effect.what, "own"), ...candidates(view, seat, effect.what, "foe")];
       const best = pool.filter((c): c is TableCard => !!c && !c.faceDown && !isType(view, c, "legendary")).sort((a, b) => cardWorth(view, b) - cardWorth(view, a))[0];
@@ -532,7 +537,14 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
     case "give": return { worth: -1, target: null };
     // Only worth it in the middle of a fight, which is not when the bot casts spells.
     case "blank": return null;
-    case "grant": return effect.on === "target" ? one(effect.what!, "own", () => 0.4, (card) => isType(view, card, "creature")) : { worth: 0.4, target: null };
+    case "grant": {
+      if (effect.keywords.includes("can't be blocked")) {
+        const ready = (c: TableCard) => view.phase === "main1" && cannotAttack(view, c) === null && !restrictions(view, c).unblockable && powerOf(view, c) > 0;
+        if (effect.on === "self") return origin && ready(origin) ? { worth: 1, target: null } : null;
+        return one(effect.what!, "own", (c) => powerOf(view, c), ready);
+      }
+      return effect.on === "target" ? one(effect.what!, "own", () => 0.4, (card) => isType(view, card, "creature")) : { worth: 0.4, target: null };
+    }
     case "mana": case "counterSpell": return null;
   }
 }
@@ -588,11 +600,26 @@ export function bestModes(view: GameView, seat: Seat, text: string, source: Sour
   return { worth: rated.reduce((sum, r) => sum + r.worth, 0), targets: rated.flatMap((r) => r.targets), modes: rated.map((r) => r.mode) };
 }
 
+/** Populate chooses a token on resolution. It never targets, even with shroud. */
+function toPopulate(view: GameView, seat: Seat) {
+  return view.players[seat].battlefield.map((id) => view.cards[id]).filter((c) => c.isToken && !c.faceDown && !c.phasedOut
+    && isType(view, c, "creature") && !isType(view, c, "legendary")).sort((a, b) => cardWorth(view, b) - cardWorth(view, a))[0];
+}
+
 /** Every effect becomes a fixed number of steps, so `resolved.done` always points at the next one. */
 function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (() => Action | null)[] {
   const me = view.players[seat];
   const hand = () => me.hand.map((id) => view.cards[id]);
   switch (effect.kind) {
+    case "give": return [() => {
+      const card = cardAt(view, source.cardId);
+      const to = livingOpponents(view, seat)[0];
+      return card?.zone === "battlefield" && to !== undefined ? { type: "giveControl", card: card.id, to } : null;
+    }];
+    case "populate": return [() => {
+      const token = toPopulate(view, seat);
+      return token ? { type: "copyCard", card: token.id, count: 1 } : null;
+    }];
     case "explore": {
       const target = effect.on === "target" ? aim(view, seat, effect, source)?.target : undefined;
       const explorers = me.battlefield.map((id) => view.cards[id]).filter((card) => !card.phasedOut && isType(view, card, "creature")
@@ -621,7 +648,18 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
     case "search": {
       const pick = () => {
         const options = (me.library ?? []).map((id) => view.cards[id]).filter((card) => matchesFilter(view, seat, card, effect.what, undefined, true));
-        return rankFinds(view, seat, options, effect.to === "graveyard").slice(0, effect.n).map((card) => card.id);
+        const ranked = rankFinds(view, seat, options, effect.to === "graveyard");
+        if (effect.pair) {
+          // Try both orders so a dual land does not use up the only match.
+          const types = ["plains", "island", "swamp", "mountain", "forest"];
+          for (const a of ranked) for (const b of ranked) {
+            if (a === b) continue;
+            if (effect.pair === "shared" ? types.some((t) => isType(view, a, t) && isType(view, b, t))
+              : isType(view, a, effect.pair[0]) && isType(view, b, effect.pair[1])) return [a.id, b.id];
+          }
+          return ranked.slice(0, 1).map((c) => c.id);
+        }
+        return ranked.slice(0, effect.n).map((card) => card.id);
       };
       const put = (cards: CardId[], to: "hand" | "battlefield" | "library" | "graveyard"): Action | null => (cards.length ? { type: "move", cards, to, ...(effect.tapped && to === "battlefield" && { tapped: true }) } : null);
       const first = effect.rest ? () => put(pick().slice(0, 1), effect.to) : () => (effect.to === "library" ? null : put(pick(), effect.to));
@@ -1047,12 +1085,29 @@ export function activation(view: GameView, seat: Seat, sources: readonly ManaSou
         if (host && payment(me, parseCost(equip[1]), sources)) offer({ type: "activate", card: id, text, targets: [{ kind: "card", id: host.id }] }, 2);
         return;
       }
+      const outlast = outlastCost(text);
+      if (outlast) {
+        if (!card.tapped && !isSick(view, card) && payment(me, parseCost(outlast), sources.filter((s) => s.card !== id))
+            && (view.phase === "main2" || !chooseAttacks(view, seat, skill).some((a) => a.card === id))) offer({ type: "activate", card: id, text }, 1);
+        return;
+      }
       const cost = text.match(/^([^:"]+): /)?.[1];
       if (!cost || /: add |activate only if/.test(info.lines[i]) || (view.resolved && view.resolved.cardId === id && view.resolved.text === text)) return;
       const loyalty = cost.match(/^\[?([+−-]?)(\d+)\]?$/);
       const parts = cost.split(", ");
       const fetches = /search your library/i.test(text);
-      const cheapParts = parts.every((part) => /^(?:\{[^}]+\})+$/.test(part) || (/^Sacrifice this /.test(part) && (fetches || card.isToken)) || (/^Pay 1 life$/.test(part) && fetches && me.life > 5));
+      const draw = /: draw (?:a|two) cards?\.$/.test(info.lines[i]);
+      const trade = draw && me.libraryCount > 2 && (me.handCount < 3 || sources.length >= 6);
+      const cheapParts = parts.every((part) => {
+        if (/^(?:\{[^}]+\})+$/.test(part)) return true;
+        if (/^Sacrifice this /.test(part)) return fetches || card.isToken || trade;
+        if (/^Pay 1 life$/.test(part)) return fetches && me.life > 5;
+        if (/^Remove (?:a|one) [a-z+\d/-]+ counter from this /i.test(part)) {
+          const remove = activationCost(text, faceOf(view, card).name, 0).counters;
+          return !!remove && (card.counters[counterName(remove.name)] ?? 0) >= remove.n && (remove.name !== "+1/+1" || (effectivePT(view, card)?.toughness ?? 0) > card.damage + 1);
+        }
+        return false;
+      });
       if (loyalty ? loyalty[1] !== "+" && Number(loyalty[2]) > (card.counters.Loyalty ?? 0) : !cheapParts) return;
       if (parts.includes("{T}") && (card.tapped || (isType(view, card, "creature") && card.sinceTurn >= view.turn && !hasKeyword(view, card, "haste")))) return;
       const value = bestModes(view, seat, abilityEffect(text, def), { cardId: id, def, targets: [] });

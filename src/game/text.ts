@@ -705,7 +705,7 @@ export function restrictions(table: Table, card: TableCard): Restrictions {
   return remember(derived(table)?.restrictions, card, () => {
     const info = infoOf(table, card);
     let ignoresDefender = info.lines.includes("~ can attack as though it didn't have defender.");
-    const out = { toughnessDamage: info.lines.includes("~ assigns combat damage equal to its toughness rather than its power."), cantAttack: info.cantAttack, cantBlock: info.cantBlock, staysTapped: info.text.includes("~ doesn't untap during your untap step"), unblockable: info.unblockable };
+    const out = { toughnessDamage: info.lines.includes("~ assigns combat damage equal to its toughness rather than its power."), cantAttack: info.cantAttack, cantBlock: info.cantBlock, staysTapped: info.text.includes("~ doesn't untap during your untap step"), unblockable: info.unblockable || !!card.gains?.includes("can't be blocked") };
     for (const { boost } of boostsOn(table, card)) {
       ignoresDefender ||= boost.ignoresDefender;
       out.toughnessDamage ||= boost.toughnessDamage;

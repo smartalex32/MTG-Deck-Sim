@@ -19,6 +19,7 @@ export type Effect =
   | { readonly kind: "damage"; readonly n: number; readonly what: CardFilter | null; readonly who: Who | null; readonly all: boolean }
   | { readonly untilLeaves?: boolean; readonly kind: "destroy" | "exile" | "bounce" | "tap" | "untap" | "steal"; readonly what: CardFilter; readonly all: boolean }
   | { readonly kind: "return"; readonly what: CardFilter; readonly any: boolean; readonly all: boolean; readonly upTo?: number; readonly to: "hand" | "battlefield"; readonly tapped: boolean }
+  | { readonly kind: "populate" }
   | { readonly kind: "copy"; readonly what: CardFilter; readonly n: number }
   | { readonly kind: "extraLand" }
   | { readonly kind: "exileTop"; readonly n: number; readonly untilNextTurn: boolean }
@@ -28,7 +29,7 @@ export type Effect =
   | { readonly kind: "pump"; readonly keywords?: readonly string[]; readonly power: number; readonly toughness: number; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
   | { readonly kind: "token"; readonly who?: "controller"; readonly n: number; readonly tapped: boolean; readonly token: TokenSpec }
   /** `rest`: where any card after the first goes, for Cultivate. */
-  | { readonly kind: "search"; readonly n: number; readonly phrase?: string; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library" | "graveyard"; readonly tapped: boolean; readonly rest: "hand" | null }
+  | { readonly kind: "search"; readonly pair?: "shared" | readonly [string, string]; readonly n: number; readonly phrase?: string; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library" | "graveyard"; readonly tapped: boolean; readonly rest: "hand" | null }
   | { readonly kind: "select"; readonly n: number; readonly take: number; readonly rest: "bottom" | "graveyard" }
   | { readonly kind: "scry" | "surveil"; readonly n: number }
   /** "transform": leaves and comes back with its other side up, as the last chapter of some Sagas does. */
@@ -149,6 +150,11 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
     const target = readTarget(m[1]);
     return target && { kind: "exile", ...target, untilLeaves: true };
   }
+  if (clause === "populate") return { kind: "populate" };
+  if ((m = clause.match(/^(~|target (?:[a-z-]+ )?creature(?: you control)?(?: with power \d+ or less)?) can't be blocked this turn$/))) {
+    const what = m[1] === "~" ? null : parseFilter(m[1]);
+    if (what || m[1] === "~") return { kind: "grant", keywords: ["can't be blocked"], on: what ? "target" : "self", what };
+  }
   if ((m = clause.match(COPY))) return { kind: "copy", what: parseFilter(m[2])!, n: readNumber(m[1], x) };
   if ((m = clause.match(/^(destroy|exile|tap|untap) (.+)$/))) {
     const target = readTarget(m[2]);
@@ -222,6 +228,11 @@ function readWhole(sentence: string, x: number, repeat: number, effects: readonl
 }
 
 function readSearch(sentence: string, x: number): Effect | null {
+  const pair = sentence.match(/^search your library for (?:up to two basic land cards that share a land type|an? (plains|island|swamp|mountain|forest) card and an? (plains|island|swamp|mountain|forest) card), put them onto the battlefield( tapped)?, then shuffle$/);
+  if (pair) return {
+    kind: "search", n: 2, pair: pair[1] ? [pair[1], pair[2]] : "shared",
+    what: parseFilter(pair[1] ? pair[1] + " or " + pair[2] : "basic land")!, to: "battlefield", tapped: !!pair[3], rest: null,
+  };
   const m = sentence.replace("mana value x or less", `mana value ${x} or less`).replace(/ with mana cost \{0\} or \{(\d)\}/, " with mana value $1 or less").match(SEARCH);
   if (!m) return null;
   const phrase = m[2] + "card" + (m[3] ? " with " + m[3] : "");
@@ -361,6 +372,8 @@ export function parseEffects(text: string, x = 0): ParsedText {
   return parsed;
 }
 
+export const outlastCost = (line: string): string | null => line.match(/^outlast ((?:\{(?:\d+|[wubrgc])\})+)$/i)?.[1] ?? null;
+
 /** Only plain cycling has a fixed draw. Typecycling searches instead. */
 export const cyclingCost = (line: string): string | null => line.match(/^cycling ((?:\{(?:\d+|[wubrgc])\})+)$/i)?.[1] ?? null;
 
@@ -373,6 +386,7 @@ export function landcycling(text: string) {
 /** The effect part of an ability: after the cost, or after the trigger condition. */
 export function abilityEffect(text: string, def?: CardDef): string {
   const plain = normalize(text, def?.faces.flatMap((face) => selfNames(face.name))).replace(/^[a-z][a-z' ]+ — (?=when|at the)/, "");
+  if (outlastCost(plain)) return "put a +1/+1 counter on ~.";
   const find = landcycling(plain);
   if (find) return `search your library for a ${find.type} card, reveal it, put it into your hand, then shuffle.`;
   if (cyclingCost(plain)) return "draw a card.";
@@ -596,6 +610,7 @@ export function effectActions(effect: Effect, ctx: EffectContext, source?: CardD
       return cards.length ? [{ type: "tap", cards, tapped: effect.kind === "tap" }] : [];
     }
     case "steal": return [{ type: "giveControl", card: cardsFor(effect.what, false, ctx)[0], to: ctx.seat }];
+    case "populate": return [];
     case "copy": return [{ type: "copyCard", card: cardsFor(effect.what, false, ctx)[0], count: effect.n }];
     case "return": {
       const options = ctx.table && graveCards(ctx.table, ctx.seat, effect);
@@ -657,6 +672,7 @@ export function effectLabel(effect: Effect): string {
     case "damage": return `${effect.n} damage${effect.all ? " to each" : ""}`;
     case "destroy": case "exile": case "bounce": case "tap": case "untap": return `${VERB[effect.kind]}${effect.all ? " all" : " target"}`;
     case "steal": return "Take control";
+    case "populate": return "Populate";
     case "copy": return "Create a token copy";
     case "return": return `Return from graveyard to ${effect.to}`;
     case "explore": return "Explore";
@@ -719,7 +735,7 @@ export function suggestedActions(def: CardDef, moment: "resolve" | Moment, ctx: 
   const { modes } = parseEffects(text, ctx.x);
   const player = ctx.player === undefined ? undefined : ctx.player === ctx.seat ? "you" : ctx.table?.players[ctx.player].name;
   const searches = modes.some((mode) => mode.unknown.some((part) => part.startsWith("search your library")));
-  const chips = modes.flatMap((mode) => [...mode.effects, ...mode.conditional]).filter((effect) => effect.kind !== "explore").map((effect): Suggestion => {
+  const chips = modes.flatMap((mode) => [...mode.effects, ...mode.conditional]).filter((effect) => effect.kind !== "explore" && effect.kind !== "populate").map((effect): Suggestion => {
     const actions = effectActions(effect, ctx, def);
     const open = openMarks(actions);
     const either = effect.kind === "damage" && !effect.all && effect.what && effect.who;
@@ -863,7 +879,7 @@ function certain(effect: Effect, ctx: EffectContext, text: string, source: Table
     case "copy": return !!chosen && !chosen.faceDown;
     case "return": return effect.all || !!chosen;
     case "discard": return effect.who !== "you";
-    case "explore": case "search": case "select": case "scry": case "surveil": case "proliferate": return false;
+    case "populate": case "explore": case "search": case "select": case "scry": case "surveil": case "proliferate": return false;
     case "destroy": return hit(effect).every((id) => !table.cards[id].counters.Shield && (effect.all || !hasKeyword(table, table.cards[id], "indestructible")));
     case "damage":
       return !(source && (effect.what && !(effect.who && target?.kind === "seat") ? ["deathtouch", "lifelink", "infect", "wither"] : ["infect"]).some((keyword) => hasKeyword(table, source, keyword)))

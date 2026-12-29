@@ -14,7 +14,7 @@ import { BARGAIN, attackingFromHand, beginsWith, castsFree, choicesFor, costOf, 
 import { activeHolds, battlefield, faceOf, handSize, isProtected, permitFor, PROTECTION, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
 import type { Reminder } from "./text.ts";
-import { FIGHT, answerActions, certainActions, cyclingCost, landcycling, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
+import { FIGHT, answerActions, certainActions, cyclingCost, landcycling, outlastCost, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
 import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, measure, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, startingCounters, stepKey, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
@@ -761,6 +761,8 @@ const KEYWORD_COST = /^(equip|fortify|reconfigure|(?:[a-z]+ )?[a-z]*cycling|tran
 
 export function activationCost(text: string, name: string, x: number): ActivationCost {
   const none = { mana: "", tap: false, leavesTo: null, life: 0, loyalty: null, counters: null, sacrifice: null };
+  const outlast = outlastCost(text);
+  if (outlast) return { ...none, mana: outlast, tap: true };
   const keyword = text.match(KEYWORD_COST);
   if (keyword) return { ...none, mana: keyword[2], leavesTo: /cycling$|^transmute/i.test(keyword[1]) ? "graveyard" : /^(?:embalm|eternalize|scavenge|encore)/i.test(keyword[1]) ? "exile" : null };
   const cost = text.replace(/^[A-Z][A-Za-z' ]* — /, "").match(/^([^:"]+):/)?.[1];
@@ -1086,7 +1088,7 @@ function arrive(state: GameState, card: GameCard | null): boolean {
   return true;
 }
 
-const KEYWORD_NAMES = new Set(["flying", "first strike", "double strike", "deathtouch", "lifelink", "haste", "hexproof", "indestructible", "menace", "reach", "trample", "vigilance"]);
+const KEYWORD_NAMES = new Set(["can't be blocked", "flying", "first strike", "double strike", "deathtouch", "lifelink", "haste", "hexproof", "indestructible", "menace", "reach", "trample", "vigilance"]);
 
 /** Who plays this card: whoever may act for its player, or the one who got permission. */
 const player = (state: GameState, seat: Seat, card: GameCard): Seat => (!permitFor(state, seat, card) && mayActFor(state, seat, card.controller) ? card.controller : seat);
@@ -1569,6 +1571,7 @@ const HANDLERS: Handlers = {
     const card = visibleCard(state, ctx.seat, action.card);
     if (card.zone === "stack" || card.zone === "library") refuse("That card cannot be used from there");
     if (!action.text) refuse("Choose an ability first");
+    if (outlastCost(action.text) && !action.free && (card.zone !== "battlefield" || !activeSeats(state).includes(card.controller) || state.stack.length || !["main1", "main2"].includes(state.phase))) refuse("Outlast needs your main phase and an empty stack");
     if ((cyclingCost(action.text) || landcycling(action.text)) && card.zone !== "hand") refuse("Cycle a card from your hand");
     if (!action.free) requireNoSplitSecond(state);
     const who = mayActFor(state, ctx.seat, card.controller) ? card.controller : ctx.seat;
@@ -1803,6 +1806,7 @@ const HANDLERS: Handlers = {
     const found = cards.map((id) => onBattlefield(visibleCard(ctx.state, ctx.seat, id)));
     if (!keywords.every((keyword) => KEYWORD_NAMES.has(keyword.toLowerCase()))) refuse("That is not a keyword");
     for (const card of found) card.gains = [...new Set([...(card.gains ?? []), ...keywords.map((keyword) => keyword.toLowerCase())])];
+    if (keywords.length === 1 && keywords[0] === "can't be blocked") return say(ctx, `${listNames(ctx.state, cards)} can't be blocked this turn`);
     say(ctx, `${listNames(ctx.state, cards)} ${found.length === 1 ? "gains" : "gain"} ${keywords.join(" and ")} until end of turn`);
   },
   attach(ctx, { card: id, to }) {
