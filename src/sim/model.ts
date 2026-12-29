@@ -605,7 +605,7 @@ export function amount(
     case "Amount":
       n =
         a.arg === "TriggerCount"
-          ? (event?.amount ?? 0)
+          ? (event?.changed?.length ?? event?.amount ?? 0)
           : a.arg === "PlayerCountOpponents"
             ? b.players.filter((p) => p !== me && !p.lost).length
             : (ctx.remembered?.length ?? 0);

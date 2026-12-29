@@ -1140,7 +1140,7 @@ export class Game {
       if (c.has("Cascade"))
         this.pending.push({ host: item.host, me: p, cascade: true });
       p.castThisTurn.push(item.host);
-      p.stats.cast.push([p.stats.t, c.def.name]);
+      p.stats.cast.push([p.stats.t, c.def.printedName ?? c.def.name]);
     } else {
       c.used.add(r!);
       if (!this.activated.has(r!)) this.activated.set(r!, new Set());

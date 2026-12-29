@@ -111,7 +111,7 @@ else if (mode === "play") {
       JSON.stringify(
         [...counts]
           .map(([c, n]) => ({
-            name: c.name,
+            name: c.printedName ?? c.name,
             encounters: n,
             missing: c.missing,
           }))

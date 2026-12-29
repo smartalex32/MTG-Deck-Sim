@@ -86,6 +86,7 @@ export interface Rule {
 export interface Script {
   creatureTypes?: Set<string>;
   removedFromAI: boolean;
+  printedName?: string;
   name: string;
   landFace?: Script;
   otherFace?: Script;

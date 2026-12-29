@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "../../src/sim/compile.ts";
+import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
 import { damage, declare, endCombat } from "../../src/sim/combat.ts";
 import { quote } from "../../src/sim/mana.ts";
@@ -1341,4 +1342,32 @@ test("a countering effect can exile its spell without killing an ability host", 
   g.priority();
   assert.equal(o.Exile.length, 1);
   assert.equal(o.Graveyard.length, 0);
+});
+
+test("batch amounts include all matching changes and exclude unrelated types", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Enchantment\nT:Mode$ ChangesZoneAll | Origin$ Battlefield | ValidCards$ Creature | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ Y\nSVar:Y:TriggerCount$Amount",
+  );
+  g.die([add(creature), add("Types:Artifact"), add(creature)]);
+  g.priority();
+  assert.equal(p.life, 42);
+});
+
+test("cast records use the supplied variant while rules keep the canonical name", () => {
+  const { g, p } = setup();
+  const catalog = new Catalog(
+    () =>
+      "Name:Original\nTypes:Creature\nPT:1/1\nManaCost:0\nVariant:Set:FlavorName:Alias",
+  );
+  const def = catalog.get("Alias");
+  const c = g.card(def, p, "Hand");
+  p.Hand.push(c);
+  assert.ok(g.play(c));
+  assert.equal(def.name, "Original");
+  assert.equal(p.stats.cast[0][1], "Alias");
+  assert.equal(
+    coverage([{ ...deck, main: [def] }]).decks[0].cards[0].name,
+    "Alias",
+  );
 });

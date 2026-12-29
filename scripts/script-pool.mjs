@@ -311,5 +311,5 @@ else if (mode === "audit") {
   if (crashes || limits / count >= 0.001) process.exitCode = 1;
 } else
   throw Error(
-    "Expected rank, audit <before.json> [seed] or stress [games] [seed]",
+    "Expected rank, priority [snapshot], audit <before.json> [seed] or stress [games] [seed]",
   );

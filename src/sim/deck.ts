@@ -32,6 +32,9 @@ export class Catalog {
     const raw = this.load(name, token);
     c = compile(raw ?? "");
     if (!raw) c.name = name;
+    // Keep canonical names for in-game comparisons (e.g. Partner with),
+    // but let callers join cast and coverage records to the supplied list.
+    else if (!token && c.name !== name) c.printedName = name;
     if (this.creatureTypes?.size && c.keywords.includes("Changeling")) {
       c.creatureTypes = this.creatureTypes;
       c.missing = c.missing.filter((m) => m !== "kw Changeling");
@@ -76,7 +79,7 @@ export function coverage(decks: Deck[]) {
           : "none";
       totals[status]++;
       for (const m of c.missing) count.set(m, (count.get(m) ?? 0) + 1);
-      return { name: c.name, status, missing: c.missing };
+      return { name: c.printedName ?? c.name, status, missing: c.missing };
     });
     return { name: d.name, cards };
   });
