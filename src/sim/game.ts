@@ -62,6 +62,7 @@ export class Game {
   stack: Item[] = [];
   pending: Item[] = [];
   delayed: Item[] = [];
+  phasedOut: Card[] = [];
   effects: Continuous[] = [];
   damageBatch?: Map<Card | Seat, Map<Card, number>>;
   modeScore?: (r: Rule, ctx: Context) => number;
@@ -148,7 +149,13 @@ export class Game {
           if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
         return false;
       };
-      for (const c of this.field)
+      for (const c of this.phasedOut.slice())
+        if (c.ctrl === this.active) {
+          this.phasedOut.splice(this.phasedOut.indexOf(c), 1);
+          this.field.push(c);
+        }
+      for (const c of this.field) {
+        c.chosenTurn.clear();
         if (c.ctrl === this.active && c.tapped) {
           if (cantUntap(c)) c.skipUntap = true;
           else if (!c.skipUntap && (c.counters.STUN ?? 0) > 0) {
@@ -156,6 +163,7 @@ export class Game {
             c.skipUntap = true;
           }
         }
+      }
     }
     for (const c of this.field) {
       if (step === "start") c.usedCount.clear();
@@ -265,6 +273,7 @@ export class Game {
           for (const c of p[zone]) check(c, zone, p);
       }
       for (const c of this.field) check(c, "Battlefield");
+      for (const c of this.phasedOut) check(c, "Battlefield");
       for (const item of this.stack) if (item.spell) check(item.host, "Stack");
       for (const id of original.keys())
         if (!seen.has(id)) throw Error("lost physical card " + id);
@@ -1519,7 +1528,7 @@ export class Game {
               : "life";
           }
         }
-      const legends = new Map<Seat, Set<Script>>(),
+      const legends = new Map<Seat, Set<string>>(),
         dead: Card[] = [];
       for (const c of this.field) {
         if (
@@ -1550,8 +1559,8 @@ export class Game {
         if (!c.is("Legendary")) continue;
         if (!legends.has(c.ctrl)) legends.set(c.ctrl, new Set());
         const seen = legends.get(c.ctrl)!;
-        if (seen.has(c.def)) dead.push(c);
-        seen.add(c.def);
+        if (seen.has(c.def.name)) dead.push(c);
+        seen.add(c.def.name);
       }
       if (!dead.length) return;
       this.die(dead);
@@ -1560,20 +1569,28 @@ export class Game {
   stackTargets(r: Rule) {
     const types = r.lists.TargetType ?? ["Spell"];
     return this.stack
-      .filter((i) =>
-        types.includes(
+      .filter((i) => {
+        if (types.includes("SpellAbility")) return true;
+        if (types.includes("SpellAbility.singleTarget")) {
+          let total = 0;
+          for (const [, grp] of i.announced ?? []) total += grp.length;
+          return total === 1;
+        }
+        return types.includes(
           i.spell
             ? "Spell"
             : i.rule?.args.AB && !i.trigger
               ? "Activated"
               : "Triggered",
-        ),
-      )
+        );
+      })
       .reverse();
   }
   legal(ctx: Context, r: Rule) {
     const options: (Card | Seat)[] =
-      r.op === "Counter" || r.op === "CopySpellAbility"
+      r.op === "Counter" ||
+      r.op === "CopySpellAbility" ||
+      r.op === "ChangeTargets"
         ? this.stackTargets(r).map((i) => i.host)
         : r.args.TgtZone === "Stack,Battlefield"
           ? [
@@ -1583,10 +1600,17 @@ export class Game {
           : r.args.Origin === "Graveyard" || r.args.TgtZone === "Graveyard"
             ? this.players.flatMap((p) => p.Graveyard)
             : [...this.field, ...this.players.filter((p) => !p.lost)];
+    const reqCtrls = r.args.TargetsWithDefinedController
+      ? this.recipients(ctx, r.args.TargetsWithDefinedController).filter(
+          (x): x is Seat => x instanceof Seat,
+        )
+      : undefined;
     return options.filter(
       (t) =>
+        (!reqCtrls || (t instanceof Card && reqCtrls.includes(t.ctrl))) &&
         matches(t, r.filters.ValidTgts, ctx) &&
         (r.op === "Counter" ||
+          r.op === "ChangeTargets" ||
           ((!(t instanceof Seat) ||
             (!t.shroud &&
               !t.protEverything &&
@@ -1604,6 +1628,13 @@ export class Game {
     if (r.op === "Charm") {
       const options: { rule: Rule; ctx: Context }[] = [];
       for (const choice of r.choices) {
+        if (
+          (r.args.ChoiceRestriction === "ThisTurn" &&
+            item.host.chosenTurn.has(choice)) ||
+          (r.args.ChoiceRestriction === "ThisGame" &&
+            item.host.chosenGame.has(choice))
+        )
+          continue;
         const sub: Item = {
           host: item.host,
           me: item.me,
@@ -1645,7 +1676,7 @@ export class Game {
       }
       if (picked.length < min) return false;
       (item.announced ??= new Map()).set(part, picked);
-      if (part.op === "Counter") {
+      if (part.op === "Counter" || part.op === "ChangeTargets") {
         const entry = this.stackTargets(part).find((i) => i.host === picked[0]);
         if (entry) (item.countered ??= new Map()).set(part, entry);
       }
@@ -2022,7 +2053,8 @@ export class Game {
       item.host.mainCast =
         p === this.active && ["Main1", "Main2"].includes(this.phase);
       item.host.flashback =
-        !effectCaster && c.zone === "Graveyard" && !!c.def.flashback;
+        (!effectCaster && c.zone === "Graveyard" && !!c.def.flashback) ||
+        grant?.r.args.ReplaceGraveyard === "Exile";
       item.host.manaSpent = q.manaSpent;
       item.host.uncounterable = uncounterable;
       for (const { host, trigger } of spent)
@@ -2281,7 +2313,17 @@ export class Game {
           };
           const q =
             n <= 4
-              ? quote(this, item.me, host, undefined, undefined, false, scaled)
+              ? quote(
+                  this,
+                  item.me,
+                  host,
+                  undefined,
+                  undefined,
+                  false,
+                  scaled,
+                  undefined,
+                  true,
+                )
               : undefined;
           if (q) this.pay(item.me, host, q);
           else this.sacrifice([host]);
@@ -2601,6 +2643,8 @@ export class Game {
           if (!this.play(c, undefined, a.WithoutManaCost === "True", me))
             continue;
           left--;
+          if (a.ReplaceGraveyard === "Exile" && this.stack.length)
+            this.stack.at(-1)!.host.flashback = true;
           if (a.ForgetRemembered)
             ctx.remembered = ctx.remembered?.filter((x) => x !== c);
           if (a.RememberPlayed) ctx.remembered = [this.stack.at(-1)!.host];
@@ -2608,16 +2652,22 @@ export class Game {
         break;
       }
       case "GenericChoice": {
-        const valid = r.choices.filter((x) => condition(this, ctx, x));
+        const valid = r.choices.filter(
+          (x) =>
+            condition(this, ctx, x) &&
+            !(a.ChoiceRestriction === "ThisTurn" && host.chosenTurn.has(x)) &&
+            !(a.ChoiceRestriction === "ThisGame" && host.chosenGame.has(x)),
+        );
         const chooser = players[0] ?? me;
         const score = (rule: Rule) => this.modeScore?.(rule, ctx) ?? 0;
-        if (valid.length)
-          this.branch(
-            ctx,
-            valid.sort(
-              (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
-            )[0],
-          );
+        if (valid.length) {
+          const picked = valid.sort(
+            (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
+          )[0];
+          if (a.ChoiceRestriction === "ThisTurn") host.chosenTurn.add(picked);
+          if (a.ChoiceRestriction === "ThisGame") host.chosenGame.add(picked);
+          this.branch(ctx, picked);
+        }
         break;
       }
       case "Branch": {
@@ -2679,7 +2729,9 @@ export class Game {
           l.AddTypes ||
           l.AddKeywords ||
           a.Colors ||
-          a.OverwriteColors;
+          a.SetColor ||
+          a.OverwriteColors ||
+          a.NewName;
         if (modify) {
           let types = source.def.types;
           if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
@@ -2693,13 +2745,17 @@ export class Game {
             ? source.def.keywords.concat(l.AddKeywords)
             : source.def.keywords;
           let colors = source.def.colors;
-          if (a.Colors || a.OverwriteColors === "True") {
+          if (a.SetColor) {
+            const m = parseColorMask(a.SetColor);
+            colors = (m & 31) | (m & 128 ? host.chosenColor : 0);
+          } else if (a.Colors || a.OverwriteColors === "True") {
             const m = a.Colors ? parseColorMask(a.Colors) : 0;
             const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
             colors = a.OverwriteColors === "True" ? resolved : colors | resolved;
           }
           host.def = {
             ...source.def,
+            name: a.NewName ?? source.def.name,
             types,
             keywords,
             colors,
@@ -2914,9 +2970,10 @@ export class Game {
         break;
       case "Animate":
       case "AnimateAll": {
-        const colorMask = a.Colors
+        const colorSpec = a.SetColor ?? a.Colors;
+        const colorMask = colorSpec
           ? (() => {
-              const m = parseColorMask(a.Colors);
+              const m = parseColorMask(colorSpec);
               return m < 0
                 ? undefined
                 : (m & 31) | (m & 128 ? host.chosenColor : 0);
@@ -2935,8 +2992,9 @@ export class Game {
             removeCardTypes: a.RemoveCardTypes === "True",
             removeCreatureTypes: a.RemoveCreatureTypes === "True",
             removeLandTypes: a.RemoveLandTypes === "True",
+            removeAllAbilities: a.RemoveAllAbilities === "True",
             colorMask,
-            overwriteColors: a.OverwriteColors === "True",
+            overwriteColors: a.OverwriteColors === "True" || !!a.SetColor,
             expires: this.expiry(ctx, a.Duration),
           });
         }
@@ -2971,14 +3029,28 @@ export class Game {
                   : []),
               ]
             : targets;
-        for (const t of victims)
-          this.hit(
-            a.DamageSource === "TriggeredCard" && event?.card
-              ? event.card
-              : host,
-            t,
-            num("NumDmg"),
-          );
+        const dmgSource =
+          a.DamageSource === "TriggeredCard" && event?.card
+            ? event.card
+            : host;
+        if (a.DividedAsYouChoose && victims.length) {
+          let remaining = Math.max(0, num("DividedAsYouChoose"));
+          const list = victims.slice(0, remaining);
+          for (let i = 0; i < list.length && remaining > 0; i++) {
+            const t = list[i],
+              reserve = list.length - i - 1;
+            const want =
+              i === list.length - 1
+                ? remaining
+                : t instanceof Card && t.creature
+                  ? Math.max(1, Math.min(remaining - reserve, t.toughness - t.damage))
+                  : 1;
+            this.hit(dmgSource, t, want);
+            remaining -= want;
+          }
+        } else {
+          for (const t of victims) this.hit(dmgSource, t, num("NumDmg"));
+        }
         break;
       }
       case "Fight": {
@@ -3006,6 +3078,7 @@ export class Game {
             this.field.includes(c) && this.destroy(c, a.NoRegen === "True"),
         );
         for (const c of dying) this.recordRemoval(me, c);
+        if (a.RememberDestroyed) ctx.remembered = dying.slice();
         this.die(dying);
         break;
       }
@@ -3109,6 +3182,139 @@ export class Game {
             if (n > 0 && (!a.CounterType || key === a.CounterType))
               this.addCounter(c, key, n * (num("Multiplier", 2) - 1), me);
         break;
+      case "TapOrUntap":
+        for (const c of chosen) {
+          if (!this.field.includes(c)) continue;
+          if (c.ctrl === me && c.tapped) {
+            if ((c.counters.STUN ?? 0) > 0) c.counters.STUN--;
+            else c.tapped = false;
+          } else if (c.ctrl !== me && !c.tapped) {
+            c.tapped = true;
+            this.emit("Taps", { card: c, player: c.ctrl });
+          }
+        }
+        break;
+      case "RemoveCounter": {
+        const amt = a.CounterNum === "All" ? Infinity : num("CounterNum");
+        for (const c of chosen) {
+          if (a.CounterType === "All") {
+            for (const k of Object.keys(c.counters))
+              if (c.counters[k] > 0)
+                c.counters[k] = Math.max(0, c.counters[k] - amt);
+          } else if (a.CounterType === "Any") {
+            const keys = Object.keys(c.counters).filter((k) => c.counters[k] > 0);
+            const pick =
+              keys.find((k) =>
+                c.ctrl === me
+                  ? ["M1M1", "STUN", "AGE", "FINALITY"].includes(k)
+                  : ["P1P1", "LOYALTY", "SHIELD", "Indestructible"].includes(k),
+              ) ?? keys[0];
+            if (pick) c.counters[pick] = Math.max(0, c.counters[pick] - amt);
+          } else if (a.CounterType && (c.counters[a.CounterType] ?? 0) > 0) {
+            c.counters[a.CounterType] = Math.max(
+              0,
+              c.counters[a.CounterType] - amt,
+            );
+          }
+        }
+        break;
+      }
+      case "Phases": {
+        const list = f.AllValid
+          ? this.field.filter((c) => matches(c, f.AllValid, ctx))
+          : chosen;
+        if (a.PhaseInOrOut === "True") {
+          for (const c of list) {
+            const i = this.phasedOut.indexOf(c);
+            if (i >= 0) {
+              this.phasedOut.splice(i, 1);
+              this.field.push(c);
+            } else {
+              const j = this.field.indexOf(c);
+              if (j >= 0) {
+                this.field.splice(j, 1);
+                c.attacking = c.blocking = c.walker = undefined;
+                this.phasedOut.push(c);
+              }
+            }
+          }
+        } else {
+          for (const c of list) {
+            const j = this.field.indexOf(c);
+            if (j >= 0) {
+              this.field.splice(j, 1);
+              c.attacking = c.blocking = c.walker = undefined;
+              this.phasedOut.push(c);
+            }
+          }
+        }
+        break;
+      }
+      case "Shuffle":
+        for (const p of players) this.shuffle(p.Library);
+        break;
+      case "RearrangeTopOfLibrary":
+        for (const p of players) {
+          const count = Math.min(p.Library.length, Math.max(0, num("NumCards")));
+          if (count > 1) {
+            const top = p.Library.splice(-count);
+            const lands = this.field.filter((c) => c.ctrl === p && c.is("Land")).length;
+            const needLand = lands < 4;
+            // Library end is top: put highest priority card last.
+            top.sort((x, y) => {
+              const sx =
+                (x.is("Land") === needLand ? 20 : 0) +
+                (x.is("Land") ? 0 : x.def.mv <= lands + 1 ? 10 + x.def.mv : -x.def.mv);
+              const sy =
+                (y.is("Land") === needLand ? 20 : 0) +
+                (y.is("Land") ? 0 : y.def.mv <= lands + 1 ? 10 + y.def.mv : -y.def.mv);
+              return sx - sy;
+            });
+            p.Library.push(...top);
+          }
+          if (a.MayShuffle === "True" && p.Library.length > 1) {
+            const best = p.Library.at(-1)!;
+            const lands = this.field.filter((c) => c.ctrl === p && c.is("Land")).length;
+            if (
+              (best.is("Land") && lands >= 6) ||
+              (!best.is("Land") && best.def.mv > lands + 2)
+            )
+              this.shuffle(p.Library);
+          }
+        }
+        break;
+      case "ChangeTargets": {
+        const entry =
+          ctx.countered?.get(r) ??
+          (cards[0] ? this.stack.find((i) => i.host === cards[0]) : undefined);
+        if (!entry || !this.stack.includes(entry)) break;
+        const retarget = (sub: Context, rule: Rule | undefined) => {
+          for (let part = rule; part; part = part.next) {
+            if (!part.filters.ValidTgts) continue;
+            const prev = sub.announced?.get(part);
+            if (!prev?.length) continue;
+            const options = this.legal(sub, part);
+            const picked: (Card | Seat)[] = [];
+            while (options.length && picked.length < prev.length) {
+              const t =
+                this.choose(options, part, { ...sub, me }) ?? options[0];
+              if (!t) break;
+              picked.push(t);
+              options.splice(options.indexOf(t), 1);
+            }
+            if (picked.length === prev.length) {
+              sub.announced!.set(part, picked);
+              if (part === rule) {
+                sub.targets = picked;
+                sub.target = picked[0];
+              }
+            }
+          }
+        };
+        retarget(entry, entry.rule);
+        for (const m of entry.modes ?? []) retarget(m.ctx, m.rule);
+        break;
+      }
       case "PutCounter":
       case "PutCounterAll":
         if (a.CounterType === "Experience")
@@ -3117,18 +3323,30 @@ export class Game {
           for (const p of players) p.energy += n;
         else if (a.CounterType === "POISON")
           for (const p of players) p.poison += n;
-        for (const c of chosen)
-          if (a.CounterType === "LORE") this.lore(c, n);
-          else if (
-            !["Experience", "ENERGY", "POISON"].includes(a.CounterType)
-          )
-            this.addCounter(
-              c,
-              a.CounterType,
-              n,
-              me,
-              event?.counter ? new Set(event.counterPath).add(host) : undefined,
-            );
+        else if (a.DividedAsYouChoose && chosen.length) {
+          const total = Math.max(0, num("DividedAsYouChoose"));
+          const list = chosen.slice(0, total);
+          const each = Math.floor(total / list.length);
+          let rem = total - each * list.length;
+          for (const c of list) {
+            const share = each + (rem-- > 0 ? 1 : 0);
+            if (share > 0) this.addCounter(c, a.CounterType, share, me);
+          }
+        } else
+          for (const c of chosen) {
+            if (a.Adapt === "True" && (c.counters.P1P1 ?? 0) > 0) continue;
+            if (a.CounterType === "LORE") this.lore(c, n);
+            else
+              this.addCounter(
+                c,
+                a.CounterType,
+                n,
+                me,
+                event?.counter
+                  ? new Set(event.counterPath).add(host)
+                  : undefined,
+              );
+          }
         break;
       case "Proliferate":
         if (me.experience) me.experience++;
@@ -3276,7 +3494,9 @@ export class Game {
               a.RemoveCreatureTypes ||
               a.RemoveLandTypes ||
               a.Colors ||
-              a.OverwriteColors;
+              a.SetColor ||
+              a.OverwriteColors ||
+              a.NewName;
             let def = d;
             if (modify) {
               let types = d.types.filter(
@@ -3293,7 +3513,10 @@ export class Game {
                 ? d.keywords.concat(l.AddKeywords)
                 : d.keywords;
               let colors = d.colors;
-              if (a.Colors || a.OverwriteColors === "True") {
+              if (a.SetColor) {
+                const m = parseColorMask(a.SetColor);
+                colors = (m & 31) | (m & 128 ? host.chosenColor : 0);
+              } else if (a.Colors || a.OverwriteColors === "True") {
                 const m = a.Colors ? parseColorMask(a.Colors) : 0;
                 const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
                 colors =
@@ -3301,6 +3524,7 @@ export class Game {
               }
               def = {
                 ...d,
+                name: a.NewName ?? d.name,
                 types,
                 keywords,
                 colors,
@@ -3564,6 +3788,7 @@ export class Game {
               left--;
             } else rest.push(c);
           }
+          if (a.RevealRandomOrder === "True") this.shuffle(rest);
           for (const [list, zone, pos] of [
             [rest, a.RevealedDestination, "RevealedLibraryPosition"],
             [found, a.FoundDestination, "FoundLibraryPosition"],
@@ -3606,9 +3831,19 @@ export class Game {
       case "Dig":
         for (const p of players) {
           if (op === "Discard") {
-            for (const c of p.Hand.slice()
-              .sort((x, y) => y.def.mv - x.def.mv)
-              .slice(0, a.Mode === "Hand" ? p.Hand.length : num("NumCards"))) {
+            let pick: Card[];
+            if (a.Mode === "Hand") pick = p.Hand.slice();
+            else if (a.Mode === "Random") {
+              const pool = p.Hand.slice();
+              const k = Math.min(pool.length, Math.max(0, num("NumCards")));
+              pick = [];
+              for (let i = 0; i < k; i++)
+                pick.push(pool.splice(this.random(pool.length), 1)[0]);
+            } else
+              pick = p.Hand.slice()
+                .sort((x, y) => y.def.mv - x.def.mv)
+                .slice(0, num("NumCards"));
+            for (const c of pick) {
               const moved = this.discard(c);
               if (moved && a.RememberDiscarded)
                 (ctx.remembered ??= []).push(moved);
@@ -3806,8 +4041,11 @@ export class Game {
           const item = { ...ctx, rule: r };
           if (this.aim(item)) ctx.modes = item.modes;
         }
-        for (const m of ctx.modes ?? [])
+        for (const m of ctx.modes ?? []) {
+          if (a.ChoiceRestriction === "ThisTurn") host.chosenTurn.add(m.rule);
+          if (a.ChoiceRestriction === "ThisGame") host.chosenGame.add(m.rule);
           this.effect({ ...m.ctx, host, me }, m.rule);
+        }
         break;
       }
       case "AddPhase":

@@ -57,6 +57,8 @@ export function sources(
   spell?: Card,
   exclude?: Card,
   activation?: Card,
+  forCumulativeUpkeep = false,
+  hasX = false,
 ) {
   const out: ManaSource[] = [];
   const granted = spell ? stackKeywords(b, spell) : [];
@@ -107,15 +109,23 @@ export function sources(
         cantBeActivated(b, p, c, r)
       )
         continue;
-      if (
-        r.args.RestrictValid &&
-        !(spell
-          ? r.filters.Spell && matches(spell, r.filters.Spell, ctx)
-          : activation &&
-            r.filters.Activated &&
-            matches(activation, r.filters.Activated, ctx))
-      )
-        continue;
+      if (r.args.RestrictValid) {
+        const rv = r.args.RestrictValid;
+        if (rv === "CantCastNonArtifactSpells") {
+          if (spell && !spell.is("Artifact")) continue;
+        } else if (rv === "CumulativeUpkeep") {
+          if (!forCumulativeUpkeep) continue;
+        } else if (rv === "CostContainsX") {
+          if (!hasX) continue;
+        } else if (
+          !(spell
+            ? r.filters.Spell && matches(spell, r.filters.Spell, ctx)
+            : activation &&
+              r.filters.Activated &&
+              matches(activation, r.filters.Activated, ctx))
+        )
+          continue;
+      }
       let units = r.produce.map((n) =>
         n === 64 ? p.deck.identity : n === 128 ? c.chosenColor : n,
       );
@@ -238,6 +248,7 @@ export function quote(
   free = false,
   alternative?: Price,
   reserved?: Set<string>,
+  forCumulativeUpkeep = false,
 ) {
   const price =
     alternative ??
@@ -351,6 +362,8 @@ export function quote(
     ability ? undefined : c,
     price.sac || price.tap ? c : undefined,
     ability?.args.AB ? c : undefined,
+    forCumulativeUpkeep,
+    price.x > 0,
   );
   // A Treasure cannot both pay a sacrifice cost and sacrifice itself for mana.
   for (const source of pool)

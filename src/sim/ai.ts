@@ -250,6 +250,7 @@ function worth(
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
   if (
     r?.op === "Counter" ||
+    r?.op === "ChangeTargets" ||
     r?.op === "Regenerate" ||
     r?.op === "PreventDamage" ||
     r?.op === "CopySpellAbility"
@@ -530,6 +531,16 @@ export function response(g: Game, item: Item) {
       const r = spell(c);
       if (!r || r.blocked) continue;
       if (r.op === "Counter" && g.stackTargets(r).includes(item) && g.play(c))
+        return true;
+      if (
+        r.op === "ChangeTargets" &&
+        item.rule &&
+        removal(item.rule) &&
+        ((item.target instanceof Card && item.target.ctrl === p) ||
+          item.target === p) &&
+        g.stackTargets(r).includes(item) &&
+        g.play(c)
+      )
         return true;
       if (!allowed(g, c)) continue;
       if (

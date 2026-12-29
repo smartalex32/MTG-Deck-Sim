@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { compile } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
+import { Card } from "../../src/sim/model.ts";
 import { damage, declare, endCombat } from "../../src/sim/combat.ts";
 import { quote } from "../../src/sim/mana.ts";
 
@@ -2086,4 +2087,76 @@ test("Infect, Shield, Stun, and Protection from everything follow rules", () => 
   const normal = add(creature, p);
   g.hit(normal, o, 5, false);
   assert.equal(o.life, 40);
+});
+test("ChangeTargets, DividedAsYouChoose, Phases, RemoveCounter, and RemoveAllAbilities work", () => {
+  const { g, p, o, add } = setup();
+  // ChangeTargets redirects bolt from o's creature to p's creature
+  const myBear = add(creature, p);
+  const oppBear = add(creature, o);
+  const bolt = add(
+    "Types:Instant\nManaCost:0\nA:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 3",
+    p,
+    "Hand",
+  );
+  const swat = add(
+    "Types:Instant\nManaCost:0\nA:SP$ ChangeTargets | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  g.choose = (opts, r, ctx) =>
+    r.op === "ChangeTargets"
+      ? opts[0]
+      : opts.find((t) => t instanceof Card && t.ctrl !== ctx.me) ?? opts[0];
+  assert.ok(g.play(bolt));
+  assert.equal(g.stack[0].target, oppBear);
+  assert.ok(g.play(swat));
+  g.priority();
+  assert.ok(!g.field.includes(myBear) && g.field.includes(oppBear));
+  // DividedAsYouChoose distributes +1/+1 counters
+  const c1 = add(creature, p),
+    c2 = add(creature, p);
+  g.choose = (opts) => opts[0];
+  const div = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 3 | TargetMin$ 1 | TargetMax$ 2 | DividedAsYouChoose$ 3",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(div));
+  g.priority();
+  assert.equal((c1.counters.P1P1 ?? 0) + (c2.counters.P1P1 ?? 0), 3);
+  // Phases removes from field until controller's next turn
+  const ph = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Phases | Defined$ Valid Creature.YouCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ph));
+  g.priority();
+  assert.ok(!g.field.includes(c1) && g.phasedOut.includes(c1));
+  g.active = p;
+  g.expire("start");
+  assert.ok(g.field.includes(c1) && !g.phasedOut.includes(c1));
+  // RemoveCounter + Adapt + RemoveAllAbilities + Powerstone RestrictValid
+  g.effect(
+    { host: c1, me: p },
+    compile("Name:R\nTypes:Sorcery\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1").rules[0],
+  );
+  assert.equal((c1.counters.P1P1 ?? 0) + (c2.counters.P1P1 ?? 0), 2);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | RemoveAllAbilities$ True | SetColor$ Blue",
+    p,
+  );
+  const flyer = add(creature + "\nK:Flying\nManaCost:G", o);
+  g.state();
+  assert.equal(flyer.has("Flying"), false);
+  assert.equal(flyer.colors, 2);
+  const ps = add(
+    "Types:Artifact Powerstone\nA:AB$ Mana | Cost$ T | Produced$ C | RestrictValid$ CantCastNonArtifactSpells",
+    p,
+  );
+  const nonArt = add(creature + "\nManaCost:1", p, "Hand");
+  const art = add("Types:Artifact\nManaCost:1", p, "Hand");
+  assert.equal(g.play(nonArt), false);
+  assert.ok(g.play(art));
+  assert.ok(ps.tapped);
 });

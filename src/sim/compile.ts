@@ -148,7 +148,7 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
@@ -232,10 +232,10 @@ export function filter(s: string): Filter {
   );
 }
 const filterKeys = words(
-  "ValidCause ValidToken ValidAttackers ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid ValidSA ValidSpell",
+  "ValidCause ValidToken ValidAttackers ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid ValidSA ValidSpell AllValid",
 );
 const numKeys = words(
-  "PeekAmount BranchConditionSVar Amount NumCards NumDmg LifeAmount NumAtt NumDef AddPower AddToughness SetPower SetToughness ChangeNum TokenAmount TokenPower TokenToughness CounterNum DigNum ScryNum SurveilNum NumCycles Modifier Sides NumToMill CheckSVar ConditionCheckSVar MinCharmNum CharmNum NumTurns IgnoreLower NumCopies ClassLevel ActivationLimit ResolvedLimit Expression TargetMin TargetMax NumLimitEachTurn MinMana MayPlayLimit",
+  "PeekAmount BranchConditionSVar Amount NumCards NumDmg LifeAmount NumAtt NumDef AddPower AddToughness SetPower SetToughness ChangeNum TokenAmount TokenPower TokenToughness CounterNum DigNum ScryNum SurveilNum NumCycles Modifier Sides NumToMill CheckSVar ConditionCheckSVar MinCharmNum CharmNum NumTurns IgnoreLower NumCopies ClassLevel ActivationLimit ResolvedLimit Expression TargetMin TargetMax NumLimitEachTurn MinMana MayPlayLimit DividedAsYouChoose",
 );
 const listKeys = words(
   "ValidMode Origin Destination ExcludeDestination AddKeyword RemoveKeyword AddType RemoveType AddTypes AddKeywords PumpKeywords KW Phase ValidResult TokenScript TriggerZones TargetType AffectedZone Phases ActivationPhases",
@@ -696,20 +696,45 @@ export function compile(text: string): Script {
     if (op === "ChangeZone" && a.Origin === "All" && a.Defined === "Remembered")
       a.Origin = "Any";
     if (op === "ChangeZone" || op === "Counter") allow("RememberTargets");
-    if (op === "Dig" && /^(0|-1)$/.test(a.LibraryPosition2)) {
-      allow("LibraryPosition2");
-      r.nums.LibraryPosition2 = +a.LibraryPosition2;
+    if (op === "Dig") {
+      if (a.LibraryPosition2 && /^(0|-1|\d+)$/.test(a.LibraryPosition2)) {
+        allow("LibraryPosition2");
+        r.nums.LibraryPosition2 = +a.LibraryPosition2;
+      }
+      if (a.LibraryPosition && /^(-1|\d+)$/.test(a.LibraryPosition)) {
+        allow("LibraryPosition");
+        r.nums.LibraryPosition = +a.LibraryPosition;
+      }
+      // NoReveal suppresses UI reveal prompts (DigEffect.java:352).
+      allow("NoReveal", "RevealRandomOrder");
     }
+    if (op === "DigUntil") allow("RevealRandomOrder", "NoReveal");
+    if (op === "RearrangeTopOfLibrary") allow("MayShuffle");
+    if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
+    if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
+    if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
+    if (op === "ChangeTargets") allow("Optional");
+    if (
+      (op === "DealDamage" || op === "PutCounter") &&
+      a.DividedAsYouChoose
+    )
+      allow("DividedAsYouChoose");
+    if (
+      (op === "Charm" || op === "GenericChoice") &&
+      ["ThisTurn", "ThisGame"].includes(a.ChoiceRestriction)
+    )
+      allow("ChoiceRestriction");
+    if (
+      a.TargetsWithDefinedController &&
+      (definitions.has(a.TargetsWithDefinedController) ||
+        a.TargetsWithDefinedController === "TriggeredDefendingPlayer")
+    )
+      allow("TargetsWithDefinedController");
     if (op === "Untap" && a.UntapUpTo === "True" && a.UntapType) {
       allow("UntapUpTo", "UntapType");
       r.filters.UntapType = filter(a.UntapType);
     }
-    if (
-      op === "Attach" &&
-      ["TriggeredCardLKICopy", "ParentTarget", "Targeted", "Self"].includes(
-        a.Object,
-      )
-    )
+    if (op === "Attach" && a.Object && definitions.has(a.Object))
       allow("Object");
     if (op === "Draw") allow("Upto");
     if (a.AB && a.ReduceCost) {
@@ -775,8 +800,10 @@ export function compile(text: string): Script {
         "RemoveCreatureTypes",
         "RemoveLandTypes",
         "OverwriteColors",
+        "NewName",
       );
       if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (a.SetColor && parseColorMask(a.SetColor) >= 0) allow("SetColor");
       if (
         !a.Choices &&
         !a.ValidTgts &&
@@ -795,8 +822,10 @@ export function compile(text: string): Script {
         "RemoveCreatureTypes",
         "RemoveLandTypes",
         "OverwriteColors",
+        "NewName",
       );
       if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (a.SetColor && parseColorMask(a.SetColor) >= 0) allow("SetColor");
       if (
         ["EOT", "EndOfTurn", "UntilEndOfTurn", "Permanent"].includes(a.Duration)
       )
@@ -843,6 +872,7 @@ export function compile(text: string): Script {
       if (["Exile", "Hand", "Graveyard", "Library"].includes(a.ValidZone))
         allow("ValidZone");
       allow("WithoutManaCost", "ForgetRemembered", "RememberPlayed");
+      if (a.ReplaceGraveyard === "Exile") allow("ReplaceGraveyard");
       if (
         !a.Defined &&
         !a.ValidTgts &&
@@ -857,7 +887,7 @@ export function compile(text: string): Script {
       if (a.PlayerTurn === "True") allow("PlayerTurn");
     }
     if (op === "PeekAndReveal" || op === "Reveal") {
-      allow("RememberRevealed", "NoPeek");
+      allow("RememberRevealed", "NoPeek", "NoReveal");
       if (a.RevealValid) {
         allow("RevealValid");
         r.filters.RevealValid = filter(a.RevealValid);
@@ -935,6 +965,7 @@ export function compile(text: string): Script {
         "MayPlayPlayer",
         "MayPlayAltManaCost",
       );
+      if (a.ReplaceGraveyard === "Exile") allow("ReplaceGraveyard");
       if (
         a.MayPlayAltManaCost &&
         a.MayPlayAltManaCost !== "PayLife<ConvertedManaCost>"
@@ -1513,6 +1544,7 @@ export function compile(text: string): Script {
         r.nums.WithCountersAmount = amount(a.WithCountersAmount);
     }
     if (op === "ChangeZone" || op === "ChangeZoneAll") {
+      allow("NoReveal");
       if (a.GainControl === "True" || a.GainControl === "False")
         allow("GainControl");
       if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
@@ -1524,9 +1556,12 @@ export function compile(text: string): Script {
     if (
       op === "Mana" &&
       a.RestrictValid &&
-      /^(?:Spell|Activated)(?:[.+][a-zA-Z-]+)*(?:,(?:Spell|Activated)(?:[.+][a-zA-Z-]+)*)*$/.test(
+      (["CantCastNonArtifactSpells", "CumulativeUpkeep", "CostContainsX"].includes(
         a.RestrictValid,
-      )
+      ) ||
+        /^(?:Spell|Activated)(?:[.+!][a-zA-Z0-9-]+)*(?:,(?:Spell|Activated)(?:[.+!][a-zA-Z0-9-]+)*)*$/.test(
+          a.RestrictValid,
+        ))
     )
       allow("RestrictValid");
     if (op === "SpellCast" && a.TargetsValid) {
@@ -1573,10 +1608,12 @@ export function compile(text: string): Script {
         "RemoveCardTypes",
         "RemoveCreatureTypes",
         "RemoveLandTypes",
+        "RemoveAllAbilities",
         "OverwriteColors",
       );
       if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
       if (a.AddColor && parseColorMask(a.AddColor) >= 0) allow("AddColor");
+      if (a.SetColor && parseColorMask(a.SetColor) >= 0) allow("SetColor");
       for (const id of [a.AddAbility, a.AddTrigger, a.AddStaticAbility]
         .filter(Boolean)
         .flatMap((x) => x.split(/,| & /))) {
@@ -1601,9 +1638,11 @@ export function compile(text: string): Script {
         "RemoveCardTypes",
         "RemoveCreatureTypes",
         "RemoveLandTypes",
+        "RemoveAllAbilities",
         "OverwriteColors",
       );
       if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (a.SetColor && parseColorMask(a.SetColor) >= 0) allow("SetColor");
       if (a.Triggers || a.Abilities || a.StaticAbilities) {
         allow("Triggers", "Abilities", "StaticAbilities");
         for (const id of [a.Triggers, a.Abilities, a.StaticAbilities]
@@ -1847,7 +1886,7 @@ export function compile(text: string): Script {
     if (
       op === "Discard" &&
       a.Mode &&
-      !["Hand", "TgtChoose", "TgtChooseDiscard"].includes(a.Mode)
+      !["Hand", "TgtChoose", "TgtChooseDiscard", "Random"].includes(a.Mode)
     )
       missing.add("discard " + a.Mode);
 
@@ -1947,7 +1986,10 @@ export function compile(text: string): Script {
       missing.add("owner " + a.TokenOwner);
     if (a.CounterType) {
       a.CounterType = normalizeCounter(a.CounterType);
-      if (!supportedCounters.has(a.CounterType))
+      if (
+        !supportedCounters.has(a.CounterType) &&
+        !(op === "RemoveCounter" && ["Any", "All"].includes(a.CounterType))
+      )
         missing.add("counter " + a.CounterType);
     }
     for (const k of filterKeys) if (a[k]) r.filters[k] = filter(a[k]);
@@ -2067,9 +2109,15 @@ export function compile(text: string): Script {
       a.TargetType &&
       a.TargetType !== "Spell" &&
       !(
-        op === "Counter" &&
+        ["Counter", "ChangeTargets"].includes(op) &&
         r.lists.TargetType.every((k) =>
-          ["Spell", "Activated", "Triggered"].includes(k),
+          [
+            "Spell",
+            "Activated",
+            "Triggered",
+            "SpellAbility",
+            "SpellAbility.singleTarget",
+          ].includes(k),
         )
       )
     ) {
@@ -2218,7 +2266,7 @@ export function compile(text: string): Script {
       missing.add("attacked " + a.Attacked);
     if (
       a.TargetType === "Spell" &&
-      !["Counter", "CopySpellAbility"].includes(op)
+      !["Counter", "CopySpellAbility", "ChangeTargets"].includes(op)
     )
       missing.add("spell target");
     if (
@@ -2292,7 +2340,7 @@ export function compile(text: string): Script {
 
     if (
       (a.Populate && op !== "CopyPermanent") ||
-      a.NumCopies ||
+      (a.NumCopies && op !== "CopyPermanent") ||
       (a.Choices && !["Charm", "GenericChoice", "Clone"].includes(op)) ||
       (a.RepeatSubAbility && op !== "RepeatEach")
     )
@@ -2388,12 +2436,29 @@ export function compile(text: string): Script {
         });
     }
     r.rolls.sort((x, y) => y.lo - x.lo);
-    if (
-      op === "Mana" &&
-      r.next &&
-      !["DealDamage", "GainLife"].includes(r.next.op)
-    )
-      missing.add("mana subability");
+    if (op === "Mana" && r.next) {
+      if (["DealDamage", "GainLife"].includes(r.next.op)) {
+        // Handled inline by automatic mana planner
+      } else if (
+        !r.next.blocked &&
+        [
+          "LoseLife",
+          "PutCounter",
+          "Draw",
+          "Pump",
+          "Mill",
+          "Scry",
+          "Surveil",
+          "Effect",
+          "DelayedTrigger",
+          "ImmediateTrigger",
+          "Mana",
+          "Sacrifice",
+        ].includes(r.next.op)
+      ) {
+        r.manualMana = true;
+      } else missing.add("mana subability");
+    }
     return r;
   }
   const wards: Rule[] = [],

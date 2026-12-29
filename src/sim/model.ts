@@ -174,6 +174,8 @@ export class Card {
   chosen = "";
   chosenColor = 0;
   used = new Set<Rule>();
+  chosenTurn = new Set<Rule>();
+  chosenGame = new Set<Rule>();
   power: number;
   toughness: number;
   colors: number;
@@ -188,6 +190,7 @@ export class Card {
     removeCardTypes?: boolean;
     removeCreatureTypes?: boolean;
     removeLandTypes?: boolean;
+    removeAllAbilities?: boolean;
     colorMask?: number;
     overwriteColors?: boolean;
     setPower?: number;
@@ -1190,10 +1193,12 @@ export function layers(b: Board) {
               a.RemoveLandTypes ||
               a.Colors ||
               a.AddColor ||
+              a.SetColor ||
               a.OverwriteColors
             : layer === 2
               ? l.AddKeyword ||
                 l.RemoveKeyword ||
+                a.RemoveAllAbilities ||
                 r.grants ||
                 r.attackHint ||
                 a.Goad
@@ -1231,10 +1236,16 @@ export function layers(b: Board) {
               l.AddType.map((t) => (t === "ChosenType" ? host.chosen : t)),
             );
           c.types = types;
-          if (a.Colors || a.AddColor || a.OverwriteColors === "True") {
+          if (a.SetColor) {
+            c.colors = resolveColorMask(a.SetColor, host);
+          } else if (a.Colors || a.AddColor || a.OverwriteColors === "True") {
             const mask = resolveColorMask(a.Colors ?? a.AddColor, host);
             c.colors = a.OverwriteColors === "True" ? mask : c.colors | mask;
           }
+        }
+        if (layer === 2 && a.RemoveAllAbilities === "True") {
+          c.rules = [];
+          c.keys = [];
         }
         if (layer === 2 && a.Goad) c.goadSource = ctx.me;
         if (layer === 2 && r.attackHint) c.attackHint = true;
@@ -1284,8 +1295,13 @@ export function layers(b: Board) {
         }
     if (layer === 2)
       for (const c of b.field)
-        for (const v of c.buffs)
+        for (const v of c.buffs) {
+          if (v.removeAllAbilities) {
+            c.rules = v.grants ? v.grants.slice() : [];
+            c.keys = [];
+          }
           if (v.keys.length) c.keys = c.keys.concat(v.keys);
+        }
   }
   for (const c of b.field) {
     c.cantAttack ||= c.has("HIDDEN CARDNAME can't attack.");
