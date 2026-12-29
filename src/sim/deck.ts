@@ -12,7 +12,17 @@ export class Catalog {
   cards = new Map<string, Script>();
   tokens = new Map<string, Script>();
   load: (name: string, token: boolean) => string | undefined;
-  constructor(load: Catalog["load"]) {
+  creatureTypes?: Set<string>;
+  constructor(load: Catalog["load"], typeList?: string) {
+    if (typeList)
+      this.creatureTypes = new Set(
+        typeList
+          .split("[CreatureTypes]")[1]
+          ?.split("[")[0]
+          .trim()
+          .split(/\r?\n/)
+          .map((row) => row.split(":")[0]),
+      );
     this.load = load;
   }
   get(name: string, token = false): Script {
@@ -22,6 +32,10 @@ export class Catalog {
     const raw = this.load(name, token);
     c = compile(raw ?? "");
     if (!raw) c.name = name;
+    if (this.creatureTypes?.size && c.keywords.includes("Changeling")) {
+      c.creatureTypes = this.creatureTypes;
+      c.missing = c.missing.filter((m) => m !== "kw Changeling");
+    }
     cache.set(name, c);
     for (const id of c.tokens) {
       const sub = this.get(id, true);

@@ -1065,3 +1065,116 @@ test("commanders take a linked blink and keep tax across the round trip", () => 
   g.die([again]);
   assert.equal(p.Command[0].casts, 1);
 });
+
+test("Branch uses the departing attacker, with one trigger per simultaneous batch", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Artifact\nT:Mode$ ChangesZoneAll | Origin$ Battlefield | Destination$ Graveyard | ValidCards$ Creature | Execute$ Which\nSVar:Which:DB$ Branch | BranchConditionSVar$ N | TrueSubAbility$ Heal | FalseSubAbility$ Hurt\nSVar:N:TriggeredCard$Valid Creature.attacking\nSVar:Heal:DB$ GainLife | LifeAmount$ 3\nSVar:Hurt:DB$ LoseLife | LifeAmount$ 1",
+  );
+  const a = add(creature);
+  a.attacking = o;
+  g.die([a, add(creature)]);
+  g.die([add(creature)]);
+  g.priority();
+  assert.equal(p.life, 42);
+});
+test("token replacements affect a whole event and entry multipliers duplicate matching triggers", () => {
+  const { g, p, add } = setup();
+  g.tokens.set("one", compile("Name:One\n" + creature));
+  g.tokens.set("two", compile("Name:Two\nTypes:Artifact"));
+  add(
+    "Types:Artifact\nR:Event$ CreateToken | ValidToken$ Creature.YouCtrl | ReplaceWith$ More\nSVar:More:DB$ ReplaceToken | Type$ Amount",
+  );
+  add(
+    "Types:Artifact\nS:Mode$ Panharmonicon | ValidMode$ ChangesZone | ValidCard$ Permanent.YouCtrl | ValidCause$ Creature | Destination$ Battlefield",
+  );
+  const maker = add(
+    "Types:Artifact\nT:Mode$ ChangesZone | ValidCard$ Creature | Destination$ Battlefield | Execute$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ 1\nA:AB$ Token | Cost$ 0 | TokenScript$ one,two",
+  );
+  assert.ok(g.play(maker, maker.rules[1]));
+  g.priority();
+  assert.equal(g.field.filter((c) => c.token).length, 3);
+  assert.equal(p.life, 44);
+});
+test("wither counters stop persist and counter triggers count one placement", () => {
+  const { g, p, o, add } = setup();
+  const source = add(
+    creature +
+      "\nK:Wither\nT:Mode$ CounterAddedOnce | ValidCard$ Creature | ValidSource$ You | CounterType$ M1M1 | Execute$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ X\nSVar:X:TriggerCount$Amount",
+  );
+  const c = add(creature + "\nK:Persist", o);
+  g.die([c]);
+  g.priority();
+  const back = g.field.find((x) => x.ctrl === o)!;
+  assert.equal(back.toughness, 1);
+  g.hit(source, back, 2);
+  g.priority();
+  assert.equal(p.life, 42);
+  assert.ok(!g.field.includes(back));
+  assert.equal(o.Graveyard.length, 1);
+});
+test("a chosen color, improvise and multiple kickers all pay real costs", () => {
+  const { g, p, add } = setup();
+  const stone = add(
+    "Types:Artifact\nK:ETBReplacement:Other:Color\nSVar:Color:DB$ ChooseColor | Defined$ You\nA:AB$ Mana | Cost$ T | Produced$ Chosen",
+  );
+  const metal = add("Types:Artifact");
+  add("Types:Land Plains");
+  const c = add(
+    creature +
+      "\nManaCost:W\nK:Improvise\nK:Multikicker:1\nK:etbCounter:P1P1:N:no Condition\nSVar:N:Count$TimesKicked",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(c));
+  g.priority();
+  assert.ok(metal.tapped && stone.tapped);
+  assert.equal(g.field.at(-1)?.power, 4);
+});
+test("evoke sacrifices after entry, alternative costs require a commander, and blessing persists", () => {
+  const { g, p, add } = setup();
+  const alt = add(
+    creature +
+      "\nManaCost:4\nS:Mode$ AlternativeCost | ValidSA$ Spell | ValidCard$ Card.Self | EffectZone$ All | IsPresent$ Card.IsCommander+YouCtrl | Cost$ 0",
+    p,
+    "Hand",
+  );
+  assert.equal(g.play(alt), false);
+  const leader = add(creature + "\nK:Ascend");
+  leader.commander = true;
+  assert.ok(g.play(alt));
+  g.priority();
+  for (let i = 0; i < 8; i++) add("Types:Artifact");
+  g.state();
+  g.die([leader]);
+  g.priority();
+  assert.ok(p.blessing);
+  const brief = add(creature + "\nManaCost:5\nK:Evoke:0", p, "Hand");
+  assert.ok(g.play(brief));
+  g.priority();
+  assert.equal(p.Graveyard[0].def, brief.def);
+});
+test("discard triggers, historic zone counts and devotion use their own event scope", () => {
+  const { g, p, add } = setup();
+  const source = add(
+    "Types:Artifact\nManaCost:W U/W\nT:Mode$ Discarded | ValidCard$ Creature.YouOwn | Execute$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ N | SubAbility$ Again\nSVar:N:Count$Devotion.White\nSVar:Again:DB$ GainLife | LifeAmount$ M\nSVar:M:Count$ThisTurnEntered_Graveyard_Creature",
+  );
+  assert.deepEqual(source.def.missing, []);
+  g.discard(add(creature, p, "Hand"));
+  g.priority();
+  assert.equal(p.life, 43);
+});
+test("disguise pays three, has zero mana value, turns up and loses ward", () => {
+  const { g, p, add } = setup();
+  for (let i = 0; i < 3; i++) add("Types:Land Plains");
+  const c = add(creature + "\nManaCost:5\nK:Disguise:2", p, "Hand");
+  assert.ok(g.playOther(c, true));
+  g.priority();
+  const down = g.field.at(-1)!;
+  assert.equal(down.def.mv, 0);
+  assert.ok(down.def.wards?.length);
+  assert.equal(g.turnUp(down), false);
+  assert.ok(g.turnUp(down, true));
+  assert.ok(down.turnedUp);
+  assert.equal(down.def, c.def);
+});

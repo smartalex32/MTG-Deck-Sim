@@ -62,6 +62,7 @@ export function play(
       for (const x of g.players) {
         x.gained = 0;
         x.castThisTurn = [];
+        x.transitions = [];
       }
       g.activated.clear();
       const skipUntap = g.field.some((c) =>
@@ -74,6 +75,7 @@ export function play(
       );
       for (const c of g.field) {
         c.enteredThisTurn = false;
+        c.turnedUp = false;
         c.attacks = 0;
         c.used.clear();
         if (c.ctrl === p) {
@@ -184,7 +186,7 @@ export function play(
       ) {
         while (p.Hand.length > 7) {
           const worst = p.Hand.slice().sort((x, y) => y.def.mv - x.def.mv)[0];
-          g.move(worst, "Graveyard");
+          g.discard(worst);
         }
       }
       p.stats.hand.push(p.Hand.length);

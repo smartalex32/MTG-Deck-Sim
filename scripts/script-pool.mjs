@@ -1,6 +1,7 @@
 // Forge 2.0.14 edition and script formats, Card-Forge contributors (GPL-3.0).
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { commanderWeights } from "./commander-weights.mjs";
 import { scriptFiles } from "./forge-scripts.mjs";
 import { Catalog } from "../src/sim/deck.ts";
 import { bits } from "../src/sim/compile.ts";
@@ -55,39 +56,104 @@ for (const path of scriptFiles(source)) {
     continue;
   raw.set(name, text);
 }
-const catalog = new Catalog((name, token) => {
-  if (!token) return raw.get(name);
-  const path = join(res, "tokenscripts", name + ".txt");
-  if (/^[a-z0-9_-]+$/i.test(name) && existsSync(path)) return read(path);
-});
+const typesPath = join(root, "forge-2.0.14/res/lists/TypeLists.txt");
+const catalog = new Catalog(
+  (name, token) => {
+    if (!token) return raw.get(name);
+    const path = join(res, "tokenscripts", name + ".txt");
+    if (/^[a-z0-9_-]+$/i.test(name) && existsSync(path)) return read(path);
+  },
+  existsSync(typesPath) ? read(typesPath) : undefined,
+);
 const cards = [...raw.keys()].map((name) => catalog.get(name));
-function rank() {
+// CardRules.canBeCommander, using only front-face metadata for legality.
+function commander(c) {
+  const front = raw.get(c.name).split(/^ALTERNATE/m)[0];
+  return (
+    /^Oracle:.*can be your commander/m.test(front) ||
+    c.types.includes("Background") ||
+    (c.types.includes("Legendary") &&
+      (c.types.includes("Creature") ||
+        c.types.includes("Vehicle") ||
+        (c.types.includes("Spacecraft") && /^PT:/m.test(front)) ||
+        /^S:(?=.*CharacteristicDefining\$ True)(?=.*AddType\$ Creature)/m.test(
+          front,
+        )))
+  );
+}
+function rank(priority, snapshot) {
   const ranked = new Map(),
     full = [];
+  const weights = priority
+    ? commanderWeights(readFileSync(join(res, "deckgendecks/Commander.dat")))
+    : new Map();
+  const previous = snapshot ? JSON.parse(read(snapshot)).missing : undefined;
+  const commanders = { full: 0, total: 0 },
+    popularity = {
+      full: 0,
+      total: 0,
+      matched: 0,
+      unmatched: [...weights.values()].reduce((a, b) => a + b, 0),
+    };
   for (const c of cards) {
-    if (!c.missing.length) full.push(c.name);
-    for (const name of c.missing) {
-      const entry = ranked.get(name) ?? { name, alone: 0, total: 0 };
+    const missing = previous ? (previous[c.name] ?? []) : c.missing;
+    const cmd = commander(c),
+      weight = weights.get(c.name) ?? 0;
+    if (cmd) commanders.total++;
+    popularity.total += weight;
+    popularity.unmatched -= weight;
+    if (weight) popularity.matched++;
+    if (!missing.length) {
+      full.push(c.name);
+      if (cmd) commanders.full++;
+      popularity.full += weight;
+    }
+    for (const name of missing) {
+      const entry = ranked.get(name) ?? {
+        name,
+        alone: 0,
+        total: 0,
+        commanders: 0,
+        commanderAlone: 0,
+        weight: 0,
+        weightAlone: 0,
+      };
       entry.total++;
-      if (c.missing.length === 1) entry.alone++;
+      if (cmd) entry.commanders++;
+      entry.weight += weight;
+      if (missing.length === 1) {
+        entry.alone++;
+        if (cmd) entry.commanderAlone++;
+        entry.weightAlone += weight;
+      }
       ranked.set(name, entry);
     }
   }
   return {
+    commanders,
+    popularity: priority ? popularity : undefined,
     pool: cards.length,
     full: full.length,
     ranked: [...ranked.values()].sort(
       (a, b) =>
-        b.alone - a.alone || b.total - a.total || a.name.localeCompare(b.name),
+        (priority &&
+          (b.commanderAlone - a.commanderAlone ||
+            b.weightAlone - a.weightAlone)) ||
+        b.alone - a.alone ||
+        b.total - a.total ||
+        a.name.localeCompare(b.name),
     ),
     names: full,
-    missing: Object.fromEntries(
-      cards.filter((c) => c.missing.length).map((c) => [c.name, c.missing]),
-    ),
+    missing:
+      previous ??
+      Object.fromEntries(
+        cards.filter((c) => c.missing.length).map((c) => [c.name, c.missing]),
+      ),
   };
 }
 const [mode = "rank", arg, seed = "20261229"] = process.argv.slice(2);
-if (mode === "rank") console.log(JSON.stringify(rank()));
+if (mode === "rank" || mode === "priority")
+  console.log(JSON.stringify(rank(mode === "priority", arg)));
 else if (mode === "audit") {
   const before = new Set(JSON.parse(read(arg)).names),
     pick = random(+seed);

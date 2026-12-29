@@ -14,6 +14,8 @@ export function canBlock(c: Card, a: Card, field: Card[] = []) {
   return (
     c.creature &&
     !c.cantBlock &&
+    !c.has("Decayed") &&
+    (!a.has("Horsemanship") || c.has("Horsemanship")) &&
     !a.blockedBy.some(({ filter, ctx }) => matches(c, filter, ctx)) &&
     (!a.has("Fear") || c.is("Artifact") || !!(c.def.colors & 4)) &&
     (!a.has("Intimidate") ||
@@ -43,6 +45,7 @@ export function declare(g: Game, attackers: Card[], defender: Seat) {
     if (c.ctrl !== g.active || !canAttack(c) || !g.field.includes(c)) continue;
     c.attacking = defender;
     c.attacks++;
+    if (c.has("Decayed")) c.expires = "Decay";
     if (!c.has("Vigilance")) {
       c.tapped = true;
       g.emit("Taps", { card: c, player: c.ctrl });
@@ -112,6 +115,7 @@ export function endCombat(g: Game) {
   g.emit("Phase", { phase: "EndCombat", player: g.active });
   g.priority();
   g.expire("combat");
+  g.sacrifice(g.field.filter((c) => c.expires === "Decay"));
   g.die(
     g.field.filter((c) => c.expires === "ExileCombat"),
     "Exile",

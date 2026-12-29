@@ -36,6 +36,8 @@ export class Seat {
   lost = false;
   gained = 0;
   experience = 0;
+  blessing = false;
+  transitions: Event[] = [];
   commandCasts = 0;
   castThisTurn: Card[] = [];
   get available() {
@@ -65,6 +67,11 @@ export class Card {
   ctrl: Seat;
   zone: Zone;
   commander = false;
+  kicked = 0;
+  evoked = false;
+  turnedUp = false;
+  mainCast = false;
+  modified = false;
   casts = 0;
   playUntil = -1;
   front?: Script;
@@ -122,6 +129,7 @@ export class Card {
   attacks = 0;
   expires?: string;
   chosen = "";
+  chosenColor = 0;
   used = new Set<Rule>();
   power: number;
   toughness: number;
@@ -150,7 +158,10 @@ export class Card {
     this.toughness = def.toughness;
   }
   is(type: string) {
-    return this.types.includes(type);
+    return (
+      this.types.includes(type) ||
+      !!(this.def.creatureTypes?.has(type) && this.has("Changeling"))
+    );
   }
   has(keyword: string) {
     return this.keys.includes(keyword);
@@ -164,6 +175,9 @@ export class Card {
 }
 export interface Event {
   targets?: (Card | Seat)[];
+  batch?: number;
+  counter?: string;
+  sourcePlayer?: Seat;
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
@@ -236,7 +250,7 @@ export function matches(
   if (!f) return true;
   const { me, host } = ctx;
   return f.some((group) =>
-    group.every(({ key, not, op, value, counter }) => {
+    group.every(({ key, not, op, value, counter, threshold }) => {
       if (c instanceof Seat)
         return (
           !not &&
@@ -247,6 +261,21 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "StrictlySelf":
+          ok = c === host;
+          break;
+        case "modified":
+          ok = c.modified || Object.values(c.counters).some((n) => n > 0);
+          break;
+        case "faceDown":
+          ok = !!c.front?.morph;
+          break;
+        case "turnedFaceUpThisTurn":
+          ok = c.turnedUp;
+          break;
+        case "withoutDecayed":
+          ok = !c.has("Decayed");
+          break;
         case "ThisTurnEntered":
           ok = c.enteredThisTurn;
           break;
@@ -302,6 +331,7 @@ export function matches(
         case "Permanent":
           ok = !c.is("Instant") && !c.is("Sorcery");
           break;
+        case "YourTeamCtrl":
         case "YouCtrl":
           ok = c.ctrl === me;
           break;
@@ -337,6 +367,9 @@ export function matches(
         case "Attached":
           ok = c.attached === host;
           break;
+        case "ChosenColor":
+          ok = !!(host.chosenColor & c.def.colors);
+          break;
         case "ChosenType":
           ok = c.is(host.chosen);
           break;
@@ -367,7 +400,18 @@ export function matches(
         case "power":
         case "toughness":
         case "cmc":
-          ok = !!op && compare(key === "cmc" ? c.def.mv : c[key], [op, value!]);
+          ok =
+            !!op &&
+            compare(key === "cmc" ? c.def.mv : c[key], [
+              op,
+              threshold === undefined
+                ? value!
+                : typeof threshold === "number"
+                  ? threshold
+                  : threshold.kind === "YourCountersExperience"
+                    ? me.experience
+                    : (ctx.x ?? host.x),
+            ]);
           break;
         case "White":
         case "Blue":
@@ -419,6 +463,38 @@ export function amount(
     case "CardNumColors":
       for (let mask = ref.def.colors; mask; mask &= mask - 1) n++;
       break;
+    case "TimesKicked":
+      n = host.kicked;
+      break;
+    case "Kicked":
+      return host.kicked ? amount(b, ctx, a.by) : (a.otherwise ?? 0);
+    case "IfCastInOwnMainPhase":
+      return host.mainCast ||
+        (host.zone !== "Stack" &&
+          b.active === me &&
+          ["Main1", "Main2"].includes(
+            (b as Board & { phase?: string }).phase ?? "",
+          ))
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
+    case "Devotion":
+    case "DevotionDual":
+      for (const c of b.field)
+        if (c.ctrl === me)
+          for (const pip of c.def.cost.mana.pips)
+            if (pip.mask & (a.mask ?? 0)) n++;
+      break;
+    case "ThisTurnEntered":
+      for (const p of b.players)
+        for (const e of p.transitions)
+          if (
+            e.destination === a.zone &&
+            (!a.from || e.origin === a.from) &&
+            e.card &&
+            matches(e.card, a.filter, ctx)
+          )
+            n++;
+      break;
     case "YourCountersExperience":
       n = me.experience;
       break;
@@ -434,20 +510,26 @@ export function amount(
     }
     case "Valid": {
       const cards =
-        a.zone === "Remembered"
-          ? (ctx.remembered ?? [])
-          : a.zone === "Graveyard"
-            ? b.players.flatMap((p) => p.Graveyard)
-            : a.zone === "Hand"
-              ? b.players.flatMap((p) => p.Hand)
-              : b.field;
+        a.zone === "TriggeredCard"
+          ? event?.card
+            ? [event.card]
+            : []
+          : a.zone === "Remembered"
+            ? (ctx.remembered ?? [])
+            : a.zone === "Graveyard"
+              ? b.players.flatMap((p) => p.Graveyard)
+              : a.zone === "Hand"
+                ? b.players.flatMap((p) => p.Hand)
+                : b.field;
       const valid = cards.filter((c) => matches(c, a.filter, ctx));
       n =
-        a.arg === "GreatestCardPower"
-          ? Math.max(0, ...valid.map((c) => c.power))
-          : a.arg === "CardPower"
-            ? valid.reduce((x, c) => x + c.power, 0)
-            : valid.length;
+        a.arg === "DifferentCardPower"
+          ? new Set(valid.map((c) => c.power)).size
+          : a.arg === "GreatestCardPower"
+            ? Math.max(0, ...valid.map((c) => c.power))
+            : a.arg === "CardPower"
+              ? valid.reduce((x, c) => x + c.power, 0)
+              : valid.length;
       break;
     }
     case "CardManaCost":
@@ -492,9 +574,11 @@ export function amount(
       break;
     case "Amount":
       n =
-        a.arg === "PlayerCountOpponents"
-          ? b.players.filter((p) => p !== me && !p.lost).length
-          : (ctx.remembered?.length ?? 0);
+        a.arg === "TriggerCount"
+          ? (event?.amount ?? 0)
+          : a.arg === "PlayerCountOpponents"
+            ? b.players.filter((p) => p !== me && !p.lost).length
+            : (ctx.remembered?.length ?? 0);
       break;
     case "DamageAmount":
     case "LifeAmount":
@@ -522,10 +606,24 @@ export function amount(
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
+  if (
+    r.args.PlayerTurn &&
+    (r.args.PlayerTurn === "True") !== (ctx.me === b.active)
+  )
+    return false;
   for (const key of [r.args.Condition, r.args.Activation]) {
     if (!key) continue;
     const p = ctx.me;
     switch (key) {
+      case "Kicked":
+        if (!ctx.host.kicked) return false;
+        break;
+      case "NotKicked":
+        if (ctx.host.kicked) return false;
+        break;
+      case "Blessing":
+        if (!p.blessing) return false;
+        break;
       case "PlayerTurn":
         if (p !== b.active) return false;
         break;
@@ -604,7 +702,9 @@ export function layers(b: Board) {
   for (const c of b.field) {
     c.ctrl = c.base;
     c.attackHint = false;
-    c.cantAttack = c.cantBlock = false;
+    c.cantAttack = false;
+    c.cantBlock = c.has("Decayed");
+    c.modified = false;
     c.blockedBy.length = 0;
     c.rules = c.def.rules;
     c.damageToughness = c.ignoreDefender = false;
@@ -628,6 +728,9 @@ export function layers(b: Board) {
       )
         effects.push({ host: c, r });
   }
+  for (const c of b.field)
+    if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl))
+      c.attached.modified = true;
   if (b.effects) effects.push(...b.effects);
   for (let layer = 0; layer < 5; layer++) {
     for (const { host, r, me, remembered } of effects) {

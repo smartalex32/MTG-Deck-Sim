@@ -13,17 +13,19 @@ export function colors(def: Script, p: Seat) {
   for (const r of def.rules)
     if (!r.blocked && r.op === "Mana")
       for (const unit of r.produce)
-        mask |= unit === 64 ? p.deck.identity : unit;
+        mask |= unit === 64 ? p.deck.identity : unit === 128 ? 31 : unit;
   return mask;
 }
 export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
   const out: ManaSource[] = [];
   for (const c of b.field) {
     if (c.ctrl !== p || c === exclude) continue;
+    const improvise = spell?.has("Improvise") && c.is("Artifact") && !c.tapped;
     const convoke = spell?.has("Convoke") && c.creature && !c.tapped;
     if (
       !c.ready &&
       !convoke &&
+      !improvise &&
       !c.rules.some((r) => r.op === "Mana" && r.price.sac && !r.price.tap)
     )
       continue;
@@ -62,7 +64,9 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         (!spell || !matches(spell, r.filters.RestrictValid, ctx))
       )
         continue;
-      let units = r.produce.map((n) => (n === 64 ? p.deck.identity : n));
+      let units = r.produce.map((n) =>
+        n === 64 ? p.deck.identity : n === 128 ? c.chosenColor : n,
+      );
       if (r.op === "ManaReflected") {
         const mask = b.field.reduce(
           (n, x) =>
@@ -77,16 +81,25 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
       const n = Math.min(64, amount(b, ctx, r.nums.Amount, 1));
       if (n <= 0) continue;
       if (n > 1) units = Array.from({ length: n }, () => units).flat();
+      // "Any" chooses one color for the entire amount. Separate options
+      // keep the planner from spending a single activation as two colors.
       const pain =
         r.next?.op === "DealDamage" ? amount(b, ctx, r.next.nums.NumDmg) : 0;
-      options.push({
-        units,
-        life: r.price.life + pain,
-        sacrifice: r.price.sac,
-        filter: r.price.mana.generic === 1,
-      });
+      const choices =
+        r.args.Produced === "Any" && n > 1
+          ? [1, 2, 4, 8, 16].map((mask) => Array(n).fill(mask))
+          : [units];
+      for (const units of choices)
+        options.push({
+          units,
+          life: r.price.life + pain,
+          sacrifice: r.price.sac,
+          filter: r.price.mana.generic === 1,
+        });
     }
     // A colorless creature can pay generic, never a colorless pip.
+    if (improvise)
+      options.push({ units: [64], life: 0, sacrifice: false, filter: false });
     if (convoke)
       options.push({
         units: [c.def.colors || 64],
@@ -113,8 +126,10 @@ export function quote(
   ability?: Rule,
   extra?: Price,
   free = false,
+  alternative?: Price,
 ) {
   const price =
+    alternative ??
     ability?.price ??
     (c.zone === "Graveyard" ? c.def.flashback : undefined) ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??

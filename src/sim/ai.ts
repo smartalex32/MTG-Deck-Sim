@@ -86,6 +86,10 @@ export function target(
   r: Rule,
   ctx: Context,
 ) {
+  if (r.filters.AITgts && g.cardUse === "forge") {
+    const preferred = options.filter((t) => matches(t, r.filters.AITgts, ctx));
+    if (preferred.length) options = preferred;
+  }
   const bad =
     removal(r) ||
     r.args.IsCurse === "True" ||
@@ -802,6 +806,18 @@ export function block(g: Game, defender: Seat) {
 }
 export function tricks(g: Game, p: Seat) {
   for (const c of g.field.slice()) {
+    if (c.ctrl !== p || !allowed(g, c)) continue;
+    for (const r of c.rules)
+      if (
+        r.args.AB &&
+        r.op === "SetState" &&
+        !r.blocked &&
+        !c.used.has(r) &&
+        g.play(c, r)
+      )
+        g.priority();
+  }
+  for (const c of g.field.slice()) {
     if (!allowed(g, c) || c.ctrl !== p || (!c.attacking && !c.blocking))
       continue;
     const foe = c.blocking ?? g.field.find((b) => b.blocking === c);
@@ -812,7 +828,7 @@ export function tricks(g: Game, p: Seat) {
         r.blocked ||
         c.used.has(r) ||
         r.args.SorcerySpeed ||
-        !["Regenerate", "Pump", "PreventDamage"].includes(r.op)
+        !["Regenerate", "Pump", "PreventDamage", "SetState"].includes(r.op)
       )
         continue;
       if (g.play(c, r)) {

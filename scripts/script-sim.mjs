@@ -14,13 +14,17 @@ if (!existsSync(scripts) || !existsSync(tokens))
   );
 const lookup = scriptIndex(scripts);
 const read = (p) => readFileSync(p, "utf8");
-const catalog = new Catalog((name, token) => {
-  if (token) {
-    if (!/^[a-z0-9_-]+$/i.test(name)) return;
-    const path = join(tokens, name + ".txt");
-    if (existsSync(path)) return read(path);
-  } else return lookup(name);
-});
+const typesPath = join(root, "forge-2.0.14/res/lists/TypeLists.txt");
+const catalog = new Catalog(
+  (name, token) => {
+    if (token) {
+      if (!/^[a-z0-9_-]+$/i.test(name)) return;
+      const path = join(tokens, name + ".txt");
+      if (existsSync(path)) return read(path);
+    } else return lookup(name);
+  },
+  existsSync(typesPath) ? read(typesPath) : undefined,
+);
 const data = JSON.parse(read(join(folder, "decks.json")));
 const decks = data.map((d) => ({ ...catalog.deck(d.game), name: d.name }));
 for (const d of decks) {
