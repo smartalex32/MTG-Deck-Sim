@@ -1,9 +1,8 @@
 // Low-level state: random numbers, cloning, the log, and moving cards between zones.
 import type { CardData } from "../cards/types.ts";
-import { counterName } from "./counter-names.ts";
 import { opponentsOf, seatLabel } from "./presets.ts";
 import { battlefield, faceOf } from "./table.ts";
-import { entersTappedNow, entersWith, GRAVE_GUARD, infoOf, isType, placedCounters } from "./text.ts";
+import { entersTappedNow, GRAVE_GUARD, infoOf, isType, startingCounters } from "./text.ts";
 import type { CardDef, CardId, GameCard, GameEvent, GameState, LogEntry, PlayerState, Seat, Zone } from "./types.ts";
 
 /* ---------- random ---------- */
@@ -62,7 +61,15 @@ export function cloneState(state: GameState): GameState {
 
 /** Remembers what happened, for the abilities that watch for it. Nothing counts before the game starts. */
 export function raise(state: GameState, event: GameEvent): void {
-  if (state.status === "playing") (state.events ??= []).push(event);
+  if (state.status !== "playing") return;
+  (state.events ??= []).push(event);
+  // Only public characteristics at the time of the event survive a zone change.
+  let mark: string | undefined;
+  if (event.kind === "enters" && event.card && isType(state, event.card, "creature")) {
+    mark = `entered:${event.seat}:${event.card.id}:${[...infoOf(state, event.card).types].join(":")}`;
+  } else if (event.kind === "dies") mark = "creatureDied";
+  else if (event.kind === "leaves") mark = `left:${event.seat}`;
+  if (mark && !state.handled?.includes(mark)) state.handled = [...(state.handled ?? []), mark];
 }
 
 const LOG_LIMIT = 1000;
@@ -263,7 +270,7 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   const list = zoneList(state, moved);
   if (to === "library") list.splice(place.index ?? 0, 0, moved.id);
   else list.push(moved.id);
-  if (to === "battlefield" && from !== to) entered(state, moved);
+  if (to === "battlefield" && from !== to) entered(state, moved, from);
   if (to === "graveyard" && from !== "graveyard") {
     const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from, ...(died && { died }) };
     if (from === "hand") raise(state, { kind: "discards", ...event });
@@ -272,10 +279,10 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   return moved;
 }
 
-export function entered(state: GameState, card: GameCard): void {
+export function entered(state: GameState, card: GameCard, from?: Zone): void {
   const event = { seat: card.controller, amount: 1, times: 1, card: { ...card } };
   raise(state, { kind: "enters", ...event });
-  if (isType(state, card, "land")) raise(state, { kind: "landfall", ...event });
+  if (isType(state, card, "land")) raise(state, { kind: "landfall", ...event, from });
 }
 
 /** An opponent's permanent that exiles whatever would go to this player's graveyard. */
@@ -294,8 +301,7 @@ function enter(state: GameState, card: GameCard, place: Placement): void {
   card.sinceTurn = state.turn;
   card.tapped = place.tapped ?? false;
   if (card.faceDown) return;
-  const face = faceOf(state, card);
-  for (const [name, count] of Object.entries(entersWith(face, place.x))) card.counters = { ...card.counters, [counterName(name)]: placedCounters(state, card, name, count) };
+  card.counters = startingCounters(state, card, place.x);
 }
 
 export function releaseControl(state: GameState, aura: GameCard): void {

@@ -13,6 +13,8 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Cards with a choice of their own: giving something up to keep a permanent, searching in someone else's place, casting for free, playing from a graveyard or exile, new targets, protection from everything, split second and bargain
 - Common cast and zone-change triggers, extra land plays, land entry conditions, discounts, fixed mana kicker costs, cycling and chosen creature types for some anthems
 - Common sacrifices, discards and life payments when casting, filtered counterspells, protection in combat, reanimation, control Auras, exile until the source leaves, token copies and extra turns
+- Counted entry counters, Ravenous, experience counters, counter-based creature bonuses, toughness-based combat damage, landcycling and temporary permission to play exiled cards
+- Bot choices for explore, populate, outlast, paired land searches and some reveals that put matching cards in hand
 - A local card text coverage report by EDHREC rank with the most common unread instructions
 - Bots in any seat, and bot-against-bot testing in the browser
 - Bots weigh commander damage, handle fixed annihilator counts and choose between attacking and tapping to make creatures

@@ -255,6 +255,20 @@ test("damaged saves are refused, and never break the list", async () => {
   for (const game of games) new Intl.DateTimeFormat().format(new Date(game.savedAt));
 });
 
+test("temporary exile permissions survive export and reject malformed expiry flags", async () => {
+  const { host } = await playing();
+  await expectOk(host.act({ type: "exileTop", count: 1, untilNextTurn: true }));
+  const file = JSON.parse(host.host!.exportSave()) as SavedGame;
+  const state = JSON.parse(file.session!) as GameState;
+  const id = await importGame(JSON.stringify(file), t.store);
+  const restored = JSON.parse((await t.store.load(id))!.session!) as GameState;
+  assert.equal(restored.permits?.[0].untilNextTurn, true);
+  assert.equal(restored.permits?.[0].card, restored.players[0].exile[0]);
+  const permits = [{ ...state.permits![0], untilNextTurn: "later" }];
+  const bad = { ...file, session: JSON.stringify({ ...state, permits }) };
+  await assert.rejects(importGame(JSON.stringify(bad), t.store), /damaged/);
+});
+
 test("saves from before rounds and automatic effects were kept still open", async () => {
   const { host } = await playing();
   const old = JSON.parse(host.host!.exportSave()) as SavedGame;

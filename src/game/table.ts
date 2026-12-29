@@ -12,6 +12,7 @@ export interface Table
     GameState,
     "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved" | "decided" | "handled" | "permits" | "fromGrave"
   > {
+  readonly commandZoneCasts?: readonly number[];
   readonly players: readonly TablePlayer[];
   readonly cards: Readonly<Record<CardId, TableCard>>;
 }
@@ -58,7 +59,7 @@ const landPermissions = new WeakMap<CardFace, { extra: number; graveyard: boolea
 
 /** Ongoing permissions, including multiple extra land drops. */
 export function landRules(table: Table, seat: Seat): { drops: number; graveyard: boolean } {
-  let drops = 1;
+  let drops = 1 + (table.handled?.filter((key) => key === `extraLand:${seat}`).length ?? 0);
   let graveyard = false;
   for (const id of table.players[seat].battlefield) {
     const card = table.cards[id];

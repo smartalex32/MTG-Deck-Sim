@@ -195,7 +195,7 @@ export interface ResolvedItem {
 }
 
 /** What an ability can wait for besides steps, attacks and cards entering or leaving. */
-export type EventKind = "draws" | "gains" | "loses" | "discards" | "buried" | "sacrifices" | "damages" | "cast" | "enters" | "dies" | "leaves" | "landfall" | "leavesGrave";
+export type EventKind = "draws" | "gains" | "loses" | "discards" | "buried" | "sacrifices" | "damages" | "cast" | "enters" | "dies" | "leaves" | "landfall" | "leavesGrave" | "playExile";
 
 /** Something that just happened, for the abilities that watch for it. */
 export interface GameEvent {
@@ -234,6 +234,8 @@ export interface Permit {
   readonly free?: boolean;
   /** Mana of any type pays for it. */
   readonly anyMana?: boolean;
+  /** Becomes a turn number at the start of this seat's next turn. */
+  readonly untilNextTurn?: boolean;
   /** Last turn it counts; missing = for as long as the card stays in exile. */
   readonly turn?: number;
 }
@@ -390,6 +392,8 @@ export type Action =
   | { type: "shuffle" }
   | { type: "search"; open: boolean; /** another library, when a card lets you */ of?: Seat }
   /** Look at the top N (scry/surveil/look). Then `arrange` puts them back. */
+  | { type: "exileTop"; count: number; untilNextTurn: boolean }
+  | { type: "extraLand" }
   | { type: "lookTop"; count: number }
   | { type: "arrange"; top: CardId[]; bottom: CardId[]; graveyard: CardId[]; hand: CardId[] }
   // players
@@ -437,6 +441,8 @@ export interface PlayerView extends Omit<PlayerState, "library" | "hand"> {
 }
 
 export interface GameView extends Omit<GameState, "players" | "cards" | "log" | "rng" | "requests" | "events" | "drew"> {
+  /** Public totals, even while a commander is in a hidden zone. */
+  readonly commandZoneCasts?: readonly number[];
   readonly viewer: Seat | null;
   readonly players: PlayerView[];
   /** Every card the viewer can see as an object. Hidden hand/library cards are not listed. */

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { SCHEMA, unpack } from "../../src/cards/codec.ts";
 import { onArrival, specialText } from "../../src/game/choices.ts";
-import { abilityEffect, cyclingCost, kicker, EXTRA_COST, parseEffects } from "../../src/game/effects.ts";
+import { abilityEffect, cyclingCost, landcycling, outlastCost, kicker, EXTRA_COST, parseEffects } from "../../src/game/effects.ts";
 import { activationCost, attaches, createGame, enchantWhat, overHandLimit } from "../../src/game/engine.ts";
 import { manaAbilities, readDiscount } from "../../src/game/mana.ts";
 import { landRules } from "../../src/game/table.ts";
@@ -50,6 +50,9 @@ function lineRead(face, printed, line, spell) {
   const single = { ...face, oracleText: printed };
   table.defs.probe = { faces: [single], keywords: [], colors: face.colors };
   const info = faceInfo(single);
+  if (landcycling(line) || outlastCost(line) || line === "ravenous") return known;
+  if (/^(?:modular|graft) \d+$/.test(line)) return miss(line, true);
+  if (info.entryBonus.length && !line.includes(". ")) return known;
   if (cyclingCost(line) || (kicker(face) && (line.startsWith("kicker ") || line.includes("kicked")))) return known;
   if (onArrival(table, source)) return known;
   if (readDiscount(line) || EXTRA_COST.test(line)) return known;
@@ -71,7 +74,7 @@ function lineRead(face, printed, line, spell) {
   if (enchantWhat(single) && parseFilter(enchantWhat(single))) return known;
   if (!overHandLimit(table, 0) && !line.includes(". ")) return known;
   const mana = manaAbilities({ ...single, typeLine: "Artifact" }).filter((option) => !option.manual);
-  if (line.includes(": ") && mana.some((option) => (!line.includes(". ") || (option.life && line.endsWith("damage to you."))) && (!option.per || countPhrase(table, 0, option.per) !== null)) && !line.includes("in your commander's")) return known;
+  if (line.includes(": ") && mana.some((option) => (!line.includes(". ") || option.minLands || (option.life && line.endsWith("damage to you."))) && (!option.per || countPhrase(table, 0, option.per, source.id) !== null)) && !line.includes("in your commander's")) return known;
   if (line.includes(": ") && !line.includes('"') && !line.includes(": add ")) {
     if (!hasCost(printed, face)) return miss(line);
     const result = effect(abilityEffect(printed, { faces: [face] }));
@@ -86,7 +89,7 @@ function lineRead(face, printed, line, spell) {
   if (info.cantAttack || info.cantBlock || info.unblockable) return line.includes(". ") ? miss(line, true) : known;
   if (info.grows && countPhrase(table, 0, info.grows.per) !== null) return known;
   const boost = info.attached ?? info.statics[0];
-  if (boost && !line.includes('"') && !line.includes(". ") && (boost.power || boost.toughness || boost.keywords.some((k) => keywords.has(k)) || boost.cantAttack || boost.cantBlock || boost.blank || boost.base)) {
+  if (boost && !line.includes('"') && !line.includes(". ") && (boost.power || boost.toughness || boost.keywords.some((k) => keywords.has(k)) || boost.cantAttack || boost.cantBlock || boost.blank || boost.base || boost.ignoresDefender || boost.toughnessDamage || boost.unblockable)) {
     if (!boost.per || countPhrase(table, 0, boost.per) !== null) return known;
   }
   const parts = line.replace(/\.$/, "").split(/[,;] /);

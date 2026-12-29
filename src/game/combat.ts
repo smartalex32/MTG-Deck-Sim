@@ -120,6 +120,7 @@ export interface CombatPreview {
 
 interface Fighter {
   readonly card: TableCard;
+  readonly usesToughness: boolean;
   readonly power: number;
   readonly toughness: number;
   readonly keywords: ReadonlySet<string>;
@@ -153,7 +154,7 @@ export function previewCombat(table: Table, plan?: CombatPlan): CombatPreview {
     const pt = effectivePT(table, card);
     if (pt && (pt.power === null || pt.toughness === null)) result.unknown.push(card.id);
     return {
-      card, power: Math.max(0, pt?.power ?? 0), toughness: pt?.toughness ?? (pt ? Infinity : 0), keywords: keywordsOf(table, card),
+      card, usesToughness: restrictions(table, card).toughnessDamage, power: Math.max(0, pt?.power ?? 0), toughness: pt?.toughness ?? (pt ? Infinity : 0), keywords: keywordsOf(table, card),
       toxic: infoOf(table, card).toxic, damage: card.damage, weakened: 0, deadly: false, dead: false,
     };
   };
@@ -194,13 +195,14 @@ export function previewCombat(table: Table, plan?: CombatPlan): CombatPreview {
     dealt(source, amount);
   };
 
+  const assigns = (f: Fighter) => Math.max(0, f.usesToughness && Number.isFinite(f.toughness) ? f.toughness - f.weakened : f.power - f.weakened);
   const strikesFirst = (f: Fighter) => f.keywords.has("first strike") || f.keywords.has("double strike");
   for (const first of everyone.some(strikesFirst) ? [true, false] : [false]) {
     const strikes = (f: Fighter) => !f.dead && (first ? strikesFirst(f) : !f.keywords.has("first strike") || f.keywords.has("double strike"));
     const hits: (() => void)[] = [];
     for (const { attacker, target, blockers, blocked } of fights) {
       if (strikes(attacker)) {
-        let left = attacker.power;
+        let left = assigns(attacker);
         if (blocked) {
           // Cheapest kills first: the attacker chooses how damage is split.
           const need = (b: Fighter) => Math.max(0, attacker.keywords.has("deathtouch") ? Math.min(1, b.toughness - b.damage) : b.toughness - b.damage - b.weakened);
@@ -216,7 +218,7 @@ export function previewCombat(table: Table, plan?: CombatPlan): CombatPreview {
         const through = left;
         hits.push(() => hitTarget(attacker, target, through));
       }
-      for (const blocker of blockers) if (strikes(blocker) && !attacker.dead) hits.push(() => hitCreature(blocker, attacker, blocker.power));
+      for (const blocker of blockers) if (strikes(blocker) && !attacker.dead) hits.push(() => hitCreature(blocker, attacker, assigns(blocker)));
     }
     for (const hit of hits) hit();
     for (const f of everyone) {
