@@ -290,12 +290,25 @@ export class Game {
     if (next) this.emit("Discarded", { card: c, player: c.owner, after: next });
     return next;
   }
-  addCounter(c: Card, counter: string, n: number, sourcePlayer: Seat) {
+  addCounter(
+    c: Card,
+    counter: string,
+    n: number,
+    sourcePlayer: Seat,
+    counterPath?: Set<Card>,
+  ) {
     if (n <= 0) return;
     c.counters[counter] = (c.counters[counter] ?? 0) + n;
     this.emit(
       "CounterAddedOnce",
-      { card: c, amount: n, counter, sourcePlayer, player: c.ctrl },
+      {
+        card: c,
+        amount: n,
+        counter,
+        sourcePlayer,
+        player: c.ctrl,
+        counterPath,
+      },
       this.field.includes(c) ? this.field : [...this.field, c],
     );
   }
@@ -392,6 +405,14 @@ export class Game {
               ).length,
               r.comparisons.ActivatorThisTurnCast,
             ))
+        )
+          continue;
+        // Decline an optional trigger that would revisit a source in this
+        // uninterrupted chain. Independent placements start a fresh chain.
+        if (
+          mode === "CounterAddedOnce" &&
+          a.OptionalDecider === "You" &&
+          event.counterPath?.has(host)
         )
           continue;
         if (
@@ -1763,7 +1784,14 @@ export class Game {
           for (const p of players) p.experience += n;
         for (const c of chosen)
           if (a.CounterType === "LORE") this.lore(c, n);
-          else this.addCounter(c, a.CounterType, n, me);
+          else
+            this.addCounter(
+              c,
+              a.CounterType,
+              n,
+              me,
+              event?.counter ? new Set(event.counterPath).add(host) : undefined,
+            );
         break;
       case "Proliferate":
         if (me.experience) me.experience++;
@@ -2282,7 +2310,13 @@ export class Game {
         const index = entry ? this.stack.indexOf(entry) : -1;
         if (index >= 0) {
           const [removed] = this.stack.splice(index, 1);
-          if (removed.spell) this.move(removed.host, "Graveyard");
+          if (removed.spell)
+            this.move(
+              removed.host,
+              a.Destination === "Exile" || a.Destination === "Hand"
+                ? a.Destination
+                : "Graveyard",
+            );
         }
         break;
       }

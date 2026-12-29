@@ -681,6 +681,11 @@ export function compile(text: string): Script {
         )
       )
         allow("StaticEffect");
+      else {
+        // A return that changes card types cannot safely use the printed
+        // creature body when the requested transformation is unsupported.
+        r.blocked = true;
+      }
     }
     if (
       a.Defined === "Targeted" &&
@@ -688,6 +693,12 @@ export function compile(text: string): Script {
       /TargetMin\$ 0/.test(text)
     )
       missing.add("combined targets");
+    if (
+      op === "Counter" &&
+      a.Destination &&
+      !["Exile", "Hand", "Graveyard"].includes(a.Destination)
+    )
+      missing.add("counter destination " + a.Destination);
     if (op === "Branch") {
       allow("TrueSubAbility", "FalseSubAbility", "BranchConditionSVarCompare");
       r.yes = ref(a.TrueSubAbility, level);

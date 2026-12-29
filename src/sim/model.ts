@@ -185,6 +185,7 @@ export interface Event {
   targets?: (Card | Seat)[];
   batch?: number;
   counter?: string;
+  counterPath?: Set<Card>;
   sourcePlayer?: Seat;
   cast?: Card[];
   changed?: Card[];

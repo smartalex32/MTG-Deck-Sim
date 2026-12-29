@@ -1284,3 +1284,61 @@ test("a paid counter tax leaves the spell and still runs an independent follow-u
   assert.equal(p.life, 42);
   assert.equal(g.field.at(-1)?.def, victim.def);
 });
+
+test("a return with new types and counters stops a zero-toughness death loop", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Enchantment\nT:Mode$ ChangesZone | ValidCard$ Creature.nonAngel | Origin$ Battlefield | Destination$ Graveyard | Execute$ Return\nSVar:Return:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | WithCountersType$ P1P1 | StaticEffect$ Wings\nSVar:Wings:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Angel | AddKeyword$ Flying",
+  );
+  const c = add("Types:Creature\nPT:1/0");
+  g.priority();
+  const back = g.field.find((x) => x.physical === c.physical)!;
+  assert.ok(back.has("Flying") && back.is("Angel"));
+  assert.equal(back.toughness, 1);
+  g.die([back]);
+  g.priority();
+  assert.equal(p.Graveyard.length, 1);
+});
+test("an unsupported return transformation cannot create an unattached looping Aura", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    creature +
+      "\nT:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Destination$ Graveyard | Execute$ Return\nSVar:Return:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredCard | StaticEffect$ Form\nSVar:Form:Mode$ Continuous | Affected$ Card.IsRemembered | AddType$ Aura | RemoveCardTypes$ True",
+  );
+  g.die([c]);
+  g.priority();
+  assert.equal(p.Graveyard.length, 1);
+  assert.ok(c.def.missing.includes("param StaticEffect"));
+});
+test("optional counter chains can stop and restart on an independent placement", () => {
+  const { g, p, add } = setup();
+  const script =
+    creature +
+    "\nT:Mode$ CounterAddedOnce | ValidCard$ Creature.Other | CounterType$ P1P1 | OptionalDecider$ You | Execute$ Grow\nSVar:Grow:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1";
+  const a = add(script),
+    b = add(script);
+  g.addCounter(a, "P1P1", 1, p);
+  g.priority();
+  assert.equal(a.power, 4);
+  assert.equal(b.power, 3);
+  g.addCounter(b, "P1P1", 1, p);
+  g.priority();
+  assert.equal(a.power, 5);
+  assert.equal(b.power, 5);
+});
+test("a countering effect can exile its spell without killing an ability host", () => {
+  const { g, p, o, add } = setup();
+  assert.ok(g.play(add(creature + "\nManaCost:0", o, "Hand")));
+  assert.ok(
+    g.play(
+      add(
+        "Types:Instant\nManaCost:0\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card | Destination$ Exile",
+        p,
+        "Hand",
+      ),
+    ),
+  );
+  g.priority();
+  assert.equal(o.Exile.length, 1);
+  assert.equal(o.Graveyard.length, 0);
+});
