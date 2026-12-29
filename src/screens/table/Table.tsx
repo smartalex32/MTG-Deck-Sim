@@ -115,7 +115,7 @@ function useCalls(room: RoomClient, root: React.RefObject<HTMLElement | null>, l
 /** The playmat takes its colour from the player's commander. */
 function Mat({ view, seat, far = false }: { view: GameView; seat: Seat; far?: boolean }) {
   const art = coverArt(view, seat);
-  return art ? <img key={art} className={`tb-mat ${far ? "far" : "near"}`} src={art} alt="" aria-hidden draggable={false} /> : null;
+  return art ? <img crossOrigin="anonymous" key={art} className={`tb-mat ${far ? "far" : "near"}`} src={art} alt="" aria-hidden draggable={false} /> : null;
 }
 
 const NO_CARDS: ReadonlySet<CardId> = new Set();

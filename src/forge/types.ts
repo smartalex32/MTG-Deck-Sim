@@ -35,8 +35,8 @@ export interface GameResult {
   readonly peakRssKb: number | null;
   readonly exitCode: number | null;
   readonly failureReason: string | null;
-  readonly stdoutPath: string;
-  readonly stderrPath: string;
+  readonly stdoutPath: string | null;
+  readonly stderrPath: string | null;
   readonly telemetryPath: string | null;
   readonly telemetryEventCount: number;
   readonly telemetryEventCounts: Partial<Record<TelemetryEventType, number>>;
@@ -82,11 +82,12 @@ export interface SimulationReport {
   readonly opponentDeck: string;
   readonly primaryDeckPin: DeckPin;
   readonly opponentDeckPin: DeckPin;
-  readonly forgeJar: string;
-  readonly engineClockSeconds: number;
+  readonly forgeJar: string | null;
+  readonly browserEngine?: { readonly name: string; readonly version: string; readonly upstream: string };
+  readonly engineClockSeconds: number | null;
   readonly hostTimeoutSeconds: number;
-  readonly executionMode: "isolated" | "batch";
-  readonly batchSize: number;
+  readonly executionMode: "isolated" | "batch" | "browser";
+  readonly batchSize: number | null;
   readonly baseSeed: number | null;
   readonly games: readonly GameResult[];
   readonly summary: SimulationSummary;

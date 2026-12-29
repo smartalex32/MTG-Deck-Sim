@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import licenseUrl from "../../LICENSE?url";
 import { exportLibrary } from "../deck/export.ts";
 import { library } from "../deck/library.ts";
 import { plural } from "../format.ts";
@@ -25,7 +26,7 @@ export function SettingsScreen() {
         <div><Segmented label="Currency" value={settings.currency} onChange={(currency) => updateSettings({ currency })} options={[{ value: "usd", label: "US dollars" }, { value: "eur", label: "Euros" }]} /></div>
       </section>
       <Decks />
-      <p className="small muted">Card data and images from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>. DeckLab is unofficial fan content, not approved by Wizards of the Coast.</p>
+      <p className="small muted"><a href="https://github.com/smartalex32/MTG-Deck-Sim" target="_blank" rel="noreferrer">DeckLab source</a> (<a href={licenseUrl} download="LICENSE.txt">AGPL-3.0 or later</a>). Card data and images from <a href="https://scryfall.com" target="_blank" rel="noreferrer">Scryfall</a>. DeckLab is unofficial fan content, not approved by Wizards of the Coast.</p>
     </div>
   );
 }

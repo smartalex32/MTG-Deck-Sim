@@ -43,7 +43,7 @@ export const CardOnTable = memo(function CardOnTable({ ids, face, name, small, t
       {count > 1 && <span className="tb-count num">×{count}</span>}
       {sick && <Hourglass className="tb-sick" />}
       {noted && <StickyNote className="tb-noted" />}
-      {aim && <span className="tb-aim">{aimArt ? <img src={aimArt} alt="" draggable={false} /> : <b>{aim.slice(0, 1).toUpperCase()}</b>}</span>}
+      {aim && <span className="tb-aim">{aimArt ? <img crossOrigin="anonymous" src={aimArt} alt="" draggable={false} /> : <b>{aim.slice(0, 1).toUpperCase()}</b>}</span>}
       {doomed && <span className="tb-doom"><Skull /></span>}
     </div>
   );

@@ -72,7 +72,7 @@ export function InsightsPanel({ stats, bracket, focus, onFocus }: { stats: DeckS
         </section>
       )}
       {stats.tokens.length > 0 && <section><h3>Tokens and extras</h3><ul className="db-tokens">{stats.tokens.map((token) => (
-        <li key={token.id} title={`From ${token.from.join(", ")}`}><span className="mtg"><img src={tokenImage(token.id)} alt={`${token.name}, ${token.typeLine}`} loading="lazy" /></span><span className="small truncate">{token.name}</span></li>))}</ul></section>}
+        <li key={token.id} title={`From ${token.from.join(", ")}`}><span className="mtg"><img crossOrigin="anonymous" src={tokenImage(token.id)} alt={`${token.name}, ${token.typeLine}`} loading="lazy" /></span><span className="small truncate">{token.name}</span></li>))}</ul></section>}
     </div>
   );
 }

@@ -57,7 +57,7 @@ function HouseRules({ id }: { id: string }) {
   return <p className="ts-stale small ts-asked"><strong>Not legal in {FORMATS[deck.format].name}.</strong> {issues.slice(0, 2).map((issue) => issue.message).join(" ")}{rest > 0 && ` And ${rest} more.`} It is tested as it is. <a href={href({ name: "deck", id })}>Fix the deck</a></p>;
 }
 
-/** A tool keeps running and keeps its result while another one is shown. */
+/** Keep the built-in simulations mounted. Browser Forge releases its workers when hidden. */
 function Tools({ deck }: { deck: DeckInfo }) {
   const [tool, setTool] = useState<Tool>("matchups");
   const [opened, setOpened] = useState<ReadonlySet<Tool>>(new Set(["matchups"]));
@@ -67,7 +67,7 @@ function Tools({ deck }: { deck: DeckInfo }) {
       <div className="ts-tabs"><Segmented<Tool> label="Test" value={tool} onChange={show} options={[{ value: "matchups", label: "Matchups" }, { value: "solo", label: "Consistency" }, { value: "forge", label: "Forge" }]} /></div>
       <div hidden={tool !== "matchups"}><Matchups deck={deck} /></div>
       {opened.has("solo") && <div hidden={tool !== "solo"}><Consistency deck={deck} /></div>}
-      {opened.has("forge") && <div hidden={tool !== "forge"}><Forge deck={deck} /></div>}
+      {tool === "forge" && <Forge deck={deck} />}
     </>
   );
 }

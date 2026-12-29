@@ -48,6 +48,7 @@ button.db-stat { cursor: pointer; text-decoration: underline; text-decoration-co
 .db-quick-list li[aria-selected="true"] { background: var(--s4); }
 .db-quick-list p { padding: 8px 6px 4px; }
 .db-quick-list kbd { position: static; translate: none; background: var(--s4); }
+.db-cover img, .db-quick-art img { display: block; width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
 .db-quick-art { flex: none; width: 56px; height: 40px; border-radius: 5px; background: var(--s2) center / cover; }
 .db-quick-name { display: grid; flex: 1; min-width: 0; }
 .db-steps { display: flex; margin: 0 -8px 0 -14px; }

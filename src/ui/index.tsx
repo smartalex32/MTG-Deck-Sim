@@ -198,7 +198,7 @@ const SYMBOL_BASE = "https://svgs.scryfall.io/card-symbols/";
 export function Mana({ cost, className = "" }: { cost: string; className?: string }) {
   const symbols = [...cost.matchAll(/\{([^}]+)\}/g)].map((match) => match[1]);
   if (!symbols.length) return null;
-  return <span className={`mana ${className}`} role="img" aria-label={symbols.join(" ")}>{symbols.map((symbol, index) => <img key={index} src={`${SYMBOL_BASE}${encodeURIComponent(symbol.replaceAll("/", "").toUpperCase())}.svg`} alt="" loading="lazy" />)}</span>;
+  return <span className={`mana ${className}`} role="img" aria-label={symbols.join(" ")}>{symbols.map((symbol, index) => <img crossOrigin="anonymous" key={index} src={`${SYMBOL_BASE}${encodeURIComponent(symbol.replaceAll("/", "").toUpperCase())}.svg`} alt="" loading="lazy" />)}</span>;
 }
 /** Rules text with inline mana symbols. */
 export function RulesText({ text }: { text: string }) {
@@ -213,7 +213,7 @@ export function CardImage({ face, small, foil, back, className = "", eager }: { 
   return (
     <span className={`mtg ${foil ? "foil" : ""} ${className}`}>
       {src && failed !== src
-        ? <><span className="mtg-name" aria-hidden="true">{face.name}</span><img src={src} alt={face.name} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(src)} /></>
+        ? <><span className="mtg-name" aria-hidden="true">{face.name}</span><img crossOrigin="anonymous" src={src} alt={face.name} loading={eager ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(src)} /></>
         : <span className="mtg-text"><strong>{face.name}</strong><Mana cost={face.manaCost} /><span>{face.typeLine}</span><span>{face.oracleText}</span>{face.power !== undefined && <strong>{face.power}/{face.toughness}</strong>}</span>}
     </span>
   );

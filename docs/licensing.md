@@ -1,28 +1,21 @@
-# Forge licensing note
+# DeckLab and Forge licensing
 
-Status: technical risk note, not legal advice. Obtain counsel before distributing a product that bundles, modifies, or otherwise conveys Forge.
+DeckLab is offered under the [GNU Affero General Public License, version 3 or later](../LICENSE). Settings links to the [DeckLab source](https://github.com/smartalex32/MTG-Deck-Sim). Keep the source for each deployed version, including local changes and build instructions, available to everyone using it. Point the source offer at your own corresponding tree when distributing a fork.
 
-## Observed License
+## Browser distribution
 
-The checked Forge source tree at `forge-2.0.14` includes the GNU General Public License, version 3, in its root `LICENSE` file. The pinned runtime is treated as GPL-3.0-covered for this project unless a dependency-level review proves a more specific exception.
+A browser build with Forge sends executable code and card scripts to players. The [browser decision](adr/0003-browser-forge.md) covers this distribution.
 
-## Operational Boundary
+- [Manabrew](https://github.com/witchesofthehill/manabrew) and its contributors supply the WebAssembly harness, worker and JavaScript bridge under AGPL-3.0-or-later.
+- [Forge](https://github.com/Card-Forge/forge) and its contributors supply the rules engine, AI and card scripts under the GPL. Preserve the [GPL version 3 text](../scripts/forge-web/GPL-3.0.txt) and upstream notices. Manabrew’s tree pins its Forge fork as the `forge` submodule.
+- Magic names, text, symbols and art belong to Wizards of the Coast and their respective owners. The software license does not grant rights to those materials. Card data and images come from [Scryfall](https://scryfall.com).
 
-This repository starts Forge as a separately installed Java process and communicates only through command-line arguments and captured files. It does not import Forge classes, link Forge into Node code, or ship a modified Forge build. This separation is an engineering boundary, not a legal conclusion about whether a particular deployment is a combined work.
+The [release workflow](../.github/workflows/forge-web.yml) checks out the [pinned revision](../scripts/forge-web/commit) recursively and builds from source. DeckLab supplies its own adapter and splits the compressed WebAssembly module for transport. The release includes both license texts, notices, a manifest and a link to the exact Manabrew tree. Test → Forge links to the source and notices. Clone the linked revision with its pinned submodule, then follow the workflow to reproduce the build and [README](../README.md#forge) to install it.
 
-## Decision rules
+For each release, preserve the corresponding sources, submodules, toolchain details and build and installation scripts for as long as the binaries are offered. Check that source links remain accessible, including after moving a repository. Include any patches and their dates. Review dependency and card-data rights before public distribution. Local test binaries are excluded from version control and must never be published.
 
-- Private/internal use of a modified GPL program does not itself require public release. The GPL's network-interaction language does not, by itself, require source release merely because users interact with a hosted service.
-- If we convey Forge or a modified Forge build to customers/users (for example, in a Docker image, desktop package, or downloadable appliance), preserve license and copyright notices and provide the required corresponding source and build/install information under GPL-3.0.
-- Any Forge instrumentation patch (such as a JSONL event hook) must be kept as a clearly documented, reproducible patch against a pinned Forge commit. If it is conveyed, it must be made available under GPL-3.0 with the accompanying source obligations.
-- Do not claim that the future web application can be proprietary, GPL-exempt, or legally separate based only on process isolation. Have counsel review the packaging, deployment, code boundaries, dependencies, and commercial model before a public release.
+## Local Java runner
 
-## Outcome
+[ADR 0001](decisions/0001-forge-process-integration.md) still applies to the separate Java process. The setup script installs Forge 2.0.14 and Java locally. DeckLab supplies deck files and consumes captured output. The static site omits that Java installation. Redistributing a Java runtime or a modified Forge build requires its own notices and source review.
 
-Proceed with Forge only as a replaceable external engine. Prefer the current unmodified process integration. Treat a Forge fork/patch or any redistributed runtime as a release-management and legal-review milestone, not an incidental implementation detail.
-
-## References
-
-- [Forge repository license](https://github.com/Card-Forge/forge/blob/master/LICENSE)
-- [GNU GPL v3, especially sections 4–6](https://www.gnu.org/licenses/gpl-3.0.en.html)
-- [GNU GPL FAQ: private modifications and network use](https://www.gnu.org/licenses/gpl-faq.en.html#GPLRequireSourcePostedPublic)
+This is an engineering record. See the [AGPL](https://www.gnu.org/licenses/agpl-3.0.html) and [GPL](https://www.gnu.org/licenses/gpl-3.0.html), especially sections 4–6 and 13.

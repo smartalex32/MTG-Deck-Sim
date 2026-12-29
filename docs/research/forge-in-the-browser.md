@@ -1,6 +1,6 @@
 # Running Forge in the browser: rewrite or compile?
 
-Status: research, 28 December 2026. No decision has been made.
+Research from 28 December 2026. See [ADR 0003](../adr/0003-browser-forge.md) for the subsequent decision and browser tests.
 
 ## Answer
 

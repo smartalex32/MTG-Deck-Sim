@@ -101,7 +101,7 @@ export function QuickAdd({ into, onClear }: { into: { readonly category: string 
             const own = card ? copiesOf(deck, card.oracleId) : 0;
             return (
               <li key={item} id={`${listId}-${index}`} role="option" aria-selected={index === active} onPointerMove={(event) => { if (event.movementX || event.movementY) setMarked(item); }} onPointerDown={(event) => { event.preventDefault(); void add(item, event.shiftKey ? "maybe" : "main"); }}>
-                <span className="db-quick-art" style={card?.faces[0].art ? { backgroundImage: `url("${card.faces[0].art}")` } : undefined} />
+                <span className="db-quick-art">{card?.faces[0].art && <img crossOrigin="anonymous" src={card.faces[0].art} alt="" />}</span>
                 <span className="db-quick-name"><span className="truncate">{item}</span><span className="small muted truncate">{card?.faces[0].typeLine}</span></span>
                 {reason(item) && <span className="small db-warn">{reason(item)}</span>}
                 {own > 0 && <span className="small muted">{own} in deck</span>}
