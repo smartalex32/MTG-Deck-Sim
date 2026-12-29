@@ -21,6 +21,7 @@ export interface Stats {
   hand: number[];
 }
 export class Seat {
+  active = false;
   observations = new Observations();
   hexproof = false;
   shroud = false;
@@ -148,6 +149,7 @@ export class Card {
   blocking?: Card;
   attacks = 0;
   expires?: string;
+  upkeepSacrifice?: Seat;
   chosen = "";
   chosenColor = 0;
   used = new Set<Rule>();
@@ -287,6 +289,9 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "ActivePlayerCtrl":
+          ok = c.ctrl.active;
+          break;
         case "RememberedPlayerCtrl":
           ok = c.ctrl === ctx.rememberedPlayer;
           break;

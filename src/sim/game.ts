@@ -30,6 +30,7 @@ export interface Item extends Context {
   chapter?: boolean;
   cascade?: boolean;
   persist?: Card;
+  upkeepSacrifices?: Card[];
   evoke?: boolean;
   partner?: string;
   hideaway?: number;
@@ -40,7 +41,15 @@ export class Game {
   cardUse: "forge" | "all" = "forge";
   players: Seat[];
   field: Card[] = [];
-  active: Seat;
+  private turnPlayer!: Seat;
+  get active() {
+    return this.turnPlayer;
+  }
+  set active(player: Seat) {
+    if (this.turnPlayer) this.turnPlayer.active = false;
+    this.turnPlayer = player;
+    player.active = true;
+  }
   stack: Item[] = [];
   pending: Item[] = [];
   delayed: Item[] = [];
@@ -375,6 +384,18 @@ export class Game {
         }
     }
     if (mode === "Phase") {
+      if (event.phase === "Upkeep" && event.player) {
+        const due = this.field.filter(
+          (c) => c.upkeepSacrifice === event.player,
+        );
+        for (const c of due) c.upkeepSacrifice = undefined;
+        if (due.length)
+          this.pending.push({
+            host: due[0],
+            me: event.player,
+            upkeepSacrifices: due,
+          });
+      }
       for (const item of this.delayed.slice()) {
         const a = item.trigger!;
         if (
@@ -580,6 +601,14 @@ export class Game {
               const scope = { me: source.ctrl, host: source };
               if (
                 !condition(this, scope, mod) ||
+                (mod.args.CombatDamage &&
+                  !!event.combat !== (mod.args.CombatDamage === "True")) ||
+                (mod.filters.ValidSource &&
+                  (!event.card ||
+                    !matches(event.card, mod.filters.ValidSource, scope))) ||
+                (mod.filters.ValidTarget &&
+                  (!event.victim ||
+                    !matches(event.victim, mod.filters.ValidTarget, scope))) ||
                 !matches(host, mod.filters.ValidCard, scope) ||
                 (mod.args.Origin && mod.args.Origin !== event.origin) ||
                 (mod.args.Destination &&
@@ -1423,6 +1452,10 @@ export class Game {
           const next = this.move(x, "Battlefield");
           if (next) this.addCounter(next, "M1M1", 1, x.owner);
         }
+        continue;
+      }
+      if (item.upkeepSacrifices) {
+        this.sacrifice(item.upkeepSacrifices.filter((c) => c.ctrl === item.me));
         continue;
       }
       if (item.evoke) {
@@ -2287,6 +2320,7 @@ export class Game {
             if (a.TokenAttacking && a.TokenAttacking !== "False")
               c.attacking = host.attacking ?? this.opponents(owner)[0];
             c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
+            if (a.AtEOT === "YourSacrificeUpkeep") c.upkeepSacrifice = me;
             this.enter(c);
             if (a.RememberTokens) ctx.remembered!.push(c);
           }

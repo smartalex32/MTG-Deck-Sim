@@ -1659,3 +1659,40 @@ test("exile from hand excludes the cast spell and automatic mana resolves its li
   g.priority();
   assert.equal(p.life, 42);
 });
+test("damage multipliers require combat damage to the specified recipient", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nS:Mode$ Panharmonicon | ValidMode$ DamageDone | ValidCard$ Permanent.YouCtrl | ValidSource$ Creature.YouCtrl | ValidTarget$ Player | CombatDamage$ True",
+  );
+  const c = add(
+    creature +
+      "\nT:Mode$ DamageDone | ValidSource$ Card.Self | Execute$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ 1",
+  );
+  for (const [combat, victim] of [
+    [false, o],
+    [true, c],
+    [true, o],
+  ] as const)
+    g.emit("DamageDone", { card: c, player: p, victim, combat });
+  g.priority();
+  assert.equal(p.life, 44);
+});
+test("hand-size predicates use the active seat and tokens wait for their creator's upkeep", () => {
+  const { g, p, o, add } = setup();
+  g.tokens.set("short", compile("Name:Short\n" + creature));
+  const host = add(
+    "Types:Artifact\nA:AB$ Token | Cost$ 0 | TokenScript$ short | AtEOT$ YourSacrificeUpkeep\nT:Mode$ Phase | Phase$ Upkeep | IsPresent$ Card.ActivePlayerCtrl | PresentZone$ Hand | Execute$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ 1",
+  );
+  add(creature, o, "Hand");
+  g.effect({ host, me: p }, host.rules[0]);
+  for (const player of [o, p]) {
+    g.active = player;
+    g.emit("Phase", { player, phase: "Upkeep" });
+    g.priority();
+    assert.equal(
+      g.field.some((c) => c.token),
+      player === o,
+    );
+    assert.equal(p.life, 41);
+  }
+});
