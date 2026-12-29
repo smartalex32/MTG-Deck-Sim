@@ -15,7 +15,7 @@ import { activeHolds, battlefield, faceOf, handSize, isProtected, permitFor, PRO
 import type { Table } from "./table.ts";
 import type { Reminder } from "./text.ts";
 import { FIGHT, answerActions, certainActions, cyclingCost, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
-import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, stepKey, triggers } from "./text.ts";
+import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, measure, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, stepKey, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
 } from "./types.ts";
@@ -549,6 +549,13 @@ function enterPhase(state: GameState, phase: Phase): void {
   if (phase === "combat" && state.handled) state.handled = state.handled.filter((key) => !key.startsWith("combat:") && !key.startsWith("attack:"));
   if (phase === "draw" && state.drawnTurn !== state.turn) regularDraw(state);
   if (phase === "end") bringBack(state);
+  if (phase === "main1" || phase === "main2") for (const seat of activeSeats(state)) {
+    const player = state.players[seat];
+    if (!player.nextMainMana) continue;
+    player.mana.C = player.nextMainMana;
+    delete player.nextMainMana;
+    addLog(state, seat, `${player.name} adds ${player.mana.C} colorless mana`);
+  }
   if (phase === "upkeep" || phase === "draw" || phase === "combat" || phase === "end") {
     for (const reminder of triggers(state, phase)) {
       if (!automatic(state, reminder.controller)) continue;
@@ -1614,8 +1621,17 @@ const HANDLERS: Handlers = {
     say(as, `${label} resolves`, cardId ? { cardId } : {});
     if (state.resolved !== earlier && !special({ ...as, seat: item.controller }) && !forced) carryOut(state);
   },
-  counterItem(ctx, { item: id, tax }) {
+  counterItem(ctx, { item: id, tax, nextMainMana }) {
     const item = stackItem(ctx.state, id);
+    if (nextMainMana) {
+      const { state, seat } = ctx;
+      const card = item.kind === "spell" && item.cardId ? state.cards[item.cardId] : undefined;
+      if (tax !== undefined || !card || card.faceDown || state.defs[card.defId].faces.length !== 1) refuse("Choose a face-up, single-faced spell");
+      const amount = measure(state, "that spell's mana value", "", { seat, targets: [{ kind: "stack", id }] });
+      if (amount === null) refuse("Unknown mana value");
+      const player = state.players[seat];
+      if (amount > 0) player.nextMainMana = bounded((player.nextMainMana ?? 0) + amount);
+    }
     if (tax !== undefined) {
       const { state, seat } = ctx;
       const source = ctx.source ?? state.resolved;

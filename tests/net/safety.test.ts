@@ -173,10 +173,11 @@ test("saves from before secrets were hashed still open for their players", async
   assert.equal((await t.join(again.lobby!.code, "Bob", { recoverySecret: secret })).seat, 1);
 });
 
-test("a saved game retains the chosen type, a pending choice and a kicked spell", async () => {
+test("a saved game retains the chosen type, a pending choice, delayed mana and a kicked spell", async () => {
   const { host } = await playing();
   const file = JSON.parse(host.host!.exportSave()) as SavedGame;
   const state = JSON.parse(file.session!) as GameState;
+  state.players[0].nextMainMana = 7;
   const banner = card({ name: "Patchwork Banner", type: "Artifact", text: "As this artifact enters, choose a creature type.\nCreatures you control of the chosen type get +1/+1." });
   const first = put(state, 0, banner, "hand");
   must(state, 0, { type: "move", cards: [first.id], to: "battlefield" });
@@ -190,6 +191,8 @@ test("a saved game retains the chosen type, a pending choice and a kicked spell"
   assert.equal(restored.cards[first.id].chosenType, "elf");
   assert.equal(restored.waiting?.[0].how, "creatureType");
   assert.equal(restored.stack[0].kicked, true);
+  assert.equal(restored.players[0].nextMainMana, 7);
+  assert.equal(restored.players[1].nextMainMana, undefined);
 });
 
 test("importing an older save keeps the newer one", async () => {
@@ -224,6 +227,11 @@ test("damaged saves are refused, and never break the list", async () => {
     (game) => { game.room.chat = [null]; },
     (game) => { game.savedAt = "invalid"; },
     (game) => { game.session = "{}"; },
+    (game) => {
+      const state = JSON.parse(game.session);
+      state.players[0].nextMainMana = -1;
+      game.session = JSON.stringify(state);
+    },
     (game) => { game.room = null; },
     (game) => { game.room.id = game.room.id.slice(0, 4); },
     (game) => { game.room.seats[1] = { kind: "open", name: "", key: null, deck: null, ready: false, standIn: null }; },

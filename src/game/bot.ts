@@ -2,7 +2,7 @@
 // action at a time. It keeps no memory: what it already did is read from the view
 // (`resolved.done` and the log), so any host can call it at any moment.
 import type { CardFace } from "../cards/types.ts";
-import { attackTargets, canBlock, cannotAttack, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat, protectedFrom } from "./combat.ts";
+import { attackTargets, canBlock, cannotAttack, commanderKey, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat, protectedFrom } from "./combat.ts";
 import { FIGHT, fightDamage, abilityEffect, additionalCost, answerActions, cyclingCost, effectActions, effectsNow, effectText, graveCards, kicker, parseEffects } from "./effects.ts";
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, commanderFree, reserving, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, reductions, commanderTax } from "./mana.ts";
@@ -188,9 +188,14 @@ function whoActs(state: GameState): Seat[] {
     for (const notice of thresholdNotices(state)) if (notice.level === "lost") order.push(...losingSeats(state, notice));
     for (const id of lethalCards(state)) order.push(state.cards[id].controller);
     if (state.resolved) order.push(state.resolved.seat);
-    if (state.combatStep === "blockers") for (const p of players) if (!state.blocksDone.includes(p.seat)) order.push(p.seat);
-    if (state.combatStep === "damage") order.push(...defendingSeats(state).filter((seat) => holdsResponse(state, seat)));
     const active = activeSeats(state);
+    if (state.combatStep === "blockers") {
+      // Resolve the attacking side's triggers before a defender chooses blocks,
+      // even when the defending seat comes first around the table.
+      order.push(...active);
+      for (const p of players) if (!state.blocksDone.includes(p.seat)) order.push(p.seat);
+    }
+    if (state.combatStep === "damage") order.push(...defendingSeats(state).filter((seat) => holdsResponse(state, seat)));
     // Blocks and other players' steps can set off something of anyone's.
     if (state.combatStep === "blockers" || state.combatStep === "damage") order.push(...triggers(state, "block").map((t) => t.controller));
     if (state.phase === "upkeep" || state.phase === "draw" || state.phase === "end") order.push(...triggers(state, state.phase).map((t) => t.controller).filter((seat) => !active.includes(seat)));
@@ -655,6 +660,15 @@ function resolvedPlan(view: GameView, seat: Seat): (() => Action | null)[] {
   if (!item || item.applied || item.seat !== seat || !view.defs[item.defId]) return [];
   const source: Source = { cardId: item.cardId, def: view.defs[item.defId], targets: item.targets, player: item.player, amount: item.amount };
   const text = resolvedText(item, source.def);
+  const sacrifice = item.kind === "ability" && item.text.match(ANNIHILATOR);
+  if (sacrifice) {
+    const attack = cardAt(view, item.cardId)?.attacking;
+    // A battle can have a separate protector that this table does not track.
+    if (attack?.kind === "card" && (!view.cards[attack.id] || !isType(view, view.cards[attack.id], "planeswalker"))) return [];
+    const defender = attack && defenderOf(view, attack);
+    if (defender == null || view.players[defender].eliminated || battlefield(view).some((card) => interferes(view, card))) return [];
+    return [() => ({ type: "demand", seat: defender, kind: "sacrifice", count: Number(sacrifice[1]), what: "permanent" })];
+  }
   // The controller must be determined before anything moves. Never replay
   // just the removal when automatic resolution declined the whole exchange.
   if (!text || /\bits controller\b|\bcounter target\b/.test(text)) return [];
@@ -731,10 +745,17 @@ export function advance(view: GameView): Action | null {
   }
 }
 
+// Match the whole trigger. An attack with an extra condition needs a ruling.
+const ANNIHILATOR = /^Whenever this creature attacks, defending player sacrifices ([1-9]\d?) permanents? of their choice\.$/;
+
 /** Puts its own triggers on the stack, one at a time, when it knows how to carry them out. */
 function triggered(view: GameView, seat: Seat, moment: Moment): Action | null {
   for (const trigger of triggers(view, moment)) {
     if (trigger.controller !== seat || usedThisTurn(view, seat, trigger.cardId, trigger.text)) continue;
+    if (moment === "attack" && ANNIHILATOR.test(trigger.text)) {
+      if (!view.cards[trigger.cardId].attacking || battlefield(view).some((card) => interferes(view, card))) continue;
+      return { type: "activate", card: trigger.cardId, text: trigger.text, free: true };
+    }
     const def = defOf(view, view.cards[trigger.cardId]);
     const best = def && bestModes(view, seat, trigger.effect, { cardId: trigger.cardId, def, targets: [], player: trigger.player });
     if (specialText(trigger.effect)?.how === "regrow") return { type: "activate", card: trigger.cardId, text: trigger.text, free: true };
@@ -756,7 +777,7 @@ function mainAction(view: GameView, seat: Seat, rng: () => number, skill: BotSki
   const sources = manaSources(view, seat);
   const land = chooseLand(view, seat, manaCapacity(view.players[seat].mana, sources));
   if (land) return land;
-  return plannedSpells(view, seat, skill === "easy" ? () => rng() * 4 : undefined, sources)[0]?.action ?? activation(view, seat, sources);
+  return plannedSpells(view, seat, skill === "easy" ? () => rng() * 4 : undefined, sources)[0]?.action ?? activation(view, seat, sources, skill);
 }
 
 /** The spells to cast with this turn's mana, in order. */
@@ -970,7 +991,7 @@ export function chooseLand(view: GameView, seat: Seat, capacity: number): Extrac
 }
 
 /** Planeswalkers, equipment and other activated abilities, once each per turn. */
-export function activation(view: GameView, seat: Seat, sources: readonly ManaSource[]): Action | null {
+export function activation(view: GameView, seat: Seat, sources: readonly ManaSource[], skill: BotSkill = "normal"): Action | null {
   const me = view.players[seat];
   let best: { action: Action; worth: number } | null = null;
   const offer = (action: Action, worth: number) => { if (worth > 0.5 && (!best || worth > best.worth)) best = { action, worth }; };
@@ -1001,6 +1022,13 @@ export function activation(view: GameView, seat: Seat, sources: readonly ManaSou
       const value = bestModes(view, seat, abilityEffect(text, def), { cardId: id, def, targets: [] });
       // An ability it can only half carry out would be cheating.
       if (!value || value.modes.some((mode) => mode.unknown.length > 0)) return;
+      // A tap ability that only builds the next turn's board can wait until
+      // after combat. Give a profitable attack (including commander damage)
+      // priority, then use the ability in main two if we stayed home.
+      if (view.phase === "main1" && parts.includes("{T}") && isType(view, card, "creature")
+          && !hasKeyword(view, card, "vigilance") && value.modes.every((mode) => mode.effects.every((effect) =>
+            effect.kind === "token" && effect.token.power !== undefined && !/\bhaste\b/i.test(effect.token.text)))
+          && chooseAttacks(view, seat, skill).some((a) => a.card === id)) return;
       const mana = parts.filter((part) => /^(?:\{[^TQ}]+\})+$/.test(part)).join("");
       if (mana && (mana.includes("{X}") || !payment(me, parseCost(mana), sources.filter((s) => s.card !== id)))) return;
       const loyaltyWorth = loyalty ? (loyalty[1] === "+" ? 1 : -Number(loyalty[2]) * 0.4) : 0;
@@ -1099,6 +1127,7 @@ export function counterspell(view: GameView, seat: Seat): Action | null {
     const [mode, other] = parseEffects(text, x).modes;
     const [effect, ...riders] = mode.effects;
     if (other || mode.unknown.length || mode.conditional.length || additionalCost(def.faces[0]) !== undefined || effect?.kind !== "counterSpell" || !matchesFilter(view, seat, spell, effect.what, undefined, true)) continue;
+    if (effect.nextMainMana && defOf(view, spell)?.faces.length !== 1) continue;
     if (effect.tax !== undefined && payment(view.players[top.controller], parseCost(`{${effect.tax}}`), manaSources(view, top.controller))) continue;
     const cost = castCost(view, card, 0, x);
     const free = !variable && commanderFree(view, card);
@@ -1171,13 +1200,22 @@ export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { ca
   const ready = creaturesOf(view, [seat]).filter((card) => powerOf(view, card) > 0 && cannotAttack(view, card) === null);
   if (ready.length === 0) return [];
   const duel = duels(view);
+  const remaining = (card: TableCard, defender: Seat) => card.isCommander && !card.faceDown && view.rules.commanderDamage > 0
+    ? view.rules.commanderDamage - (view.players[defender].commanderDamage[commanderKey(view, card)] ?? 0) : Infinity;
   const byPower = (a: TableCard, b: TableCard) => powerOf(view, b) - powerOf(view, a);
   const own = creaturesOf(view, groupOf(view, seat)).filter((card) => !card.tapped);
-  const swings = livingOpponents(view, seat).map((other) => {
-    const enemies = creaturesOf(view, [other]).filter((card) => !restrictions(view, card).cantAttack).sort(byPower);
-    return { powers: enemies.map((card) => powerOf(view, card)), stops: enemies.map((enemy) => new Set(own.filter((card) => canBlock(view, card, enemy)))) };
-  });
   const { life: myLife } = view.players[seat];
+  const swings = livingOpponents(view, seat).map((other) => {
+    const enemies = creaturesOf(view, [other]).filter((card) => !restrictions(view, card).cantAttack);
+    // Reserve blockers for a lethal commander even if another creature is larger.
+    const threats = enemies.map((card) => {
+      const power = powerOf(view, card);
+      return { card, damage: power >= remaining(card, seat) ? Math.max(myLife, power) : power };
+    }).sort((a, b) => b.damage - a.damage);
+    const powers = threats.map((threat) => threat.damage);
+    const stops = threats.map(({ card }) => new Set(own.filter((blocker) => canBlock(view, blocker, card))));
+    return { powers, stops };
+  });
   /** Damage the worst opponent deals back while these are away. */
   const swingBack = (away: ReadonlySet<TableCard>) => {
     const home = own.filter((card) => !away.has(card) || hasKeyword(view, card, "vigilance"));
@@ -1189,11 +1227,14 @@ export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { ca
   for (const opponent of livingOpponents(view, seat)) {
     if (isProtected(view, opponent)) continue; // no damage gets through
     const { life } = view.players[opponent];
-    const hurt = hurtWorth(view, seat, opponent, ATTACK) * (skill === "easy" ? 0.4 : 1);
+    const value = ATTACK * (skill === "easy" ? 0.4 : 1);
+    const hurt = hurtWorth(view, seat, opponent, value);
     const blockers = creaturesOf(view, groupOf(view, opponent).filter((s) => !view.players[s].eliminated)).filter((card) => !card.tapped);
     const lines = [...ready].sort(byPower).map((card) => {
       const need = minBlockers(view, card);
       const power = powerOf(view, card);
+      const clock = remaining(card, opponent);
+      const damageWorth = Math.max(hurt, value / Math.max(3, clock));
       const able = blockers.filter((blocker) => canBlock(view, blocker, card));
       const trample = hasKeyword(view, card, "trample");
       const blocks = able.length < need ? [] : able.map((blocker) => {
@@ -1204,21 +1245,23 @@ export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { ca
       // A profitable attack trigger can justify attacking even into a blocker.
       const what = attackingFromHand(view, card);
       const options = what ? choicesFor(view, { kind: "choose", how: "attacking", seat, cardId: card.id, what }) : [];
-      const reward = Math.max(0, ...options.map((id) => cardWorth(view, view.cards[id])));
-      return { card, need, power, blocks, reward, risk: Math.max(0, ...blocks.map((b) => b.swing + b.stopped * hurt)) - reward };
+      const sacrifices = infoOf(view, card).triggers.find((t) => t.moment === "attack" && ANNIHILATOR.test(t.text))?.text.match(ANNIHILATOR);
+      const reward = sacrifices ? Math.min(Number(sacrifices[1]), view.players[opponent].battlefield.length) * 1.5
+        : Math.max(0, ...options.map((id) => cardWorth(view, view.cards[id])));
+      return { card, need, power, blocks, reward, damageWorth, risk: Math.max(0, ...blocks.map((b) => b.swing + b.stopped * damageWorth)) - reward };
     });
     const contested = lines.filter((line) => line.blocks.length > 0);
-    if (sum(lines.map((line) => line.power)) - sum(contested.map((line) => line.power)) + damageThrough(contested.map((line) => line.power), blockers.length) >= life) {
-      best = { score: 1000 - life, attackers: ready, opponent };
-      break;
+    if (lines.some((line) => !line.blocks.length && line.power >= remaining(line.card, opponent))
+        || sum(lines.map((line) => line.power)) - sum(contested.map((line) => line.power)) + damageThrough(contested.map((line) => line.power), blockers.length) >= life) {
+      return assignTargets(view, seat, ready, opponent, true);
     }
     lines.sort((a, b) => a.risk - b.risk);
-    const pairs = lines.flatMap((line, index) => line.blocks.map((b) => ({ ...b, line, index, gain: b.swing + b.stopped * hurt }))).filter((pair) => pair.gain > 0).sort((a, b) => b.gain - a.gain);
+    const pairs = lines.flatMap((line, index) => line.blocks.map((b) => ({ ...b, line, index, gain: b.swing + b.stopped * line.damageWorth }))).filter((pair) => pair.gain > 0).sort((a, b) => b.gain - a.gain);
     const bonus = opponent === mainOpponent(view, seat) ? 5 : 0;
     for (let count = 1; count <= lines.length; count++) {
       const busy = new Set<TableCard>();
       const stopped = new Set<number>();
-      let score = sum(lines.slice(0, count).map((line) => line.power * hurt + line.reward));
+      let score = sum(lines.slice(0, count).map((line) => line.power * line.damageWorth + line.reward));
       for (const pair of pairs) {
         if (pair.index >= count || stopped.has(pair.index) || busy.has(pair.blocker)) continue;
         const helpers = pair.line.need > 1 ? pair.line.blocks.filter((b) => b.blocker !== pair.blocker && !busy.has(b.blocker)).slice(0, pair.line.need - 1) : [];
@@ -1234,7 +1277,7 @@ export function chooseAttacks(view: GameView, seat: Seat, skill: BotSkill): { ca
       if (score > 0 && score + bonus > (best?.score ?? 0)) best = { score: score + bonus, attackers, opponent };
     }
   }
-  return best ? assignTargets(view, seat, best.attackers, best.opponent, best.score >= 900) : [];
+  return best ? assignTargets(view, seat, best.attackers, best.opponent, false) : [];
 }
 
 /** Sends just enough attackers at planeswalkers and the rest at the player. */

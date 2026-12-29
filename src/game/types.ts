@@ -113,6 +113,8 @@ export interface PlayerState {
   poison: number;
   counters: Record<string, number>; // energy, experience...
   mana: ManaPool;
+  /** Colorless mana due at the beginning of this player's next main phase. */
+  nextMainMana?: number;
   /** Combat damage taken, by commander card key "<ownerSeat>:<commander name>". */
   commanderDamage: Record<string, number>;
   landsPlayed: number;
@@ -350,7 +352,7 @@ export type Action =
   | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; kicked?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId; paymentCard?: CardId; payLife?: boolean }
   | { type: "activate"; card: CardId; text: string; targets?: TargetRef[]; x?: number; /** skip paying the cost written before the colon */ free?: boolean }
   | { type: "resolve"; item: string }
-  | { type: "counterItem"; item: string; tax?: number }
+  | { type: "counterItem"; item: string; tax?: number; nextMainMana?: boolean }
   | { type: "respond"; item: string; response: "ok" | "hold" | "release" }
   | { type: "setTargets"; item: string; targets: TargetRef[] }
   // cards

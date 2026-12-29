@@ -99,7 +99,7 @@ function stateShape(players: number): Record<string, Check> {
     revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, blank: opt(any), gains: opt(list(any, 100)), uncreature: opt(bool), linked: opt(any), returns: opt(ids), previousController: opt(seat), chosenType: opt(str(40)), note: any, order: number,
   };
   const player: ShapeOf<PlayerState> = {
-    seat, name: any, kind: oneOf("human", "bot"), team: orNull(number), deckName: any, houseRule: bool, life: number, poison: number, counters: each(number), mana: each(number),
+    seat, name: any, kind: oneOf("human", "bot"), team: orNull(number), deckName: any, houseRule: bool, life: number, poison: number, counters: each(number), mana: each(number), nextMainMana: opt(total),
     commanderDamage: each(number), landsPlayed: number, mulligans: number, kept: bool, eliminated: bool, drewEmpty: opt(bool), lostLife: opt(number), gainedLife: opt(number), drewCards: opt(number), cleanupPending: bool, connected: bool, delegate: orNull(seat),
     library: ids, hand: ids, graveyard: ids, exile: ids, command: ids, battlefield: ids,
   };

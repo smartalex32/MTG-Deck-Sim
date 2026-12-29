@@ -15,6 +15,8 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Common sacrifices, discards and life payments when casting, filtered counterspells, protection in combat, reanimation, control Auras, exile until the source leaves, token copies and extra turns
 - A local card text coverage report by EDHREC rank with the most common unread instructions
 - Bots in any seat, and bot-against-bot testing in the browser
+- Bots weigh commander damage, handle fixed annihilator counts and choose between attacking and tapping to make creatures
+- Creature tokens with a fixed mana ability and counterspells that provide colorless mana in the next main phase
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
 - Full-rules Forge matchups in the browser on isolated hosts, plus local Java and command-line runs
 
