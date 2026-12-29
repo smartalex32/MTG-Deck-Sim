@@ -740,6 +740,7 @@ export function matches(
           ok = c.saddled;
           break;
         case "IsChosenCard":
+        case "ChosenCard":
           ok = host.chosenCards.includes(c);
           break;
         case "ChosenPlayerCtrl":

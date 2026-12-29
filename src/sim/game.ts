@@ -3404,6 +3404,8 @@ export class Game {
     ctx.board = this;
     ctx.rootRule ??= r;
     ctx.rule = r;
+    if (r === ctx.rootRule)
+      ctx.host.resolvedCount.set(r, (ctx.host.resolvedCount.get(r) ?? 0) + 1);
     if (!condition(this, ctx, r)) {
       // Condition applies to the current effect, not an independent follow-up.
       if (
@@ -3418,8 +3420,6 @@ export class Game {
         this.branch(ctx, r.next);
       return;
     }
-    if (r === ctx.rootRule)
-      ctx.host.resolvedCount.set(r, (ctx.host.resolvedCount.get(r) ?? 0) + 1);
     this.batch++;
     this.trace?.(
       "resolve " +
@@ -3523,9 +3523,21 @@ export class Game {
       : baseTargets;
     const players = targets.filter((x): x is Seat => x instanceof Seat);
     if (!players.length && !a.Defined && !f.ValidTgts) players.push(me);
+    const targetPlayer =
+      f.ValidTgts &&
+      (op === "DestroyAll" ||
+        op === "DamageAll" ||
+        op === "PutCounterAll" ||
+        op === "RemoveCounterAll")
+        ? players[0]
+        : undefined;
     const cards =
       f.ValidCards || f.Valid
-        ? this.field.filter((c) => matches(c, f.ValidCards ?? f.Valid, ctx))
+        ? this.field.filter(
+            (c) =>
+              (!targetPlayer || c.ctrl === targetPlayer) &&
+              matches(c, f.ValidCards ?? f.Valid, ctx),
+          )
         : targets.filter((x): x is Card => x instanceof Card);
     const chosen =
       cards.length || f.ValidTgts || a.Defined || f.ValidCards || f.Valid

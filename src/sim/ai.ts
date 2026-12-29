@@ -71,14 +71,18 @@ export function value(c: Card) {
 const removal = (r: Rule) =>
   [
     "Destroy",
+    "DestroyAll",
     "Fight",
     "GainControl",
     "DealDamage",
+    "DamageAll",
     "Tap",
     "LoseLife",
     "Discard",
+    "Mill",
     "Counter",
     "Sacrifice",
+    "SacrificeAll",
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
   (r.op === "Pump" && Number(r.nums.NumDef) < 0);

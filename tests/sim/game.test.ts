@@ -3326,3 +3326,52 @@ test("audit round 6: Moved replacement SubAbility, ManaReflected Produced, GainC
   assert.equal(p.Library[0]?.def.name, "SelfTuck");
   assert.ok(!p.Graveyard.some((c) => c.def.name === "SelfTuck"));
 });
+
+test("audit round 7: root-rule ResolvedThisTurn, nonChosenCard, DestroyAll/Mill AI opponent targeting", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Root-rule ConditionCheckSVar ResolvedThisTurn EQ1/EQ2/EQ3 (Belladonna Took)
+  add("Types:Basic Land Plains", p, "Library");
+  const bt = add(
+    "Types:Creature\nPT:2/2\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Permanent.token+YouCtrl | TriggerZones$ Battlefield | Execute$ L1\nSVar:L1:DB$ GainLife | Defined$ You | LifeAmount$ 1 | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ1 | SubAbility$ L2\nSVar:L2:DB$ Draw | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ2 | SubAbility$ L3\nSVar:L3:DB$ PutCounterAll | ValidCards$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 1 | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ3\nSVar:X:Count$ResolvedThisTurn",
+    p,
+  );
+  const life0 = p.life, hand0 = p.Hand.length;
+  const tok = () => {
+    const c = g.card(compile("Name:Tok\nTypes:Creature\nPT:1/1"), p, "Battlefield");
+    c.token = true;
+    g.enter(c);
+    g.priority();
+  };
+  tok();
+  assert.equal(p.life, life0 + 1);
+  tok();
+  assert.equal(p.Hand.length, hand0 + 1);
+  tok();
+  assert.equal(bt.counters.P1P1, 1);
+
+  // nonChosenCard spares chosen permanent and destroys all others (Deadly Vanity)
+  const keep = add("Name:KeepBig\nTypes:Creature\nPT:8/8", p);
+  const wipe = add("Name:WipeOpp\nTypes:Creature\nPT:5/5", o);
+  const dv = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ ChooseCard | Defined$ You | Amount$ 1 | Choices$ Creature | Mandatory$ True | ChoiceZone$ Battlefield | SubAbility$ Dest\nSVar:Dest:DB$ DestroyAll | ValidCards$ Creature.nonChosenCard",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(dv));
+  g.priority();
+  assert.ok(g.field.includes(keep) && !g.field.includes(wipe));
+
+  // DestroyAll ValidTgts$ Opponent targets opponent cleanly (Overwhelming Forces)
+  const opp2 = add("Name:Opp2\nTypes:Creature\nPT:2/2", o);
+  const ofSpell = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ DestroyAll | ValidCards$ Creature | ValidTgts$ Opponent",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ofSpell));
+  g.priority();
+  assert.ok(!g.field.includes(opp2) && g.field.includes(keep));
+});
