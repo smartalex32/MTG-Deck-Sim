@@ -264,8 +264,9 @@ export class Card {
     return (
       this.types.includes(type) ||
       !!(
-        this.def.creatureTypes?.has(type) &&
-        (this.has("Changeling") || this.allCreatureTypes)
+        (this.allCreatureTypes ||
+          (this.keys.length && this.has("Changeling"))) &&
+        this.def.creatureTypes?.has(type)
       )
     );
   }
@@ -1781,7 +1782,8 @@ export function layers(b: Board) {
     c.modified = false;
     if (c.blockedBy.length) c.blockedBy.length = 0;
     c.rules = c.def.rules;
-    for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
+    if (c.buffs.length)
+      for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.colors = c.def.colors;
     c.keys = c.suspected ? c.def.keywords.concat("Menace") : c.def.keywords;
@@ -1852,8 +1854,8 @@ export function layers(b: Board) {
         effects.push({ host: c, r });
   }
   for (const p of b.players) {
-    for (const c of p.Graveyard) c.types = c.def.types;
-    for (const host of p.Graveyard)
+    for (const host of p.Graveyard) {
+      host.types = host.def.types;
       for (const r of host.rules)
         if (
           r.kind === "static" &&
@@ -1862,6 +1864,7 @@ export function layers(b: Board) {
           !r.blocked
         )
           effects.push({ host, r });
+    }
   }
   for (const c of attachments) {
     if (c.attached && c.is("Aura")) c.attached.enchanted = true;

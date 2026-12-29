@@ -220,7 +220,7 @@ CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle U
 );
 const definitions = new Set(
   words(
-    "ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ThisTargetedPlayer ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -2640,9 +2640,10 @@ export function compile(text: string): Script {
       missing.add("phase " + a.ExtraPhase);
       r.blocked = true;
     }
-    if (a.TokenOwner && !definitions.has(a.TokenOwner)) r.blocked = true;
-    if (a.TokenOwner && !definitions.has(a.TokenOwner))
+    if (a.TokenOwner && !definitions.has(a.TokenOwner)) {
+      r.blocked = true;
       missing.add("owner " + a.TokenOwner);
+    }
     if (a.CounterType) {
       a.CounterType = normalizeCounter(a.CounterType);
       if (

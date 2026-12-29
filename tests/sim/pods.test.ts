@@ -735,3 +735,92 @@ test("a separate library search and a token are granted to each living opponent"
     [1, 3],
   );
 });
+test("an eliminated hit player cannot inherit a permanent or queue command-zone triggers", () => {
+  const { g, a, b, add } = pod();
+  const host = add(a);
+  const trigger = compile(
+    "Name:Watcher\nTypes:Creature\nPT:1/1\nT:Mode$ Phase | Phase$ Draw | TriggerZones$ Command | Execute$ Draw\nSVar:Draw:DB$ Draw | NumCards$ 1",
+  ).rules[0];
+  g.effects.push({
+    host,
+    me: b,
+    r: trigger,
+    expires: g.expiry({ host, me: b }, "Permanent"),
+  });
+  b.life = 0;
+  g.priority();
+  g.emit("Phase", { player: a, phase: "Draw" });
+  assert.equal(g.pending.length, 0);
+  g.effect(
+    { host, me: a, event: { victim: b } },
+    effect("GainControl | Defined$ Self | NewController$ TriggeredTarget"),
+  );
+  g.state();
+  assert.equal(host.ctrl, a);
+});
+test("ThisTargetedPlayer uses this mode's target, never an unrelated parent's target", () => {
+  const { g, a, b, c, add } = pod();
+  g.tokens.set("bear", bear);
+  const host = add(a);
+  const ctx = { host, me: a, target: b, parent: [c] };
+  g.effect(
+    ctx,
+    effect(
+      "Token | ValidTgts$ Player | TokenOwner$ ThisTargetedPlayer | TokenScript$ bear",
+    ),
+  );
+  g.effect(
+    ctx,
+    effect("Token | TokenOwner$ ThisTargetedPlayer | TokenScript$ bear"),
+  );
+  assert.deepEqual(
+    g.field.filter((x) => x.token).map((x) => x.owner.id),
+    [1],
+  );
+});
+test("attack declarations count matching attackers and retain only their own defenders", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(
+    a,
+    compile(
+      "Name:Banner\nManaCost:0\nTypes:Artifact\nT:Mode$ AttackersDeclared | AttackingPlayer$ You | ValidAttackers$ Creature.Bear | Execute$ Count\nSVar:Count:DB$ LoseLife | Defined$ TriggeredAttackedTarget | LifeAmount$ X\nSVar:X:TriggerObjectsAttackers$Amount",
+    ),
+  );
+  assert.deepEqual(host.def.missing, []);
+  const first = add(a),
+    second = add(a),
+    other = add(a, compile("Name:Bird\nTypes:Creature Bird\nPT:1/1"));
+  declare(
+    g,
+    [first, second, other],
+    b,
+    new Map([
+      [second, c],
+      [other, d],
+    ]),
+  );
+  assert.deepEqual([b.life, c.life, d.life], [38, 38, 40]);
+});
+test("a single-faced copy cannot transform into a different physical card", () => {
+  const { g, a, b, add } = pod();
+  const copy = add(a),
+    original = copy.def;
+  const target = add(
+    b,
+    compile(
+      "Name:Day\nManaCost:1\nTypes:Creature\nPT:1/1\nAlternateMode:DoubleFaced\nALTERNATE\nName:Night\nManaCost:no cost\nTypes:Creature\nPT:4/4",
+    ),
+  );
+  assert.ok(target.def.transform);
+  g.effect(
+    { host: copy, me: a, target },
+    effect("Clone | ValidTgts$ Creature"),
+  );
+  assert.equal(copy.def, target.def);
+  g.effect(
+    { host: copy, me: a },
+    effect("SetState | Defined$ Self | Mode$ Transform"),
+  );
+  assert.equal(copy.def, target.def);
+  assert.equal(g.move(copy, "Graveyard")?.def, original);
+});

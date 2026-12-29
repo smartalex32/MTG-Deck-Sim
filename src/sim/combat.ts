@@ -141,6 +141,7 @@ export function declare(
   attackers: Card[],
   defender: Seat,
   assignments?: ReadonlyMap<Card, Seat>,
+  onDeclare?: (cards: readonly Card[]) => void,
 ) {
   const groups = new Map<Seat, Card[]>();
   const reserved = new Set(attackers.map((c) => c.id));
@@ -168,6 +169,7 @@ export function declare(
     }
   const declared = g.field.filter((c) => c.attacking);
   g.active.attackersDeclared += declared.length;
+  onDeclare?.(declared);
   if (!declared.length) {
     if (g.players.length === 2 || g.pending.length || g.stack.length)
       g.priority();
@@ -177,6 +179,7 @@ export function declare(
   g.emit("AttackersDeclared", {
     player: g.active,
     victim: defenders[0],
+    changed: declared,
     defenders,
   });
   for (const c of declared)

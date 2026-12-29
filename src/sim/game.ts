@@ -133,7 +133,8 @@ export class Game {
           return step !== "cleanup";
       }
     };
-    this.effects = this.effects.filter((x) => keep(x.expires));
+    if (this.effects.length)
+      this.effects = this.effects.filter((x) => keep(x.expires));
     if (step === "start") {
       for (const e of this.effects) e.used?.clear();
       for (const pl of this.players) {
@@ -239,16 +240,17 @@ export class Game {
         p.protExpires = undefined;
       }
     for (const p of this.players)
-      for (const c of [...p.Graveyard, ...p.Exile])
-        if (c.permission && !keep(c.permission)) {
-          c.playUntil = -1;
-          c.permission = undefined;
-          c.ignoreColors = false;
-          c.ignoreColorOnly = false;
-          c.playFree = false;
-          c.playWithFlash = false;
-          c.playAltCost = undefined;
-        }
+      for (const zone of [p.Graveyard, p.Exile])
+        for (const c of zone)
+          if (c.permission && !keep(c.permission)) {
+            c.playUntil = -1;
+            c.permission = undefined;
+            c.ignoreColors = false;
+            c.ignoreColorOnly = false;
+            c.playFree = false;
+            c.playWithFlash = false;
+            c.playAltCost = undefined;
+          }
     if (step === "combat")
       for (const pl of this.players) {
         pl.attackedThisCombat = false;
@@ -331,7 +333,19 @@ export class Game {
           initial.owner !== c.owner ||
           initial.def !== (c.front ?? c.def)
         )
-          throw Error("unexpected physical card " + c.physical);
+          throw Error(
+            "unexpected physical card " +
+              c.physical +
+              " (" +
+              initial?.def.name +
+              " became " +
+              c.def.name +
+              ", front " +
+              c.front?.name +
+              " in " +
+              zone +
+              ")",
+          );
       };
       for (const p of this.players) {
         for (const n of Object.values(p.pool))
@@ -453,7 +467,9 @@ export class Game {
       this.misses.set(c.def, (this.misses.get(c.def) ?? 0) + 1);
   }
   get maxTurns() {
-    return this.players.length * 60;
+    // Give a pod enough draw steps to exhaust an unaccelerated Commander
+    // library even through a ground stall. Work and object guards still apply.
+    return this.players.length * (this.players.length > 2 ? 100 : 60);
   }
   order(from = this.active) {
     return this.players
@@ -1292,18 +1308,30 @@ export class Game {
           (a.ValidSource === "Opponent" && event.sourcePlayer === me))
       )
         return;
-      if (
-        mode === "AttackersDeclared" &&
-        ((a.AttackingPlayer === "You" && event.player !== me) ||
-          ((a.AttackingPlayer === "Opponent" ||
-            a.AttackingPlayer === "Player.Opponent") &&
-            event.player === me) ||
-          (f.ValidAttackers &&
-            !this.field.some(
-              (c) => c.attacking && matches(c, f.ValidAttackers, ctx),
-            )))
-      )
-        return;
+      // TriggerAttackersDeclared.setTriggeringObjects keeps the attackers
+      // and defenders for this trigger, before attacking tokens are created.
+      if (mode === "AttackersDeclared") {
+        if (
+          event.player &&
+          !matchesPlayer(event.player, a.AttackingPlayer, ctx, this)
+        )
+          return;
+        const declared = event.changed ?? this.field.filter((c) => c.attacking);
+        const valid = f.ValidAttackers
+          ? declared.filter((c) => matches(c, f.ValidAttackers, ctx, this))
+          : declared;
+        if (!valid.length) return;
+        const defenders = [
+          ...new Set(valid.map((c) => c.walker ?? c.attacking!)),
+        ];
+        ctx.event = {
+          ...event,
+          changed: valid,
+          defenders: f.AttackedTarget
+            ? defenders.filter((d) => matches(d, f.AttackedTarget, ctx, this))
+            : defenders,
+        };
+      }
       if (
         f.Attacked &&
         (!event.victim || !matches(event.victim, f.Attacked, ctx))
@@ -1365,7 +1393,9 @@ export class Game {
         return;
       if (
         (a.FirstAttack && event.card?.attacks !== 1) ||
-        (a.Alone && this.field.filter((c) => c.attacking).length !== 1)
+        (a.Alone &&
+          (a.Alone === "True") !==
+            (this.field.filter((c) => c.attacking).length === 1))
       )
         return;
       if (a.ClassLevel && host.level !== r.nums.ClassLevel) return;
@@ -1411,6 +1441,7 @@ export class Game {
             (x): x is Seat => x instanceof Seat,
           ) ?? me)
         : me;
+      if (trigMe.lost) return;
       this.pending.push({ ...ctx, me: trigMe, rule: r.run, trigger: r });
       // StaticAbilityPanharmonicon excludes delayed and activation-limited triggers.
       if (
@@ -1481,7 +1512,8 @@ export class Game {
         skipRules = host.rules;
         continue;
       }
-      for (const r of host.rules) checkTrigger(host, r, host.ctrl, host.used);
+      for (const r of host.rules)
+        if (r.kind === "on") checkTrigger(host, r, host.ctrl, host.used);
     }
     if (mode === "Discarded" && event.card && !observers.includes(event.card))
       for (const r of event.card.rules)
@@ -1662,7 +1694,11 @@ export class Game {
       if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
     return false;
   }
-  mayPlayGrant(p: Seat, c: Card): { host: Card; r: Rule } | undefined {
+  mayPlayGrant(
+    p: Seat,
+    c: Card,
+    sources = this.field,
+  ): { host: Card; r: Rule } | undefined {
     const matchesGrant = (
       host: Card,
       r: Rule,
@@ -1701,7 +1737,7 @@ export class Game {
       for (const r of c.rules)
         if (r.args.EffectZone === "Graveyard" && matchesGrant(c, r, c.owner))
           return { host: c, r };
-    for (const host of this.field)
+    for (const host of sources)
       for (const r of host.rules)
         if (
           r.args.MayPlay === "True" &&
@@ -1709,11 +1745,10 @@ export class Game {
           matchesGrant(host, r, host.ctrl)
         )
           return { host, r };
-    for (const host of p.Exile)
-      if (host === c)
-        for (const r of host.rules)
-          if (r.args.EffectZone === "Exile" && matchesGrant(host, r, host.ctrl))
-            return { host, r };
+    if (c.zone === "Exile" && c.owner === p && p.Exile.includes(c))
+      for (const r of c.rules)
+        if (r.args.EffectZone === "Exile" && matchesGrant(c, r, c.ctrl))
+          return { host: c, r };
     for (const e of this.effects)
       if (matchesGrant(e.host, e.r, e.me ?? e.host.ctrl, e.remembered))
         return { host: e.host, r: e.r };
@@ -1732,10 +1767,19 @@ export class Game {
       if (owner !== p)
         for (const c of owner.Exile)
           if (c.permission?.me === p && c.playUntil >= p.stats.t) cards.push(c);
+    // Every location and every permission is evaluated against this single
+    // snapshot. Do not scan the entire battlefield once per graveyard card.
+    const sources: Card[] = [];
+    for (const host of this.field)
+      for (const r of host.rules)
+        if (r.args.MayPlay === "True") {
+          sources.push(host);
+          break;
+        }
     for (const c of p.Graveyard)
-      if (!cards.includes(c) && this.mayPlayGrant(p, c)) cards.push(c);
+      if (!cards.includes(c) && this.mayPlayGrant(p, c, sources)) cards.push(c);
     for (const c of p.Exile)
-      if (!cards.includes(c) && this.mayPlayGrant(p, c)) cards.push(c);
+      if (!cards.includes(c) && this.mayPlayGrant(p, c, sources)) cards.push(c);
     const checkGrant = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
       if (
         r.args.MayPlay !== "True" ||
@@ -1785,7 +1829,7 @@ export class Game {
         )
           cards.push(c);
     };
-    for (const host of this.field)
+    for (const host of sources)
       for (const r of host.rules)
         if (
           r.args.MayPlay === "True" &&
@@ -2246,7 +2290,13 @@ export class Game {
       }
     }
     this.effects = this.effects.filter(
-      (e) => !(e.r.args.GainControl && (e.me ?? e.host.ctrl).lost),
+      // A delayed/command-zone trigger cannot be controlled by someone
+      // who has left. Ordinary continuous effects retain their duration.
+      (e) =>
+        !(
+          (e.r.kind === "on" || e.r.args.GainControl) &&
+          (e.me ?? e.host.ctrl).lost
+        ),
     );
     this.expire("state");
     layers(this);
@@ -2753,7 +2803,11 @@ export class Game {
         ? c.zone !== "Battlefield" &&
           c.zone !== "Stack" &&
           c.owner[c.zone].includes(c)
-        : p.Command.includes(c) || this.available(p).includes(c)) ||
+        : p.Command.includes(c) ||
+          (c.zone === "Hand" &&
+            (c.warpTurn === undefined || p.stats.t >= c.warpTurn) &&
+            p.Hand.includes(c)) ||
+          this.available(p).includes(c)) ||
         c.is("Land") ||
         c.def.missing.includes("script missing") ||
         this.cantBeCast(p, c))
@@ -3311,7 +3365,9 @@ export class Game {
     for (;;) {
       this.state();
       this.check?.();
-      if (this.players.filter((p) => !p.lost).length < 2) return;
+      let living = 0;
+      for (const p of this.players) if (!p.lost && ++living === 2) break;
+      if (living < 2) return;
       if (!this.pending.length && !this.stack.length) return;
       const pending = this.pending.splice(0);
       for (let i = 0; i < this.players.length; i++) {
@@ -3678,6 +3734,12 @@ export class Game {
         return host.chosenCards.length ? [host.chosenCards.at(-1)!.ctrl] : [];
       case "ChosenCardOwner":
         return host.chosenCards.length ? [host.chosenCards.at(-1)!.owner] : [];
+      case "ThisTargetedPlayer":
+        // AbilityUtils.getDefinedPlayers excludes targets inherited from a parent mode.
+        if (!ctx.rule?.filters.ValidTgts) return [];
+        return (ctx.targets ?? (target ? [target] : [])).filter(
+          (x): x is Seat => x instanceof Seat && !x.lost,
+        );
       case "ThisTargetedCard":
         return ctx.targets ?? (ctx.target ? [ctx.target] : []);
       case "TriggeredCardController":
@@ -4175,6 +4237,7 @@ export class Game {
           else if (
             a.Mode === "Flip" &&
             c.def.mode === "Flip" &&
+            !c.front &&
             c.def.transform &&
             this.field.includes(c)
           ) {
@@ -4186,7 +4249,9 @@ export class Game {
             c.def.mode !== "Flip" &&
             this.field.includes(c)
           ) {
-            if (c.def.transform) {
+            // A single-faced card copying the front of a transforming
+            // permanent cannot transform (CR 701.28). Keep its physical face.
+            if (c.def.transform && !c.front) {
               c.front = c.def;
               c.def = c.def.transform;
             } else if (
@@ -4247,6 +4312,7 @@ export class Game {
         const effName = a.Name ?? host.def.name + "'s Effect";
         if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         for (const owner of owners) {
+          if (owner.lost) continue;
           if (
             a.Unique === "True" &&
             this.effects.some((e) => e.name === effName && e.me === owner)
@@ -4349,6 +4415,7 @@ export class Game {
                 (x): x is Seat => x instanceof Seat,
               ) ?? me)
             : me;
+          if (trigCtrl.lost) break;
           const item = {
             host,
             me: trigCtrl,
@@ -4884,12 +4951,14 @@ export class Game {
         if (lose?.includes("LeavesPlay") && !this.field.includes(host)) break;
         if (lose?.includes("LoseControl") && host.ctrl !== me) break;
         if (lose?.includes("Untap") && !host.tapped) break;
-        const newCtrl =
-          (a.NewController
-            ? this.recipients(ctx, a.NewController).find(
-                (x): x is Seat => x instanceof Seat,
-              )
-            : undefined) ?? me;
+        // A combat-damage trigger may resolve after the victim has lost.
+        // CR 800.4. A missing controller cannot receive the permanent.
+        const newCtrl = a.NewController
+          ? this.recipients(ctx, a.NewController).find(
+              (x): x is Seat => x instanceof Seat && !x.lost,
+            )
+          : me;
+        if (!newCtrl || newCtrl.lost) break;
         const dur = !lose
           ? undefined
           : lose.includes("EOT")
