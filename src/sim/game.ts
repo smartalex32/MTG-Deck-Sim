@@ -990,7 +990,9 @@ export class Game {
           }
       }
       if (event.phase === "End of Turn") {
-        for (const c of this.field.filter((x) => x.expires === "Bounce"))
+        for (const c of this.field.filter(
+          (x) => x.expires === "Bounce" || x.expires === "Hand",
+        ))
           this.move(c, "Hand");
         for (const c of this.field.filter((x) => x.expires === "WarpExile")) {
           const ex = this.move(c, "Exile");
@@ -1057,6 +1059,7 @@ export class Game {
         host.zone !== "Battlefield" &&
         !(mode === "SpellCast" && host === event.card) &&
         !(mode === "Cycled" && host === event.card) &&
+        !(mode === "Discarded" && host === event.card) &&
         !(mode === "ChangesZone" && host === event.card)
       )
         return;
@@ -1358,6 +1361,10 @@ export class Game {
     };
     for (const host of observers)
       for (const r of host.rules) checkTrigger(host, r, host.ctrl, host.used);
+    if (mode === "Discarded" && event.card && !observers.includes(event.card))
+      for (const r of event.card.rules)
+        if (!r.lists.TriggerZones)
+          checkTrigger(event.card, r, event.card.owner, event.card.used);
     for (const pl of this.players)
       for (const zone of ["Graveyard", "Hand", "Exile", "Command"] as const)
         for (const host of pl[zone])
@@ -4760,6 +4767,7 @@ export class Game {
                   : undefined,
               );
           }
+        if (r.next) layers(this);
         break;
       case "Proliferate":
         if (me.experience) this.addPlayerCounter(me, "Experience", 1, me);
@@ -4847,33 +4855,50 @@ export class Game {
                       .slice(0, 1)
                   : cards
                 ).map((c) => c.def);
-        const owner = a.TokenOwner ? this.recipients(ctx, a.TokenOwner)[0] : me;
-        if (!(owner instanceof Seat)) break;
+        const owners = a.TokenOwner
+          ? this.recipients(ctx, a.TokenOwner).filter(
+              (x): x is Seat => x instanceof Seat && !x.lost,
+            )
+          : [me];
+        if (!owners.length) break;
         const count =
           op === "Investigate"
             ? num("Num")
             : num("TokenAmount", num("NumCopies"));
-        // Apply each replacement once to the creation event. Added tokens
-        // may still be modified by a different permanent.
-        let groups = defs.flatMap((d) =>
-          d && count > 0 ? [{ d, count }] : [],
-        );
-        for (const source of this.field)
-          for (const rep of source.rules) {
+        if (a.RememberTokens) ctx.remembered = [];
+        const attachTarget = a.AttachedTo
+          ? this.recipients(ctx, a.AttachedTo).find(
+              (x): x is Card => x instanceof Card && this.field.includes(x),
+            )
+          : undefined;
+        for (const owner of owners) {
+          // Apply each replacement once to the creation event. Added tokens
+          // may still be modified by a different permanent.
+          let groups = defs.flatMap((d) =>
+            d && count > 0 ? [{ d, count }] : [],
+          );
+          const applyTokRep = (
+            source: Card,
+            rep: Rule,
+            repMe: Seat,
+            repRem?: Card[],
+          ) => {
             if (
               rep.op !== "CreateToken" ||
+              rep.blocked ||
+              rep.level > source.level ||
               !rep.run ||
               rep.run.op !== "ReplaceToken"
             )
-              continue;
-            const scope = { host: source, me: source.ctrl };
+              return;
+            const scope = { host: source, me: repMe, remembered: repRem };
             if (
               !condition(this, scope, rep) ||
               !condition(this, scope, rep.run) ||
-              (rep.args.ValidPlayer === "You" && source.ctrl !== owner) ||
-              (rep.args.ValidPlayer === "Opponent" && source.ctrl === owner)
+              (rep.args.ValidPlayer === "You" && repMe !== owner) ||
+              (rep.args.ValidPlayer === "Opponent" && repMe === owner)
             )
-              continue;
+              return;
             const child = rep.run;
             let affected = false;
             const replacement = (n: number) =>
@@ -4910,113 +4935,119 @@ export class Game {
                 ...replacement(amount(this, scope, child.nums.Amount, 1)),
               );
             if (groups.length > 500) throw new Limit("token groups");
-          }
-        if (a.RememberTokens) ctx.remembered = [];
-        const attachTarget = a.AttachedTo
-          ? this.recipients(ctx, a.AttachedTo).find(
-              (x): x is Card => x instanceof Card && this.field.includes(x),
-            )
-          : undefined;
-        for (const { d, count: total } of groups)
-          for (let i = 0; i < total; i++) {
-            const modify =
-              a.NonLegendary ||
-              a.SetPower ||
-              a.SetToughness ||
-              a.TokenPower ||
-              a.TokenToughness ||
-              l.AddTypes ||
-              l.AddKeywords ||
-              l.SetCreatureTypes ||
-              a.RemoveCardTypes ||
-              a.RemoveCreatureTypes ||
-              a.RemoveLandTypes ||
-              a.Colors ||
-              a.SetColor ||
-              a.OverwriteColors ||
-              a.NewName;
-            let def = d;
-            if (modify) {
-              let types = d.types.filter(
-                (t) => !a.NonLegendary || t !== "Legendary",
-              );
-              if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
-                types = stripTypes(types, d.creatureTypes, {
-                  removeCardTypes: a.RemoveCardTypes === "True",
-                  removeCreatureTypes: a.RemoveCreatureTypes === "True",
-                  removeLandTypes: a.RemoveLandTypes === "True",
-                });
-              if (l.SetCreatureTypes)
-                types = stripTypes(types, d.creatureTypes, {
-                  removeCreatureTypes: true,
-                }).concat(l.SetCreatureTypes);
-              if (l.AddTypes) types = types.concat(l.AddTypes);
-              const keywords = l.AddKeywords
-                ? d.keywords.concat(l.AddKeywords)
-                : d.keywords;
-              let colors = d.colors;
-              if (a.SetColor) {
-                const m = parseColorMask(a.SetColor);
-                colors = (m & 31) | (m & 128 ? host.chosenColor : 0);
-              } else if (a.Colors || a.OverwriteColors === "True") {
-                const m = a.Colors ? parseColorMask(a.Colors) : 0;
-                const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
-                colors =
-                  a.OverwriteColors === "True" ? resolved : colors | resolved;
+          };
+          for (const source of this.field)
+            for (const rep of source.rules)
+              applyTokRep(source, rep, source.ctrl);
+          for (const e of this.effects)
+            applyTokRep(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+          for (const { d, count: total } of groups)
+            for (let i = 0; i < total; i++) {
+              const modify =
+                a.NonLegendary ||
+                a.SetPower ||
+                a.SetToughness ||
+                a.TokenPower ||
+                a.TokenToughness ||
+                l.AddTypes ||
+                l.AddKeywords ||
+                l.SetCreatureTypes ||
+                a.RemoveCardTypes ||
+                a.RemoveCreatureTypes ||
+                a.RemoveLandTypes ||
+                a.Colors ||
+                a.SetColor ||
+                a.OverwriteColors ||
+                a.NewName;
+              let def = d;
+              if (modify) {
+                let types = d.types.filter(
+                  (t) => !a.NonLegendary || t !== "Legendary",
+                );
+                if (
+                  a.RemoveCardTypes ||
+                  a.RemoveCreatureTypes ||
+                  a.RemoveLandTypes
+                )
+                  types = stripTypes(types, d.creatureTypes, {
+                    removeCardTypes: a.RemoveCardTypes === "True",
+                    removeCreatureTypes: a.RemoveCreatureTypes === "True",
+                    removeLandTypes: a.RemoveLandTypes === "True",
+                  });
+                if (l.SetCreatureTypes)
+                  types = stripTypes(types, d.creatureTypes, {
+                    removeCreatureTypes: true,
+                  }).concat(l.SetCreatureTypes);
+                if (l.AddTypes) types = types.concat(l.AddTypes);
+                const keywords = l.AddKeywords
+                  ? d.keywords.concat(l.AddKeywords)
+                  : d.keywords;
+                let colors = d.colors;
+                if (a.SetColor) {
+                  const m = parseColorMask(a.SetColor);
+                  colors = (m & 31) | (m & 128 ? host.chosenColor : 0);
+                } else if (a.Colors || a.OverwriteColors === "True") {
+                  const m = a.Colors ? parseColorMask(a.Colors) : 0;
+                  const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
+                  colors =
+                    a.OverwriteColors === "True"
+                      ? resolved
+                      : colors | resolved;
+                }
+                def = {
+                  ...d,
+                  name: a.NewName ?? d.name,
+                  types,
+                  keywords,
+                  colors,
+                  power:
+                    a.SetPower !== undefined
+                      ? num("SetPower", d.power)
+                      : num("TokenPower", d.power),
+                  toughness:
+                    a.SetToughness !== undefined
+                      ? num("SetToughness", d.toughness)
+                      : num("TokenToughness", d.toughness),
+                };
               }
-              def = {
-                ...d,
-                name: a.NewName ?? d.name,
-                types,
-                keywords,
-                colors,
-                power:
-                  a.SetPower !== undefined
-                    ? num("SetPower", d.power)
-                    : num("TokenPower", d.power),
-                toughness:
-                  a.SetToughness !== undefined
-                    ? num("SetToughness", d.toughness)
-                    : num("TokenToughness", d.toughness),
-              };
-            }
-            const c = this.card(def, owner, "Battlefield");
-            c.token = true;
-            c.tapped = a.TokenTapped === "True";
-            if (attachTarget) c.attached = attachTarget;
-            if (a.TokenAttacking && a.TokenAttacking !== "False")
-              c.attacking = host.attacking ?? this.opponents(owner)[0];
-            c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
-            if (a.AtEOT === "YourSacrificeUpkeep") c.upkeepSacrifice = me;
-            if (a.WithCountersType === "FINALITY") c.finality = true;
-            else if (a.WithCountersType)
-              c.counters[a.WithCountersType] =
-                (c.counters[a.WithCountersType] ?? 0) +
-                num("WithCountersAmount");
-            this.enter(c);
-            owner.tokensCreatedThisTurn++;
-            const firstToken = owner.tokensCreatedThisTurn === 1;
-            this.emit("TokenCreated", {
-              card: c,
-              player: owner,
-              firstTime: firstToken,
-            });
-            if (l.PumpKeywords)
-              c.buffs.push({
-                power: 0,
-                toughness: 0,
-                keys: l.PumpKeywords,
-                expires: this.expiry(ctx, a.PumpDuration ?? a.Duration),
+              const c = this.card(def, owner, "Battlefield");
+              c.token = true;
+              c.tapped = a.TokenTapped === "True";
+              if (attachTarget) c.attached = attachTarget;
+              if (a.TokenAttacking && a.TokenAttacking !== "False")
+                c.attacking = host.attacking ?? this.opponents(owner)[0];
+              c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
+              if (a.AtEOT === "YourSacrificeUpkeep") c.upkeepSacrifice = me;
+              if (a.WithCountersType === "FINALITY") c.finality = true;
+              else if (a.WithCountersType)
+                c.counters[a.WithCountersType] =
+                  (c.counters[a.WithCountersType] ?? 0) +
+                  num("WithCountersAmount");
+              this.enter(c);
+              owner.tokensCreatedThisTurn++;
+              const firstToken = owner.tokensCreatedThisTurn === 1;
+              this.emit("TokenCreated", {
+                card: c,
+                player: owner,
+                firstTime: firstToken,
               });
-            if (a.RememberTokens) ctx.remembered!.push(c);
+              if (l.PumpKeywords)
+                c.buffs.push({
+                  power: 0,
+                  toughness: 0,
+                  keys: l.PumpKeywords,
+                  expires: this.expiry(ctx, a.PumpDuration ?? a.Duration),
+                });
+              if (a.RememberTokens) ctx.remembered!.push(c);
+            }
+          if (groups.some((g) => g.count > 0)) {
+            const created = groups.reduce((s, g) => s + g.count, 0);
+            this.emit("TokenCreatedOnce", {
+              player: owner,
+              amount: created,
+              firstTime: owner.tokensCreatedThisTurn === created,
+            });
           }
-        if (groups.some((g) => g.count > 0)) {
-          const created = groups.reduce((s, g) => s + g.count, 0);
-          this.emit("TokenCreatedOnce", {
-            player: owner,
-            amount: created,
-            firstTime: owner.tokensCreatedThisTurn === created,
-          });
         }
         break;
       }

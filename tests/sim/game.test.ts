@@ -3130,3 +3130,86 @@ test("audit round 3: stack wasCastByYou, ResolvedThisTurn rootRule, CopySpellAbi
   g.state();
   assert.ok(o.Exile.some((c) => c.def.name === "Victim"));
 });
+
+test("audit round 4: self Discarded trigger, AffectedX Other host, AtEOT Hand, multi-owner Token, Effect CreateToken replacement, PutCounter layers before SubAbility, targetedBy", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Self Discarded trigger without TriggerZones fires when card is discarded
+  const discCard = add(
+    "Name:DiscGain\nTypes:Creature\nPT:2/2\nT:Mode$ Discarded | ValidCard$ Card.Self | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  const life0 = p.life;
+  g.discard(discCard);
+  g.priority();
+  assert.equal(p.life, life0 + 3);
+
+  // AffectedX evaluates Other relative to each affected permanent (not the static's host)
+  add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Creature.Legendary+YouCtrl | AddPower$ AffectedX | AddToughness$ AffectedX\nSVar:AffectedX:Count$Valid Creature.Legendary+Other+YouCtrl",
+    p,
+  );
+  const l1 = add("Name:LegA\nTypes:Legendary Creature\nPT:2/2", p);
+  const l2 = add("Name:LegB\nTypes:Legendary Creature\nPT:2/2", p);
+  g.state();
+  assert.equal(l1.power, 3);
+  assert.equal(l2.power, 3);
+
+  // AtEOT$ Hand returns creature to hand at End of Turn
+  const temp = add("Name:TempGuy\nTypes:Creature\nPT:2/2", p);
+  temp.expires = "Hand";
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(!g.field.includes(temp) && p.Hand.some((c) => c.def.name === "TempGuy"));
+  g.phase = "Main1";
+
+  // TokenOwner$ Player creates tokens for EVERY living player, and Effect CreateToken replacement doubles them
+  g.tokens.set(
+    "c_1_1_servo",
+    compile("Name:Servo\nManaCost:no cost\nTypes:Artifact Creature Servo\nPT:1/1"),
+  );
+  const doubler = add(
+    "Types:Enchantment\nA:AB$ Effect | Cost$ 0 | ReplacementEffects$ Rep\nSVar:Rep:Event$ CreateToken | ActiveZones$ Battlefield | ValidToken$ Card.YouCtrl | ReplaceWith$ Dbl\nSVar:Dbl:DB$ ReplaceToken | Type$ Amount",
+    p,
+  );
+  assert.ok(g.play(doubler, doubler.rules[0]));
+  g.priority();
+  const both = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Token | TokenScript$ c_1_1_servo | TokenOwner$ Player",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(both));
+  g.priority();
+  assert.equal(g.field.filter((c) => c.token && c.ctrl === p && c.is("Servo")).length, 2);
+  assert.equal(g.field.filter((c) => c.token && c.ctrl === o && c.is("Servo")).length, 1);
+
+  // PutCounter refreshes layers before SubAbility reads ParentTargeted$CardPower
+  const puncher = add("Name:Puncher\nTypes:Creature Bear\nPT:2/2", p);
+  const targetO = add("Name:TargetO\nTypes:Creature Beast\nPT:5/5", o);
+  const blow = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | SubAbility$ Dmg\nSVar:Dmg:DB$ DealDamage | ValidTgts$ Beast.OppCtrl | NumDmg$ X | DamageSource$ ParentTarget\nSVar:X:ParentTargeted$CardPower",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(blow));
+  g.priority();
+  assert.equal(puncher.counters.P1P1, 1);
+  assert.equal(targetO.damage, 3);
+
+  // targetedBy filter evaluates against current spell/ability target
+  const smallO = add("Name:SmallO\nTypes:Creature Goblin\nPT:2/2", o);
+  const steal = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ GainControl | ValidTgts$ Goblin.OppCtrl | LoseControl$ EOT | ConditionCheckSVar$ X\nSVar:X:Count$Valid Creature.targetedBy+powerLE2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(steal));
+  g.priority();
+  g.state();
+  assert.equal(smallO.ctrl, p);
+});

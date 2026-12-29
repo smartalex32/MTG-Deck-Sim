@@ -662,6 +662,9 @@ export function matches(
         case "TargetedPlayerCtrl":
           ok = c.ctrl === ctx.target;
           break;
+        case "targetedBy":
+          ok = c === ctx.target || !!ctx.targets?.includes(c);
+          break;
         case "withDefender":
           ok = c.has("Defender");
           break;
@@ -1872,8 +1875,12 @@ export function layers(b: Board) {
           c.toughness = amount(b, local, n.SetToughness, c.toughness);
         }
         if (layer === 4) {
-          c.power += amount(b, local, n.AddPower);
-          c.toughness += amount(b, local, n.AddToughness);
+          const pCtx =
+            a.AddPower === "AffectedX" ? { ...local, host: c } : local;
+          const tCtx =
+            a.AddToughness === "AffectedX" ? { ...local, host: c } : local;
+          c.power += amount(b, pCtx, n.AddPower);
+          c.toughness += amount(b, tCtx, n.AddToughness);
         }
       }
     }
