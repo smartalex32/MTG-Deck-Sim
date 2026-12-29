@@ -495,6 +495,7 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
       const cards = returnsFor(view, seat, effect, source);
       return cards.length || effect.all ? { worth: sum(cards.map((id) => costOf(view, id) * (effect.to === "battlefield" ? 1.3 : 0.5) + 1)), target: effect.all || !cards.length ? null : { kind: "card", id: cards[0] } } : null;
     }
+    case "experience": return { worth: effect.n, target: null };
     case "counters": case "pump": {
       const size = effect.kind === "pump" ? (effect.power + effect.toughness) * 0.3 : effect.name.startsWith("-") ? -effect.n * 2 : effect.n;
       if (effect.on === "self") return { worth: size, target: null };

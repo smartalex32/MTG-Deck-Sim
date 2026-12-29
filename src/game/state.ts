@@ -1,9 +1,8 @@
 // Low-level state: random numbers, cloning, the log, and moving cards between zones.
 import type { CardData } from "../cards/types.ts";
-import { counterName } from "./counter-names.ts";
 import { opponentsOf, seatLabel } from "./presets.ts";
 import { battlefield, faceOf } from "./table.ts";
-import { entersTappedNow, entersWith, GRAVE_GUARD, infoOf, isType, placedCounters } from "./text.ts";
+import { entersTappedNow, GRAVE_GUARD, infoOf, isType, startingCounters } from "./text.ts";
 import type { CardDef, CardId, GameCard, GameEvent, GameState, LogEntry, PlayerState, Seat, Zone } from "./types.ts";
 
 /* ---------- random ---------- */
@@ -294,8 +293,7 @@ function enter(state: GameState, card: GameCard, place: Placement): void {
   card.sinceTurn = state.turn;
   card.tapped = place.tapped ?? false;
   if (card.faceDown) return;
-  const face = faceOf(state, card);
-  for (const [name, count] of Object.entries(entersWith(face, place.x))) card.counters = { ...card.counters, [counterName(name)]: placedCounters(state, card, name, count) };
+  card.counters = startingCounters(state, card, place.x);
 }
 
 export function releaseControl(state: GameState, aura: GameCard): void {

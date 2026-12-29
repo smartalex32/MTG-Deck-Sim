@@ -15,7 +15,7 @@ import { activeHolds, battlefield, faceOf, handSize, isProtected, permitFor, PRO
 import type { Table } from "./table.ts";
 import type { Reminder } from "./text.ts";
 import { FIGHT, answerActions, certainActions, cyclingCost, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
-import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, measure, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, stepKey, triggers } from "./text.ts";
+import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, measure, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, startingCounters, stepKey, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
 } from "./types.ts";
@@ -2342,11 +2342,15 @@ function requireRoom(state: GameState, count: number): void {
 
 function makeTokens(ctx: Context, defId: string, face: number, count: number, tapped: boolean): void {
   const { state, seat } = ctx;
+  const batch: GameCard[] = [];
+  const list = state.players[seat].battlefield;
   for (let i = 0; i < count; i++) {
-    const { battlefield: list } = state.players[seat];
     const order = list.length ? state.cards[list[list.length - 1]].order + 1 : 0;
-    const card = newCard(state, defId, seat, "battlefield", { isToken: true, face, order, tapped });
-    for (const [name, amount] of Object.entries(entersWith(faceOf(state, card)))) addCounters(card, name, amount);
+    const card = newCard(state, defId, seat, "battlefield", { isToken: true, face, order: order + i, tapped });
+    card.counters = startingCounters(state, card);
+    batch.push(card);
+  }
+  for (const card of batch) {
     list.push(card.id);
     entered(state, card);
   }

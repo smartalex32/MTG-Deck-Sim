@@ -20,6 +20,7 @@ export type Effect =
   | { readonly untilLeaves?: boolean; readonly kind: "destroy" | "exile" | "bounce" | "tap" | "untap" | "steal"; readonly what: CardFilter; readonly all: boolean }
   | { readonly kind: "return"; readonly what: CardFilter; readonly any: boolean; readonly all: boolean; readonly upTo?: number; readonly to: "hand" | "battlefield"; readonly tapped: boolean }
   | { readonly kind: "copy"; readonly what: CardFilter; readonly n: number }
+  | { readonly kind: "experience"; readonly n: number }
   | { readonly kind: "counters"; readonly n: number; readonly name: string; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
   | { readonly kind: "pump"; readonly keywords?: readonly string[]; readonly power: number; readonly toughness: number; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
   | { readonly kind: "token"; readonly who?: "controller"; readonly n: number; readonly tapped: boolean; readonly token: TokenSpec }
@@ -157,6 +158,7 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
     const target = readTarget(m[1].replace("mana value x", `mana value ${x}`));
     return target && { kind: "steal", ...target };
   }
+  if ((m = clause.match(/^you get (an|one|two|three|\d+) experience counters?$/))) return { kind: "experience", n: readNumber(m[1]) };
   if ((m = clause.match(COUNTERS))) {
     const base = { kind: "counters" as const, n: readNumber(m[1], x), name: m[2] };
     if (m[3] === "~" || m[3] === "it") return { ...base, on: "self", what: null };
@@ -238,6 +240,7 @@ const NAMED_TOKENS: Readonly<Record<string, string>> = {
 const capital = (word: string) => word.replace(/^[a-z]/, (c) => c.toUpperCase());
 
 function readToken(description: string, abilities: string, x: number): TokenSpec | null {
+  if (/\btokens?\b|,/.test(description)) return null;
   const known = NAMED_TOKENS[description];
   if (known) return { name: capital(description), typeLine: `Token Artifact — ${capital(description)}`, colors: [], text: known };
   const m = description.match(/^(?:legendary )?(\d+|x)\/(\d+|x) (.+?) ((?:artifact |enchantment |land )?creature)$/);
@@ -282,6 +285,14 @@ function readMode(text: string, x: number): Mode {
     let who: Who | null = "you";
     const again = sentence.match(/^repeat the following process (\w+) times$/);
     if (again) { repeat = readNumber(again[1], x); continue; }
+    // A list of distinct tokens is a single instruction. Read every member or none.
+    if (/^create .* tokens?(?:,| and) (?:and )?(?:a|an|one|two|three|\d+) /.test(sentence)) {
+      const parts = sentence.slice(7).split(/(?<= tokens?)(?:, and |, | and )/);
+      const tokens = parts.map((part) => readClause("create " + part, x, "you"));
+      if (tokens.every((t) => t && t !== "rider" && t.kind === "token")) (sure ? effects : conditional).push(...tokens as Effect[]);
+      else unknown.push(sentence);
+      continue;
+    }
     const whole = readWhole(sentence, x, repeat, effects);
     if (whole) { (sure ? effects : conditional).push(...whole); continue; }
     // A trailing "unless" can govern every verb, even those before the split.
@@ -403,6 +414,9 @@ export function effectText(def: CardDef, face: number, moment: "resolve" | Momen
     const exile = info.lines.find((line) => /^when ~ enters, exile another target [^.]+\.$/.test(line));
     if (exile && info.triggers.filter((trigger) => trigger.moment === "enters").length === 1) return exile.slice("when ~ enters, ".length, -1) + " until ~ leaves the battlefield.";
   }
+  if (moment === "enters" && info.lines.includes("ravenous")) {
+    return [...info.triggers.filter((t) => t.moment === "enters" && t.event.startsWith("~")).map((t) => t.effect), "if x is 5 or more, draw a card."].join("\n");
+  }
   if (moment !== "resolve") return info.triggers.filter((t) => t.moment === moment && (/^~/.test(t.event) || /^(?:your|each|the) /.test(t.event) || moment === "combat")).map((t) => t.effect).join("\n");
   if (!info.types.has("instant") && !info.types.has("sorcery")) return "";
   const text = info.lines.filter((line) => !/^(?:devoid|dredge|flashback|cycling|kicker|overload|escape|convoke|delve|storm|cascade|rebound|affinity|split second|this spell costs|~ costs)\b/.test(line) && !OTHER_COST.test(line) && !EXTRA_COST.test(line)).join("\n");
@@ -495,6 +509,7 @@ const demands = (seats: readonly Seat[], more: Omit<Extract<Action, { type: "dem
 /** The actions that carry out one effect. Searching, scrying and your own discarding only open the choice. */
 export function effectActions(effect: Effect, ctx: EffectContext, source?: CardDef): Action[] {
   switch (effect.kind) {
+    case "experience": return effect.n > 0 ? [{ type: "playerCounter", seat: ctx.seat, name: "Experience", delta: effect.n }] : [];
     case "draw": return effect.n > 0 ? seatsFor(effect.who, ctx).map((seat) => ({ type: "draw", count: effect.n, ...(seat !== ctx.seat && { seat }) })) : [];
     case "mill": return seatsFor(effect.who, ctx).map((seat) => ({ type: "mill", count: effect.n, seat }));
     case "discard": return effect.who === "you" ? [] : demands(seatsFor(effect.who, ctx), { kind: "discard", count: effect.n });
@@ -612,6 +627,7 @@ export function effectLabel(effect: Effect): string {
     case "steal": return "Take control";
     case "copy": return "Create a token copy";
     case "return": return `Return from graveyard to ${effect.to}`;
+    case "experience": return `Get ${plural(effect.n, "experience counter")}`;
     case "counters": return `Add ${plural(effect.n, `${effect.name} counter`)}`;
     case "pump": return `${effect.power < 0 ? "" : "+"}${effect.power}/${effect.toughness < 0 ? "" : "+"}${effect.toughness}${effect.keywords ? " and " + effect.keywords.join(" and ") : ""} until end of turn`;
     case "token": return `${effect.who ? "Its controller creates" : "Create"} ${plural(effect.n, `${effect.token.name} token`)}`;
