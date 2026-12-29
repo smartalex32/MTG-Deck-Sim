@@ -79,6 +79,11 @@ export class Card {
   kicked = 0;
   evoked = false;
   turnedUp = false;
+  uncounterable = false;
+  manifested = false;
+  revert?: { def: Script; front?: Script };
+  goadedBy?: Seat;
+  goadSource?: Seat;
   manaSpent = 0;
   mainCast = false;
   equipped = false;
@@ -309,6 +314,9 @@ export function matches(
             ),
           );
           break;
+        case "IsGoaded":
+          ok = !!(c.goadedBy || c.goadSource);
+          break;
         case "kicked":
           ok = c.kicked > 0;
           break;
@@ -331,7 +339,7 @@ export function matches(
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
           break;
         case "faceDown":
-          ok = !!c.front?.morph;
+          ok = c.manifested || !!c.front?.morph;
           break;
         case "turnedFaceUpThisTurn":
           ok = c.turnedUp;
@@ -613,11 +621,13 @@ export function amount(
           ? new Set(valid.map((c) => c.def.name)).size
           : a.arg === "DifferentCardPower"
             ? new Set(valid.map((c) => c.power)).size
-            : a.arg === "GreatestCardPower"
-              ? Math.max(0, ...valid.map((c) => c.power))
-              : a.arg === "CardPower"
-                ? valid.reduce((x, c) => x + c.power, 0)
-                : valid.length;
+            : a.arg === "GreatestCardManaCost"
+              ? Math.max(0, ...valid.map((c) => c.def.mv))
+              : a.arg === "GreatestCardPower"
+                ? Math.max(0, ...valid.map((c) => c.power))
+                : a.arg === "CardPower"
+                  ? valid.reduce((x, c) => x + c.power, 0)
+                  : valid.length;
       break;
     }
     case "CardManaCost":
@@ -788,6 +798,7 @@ export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
   const effects: Continuous[] = [];
   for (const c of b.field) {
+    c.goadSource = undefined;
     c.ctrl = c.base;
     c.attackHint = false;
     c.cantAttack = false;
@@ -799,6 +810,21 @@ export function layers(b: Board) {
     for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
+    for (const [key, n] of Object.entries(c.counters))
+      if (
+        n > 0 &&
+        [
+          "Flying",
+          "Vigilance",
+          "Deathtouch",
+          "Haste",
+          "Lifelink",
+          "First Strike",
+          "Trample",
+          "Reach",
+        ].includes(key)
+      )
+        c.keys = c.keys.concat(key);
     c.types = c.setBy?.lists.AddType
       ? c.def.types.concat(c.setBy.lists.AddType)
       : c.def.types;
@@ -838,7 +864,11 @@ export function layers(b: Board) {
           : layer === 1
             ? l.AddType || l.RemoveType
             : layer === 2
-              ? l.AddKeyword || l.RemoveKeyword || r.grants || r.attackHint
+              ? l.AddKeyword ||
+                l.RemoveKeyword ||
+                r.grants ||
+                r.attackHint ||
+                a.Goad
               : layer === 3
                 ? a.SetPower || a.SetToughness
                 : a.AddPower || a.AddToughness)
@@ -865,6 +895,7 @@ export function layers(b: Board) {
               t === "ChosenType" ? host.chosen : t,
             ),
           ];
+        if (layer === 2 && a.Goad) c.goadSource = ctx.me;
         if (layer === 2 && r.attackHint) c.attackHint = true;
         if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
         if (layer === 2)

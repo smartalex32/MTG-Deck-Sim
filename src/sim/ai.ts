@@ -347,7 +347,7 @@ export function main(g: Game, p: Seat, before: boolean) {
     );
     for (const c of [...g.field, ...extras]) {
       if (c.ctrl !== p || !allowed(g, c)) continue;
-      if (c.front?.morph && g.turnUp(c)) {
+      if ((c.front?.morph || c.manifested) && g.turnUp(c)) {
         used = true;
         break;
       }
@@ -687,6 +687,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
       : power(threat);
   }
   const send = attackers.filter((c) => {
+    if (c.goadedBy || c.goadSource) return true;
     if (allOut) return true;
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger =

@@ -16,7 +16,13 @@ export function colors(def: Script, p: Seat) {
         mask |= unit === 64 ? p.deck.identity : unit === 128 ? 31 : unit;
   return mask;
 }
-export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
+export function sources(
+  b: Board,
+  p: Seat,
+  spell?: Card,
+  exclude?: Card,
+  activation?: Card,
+) {
   const out: ManaSource[] = [];
   for (const c of b.field) {
     if (c.ctrl !== p || c === exclude) continue;
@@ -61,7 +67,11 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         continue;
       if (
         r.args.RestrictValid &&
-        (!spell || !matches(spell, r.filters.RestrictValid, ctx))
+        !(spell
+          ? r.filters.Spell && matches(spell, r.filters.Spell, ctx)
+          : activation &&
+            r.filters.Activated &&
+            matches(activation, r.filters.Activated, ctx))
       )
         continue;
       let units = r.produce.map((n) =>
@@ -127,6 +137,7 @@ export function quote(
   extra?: Price,
   free = false,
   alternative?: Price,
+  reserved?: Set<string>,
 ) {
   const price =
     alternative ??
@@ -207,6 +218,7 @@ export function quote(
     p,
     ability ? undefined : c,
     price.sac || price.tap ? c : undefined,
+    ability?.args.AB ? c : undefined,
   );
   // A Treasure cannot both pay a sacrifice cost and sacrifice itself for mana.
   for (const source of pool)
@@ -218,7 +230,10 @@ export function quote(
       };
     }
   pool = pool.filter(
-    (s) => s.options.length && !helpers.some((c) => c.id === s.card),
+    (s) =>
+      !reserved?.has(s.card) &&
+      s.options.length &&
+      !helpers.some((c) => c.id === s.card),
   );
   const pips = [...(free ? [] : price.mana.pips), ...(extra?.mana.pips ?? [])];
   let generic =

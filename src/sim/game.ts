@@ -1,6 +1,6 @@
 // Simplified stack, state actions and effects following Forge 2.0.14
 // forge-game (Card-Forge contributors, GPL-3.0). No script text at runtime.
-import type { Rule, Script } from "./compile.ts";
+import { compile, type Rule, type Script } from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import {
   Card,
@@ -19,6 +19,9 @@ import {
 import { MANA_KINDS } from "../game/mana.ts";
 import { quote, sacrificeCost } from "./mana.ts";
 
+const manifestedBody = compile(
+  "Name:Face down\nTypes:Creature\nPT:2/2\nManaCost:no cost",
+);
 export interface Item extends Context {
   rule?: Rule;
   spell?: boolean;
@@ -74,6 +77,13 @@ export class Game {
     this.effects = this.effects.filter((x) => keep(x.expires));
     for (const c of this.field) {
       if (c.buffs.length) c.buffs = c.buffs.filter((v) => keep(v.expires));
+      if (step === "start" && c.goadedBy === this.active)
+        c.goadedBy = undefined;
+      if (step === "cleanup" && c.revert) {
+        c.def = c.revert.def;
+        c.front = c.revert.front;
+        c.revert = undefined;
+      }
       if (step === "cleanup") {
         c.regenerate = 0;
         c.shield = 0;
@@ -198,13 +208,19 @@ export class Game {
     // of deck size and how many random numbers were used for shuffling.
     this.active = this.players[(seed >>> 0) % this.players.length];
   }
+  // Bound cumulative work as well as live objects. A finite wave of
+  // independent triggers can exceed the old field cap long before combat.
+  private work = 0;
   budget(n = 1) {
+    this.work +=
+      n * (this.field.length + this.pending.length + this.stack.length);
+    if (this.work > 8_000_000) throw new Limit("work");
     if (
-      (this.actions += n) > 12000 ||
-      this.field.length > 350 ||
-      this.stack.length + this.pending.length > 500
+      this.field.length > 2048 ||
+      this.stack.length + this.pending.length > 4096
     )
-      throw new Limit("actions");
+      throw new Limit("objects");
+    if ((this.actions += n) > 12000) throw new Limit("actions");
   }
   random(n: number) {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
@@ -228,6 +244,25 @@ export class Game {
   }
   draw(p: Seat, n = 1) {
     for (let i = 0; i < n && !p.lost; i++) {
+      // Dredge is optional. Recover a land for a missed drop or a
+      // playable creature when the seat has no other threat in hand.
+      const dredge = p.Graveyard.find(
+        (c) =>
+          c.def.dredge &&
+          p.Library.length > c.def.dredge &&
+          (c.is("Land")
+            ? !p.Hand.some((x) => x.is("Land"))
+            : c.creature &&
+              !p.Hand.some((x) => x.creature) &&
+              c.def.mv <=
+                this.field.filter((x) => x.ctrl === p && x.is("Land")).length),
+      );
+      if (dredge) {
+        for (const x of p.Library.slice(-dredge.def.dredge!).reverse())
+          this.move(x, "Graveyard");
+        this.move(dredge, "Hand");
+        continue;
+      }
       const c = p.Library.pop();
       if (!c) {
         p.lost = true;
@@ -381,6 +416,16 @@ export class Game {
         if (r.nums.Number !== undefined && event.amount !== r.nums.Number)
           continue;
         if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
+          continue;
+        if (
+          a.WerewolfTransformCondition &&
+          (this.turn === 1 || this.players.some((p) => p.lastTurnCasts > 0))
+        )
+          continue;
+        if (
+          a.WerewolfUntransformCondition &&
+          !this.players.some((p) => p.lastTurnCasts > 1)
+        )
           continue;
         if (l.Phase && !l.Phase.includes(event.phase!)) continue;
         if (
@@ -625,7 +670,13 @@ export class Game {
     attach?: Card,
     asLand = false,
     blink = false,
-    entry?: { effect?: Rule; counter?: string; amount: number; source: Seat },
+    entry?: {
+      effect?: Rule;
+      counter?: string;
+      amount: number;
+      source: Seat;
+      manifest?: boolean;
+    },
   ) {
     if (c.unearth && c.zone === "Battlefield") to = "Exile";
     if (c.flashback && c.zone === "Stack") to = "Exile";
@@ -675,6 +726,15 @@ export class Game {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
       after.attached = attach;
+      if (entry?.manifest) {
+        after.front = after.def;
+        after.def = manifestedBody;
+        after.manifested = true;
+        after.rules = [];
+        after.keys = [];
+        after.types = manifestedBody.types;
+        after.power = after.toughness = 2;
+      }
       if (entry) {
         after.setBy = entry.effect;
         if (entry.effect?.lists.AddType)
@@ -727,11 +787,16 @@ export class Game {
   enter(c: Card, from: Zone = "Stack") {
     this.budget();
     const ctx = { host: c, me: c.ctrl };
+    // Copy-as-entering happens before ordinary entry counters and triggers.
+    const copy = c.def.rules.find(
+      (r) => r.kind === "enter" && r.op === "Clone" && condition(this, ctx, r),
+    );
+    if (copy) this.effect(ctx, copy);
     for (const r of c.def.rules) {
       if (r.level > c.level || !condition(this, ctx, r)) continue;
       if (r.kind === "replace" && r.op === "Moved" && r.run)
         this.effect(ctx, r.run);
-      if (r.kind === "enter") this.effect(ctx, r);
+      if (r.kind === "enter" && r.op !== "Clone") this.effect(ctx, r);
     }
     this.field.push(c);
     if (c.def.hideaway)
@@ -990,13 +1055,25 @@ export class Game {
   }
   turnUp(c: Card, free = false) {
     const f = c.front;
-    if (!f?.morph || !this.field.includes(c)) return false;
+    if (
+      !f ||
+      (!f.morph && !c.manifested) ||
+      !this.field.includes(c) ||
+      f.types.includes("Instant") ||
+      f.types.includes("Sorcery")
+    )
+      return false;
     if (!free) {
-      const q = quote(this, c.ctrl, c, f.morph);
+      const q =
+        (f.morph ? quote(this, c.ctrl, c, f.morph) : undefined) ??
+        (c.manifested && f.types.includes("Creature")
+          ? quote(this, c.ctrl, c, undefined, undefined, false, f.cost)
+          : undefined);
       if (!q) return false;
       this.pay(c.ctrl, c, q);
     }
     c.turnedUp = true;
+    c.manifested = false;
     c.def = f;
     c.front = undefined;
     if (f.keywords.includes("Megamorph"))
@@ -1097,6 +1174,27 @@ export class Game {
       if (!this.aim(item, true)) q = undefined;
     }
     if (!q) {
+      if (spell && !free && c.def.overload) {
+        const overload = c.def.overload,
+          eligible = this.field.filter((x) =>
+            matches(x, overload.rule.filters.Defined, item),
+          );
+        const friendly = eligible.filter((x) => x.ctrl === p).length;
+        const beneficial =
+          ["Pump", "Untap", "PutCounter"].includes(overload.rule.op) &&
+          !overload.rule.args.IsCurse &&
+          amount(this, item, overload.rule.nums.NumAtt) >= 0 &&
+          amount(this, item, overload.rule.nums.NumDef) >= 0;
+        const advantage =
+          (eligible.length - 2 * friendly) * (beneficial ? -1 : 1);
+        if (
+          advantage > 1 ||
+          (advantage > 0 && !this.legal(item, rule!).length)
+        ) {
+          q = quote(this, p, c, undefined, undefined, false, overload.price);
+          if (q) item.rule = overload.rule;
+        }
+      }
       const alt =
         spell && !free && c.zone !== "Graveyard"
           ? c.rules.find(
@@ -1106,7 +1204,7 @@ export class Game {
                 !a.price.invalid,
             )
           : undefined;
-      if (alt) q = quote(this, p, c, r, undefined, false, alt.price);
+      if (!q && alt) q = quote(this, p, c, r, undefined, false, alt.price);
       q ??= quote(this, p, c, r, undefined, free);
       if (!q && spell && !free && c.def.evoke && c.zone !== "Graveyard") {
         q = quote(this, p, c, r, undefined, false, c.def.evoke);
@@ -1151,11 +1249,25 @@ export class Game {
     const { x } = q;
     item.x = x;
     item.sacrificed = q.victims[0] ?? (q.price.sac ? c : undefined);
+    let uncounterable = false;
     const spent: { host: Card; trigger: Rule }[] = [];
     if (spell)
       for (const tap of q.pay.taps) {
         const source = this.field.find((v) => v.id === tap.card);
         if (!source) continue;
+        for (const mana of source.rules) {
+          if (
+            !mana.args.AddsNoCounter ||
+            !matches(c, mana.filters.RestrictValid, { host: source, me: p })
+          )
+            continue;
+          if (
+            mana.args.AddsNoCounter === "True" ||
+            c.is("Instant") ||
+            c.is("Sorcery")
+          )
+            uncounterable = true;
+        }
         const trigger = source.rules.find((r) => r.whenSpent)?.whenSpent;
         if (trigger?.run) spent.push({ host: source, trigger });
       }
@@ -1176,6 +1288,7 @@ export class Game {
       item.host.flashback =
         !effectCaster && c.zone === "Graveyard" && !!c.def.flashback;
       item.host.manaSpent = q.manaSpent;
+      item.host.uncounterable = uncounterable;
       for (const { host, trigger } of spent)
         if (matches(item.host, trigger.filters.ValidCard, { host, me: p }))
           this.pending.push({
@@ -1491,6 +1604,13 @@ export class Game {
       return result;
     };
     let runNext = true;
+    if (
+      f.RevealPayment &&
+      me.Hand.some((c) => c !== host && matches(c, f.RevealPayment, ctx))
+    ) {
+      if (r.next) this.branch(ctx, r.next);
+      return;
+    }
     if (r.unlessMana) {
       const payer =
         a.UnlessPayer === "TriggeredCardController"
@@ -1631,8 +1751,71 @@ export class Game {
         if (run) this.branch(ctx, run);
         break;
       }
+      case "Manifest": {
+        for (const p of a.DefinedPlayer
+          ? this.recipients(ctx, a.DefinedPlayer)
+          : players)
+          if (p instanceof Seat)
+            for (let i = 0; i < num("Amount") && p.Library.length; i++) {
+              const next = this.move(
+                p.Library.at(-1)!,
+                "Battlefield",
+                p,
+                false,
+                undefined,
+                undefined,
+                false,
+                false,
+                { amount: 0, source: me, manifest: true },
+              );
+              if (next && a.RememberManifested)
+                (ctx.remembered ??= []).push(next);
+            }
+        break;
+      }
+      case "Clone": {
+        const source = f.Choices
+          ? this.field
+              .filter((x) => matches(x, f.Choices, ctx))
+              .sort((a, b) => b.def.mv - a.def.mv)[0]
+          : cards[0];
+        if (
+          !source ||
+          source === host ||
+          (!this.field.includes(host) && r.kind !== "enter")
+        )
+          break;
+        if (a.Duration === "UntilEndOfTurn")
+          host.revert ??= { def: host.def, front: host.front };
+        host.front ??= host.def;
+        host.def = a.GainThisAbility
+          ? { ...source.def, rules: source.def.rules.concat(r) }
+          : source.def;
+        host.rules = host.def.rules;
+        host.keys = host.def.keywords;
+        host.types = host.def.types;
+        host.power = host.def.power;
+        host.toughness = host.def.toughness;
+        break;
+      }
+      case "Goad":
+        for (const c of chosen) if (this.field.includes(c)) c.goadedBy = me;
+        break;
       case "SetState":
-        for (const c of chosen) this.turnUp(c, true);
+        for (const c of chosen) {
+          if (a.Mode === "TurnFaceUp") this.turnUp(c, true);
+          else if (a.Mode === "Transform" && this.field.includes(c)) {
+            if (c.def.transform) {
+              c.front = c.def;
+              c.def = c.def.transform;
+            } else if (c.front?.transform === c.def) {
+              c.def = c.front;
+              c.front = undefined;
+            } else continue;
+            layers(this);
+            this.emit("Transformed", { card: c, player: c.ctrl });
+          }
+        }
         break;
       case "Explore":
         for (const c of chosen) {
@@ -1837,7 +2020,7 @@ export class Game {
       }
       case "Sacrifice":
       case "SacrificeAll": {
-        if (a.UnlessCost) {
+        if (a.UnlessCost && !f.RevealPayment) {
           const q = quote(this, me, host, r);
           if (q) {
             this.pay(me, host, q);
@@ -2160,6 +2343,12 @@ export class Game {
             list.sort((a, b) => b.def.mv - a.def.mv);
           if (a.ShareLandType && list.length)
             list = list.filter((c) => c.def === list[0].def);
+          if (r.nums.WithTotalCMC !== undefined) {
+            let remaining = num("WithTotalCMC");
+            list = list.filter(
+              (c) => c.def.mv <= remaining && (remaining -= c.def.mv) >= 0,
+            );
+          }
           if (op !== "ChangeZoneAll") list = list.slice(0, num("ChangeNum"));
         }
         if (a.Duration === "UntilHostLeavesPlay" && !this.field.includes(host))
@@ -2488,7 +2677,7 @@ export class Game {
             ? this.stack.find((i) => i.host === event?.card && i.spell)
             : undefined);
         const index = entry ? this.stack.indexOf(entry) : -1;
-        if (index >= 0) {
+        if (index >= 0 && !(entry!.spell && entry!.host.uncounterable)) {
           const [removed] = this.stack.splice(index, 1);
           if (removed.spell)
             this.move(

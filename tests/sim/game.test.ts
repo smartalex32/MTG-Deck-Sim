@@ -1444,3 +1444,136 @@ test("Dig preserves an ineligible top card for a subsequent draw", () => {
   g.priority();
   assert.equal(p.Hand[0].physical, top.physical);
 });
+
+test("transformation keeps counters, identity and mana value, then returns the front to hand", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    "Types:Artifact\nManaCost:3\nA:AB$ SetState | Mode$ Transform | Cost$ 0\nAlternateMode:DoubleFaced\nALTERNATE\nName:Awakened\nTypes:Creature\nManaCost:no cost\nPT:4/4\nT:Mode$ Transformed | ValidCard$ Card.Self | Execute$ Healthy\nSVar:Healthy:DB$ GainLife | LifeAmount$ 1",
+  );
+  const front = c.def;
+  c.counters.P1P1 = 1;
+  assert.deepEqual(front.missing, []);
+  assert.ok(g.play(c, c.rules[0]));
+  g.priority();
+  assert.equal(c.def.name, "Awakened");
+  assert.equal(c.def.mv, 3);
+  assert.equal(c.power, 5);
+  assert.equal(p.life, 41);
+  assert.equal(g.move(c, "Hand")?.def, front);
+});
+
+test("manifest conceals the top card, requires full creature cost and restores identity", () => {
+  const { g, p, add } = setup();
+  const real = add(creature + "\nManaCost:G", p, "Library");
+  const maker = add("Types:Artifact\nA:AB$ Manifest | Cost$ 0");
+  assert.ok(g.play(maker, maker.rules[0]));
+  g.priority();
+  const face = g.field.find((c) => c.manifested)!;
+  assert.equal(face.def.name, "Face down");
+  assert.equal(face.physical, real.physical);
+  assert.equal(g.turnUp(face), false);
+  p.pool.G = 1;
+  assert.ok(g.turnUp(face));
+  assert.equal(face.def, real.def);
+  assert.equal(p.pool.G, 0);
+});
+test("copy-as-entering applies the copied entry abilities but leaves as the original", () => {
+  const { g, p, add } = setup();
+  const target = add(creature + "\nManaCost:2\nK:etbCounter:P1P1:2");
+  const copy = add(
+    "Types:Artifact\nManaCost:2\nK:ETBReplacement:Copy:Choose:Optional\nSVar:Choose:DB$ Clone | Choices$ Creature.Other",
+  );
+  g.state();
+  assert.equal(copy.def, target.def);
+  assert.equal(copy.power, 4);
+  g.die([copy]);
+  assert.notEqual(p.Graveyard[0].def, target.def);
+});
+test("living weapon attaches before zero toughness is checked", () => {
+  const { g, add } = setup();
+  g.tokens.set(
+    "b_0_0_phyrexian_germ",
+    compile("Name:Test germ\nTypes:Creature Germ\nManaCost:no cost\nPT:0/0"),
+  );
+  const e = add(
+    "Types:Artifact Equipment\nK:Living Weapon\nS:Mode$ Continuous | Affected$ Creature.EquippedBy | AddPower$ 3 | AddToughness$ 3",
+  );
+  g.priority();
+  assert.equal(e.attached?.power, 3);
+  assert.ok(g.field.includes(e.attached!));
+});
+test("overload replaces targeting and pays its entire alternative cost", () => {
+  const { g, p, o, add } = setup();
+  const friend = add(creature);
+  add(creature, o);
+  add(creature + "\nK:Hexproof", o);
+  const mass = add(
+    "Types:Instant\nManaCost:U\nA:SP$ ChangeZone | Origin$ Battlefield | Destination$ Hand | ValidTgts$ Creature.YouDontCtrl\nK:Overload:2 U",
+    p,
+    "Hand",
+  );
+  p.pool.U = 1;
+  p.pool.C = 2;
+  assert.ok(g.play(mass));
+  assert.equal(p.pool.C, 0);
+  assert.equal(g.stack[0].target, undefined);
+  g.priority();
+  assert.equal(o.Hand.length, 2);
+  assert.deepEqual(g.field, [friend]);
+});
+test("goad expires on the source's next turn, and per-attacker taxes prioritize the bigger threat", () => {
+  const { g, p, o, add } = setup();
+  const a = add(creature + "\nK:Haste"),
+    b = add("Types:Creature\nPT:5/5\nK:Haste");
+  const taunt = add(
+    "Types:Artifact\nA:AB$ Goad | Cost$ 0 | Defined$ Valid Creature.OppCtrl",
+    o,
+  );
+  assert.ok(g.play(taunt, taunt.rules[0]));
+  g.priority();
+  assert.equal(a.goadedBy, o);
+  const toll = add(
+    "Types:Enchantment\nS:Mode$ CantAttackUnless | ValidCard$ Creature | Target$ You | Cost$ 2",
+    o,
+  );
+  assert.ok(!toll.rules[0].blocked);
+  p.pool.C = 2;
+  declare(g, [a, b], o);
+  assert.equal(a.attacking, undefined);
+  assert.equal(b.attacking, o);
+  assert.equal(p.pool.C, 0);
+  g.active = o;
+  g.expire("start");
+  assert.equal(a.goadedBy, undefined);
+});
+test("dredge replaces a draw and does not advance the draw trigger count", () => {
+  const { g, p, add } = setup();
+  const land = add("Types:Land\nK:Dredge:2");
+  g.die([land]);
+  for (let i = 0; i < 4; i++) add(creature, p, "Library");
+  g.draw(p);
+  assert.equal(p.Library.length, 2);
+  assert.equal(p.Hand[0].def, land.def);
+  assert.equal(p.Graveyard.length, 2);
+  assert.equal(p.drawsThisTurn, 0);
+});
+test("unsupported counter conditions cannot counter every spell, and returning with flying stops a death cycle", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Artifact\nT:Mode$ SpellCast | ValidCard$ Card | NoColoredMana$ True | Execute$ Stop\nSVar:Stop:DB$ Counter | Defined$ TriggeredSpellAbility",
+  );
+  add(
+    "Types:Enchantment\nT:Mode$ ChangesZone | ValidCard$ Creature.YouCtrl+withoutFlying | Origin$ Battlefield | Destination$ Graveyard | Execute$ Back\nSVar:Back:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | WithCountersType$ Flying | Defined$ TriggeredNewCardLKICopy",
+  );
+  const tiny = add("Types:Creature\nPT:0/0\nManaCost:G", p, "Hand");
+  p.pool.G = 1;
+  assert.ok(g.play(tiny));
+  g.priority();
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(
+    p.transitions.filter(
+      (e) => e.destination === "Battlefield" && e.card?.def === tiny.def,
+    ).length,
+    2,
+  );
+});
