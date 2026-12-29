@@ -36,7 +36,7 @@ export function BuilderHeader({ deck, edit, issues, stats, bracket, onIssue, onD
   const phone = useMedia("(max-width: 720px)");
   return (
     <header className="db-head">
-      <button type="button" className="db-cover" aria-label="Deck details" onClick={() => onDialog("details")} style={art ? { backgroundImage: `url("${art}")` } : undefined} />
+      <button type="button" className="db-cover" aria-label="Deck details" onClick={() => onDialog("details")}>{art && <img crossOrigin="anonymous" src={art} alt="" />}</button>
       <div className="db-title">
         <h1><input aria-label="Deck name" value={name} maxLength={120} spellCheck={false} onChange={(event) => setName(event.target.value)} onFocus={(event) => { if (name === "New deck") event.target.select(); }}
           onBlur={() => { if (name.trim()) edit((current) => (current.name === name.trim() ? current : { ...current, name: name.trim() })); else setName(deck.name); }}

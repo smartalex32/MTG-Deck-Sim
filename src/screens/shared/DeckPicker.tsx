@@ -10,7 +10,7 @@ import "./shared.css";
 /** Artwork that fills its parent. Shows the plain surface until the image is there. */
 export function Art({ src }: { src: string | undefined }) {
   const [failed, setFailed] = useState("");
-  return src && src !== failed ? <img className="pk-art" src={src} alt="" decoding="async" draggable={false} onError={() => setFailed(src)} /> : null;
+  return src && src !== failed ? <img crossOrigin="anonymous" className="pk-art" src={src} alt="" decoding="async" draggable={false} onError={() => setFailed(src)} /> : null;
 }
 
 export const DeckArt = ({ deck }: { deck: DeckInfo | undefined }) => <Art src={coverFace(deck)?.art} />;

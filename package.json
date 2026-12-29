@@ -2,11 +2,14 @@
   "name": "decklab",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": {
     "node": ">=22.6.0"
   },
   "scripts": {
+    "forge:package": "node scripts/forge-web/package.mjs",
+    "forge:install": "node --experimental-strip-types scripts/forge-web/install.mjs",
     "simulate": "node --experimental-strip-types src/forge/cli.ts",
     "test": "node --experimental-strip-types --test \"tests/**/*.test.ts\"",
     "dev": "vite",

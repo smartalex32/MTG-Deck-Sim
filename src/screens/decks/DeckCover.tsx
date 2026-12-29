@@ -39,7 +39,7 @@ export function DeckCover({ deck, onExport, onMove }: { deck: Deck; onExport: ()
   return (
     <li className="dk-cover">
       <a href={href({ name: "deck", id: deck.id })}>
-        <span className="dk-art">{art && art !== failed ? <img src={art} alt="" loading="lazy" decoding="async" onError={() => setFailed(art)} /> : <span className="dk-blank">{entry?.name ?? "No cards yet"}</span>}</span>
+        <span className="dk-art">{art && art !== failed ? <img crossOrigin="anonymous" src={art} alt="" loading="lazy" decoding="async" onError={() => setFailed(art)} /> : <span className="dk-blank">{entry?.name ?? "No cards yet"}</span>}</span>
         <span className="dk-name"><strong className="truncate" title={deck.name}>{deck.name}</strong>{colors.length > 0 && <Mana cost={colors.map((color) => `{${color}}`).join("")} />}</span>
         <span className="dk-meta small muted num"><span>{FORMATS[deck.format].name}, {plural(size, "card")}</span><span>{ago(deck.updatedAt)}</span>{deck.unresolved.length > 0 && <span className="dk-fix"><TriangleAlert />{deck.unresolved.length} to fix</span>}</span>
       </a>

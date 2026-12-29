@@ -26,7 +26,7 @@ export function ForgeReport({ group, close }: { group: ImportedReportGroup; clos
   const games = entries.flatMap((entry) => entry.report.games.map((game) => ({ game, opponent: entry.report.opponent, key: `${entry.id}-${game.gameNumber}` })));
   const summary = summarizeReportGames(games.map(({ game }) => game));
   const total = rateOf(summary.primaryWins, summary.primaryWins + summary.opponentWins);
-  const { forgeBuildLabel, completedAt } = group.entries[0].report.provenance;
+  const { forgeBuildLabel, completedAt, executionMode } = group.entries[0].report.provenance;
   const shown = games.filter(({ game }) => FILTERS[filter].test(game));
   const many = group.entries.length > 1;
   const notes = (game: ReportGame) => [game.winner ? null : game.failureReason, ...game.cardScriptWarnings.map((warning) => warning.card ?? warning.message)].filter(Boolean).join(", ");
@@ -50,10 +50,12 @@ export function ForgeReport({ group, close }: { group: ImportedReportGroup; clos
         <div><dt>Games finished</dt><dd className="num">{summary.completedGames + summary.drawnGames} of {summary.requestedGames}</dd></div>
         <div><dt>Average turns</dt><dd className="num">{summary.turns.average?.toFixed(1) ?? "–"}</dd></div>
         <div><dt>Timed out or failed</dt><dd className="num">{lost}</dd></div>
-        <div><dt>Card script warnings</dt><dd className="num">{summary.diagnostics.cardScriptWarningCount}</dd></div>
+        {executionMode === "browser"
+          ? <div><dt>Draws</dt><dd className="num">{summary.drawnGames}</dd></div>
+          : <div><dt>Card script warnings</dt><dd className="num">{summary.diagnostics.cardScriptWarningCount}</dd></div>}
       </dl>
       {summary.diagnostics.affectedCards.length > 0 && <p className="ts-stale small">Forge may misplay {summary.diagnostics.affectedCards.join(", ")}.</p>}
-      <Segmented<Filter> label="Show games" value={filter} onChange={setFilter} options={(Object.keys(FILTERS) as Filter[]).map((id) => ({ value: id, label: FILTERS[id].label }))} />
+      <Segmented<Filter> label="Show games" value={filter} onChange={setFilter} options={(Object.keys(FILTERS) as Filter[]).filter((id) => executionMode !== "browser" || id !== "warned").map((id) => ({ value: id, label: FILTERS[id].label }))} />
       <div className="scroll ts-games">
         <table className="ts-table">
           <thead><tr><th scope="col">Game</th>{many && <th scope="col">Against</th>}<th scope="col">Result</th><th scope="col">Turns</th><th scope="col">Seconds</th>{seeded && <th scope="col">Seed</th>}{noted && <th scope="col" className="ts-notes">Notes</th>}</tr></thead>

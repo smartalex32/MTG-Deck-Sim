@@ -23,7 +23,7 @@ function lifeAfter(view: GameView, seat: Seat, preview: CombatPreview | null): n
 
 function Avatar({ view, seat }: { view: GameView; seat: Seat }) {
   const art = coverArt(view, seat);
-  return <span className="tb-avatar">{art ? <img src={art} alt="" draggable={false} /> : <span aria-hidden>{view.players[seat].name.slice(0, 1).toUpperCase()}</span>}</span>;
+  return <span className="tb-avatar">{art ? <img crossOrigin="anonymous" src={art} alt="" draggable={false} /> : <span aria-hidden>{view.players[seat].name.slice(0, 1).toUpperCase()}</span>}</span>;
 }
 
 /** Only totals that matter: poison, the worst commander damage, and named counters. */

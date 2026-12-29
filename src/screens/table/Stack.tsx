@@ -35,7 +35,7 @@ export function Stack() {
         return (
           <div key={item.id} className={`tb-item ${index === 0 ? "top" : ""} ${item.kind} ${legal ? "can" : ""}`} data-stack={item.id} data-ids={item.kind === "spell" ? item.cardId ?? undefined : undefined} role="button" tabIndex={0} aria-label={`${item.text}, by ${by}`}>
             {index === 0 && item.kind === "spell" ? <><CardImage face={face} back={!face} eager />{half && <span className="tb-half-name"><strong>{half.name}</strong><Mana cost={half.manaCost} /></span>}</> : (
-              <span className="tb-item-row">{face?.art && <img src={face.art} alt="" />}<span><strong className="truncate">{face?.name ?? "Face-down card"}</strong>{item.kind === "ability" && <span className="tb-item-text"><RulesText text={item.text} /></span>}</span></span>
+              <span className="tb-item-row">{face?.art && <img crossOrigin="anonymous" src={face.art} alt="" />}<span><strong className="truncate">{face?.name ?? "Face-down card"}</strong>{item.kind === "ability" && <span className="tb-item-text"><RulesText text={item.text} /></span>}</span></span>
             )}
             <span className="tb-item-by truncate">{holds.length ? `${holds.join(", ")} ${holds.length === 1 ? "is" : "are"} responding` : `${by}${item.x ? `, X = ${item.x}` : ""}`}</span>
           </div>

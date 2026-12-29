@@ -1,0 +1,85 @@
+name: Build browser Forge
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      GRAALVM_EA_TAG: jdk-25i3-25.0.4.1-ea.03
+      BINARYEN_VERSION: "123"
+      MAVEN_VERSION: "3.9.11"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: pin
+        run: echo "commit=$(cat scripts/forge-web/commit)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: witchesofthehill/manabrew
+          ref: ${{ steps.pin.outputs.commit }}
+          path: manabrew
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24.14.0
+      - name: Install the Web Image toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL -o graalvm.tar.gz \
+            "https://github.com/graalvm/oracle-graalvm-ea-builds/releases/download/${GRAALVM_EA_TAG}/graalvm-jdk-${GRAALVM_EA_TAG#jdk-}_linux-x64_bin.tar.gz"
+          tar xzf graalvm.tar.gz
+          echo "WEBIMAGE_GRAALVM_HOME=$(echo "$PWD"/graalvm-*)" >> "$GITHUB_ENV"
+          curl -fsSL -o binaryen.tar.gz \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_${BINARYEN_VERSION}/binaryen-version_${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          tar xzf binaryen.tar.gz
+          echo "$PWD/binaryen-version_${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o maven.tar.gz \
+            "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz"
+          tar xzf maven.tar.gz
+          echo "$PWD/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+          npm install --global --prefix "$PWD/js" yarn@1.22.22 npm@11.10.1
+          echo "$PWD/js/bin" >> "$GITHUB_PATH"
+      - name: Build and verify Manabrew (Rust pinned by its rust-toolchain.toml)
+        working-directory: manabrew
+        run: |
+          yarn install --frozen-lockfile
+          yarn build:forge-wasm-package
+          yarn verify:forge-wasm-package
+      - name: Package the browser engine
+        run: |
+          node scripts/forge-web/package.mjs --release
+          tar -cf forge-web.tar -C public/forge-web .
+          shasum -a 256 forge-web.tar > forge-web.tar.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: forge-web
+          path: forge-web.tar*
+          compression-level: 0
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: forge-web
+      - name: Release on DeckLab
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit=$(cat scripts/forge-web/commit)
+          gh release create "forge-web-$commit" forge-web.tar forge-web.tar.sha256 \
+            --target "$GITHUB_SHA" --title "Browser Forge ${commit:0:12}" --latest=false \
+            --notes "Manabrew and Forge source (including the forge submodule): https://github.com/witchesofthehill/manabrew/tree/$commit. Build and installation: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA/scripts/forge-web"
