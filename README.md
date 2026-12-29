@@ -33,7 +33,10 @@ npm run dev      # development server
 npm test         # all tests
 npm run build    # static site in dist/
 npm run preview  # serve the build
+npm run serve    # build, then serve only the result
 ```
+
+To let other devices or people in, for example over Tailscale, share `npm run serve -- --port <port>`, not the development server: that one hands out the project's files. The served build still has link import and Forge, one run at a time with at most three more waiting. It has no login, so share it only on a private network.
 
 Add `?net=local` before the `#` to play several seats in tabs of one browser, without a network.
 
