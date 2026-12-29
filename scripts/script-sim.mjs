@@ -1,6 +1,7 @@
 // Local input adapter only. Never fetch cards or write into the Forge installation.
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { scriptIndex } from "./forge-scripts.mjs";
 import { Catalog, coverage } from "../src/sim/deck.ts";
 const [mode, folder] = process.argv.slice(2);
 if (!folder) throw Error("Expected coverage <directory with decks.json>");
@@ -11,39 +12,32 @@ if (!existsSync(scripts) || !existsSync(tokens))
   throw Error(
     "Set FORGE_TOOLS to a directory containing forge-scripts and forge-2.0.14/res/tokenscripts",
   );
-const normalized = (s) =>
-  s
-    .normalize("NFD")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-const files = new Map();
-for (const letter of "abcdefghijklmnopqrstuvwxyz") {
-  const path = join(scripts, letter);
-  if (!existsSync(path)) continue;
-  for (const file of readdirSync(path))
-    if (file.endsWith(".txt")) {
-      const key = normalized(file.slice(0, -4));
-      if (!files.has(key)) files.set(key, []);
-      files.get(key).push(join(path, file));
-    }
-}
+const lookup = scriptIndex(scripts);
 const read = (p) => readFileSync(p, "utf8");
 const catalog = new Catalog((name, token) => {
   if (token) {
     if (!/^[a-z0-9_-]+$/i.test(name)) return;
     const path = join(tokens, name + ".txt");
     if (existsSync(path)) return read(path);
-  } else
-    for (const path of files.get(normalized(name)) ??
-      [...files]
-        .filter(([k]) => k.startsWith(normalized(name)))
-        .flatMap(([, paths]) => paths)) {
-      const text = read(path);
-      if (text.match(/^Name:(.+)$/m)?.[1].trim() === name) return text;
-    }
+  } else return lookup(name);
 });
 const data = JSON.parse(read(join(folder, "decks.json")));
 const decks = data.map((d) => ({ ...catalog.deck(d.game), name: d.name }));
+for (const d of decks) {
+  const missing = [...new Set([...d.commanders, ...d.main])].filter((c) =>
+    c.missing.includes("script missing"),
+  );
+  for (const c of missing) {
+    const commander = d.commanders.includes(c);
+    console.error(
+      "WARNING",
+      d.name,
+      commander ? "MISSING COMMANDER SCRIPT" : "MISSING CARD SCRIPT",
+      c.name,
+    );
+    if (commander && mode === "coverage") process.exitCode = 1;
+  }
+}
 if (mode === "coverage") console.log(JSON.stringify(coverage(decks)));
 else if (mode === "play") {
   const { play } = await import("../src/sim/play.ts");

@@ -1,6 +1,7 @@
 // Forge 2.0.14 edition and script formats, Card-Forge contributors (GPL-3.0).
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { scriptFiles } from "./forge-scripts.mjs";
 import { Catalog } from "../src/sim/deck.ts";
 import { bits } from "../src/sim/compile.ts";
 const root = process.env.FORGE_TOOLS ?? ".tools";
@@ -35,27 +36,24 @@ function excluded() {
 const exclude = excluded(),
   raw = new Map();
 const source = join(root, "forge-scripts");
-for (const folder of readdirSync(source).sort()) {
-  if (!/^([a-z]|upcoming)$/.test(folder)) continue;
-  for (const f of readdirSync(join(source, folder)).sort()) {
-    if (!f.endsWith(".txt")) continue;
-    const text = read(join(source, folder, f)),
-      name = text.match(/^Name:(.+)$/m)?.[1].trim();
-    const types = text.match(/^Types:(.+)$/m)?.[1] ?? "";
-    if (
-      !name ||
-      exclude.has(name) ||
-      raw.has(name) ||
-      !/\b(Land|Creature|Artifact|Enchantment|Planeswalker|Instant|Sorcery|Battle)\b/.test(
-        types,
-      ) ||
-      /\b(Conspiracy|Plane|Scheme|Vanguard|Phenomenon|Attraction|Contraption)\b/.test(
-        types,
-      )
+for (const path of scriptFiles(source)) {
+  const text = read(path),
+    name = text.match(/^Name:(.+)$/m)?.[1].trim();
+  const types = text.match(/^Types:(.+)$/m)?.[1] ?? "";
+  if (
+    !name ||
+    name.startsWith("A-") ||
+    exclude.has(name) ||
+    raw.has(name) ||
+    !/\b(Land|Creature|Artifact|Enchantment|Planeswalker|Instant|Sorcery|Battle)\b/.test(
+      types,
+    ) ||
+    /\b(Conspiracy|Plane|Scheme|Vanguard|Phenomenon|Attraction|Contraption)\b/.test(
+      types,
     )
-      continue;
-    raw.set(name, text);
-  }
+  )
+    continue;
+  raw.set(name, text);
 }
 const catalog = new Catalog((name, token) => {
   if (!token) return raw.get(name);
