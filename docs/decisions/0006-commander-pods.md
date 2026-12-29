@@ -14,7 +14,7 @@ Before release, record the outcome here and set `POD_ERROR_POINTS` in `src/scree
 
 ## Decision
 
-Start Commander Matchups with four players when the browser has no saved choice. Respect saved one-on-one preferences. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.
+Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.
 
 Load and compile once per lineup. Send the compiled graph to up to four workers. Assign seeds by game index and aggregate in index order. Publish the first result, then update at most every 150 ms and always report completion. Stop terminates the pool immediately. If loading takes longer than 15 seconds, a script check fails, a required commander is absent or a worker fails, discard the provisional match and replay the entire lineup using the basic simulator. Keep the duel timeout from ADR 0005.
 
@@ -39,4 +39,4 @@ A production build ran in headless Chrome with temporary profiles, a local card 
 
 Times run from Play to the saved result. Each cold run made 251 script requests and each warm run revalidated only the manifest. All four workers contributed and no game hit a limit. The two 500-game runs showed 52 and 48 progress updates, with maximum gaps of 316 and 278 ms. Chrome reported no main-thread tasks of 50 ms or longer during the runs. Stop left no active simulator workers.
 
-Both widths showed the basic simulator when the manifest returned 404. The browser checks opened old results and verified that comparison choices excluded different versions and simulators. Reloading preserved the one-on-one preference. The [integration replay](../research/script-sim.md#matchups-integration-candidate) checked the frozen simulator separately.
+Both widths showed the basic simulator when the manifest returned 404. The browser checks opened old results and verified that comparison choices excluded different versions and simulators. Reloading preserved a newly chosen one-on-one preference. The [integration replay](../research/script-sim.md#matchups-integration-candidate) checked the frozen simulator separately.
