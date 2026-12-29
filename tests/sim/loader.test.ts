@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -61,7 +68,7 @@ test("worker adapter only reads requested buckets, and compiles shared cards and
     reads.push(path);
     return JSON.stringify(
       path === "common.json"
-        ? { cards: {}, tokens: {} }
+        ? { cards: {}, tokens: {}, types: "[CreatureTypes]\nScout" }
         : {
             cards: {
               "hero's call":
@@ -78,7 +85,109 @@ test("worker adapter only reads requested buckets, and compiles shared cards and
   assert.deepEqual(decks[0].main[0].missing, []);
   assert.equal(tokens.get("fake")?.power, 1);
   await assert.rejects(
-    loadDeckScripts([d], async () => '{"cards":{},"tokens":{}}'),
+    loadDeckScripts([d], async (path) =>
+      JSON.stringify({
+        cards: {},
+        tokens: {},
+        types: path === "common.json" ? "[CreatureTypes]\nScout" : undefined,
+      }),
+    ),
     /Missing packed script/,
+  );
+});
+
+test("release shards round trip through the worker loader and reject missing or corrupt data", async (t) => {
+  const { fetchScripts, SHARDS } = await import("../../src/sim/pack.ts");
+  const root = mkdtempSync(join(tmpdir(), "decklab-pack-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const output = join(root, "public"),
+    forge = join(root, "forge-2.0.14");
+  function write(name: string, text: string) {
+    mkdirSync(join(name, ".."), { recursive: true });
+    writeFileSync(name, text);
+  }
+  const card = join(root, "forge-scripts/upcoming/a.txt");
+  write(
+    card,
+    "Name:Signal\nTypes:Legendary Creature Scout\nManaCost:2 G\nPT:1/3\nA:AB$ Token | Cost$ T | TokenScript$ small\nOracle:display only\nFlavorText:display only\nPicture:display only",
+  );
+  write(
+    join(forge, "res/tokenscripts/small.txt"),
+    "Name:Tiny\nTypes:Creature\nPT:1/1",
+  );
+  write(join(forge, "res/lists/TypeLists.txt"), "[CreatureTypes]\nScout");
+  write(join(forge, "LICENSE.txt"), "License");
+  write(join(forge, "CONTRIBUTORS.txt"), "Contributors");
+  const build = () => {
+    const r = spawnSync(process.execPath, ["scripts/script-pack.mjs", output], {
+      env: { ...process.env, FORGE_TOOLS: root },
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return readFileSync(join(output, "manifest.json"), "utf8");
+  };
+  const first = build();
+  assert.equal(first, build());
+  const base = new URL("https://example.invalid/card-scripts/");
+  const deck = (name: string) =>
+    ({
+      name,
+      format: "commander",
+      commanders: [{ card: { faces: [{ name }], colorIdentity: [] }, qty: 1 }],
+      main: [],
+    }) as unknown as import("../../src/deck/types.ts").GameDeckCopy;
+  const request: typeof fetch = async (url) => {
+    const text = readFileSync(
+      join(output, new URL(String(url)).pathname.slice(base.pathname.length)),
+      "utf8",
+    );
+    assert.doesNotMatch(text, /display only/);
+    return new Response(text);
+  };
+  const d = deck("Signal");
+  const packed = await fetchScripts([d, d], base, request);
+  assert.equal(packed.decks[0].commanders[0].power, 1);
+  assert.equal(packed.tokens.get("small")?.power, 1);
+  assert.equal(
+    readdirSync(join(output, JSON.parse(first).build)).length,
+    SHARDS + 1,
+  );
+  await assert.rejects(
+    fetchScripts([deck("Absent")], base, request),
+    /Missing packed script/,
+  );
+  await assert.rejects(
+    fetchScripts([d], base, async () => new Response("", { status: 404 })),
+    /Missing script/,
+  );
+  await assert.rejects(
+    fetchScripts([d], base, async () => new Response("{}")),
+    /manifest/,
+  );
+  await assert.rejects(
+    fetchScripts([d], base, async (url) =>
+      String(url).endsWith("manifest.json") ? request(url) : new Response("{}"),
+    ),
+    /Invalid script shard/,
+  );
+  write(
+    card,
+    "Name:Signal\nTypes:Legendary Creature Scout\nManaCost:G\nPT:1/2",
+  );
+  assert.notEqual(build(), first);
+  assert.ok(!readdirSync(output).includes(JSON.parse(first).build));
+});
+
+test("a malformed shard fails validation before compilation", async () => {
+  const { loadDeckScripts } = await import("../../src/sim/pack.ts");
+  await assert.rejects(
+    loadDeckScripts([], async () =>
+      JSON.stringify({
+        types: "[CreatureTypes]\nScout",
+        cards: {},
+        tokens: { small: 123 },
+      }),
+    ),
+    /Invalid packed script/,
   );
 });

@@ -6,7 +6,7 @@ import { scriptKey as key } from "../src/sim/pack.ts";
 
 export function* scriptFiles(root) {
   for (const f of readdirSync(root, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name),
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
   )) {
     const path = join(root, f.name);
     if (f.isDirectory()) yield* scriptFiles(path);

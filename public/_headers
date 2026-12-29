@@ -13,3 +13,9 @@
 
 /card-data/manifest.json
   Cache-Control: no-cache
+
+/card-scripts/:build/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/card-scripts/manifest.json
+  Cache-Control: no-cache
