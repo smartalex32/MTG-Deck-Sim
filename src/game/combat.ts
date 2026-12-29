@@ -235,10 +235,11 @@ export function lethalCards(now: Table, seat?: Seat): CardId[] {
   const out: CardId[] = [];
   for (const card of battlefield(table)) {
     if (card.phasedOut || (seat !== undefined && card.controller !== seat)) continue;
-    if (isType(table, card, "creature")) {
+    const { types } = infoOf(table, card);
+    if (types.has("creature")) {
       const toughness = effectivePT(table, card)?.toughness;
       if (typeof toughness === "number" && (toughness <= 0 || (card.damage >= toughness && !hasKeyword(table, card, "indestructible")))) out.push(card.id);
-    } else if (isType(table, card, "planeswalker") ? !card.counters.Loyalty : isType(table, card, "battle") && !card.counters.Defense) out.push(card.id);
+    } else if (types.has("planeswalker") ? !card.counters.Loyalty : types.has("battle") && !card.counters.Defense) out.push(card.id);
   }
   return out;
 }

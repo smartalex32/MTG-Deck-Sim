@@ -11,6 +11,8 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Hints on the opening hand and every turn, with reasons
 - Cards that react to drawing, life changes, discards, sacrifices, damage and cards going to a graveyard: carried out when there is nothing to choose, asked about otherwise
 - Cards with a choice of their own: giving something up to keep a permanent, searching in someone else's place, casting for free, playing from a graveyard or exile, new targets, protection from everything, split second and bargain
+- Common cast and zone-change triggers, extra land plays, land entry conditions, discounts, fixed mana kicker costs, cycling and chosen creature types for some anthems
+- A local card text coverage report by EDHREC rank with the most common unread instructions
 - Bots in any seat, and bot-against-bot testing in the browser
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
 - Full-rules Forge matchups in the browser on isolated hosts, plus local Java and command-line runs
@@ -20,7 +22,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Test the browser Forge release on Cloudflare, Safari, Firefox and phones. Check memory use and compare more matchups with Java.
 - Try multiplayer across real networks and devices, and with Safari and Firefox as organizer. So far Chrome and simulated iPhone Safari have connected on one computer.
 - A relay server for networks that block direct connections. This needs a paid or self-hosted service.
-- More card text recognized at the table: more cost reductions, kicker, convoke, copying or redirecting spells, playing cards from other zones and similar.
+- Extend the table readers to handle convoke, variable kicker costs, copying spells, temporary exile, restricted mana, more token abilities and additional combats.
 - Bots that understand more combos and board states
 
 ## Later

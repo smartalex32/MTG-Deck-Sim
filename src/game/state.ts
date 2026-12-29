@@ -86,12 +86,20 @@ export function safeImage(url: unknown): string {
   return parsed?.origin === "https://cards.scryfall.io" ? parsed.href : "";
 }
 
+// A simulation reuses the same immutable deck for many games. Keep the
+// sanitized faces stable so the text and mana readers can reuse their work.
+const definitions = new WeakMap<CardData, CardDef>();
+
 export function toCardDef(card: CardData): CardDef {
-  return {
+  const saved = definitions.get(card);
+  if (saved) return saved;
+  const def = {
     id: card.id, oracleId: card.oracleId, name: card.name, layout: card.layout, cmc: card.cmc, colors: card.colors,
     colorIdentity: card.colorIdentity, producedMana: card.producedMana, keywords: card.keywords, tokens: card.tokens,
     faces: card.faces.map((face) => ({ ...face, image: safeImage(face.image), imageSmall: safeImage(face.imageSmall), art: safeImage(face.art) })),
   };
+  definitions.set(card, def);
+  return def;
 }
 
 /* ---------- zones ---------- */
@@ -164,6 +172,7 @@ function lift(state: GameState, card: GameCard): void {
   delete card.gains;
   delete card.uncreature;
   delete card.linked;
+  delete card.chosenType;
   Object.assign(card, {
     controller: card.owner, face: 0, faceDown: false, tapped: false, counters: {}, damage: 0, attachedTo: null, attacking: null, blocking: null,
     blocked: false, pumpP: 0, pumpT: 0, revealedTo: [], phasedOut: false, note: "", order: 0,
@@ -213,6 +222,12 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
     return exiled;
   }
   const died = from === "battlefield" && !card.faceDown && !card.blank && isType(state, card, "creature");
+  if (from === "battlefield" && to !== "battlefield" && !card.phasedOut) {
+    const previous = { seat: card.controller, amount: 1, times: 1, card: { ...card } };
+    raise(state, { kind: "leaves", ...previous });
+    if (to === "graveyard" && isType(state, card, "creature")) raise(state, { kind: "dies", ...previous });
+  }
+  if (from === "graveyard" && to !== from) raise(state, { kind: "leavesGrave", seat: card.owner, amount: 1, times: 1 });
   const face = place.face ?? (card.zone === "stack" && to === "battlefield" ? card.face : 0);
   lift(state, card);
   if (card.isToken && to !== "battlefield" && to !== "stack") {
@@ -235,12 +250,19 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   const list = zoneList(state, moved);
   if (to === "library") list.splice(place.index ?? 0, 0, moved.id);
   else list.push(moved.id);
+  if (to === "battlefield" && from !== to) entered(state, moved);
   if (to === "graveyard" && from !== "graveyard") {
     const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from, ...(died && { died }) };
     if (from === "hand") raise(state, { kind: "discards", ...event });
     raise(state, { kind: "buried", ...event });
   }
   return moved;
+}
+
+export function entered(state: GameState, card: GameCard): void {
+  const event = { seat: card.controller, amount: 1, times: 1, card: { ...card } };
+  raise(state, { kind: "enters", ...event });
+  if (isType(state, card, "land")) raise(state, { kind: "landfall", ...event });
 }
 
 /** An opponent's permanent that exiles whatever would go to this player's graveyard. */

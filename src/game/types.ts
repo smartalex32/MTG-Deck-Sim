@@ -64,6 +64,8 @@ export interface GameCard {
   uncreature?: boolean;
   /** The card exiled with it, for Chrome Mox. */
   linked?: CardId;
+  /** Creature type chosen as this permanent entered. */
+  chosenType?: string;
   note: string;
   /** Sort key inside its zone / battlefield row. */
   order: number;
@@ -84,6 +86,7 @@ export interface StackItem {
   readonly x?: number;
   /** Spell: where it was cast from. */
   readonly from?: Zone;
+  readonly kicked?: boolean;
   readonly bargained?: boolean;
   /** Ability: what its source was, in case it left. */
   readonly defId?: string;
@@ -177,6 +180,7 @@ export interface ResolvedItem {
   /** For a triggered ability: who "that player" is and how much "that much" is. */
   readonly player?: Seat;
   readonly amount?: number;
+  readonly kicked?: boolean;
   readonly bargained?: boolean;
   /** Actions this player has taken since. */
   done: number;
@@ -185,7 +189,7 @@ export interface ResolvedItem {
 }
 
 /** What an ability can wait for besides steps, attacks and cards entering or leaving. */
-export type EventKind = "draws" | "gains" | "loses" | "discards" | "buried" | "sacrifices" | "damages";
+export type EventKind = "draws" | "gains" | "loses" | "discards" | "buried" | "sacrifices" | "damages" | "cast" | "enters" | "dies" | "leaves" | "landfall" | "leavesGrave";
 
 /** Something that just happened, for the abilities that watch for it. */
 export interface GameEvent {
@@ -207,6 +211,7 @@ export interface GameEvent {
 
 /**
  * What a "choose" question is about, and what no means:
+ * creatureType: name a type for this permanent. returnLand: pick one of your lands to return to hand.
  * payLife: pay `count` life or it stays tapped. discardFor, sacrificeFor: give up `what` or it goes to the graveyard.
  * imprint: exile `what` from hand with it. begin: start the game with it by exiling a card.
  * offer: sacrifice `what`; then each opponent gets a "match": a permanent of a shared type, or `amount` life and a card for `player`.
@@ -214,7 +219,7 @@ export interface GameEvent {
  * free: one of the opponents' cards with a void counter. castFound: cast `subject` for nothing, or put it into hand.
  * retarget: a new target for the spell `subject`. seek: cards from the library of `player`, to go to `to`.
  */
-export type ChoiceKind = "payLife" | "discardFor" | "sacrificeFor" | "imprint" | "begin" | "offer" | "match" | "revive" | "regrow" | "free" | "castFound" | "retarget" | "seek";
+export type ChoiceKind = "returnLand" | "creatureType" | "payLife" | "discardFor" | "sacrificeFor" | "imprint" | "begin" | "offer" | "match" | "revive" | "regrow" | "free" | "castFound" | "retarget" | "seek";
 
 /** A card someone may play although it is not in their hand. */
 export interface Permit {
@@ -240,7 +245,7 @@ export interface Waiting {
   /** choose: which question it is. */
   readonly how?: ChoiceKind;
   /** seek: where the cards go. "cast": exiled, and cast for nothing when the spell was bargained. */
-  readonly to?: "top" | "cast" | "exile";
+  readonly to?: "top" | "cast" | "exile" | "hand" | "battlefield" | "tapped" | "graveyard";
   readonly bargained?: boolean;
   /** The card that asks. */
   readonly cardId: CardId | null;
@@ -329,7 +334,7 @@ export type Action =
   | { type: "endTurn" }
   // casting and playing
   | { type: "playLand"; card: CardId; face?: number }
-  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId }
+  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; kicked?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId }
   | { type: "activate"; card: CardId; text: string; targets?: TargetRef[]; x?: number; /** skip paying the cost written before the colon */ free?: boolean }
   | { type: "resolve"; item: string }
   | { type: "counterItem"; item: string }
@@ -353,7 +358,7 @@ export type Action =
   | { type: "note"; card: CardId; text: string }
   | { type: "giveControl"; card: CardId; to: Seat }
   | { type: "reveal"; cards: CardId[]; to: Seat[] | "all" }
-  | { type: "createToken"; def: CardDef; count: number; tapped?: boolean }
+  | { type: "createToken"; seat?: Seat; def: CardDef; count: number; tapped?: boolean }
   | { type: "copyCard"; card: CardId; count: number }
   // library
   | { type: "draw"; count: number; seat?: Seat }
@@ -366,7 +371,7 @@ export type Action =
   /** Asks a player to choose cards to give up. */
   | { type: "demand"; seat: Seat; kind: "discard" | "sacrifice" | "punish"; count: number; what?: string; times?: number }
   /** Answers something that waits for this player. `modes`: the bullets chosen. */
-  | { type: "answerTrigger"; id: string; targets?: TargetRef[]; modes?: number[]; skip?: boolean }
+  | { type: "answerTrigger"; id: string; creatureType?: string; targets?: TargetRef[]; modes?: number[]; skip?: boolean }
   | { type: "shuffle" }
   | { type: "search"; open: boolean; /** another library, when a card lets you */ of?: Seat }
   /** Look at the top N (scry/surveil/look). Then `arrange` puts them back. */

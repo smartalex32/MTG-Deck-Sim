@@ -137,7 +137,7 @@ export function LibrarySeek({ item }: { item: Waiting }) {
   const most = item.count ?? 1;
   const pick = (id: CardId) => { if (!picked.has(id) && chosen.length >= most) toggle(chosen[0]); toggle(id); };
   const answer = (ids: readonly CardId[]) => void act({ type: "answerTrigger", id: item.id, ...(ids.length ? { targets: ids.map((id) => ({ kind: "card" as const, id })) } : { skip: true }) });
-  const where = item.to === "top" ? "Put on top" : item.to === "exile" ? "Exile, to play later" : "Exile face down";
+  const where = item.to === "graveyard" ? "Put in graveyard" : item.to === "tapped" ? "Put into play tapped" : item.to === "battlefield" ? "Put into play" : item.to === "top" ? "Put on top" : item.to === "exile" ? "Exile, to play later" : "Exile face down";
   return (
     <Dialog title={owner === item.seat ? "Search your library" : `Search ${view.players[owner].name}'s library`} onClose={() => void act({ type: "search", open: false })} width={980} footer={
       <>

@@ -61,14 +61,14 @@ function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
 }
 
 /** Targets to choose while casting this face, or null when it has none. */
-export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number): TargetPlan | null {
+export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number, kicked = false): TargetPlan | null {
   const info = faceInfo(def.faces[face], def);
   const enchant = info.types.has("aura") ? info.text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] : undefined;
   const special = specialOf(view, { defId: def.id, face, text: "" })?.how;
   // Chosen as it resolves; and with two players both of them are meant.
   if (view.rules.autoSteps && (special === "revive" || (special === "eachSeeks" && view.players.filter((player) => !player.eliminated).length === 2))) return null;
   if (special === "retarget") return { max: 1, graveyard: false, fits: (target) => target.kind === "stack" && view.stack.some((item) => item.id === target.id && item.kind === "spell" && item.targets.length === 1) };
-  if (!enchant) return planFor(view, seat, effectText(def, face, "resolve"));
+  if (!enchant) return planFor(view, seat, effectText(def, face, "resolve", kicked));
   const filter = parseFilter(enchant);
   return {
     max: 1, graveyard: enchant.includes("graveyard"),

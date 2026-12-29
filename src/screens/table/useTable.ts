@@ -2,11 +2,11 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ManaKind } from "../../cards/types.ts";
 import { attackTargets, cannotAttack, cannotBlock, defendingSeats } from "../../game/combat.ts";
-import { EXTRA_COST, type Effect } from "../../game/effects.ts";
+import { EXTRA_COST, kicker, type Effect } from "../../game/effects.ts";
 import { FREE_CAST_HINT, suggestedOutcome } from "../../game/engine.ts";
 import { castableFaces, castCost, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
 import { BARGAIN, sacrificeable } from "../../game/choices.ts";
-import { defOf, faceOf, permitFor, publicName } from "../../game/table.ts";
+import { defOf, faceOf, landRules, permitFor, publicName } from "../../game/table.ts";
 import { faceInfo, isLandFace, isType } from "../../game/text.ts";
 import type { Action, AttackTarget, CardId, GameView, Seat, TargetRef } from "../../game/types.ts";
 import type { HostOps, RoomClient, RoomSnapshot } from "../../net/index.ts";
@@ -33,7 +33,7 @@ export type DialogState =
   | { readonly kind: "number"; readonly title: string; readonly note?: string; readonly min: number; readonly max: number; readonly start: number; label(n: number): string; run(n: number): void }
   | { readonly kind: "text"; readonly title: string; readonly value: string; readonly placeholder: string; readonly label: string; run(text: string): void }
   | { readonly kind: "pick"; readonly title: string; readonly cards: readonly CardId[]; readonly count: number; /** Fewest to choose, when it need not be `count`. */ readonly min?: number; readonly label: string; readonly skip?: { label: string; run(): void }; run(cards: CardId[]): void }
-  | { readonly kind: "confirm"; readonly title: string; readonly body: string; readonly label: string; /** Something to do first; the question stays open. */ readonly alt?: { label: string; run(): void }; run(): void }
+  | { readonly kind: "confirm"; readonly title: string; readonly body: string; readonly label: string; /** Nothing is lost by it, so no warning colour. */ readonly safe?: boolean; /** Something to do first; the question stays open. */ readonly alt?: { label: string; run(): void }; run(): void }
   | { readonly kind: "tokens" | "shortcuts" | "table" };
 
 export type SearchHint = Extract<Effect, { kind: "search" }>;
@@ -144,7 +144,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (cards.length) set({ dialog: { kind: "pick", title: targeting.title, cards, count: 1, label: targeting.verb, run: (ids) => { set({ targeting: null }); targeting.finish(ids.map((id) => ({ kind: "card", id }))); } } });
     };
 
-    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; faceDown?: boolean; /** null = without it */ bargain?: CardId | null } = {}): void => {
+    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; kicked?: boolean; faceDown?: boolean; /** null = without it */ bargain?: CardId | null } = {}): void => {
       const { view: now, me: seat } = latest.current;
       const card = now.cards[id];
       const def = card && defOf(now, card);
@@ -159,7 +159,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (face === undefined) return void toast("This card can't be cast. Drag it to the board to put it there", { tone: "bad" });
       if (lands.includes(face)) {
         const run = () => void act({ type: "playLand", card: id, face });
-        return now.players[seat].landsPlayed > 0 && !options.free ? void toast("You already played a land this turn", { action: { label: "Play anyway", run } }) : run();
+        return now.players[seat].landsPlayed >= landRules(now, seat).drops && !options.free ? void toast("You already played a land this turn", { action: { label: "Play anyway", run } }) : run();
       }
       const { name } = def.faces[face];
       const canPay = (x: number) => { const cost = castCost(now, card, face, x); return cost !== null && payment(now.players[seat], cost, manaSources(now, seat)) !== null; };
@@ -176,12 +176,19 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
         const most = Math.max(0, now.players[seat].life);
         return set({ dialog: { kind: "number", title: `Choose X for ${name}`, note: "You pay that much life", min: 0, max: most, start: Math.min(3, most), label: (x) => `Cast with X = ${x}`, run: (x) => play(id, { ...options, face, x }) } });
       }
+      const kick = kicker(def.faces[face]);
+      if (kick && options.kicked === undefined && !options.free && now.rules.autoSteps) {
+        const total = castCost(now, card, face, options.x, true);
+        if (total && payment(now.players[seat], total, manaSources(now, seat))) {
+          return set({ dialog: { kind: "confirm", safe: true, title: `Kick ${name}?`, body: def.faces[face].oracleText, label: `Pay ${kick.cost} extra`, run: () => play(id, { ...options, face, kicked: true }), alt: { label: "Cast without kicker", run: () => { set({ dialog: null }); play(id, { ...options, face, kicked: false }); } } } });
+        }
+      }
       const spare = options.bargain === undefined && faceInfo(def.faces[face], def).lines.some((line) => /^bargain\b/.test(line)) ? sacrificeable(now, seat, BARGAIN) : [];
       if (spare.length) {
         return set({ dialog: { kind: "pick", title: `Sacrifice something to bargain ${name}?`, cards: spare, count: 1, label: "Sacrifice and cast", skip: { label: "Cast without", run: () => play(id, { ...options, face, bargain: null }) }, run: ([bargain]) => play(id, { ...options, face, bargain }) } });
       }
-      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free, ...(options.bargain && { bargain: options.bargain }) });
-      const plan = castTargets(now, seat, def, face);
+      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free, ...(options.kicked && { kicked: true }), ...(options.bargain && { bargain: options.bargain }) });
+      const plan = castTargets(now, seat, def, face, options.kicked);
       if (plan) target({ title: `Choose a target for ${name}`, source: id, plan, skip: "Cast without target", verb: "Cast", finish: send });
       else send([]);
     };

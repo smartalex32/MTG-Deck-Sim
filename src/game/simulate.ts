@@ -4,6 +4,7 @@ import { isKeepable, playBotStep } from "./bot.ts";
 import { applyInPlace, createGame } from "./engine.ts";
 import { castableFaces, castCost, costSize, manaCapacity, manaSources, solve } from "./mana.ts";
 import { activeSeats, groupOf } from "./presets.ts";
+import { landRules } from "./table.ts";
 import { isType } from "./text.ts";
 import type { GameState, PresetId, Seat } from "./types.ts";
 
@@ -284,7 +285,7 @@ export function goldfishRun(deck: GameDeckCopy, seed: number): GoldfishRun {
       continue;
     }
     const me = state.players[0];
-    const landWaiting = me.landsPlayed === 0 && me.hand.some((id) => isType(state, state.cards[id], "land"));
+    const landWaiting = me.landsPlayed < landRules(state, 0).drops && me.hand.some((id) => isType(state, state.cards[id], "land"));
     if (state.phase === "main1" && !measured && !landWaiting) {
       measured = true;
       const { spells, castable: payable } = handNow(state, 0);

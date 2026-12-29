@@ -350,3 +350,15 @@ test("bots settle their own questions, and games with this deck end", () => {
     assert.equal(refusals, 0);
   }
 });
+
+test("a bot checks the table can carry out a trigger before answering", () => {
+  const state = table("duel", { kinds: ["bot", "bot"] });
+  put(state, 0, card({ name: "Drogskol Reaver", type: "Creature — Spirit", text: "Whenever you gain life, draw a card." }));
+  put(state, 1, card({ name: "Rest in Peace", type: "Enchantment", text: "If a card or token would be put into a graveyard from anywhere, exile it instead." }));
+  must(state, 0, { type: "life", seat: 0, delta: 1 });
+  assert.equal(state.waiting?.[0].kind, "trigger");
+  const done = playBotStep(state, applyInPlace, () => 0);
+  assert.equal(done?.refused, 0);
+  assert.equal(done?.action.type, "answerTrigger");
+  assert.equal(state.waiting, undefined);
+});

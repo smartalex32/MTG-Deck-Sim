@@ -3,7 +3,7 @@ import { Minus, Plus } from "lucide-react";
 import { useState } from "react";
 import type { CardId } from "../../../game/types.ts";
 import { isLandFace } from "../../../game/text.ts";
-import { Button, CardImage, Dialog, IconButton, Mana } from "../../../ui/index.tsx";
+import { Button, CardImage, Dialog, IconButton, Mana, RulesText } from "../../../ui/index.tsx";
 import { onePicture, pictured, readableFace } from "../faces.ts";
 import { useTableApi, type DialogState } from "../useTable.ts";
 
@@ -48,8 +48,8 @@ export function TextDialog({ state, onClose }: { state: Of<"text">; onClose: () 
 
 export function ConfirmDialog({ state, onClose }: { state: Of<"confirm">; onClose: () => void }) {
   return (
-    <Dialog title={state.title} onClose={onClose} width={440} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button>{state.alt && <Button onClick={state.alt.run}>{state.alt.label}</Button>}<Button variant="danger" onClick={() => { onClose(); state.run(); }}>{state.label}</Button></>}>
-      <p className="muted">{state.body}</p>
+    <Dialog title={state.title} onClose={onClose} width={440} footer={<><Button variant="ghost" onClick={onClose}>Cancel</Button>{state.alt && <Button onClick={state.alt.run}>{state.alt.label}</Button>}<Button variant={state.safe ? "primary" : "danger"} onClick={() => { onClose(); state.run(); }}><RulesText text={state.label} /></Button></>}>
+      {state.body.split("\n").map((line, i) => <p key={i} className="muted"><RulesText text={line} /></p>)}
     </Dialog>
   );
 }

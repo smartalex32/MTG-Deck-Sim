@@ -8,13 +8,13 @@ import {
 import type { Play } from "./bot.ts";
 import { canBlock, cannotAttack, currentPlan, defenderOf, defendingSeats, previewCombat } from "./combat.ts";
 import type { CombatPreview } from "./combat.ts";
-import { abilityEffect, effectText } from "./effects.ts";
+import { abilityEffect, effectText, kicker } from "./effects.ts";
 import type { Effect } from "./effects.ts";
 import { mulliganBottom, overHandLimit } from "./engine.ts";
 import { castableFaces, castCost, costSize, isPlayable, manaAbilities, manaCapacity, manaSources, parseCost, payment } from "./mana.ts";
 import { activeSeats, groupOf, livingOpponents } from "./presets.ts";
 import { activeHolds, battlefield, defOf, faceOf, publicName } from "./table.ts";
-import { entersTapped, faceInfo, isLandFace } from "./text.ts";
+import { entersTappedNow, faceInfo, isLandFace } from "./text.ts";
 import type { Action, AttackTarget, CardId, GameView, Seat, TargetRef } from "./types.ts";
 
 export interface Advice {
@@ -138,7 +138,7 @@ export function bestTargets(view: GameView, seat: Seat, id: CardId): { readonly 
   const card = view.cards[id];
   const play = card && ["hand", "command"].includes(card.zone) ? castPlay(view, seat, card, sources, manaCapacity(view.players[seat].mana, sources)) : null;
   if (play?.action.type !== "cast" || !play.action.targets?.length) return null;
-  return { names: joined(play.action.targets.map((target) => targetName(view, seat, target))), why: spellReasons(view, seat, id, play.action.face ?? 0, play.action.x ?? 0, play.action.targets) };
+  return { names: joined(play.action.targets.map((target) => targetName(view, seat, target))), why: spellReasons(view, seat, id, play.action.face ?? 0, play.action.x ?? 0, play.action.targets, play.action.kicked) };
 }
 
 /** The next thing to do for the card that just resolved, or null when the table's own words say it better. */
@@ -191,7 +191,7 @@ function explainLand(view: GameView, seat: Seat, id: CardId, index: number): Adv
     return needs.length ? [`It makes ${name} mana, which you need for ${cardList(view, needs)}.`] : [];
   });
   why.push(...fresh);
-  if (entersTapped(face)) why.push("It enters tapped, so its mana is there from your next turn on.");
+  if (entersTappedNow(face, view, seat)) why.push("It enters tapped, so its mana is there from your next turn on.");
   else {
     // The same table with the land already in play.
     const after: GameView = {
@@ -213,13 +213,14 @@ function explainCast(view: GameView, seat: Seat, play: Play, later: readonly Pla
   const action = play.action as Extract<Action, { type: "cast" }>;
   const { card: id, face = 0, targets = [], x } = action;
   const have = manaCapacity(view.players[seat].mana, manaSources(view, seat));
-  const why = spellReasons(view, seat, id, face, x ?? 0, targets);
+  const why = spellReasons(view, seat, id, face, x ?? 0, targets, action.kicked);
+  if (action.kicked) why.push("You can pay the kicker cost for the extra effect.");
   why.push(play.cost === have ? "It uses all the mana you have now." : `It costs ${play.cost} of your ${have} mana.`);
   if (later.length) why.push(`You can still cast ${listed(later.flatMap((other) => (other.action.type === "cast" ? [called(view, other.action.card, other.action.face)] : [])))} after it.`);
   return { title: `Cast ${called(view, id, face)}${x ? ` with X = ${x}` : ""}${targets.length ? ` on ${joined(targets.map((target) => targetName(view, seat, target)))}` : ""}`, why, action };
 }
 
-function spellReasons(view: GameView, seat: Seat, id: CardId, index: number, x: number, targets: readonly TargetRef[]): string[] {
+function spellReasons(view: GameView, seat: Seat, id: CardId, index: number, x: number, targets: readonly TargetRef[], kicked = false): string[] {
   const card = view.cards[id];
   const def = defOf(view, card)!;
   const face = def.faces[index];
@@ -238,7 +239,7 @@ function spellReasons(view: GameView, seat: Seat, id: CardId, index: number, x: 
   if (types.has("aura") && host?.kind === "card") {
     const { controller } = view.cards[host.id];
     why.push(groupOf(view, seat).includes(controller) ? `It makes ${called(view, host.id)} better.` : `It holds back ${called(view, host.id)}, the strongest card of ${who(view, controller)} that it can go on.`);
-  } else why.push(...effectReasons(view, seat, effectText(def, index, spell ? "resolve" : "enters"), id, x));
+  } else why.push(...effectReasons(view, seat, effectText(def, index, spell ? "resolve" : kicked && kicker(face)?.moment === "cast" ? "cast" : "enters", kicked), id, x));
   if (!why.length) why.push("It is the most useful thing your mana can buy right now. Read its text to see what it does.");
   return why;
 }
@@ -266,7 +267,7 @@ function effectReason(view: GameView, seat: Seat, effect: Effect, target: Target
   const name = card && called(view, card.id);
   const owner = card && who(view, card.controller);
   switch (effect.kind) {
-    case "draw": return effect.who === "opponents" ? null : `You draw ${plural(effect.n, "card")}, so you have more to play later.`;
+    case "draw": return effect.who === "controller" ? "Its controller draws cards in return." : effect.who === "opponents" ? null : `You draw ${plural(effect.n, "card")}, so you have more to play later.`;
     case "damage": {
       if (card) return `${effect.n} damage kills ${name}.`;
       if (target?.kind !== "seat") return effect.what ? "The damage hurts your opponents' side more than yours." : `It deals ${effect.n} damage to each opponent.`;
@@ -278,12 +279,14 @@ function effectReason(view: GameView, seat: Seat, effect: Effect, target: Target
     case "steal": return card ? `You get ${name}, and ${owner} loses it.` : null;
     case "return": return card ? `It brings back ${name}, the best card it can find in your graveyard.` : null;
     case "counters": case "pump": return card ? (groupOf(view, seat).includes(card.controller) ? `It makes ${name} stronger.` : `It shrinks ${name} enough to kill it.`) : effect.on === "all" ? "It makes your whole team stronger." : null;
-    case "token": return `You get ${plural(effect.n, `${effect.token.power !== undefined ? `${effect.token.power}/${effect.token.toughness} ` : ""}${effect.token.name} token`)}.`;
+    case "token": return `${effect.who ? "Its controller gets" : "You get"} ${plural(effect.n, `${effect.token.power !== undefined ? `${effect.token.power}/${effect.token.toughness} ` : ""}${effect.token.name} token`)}.`;
     case "search": {
+      if (effect.to === "graveyard") return "It puts cards from your library into your graveyard for later use.";
       const land = effect.what.anyOf.some((words) => words.includes("land"));
       return effect.to === "battlefield" ? (land ? "It puts an extra land into play, so you can cast bigger spells sooner." : "It puts a card from your library straight into play.") : "It finds you a card you need.";
     }
     case "life": return effect.n > 0 && (effect.who === "you" || effect.who === "each") ? `You gain ${effect.n} life.` : null;
+    case "select": return `You see ${effect.n} cards and keep ${effect.take}.`;
     case "scry": case "surveil": return "It lets you improve your next draw.";
     case "tap": return card ? `It taps ${name}, so it can't block this turn.` : null;
     default: return null;
