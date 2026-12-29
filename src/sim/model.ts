@@ -39,10 +39,15 @@ export class Seat {
   blessing = false;
   transitions: Event[] = [];
   commandCasts = 0;
+  attackersDeclared = 0;
   castThisTurn: Card[] = [];
   get available() {
     return this.Hand.concat(
-      this.Exile.filter((c) => c.playUntil >= this.stats.t),
+      this.Exile.filter(
+        (c) =>
+          (!c.permission || c.permission.me === this) &&
+          c.playUntil >= this.stats.t,
+      ),
       this.Graveyard.filter(
         (c) => !!c.def.flashback || c.playUntil >= this.stats.t,
       ),
@@ -89,6 +94,9 @@ export class Card {
   finality = false;
   unearth = false;
   exiled: Card[] = [];
+  hidden?: Card;
+  linked: Card[] = [];
+  ignoreColors = false;
   attackHint = false;
   setBy?: Rule;
   damageToughness = false;
@@ -178,6 +186,8 @@ export interface Event {
   batch?: number;
   counter?: string;
   sourcePlayer?: Seat;
+  cast?: Card[];
+  changed?: Card[];
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
@@ -192,6 +202,7 @@ export interface Event {
 export interface Context {
   countered?: Map<Rule, import("./game.ts").Item>;
   parent?: (Card | Seat)[];
+  kicked?: number;
   sacrificed?: Card;
   host: Card;
   me: Seat;
@@ -261,6 +272,15 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "TopLibrary":
+          ok = c.zone === "Library" && c.owner.Library.at(-1) === c;
+          break;
+        case "inZoneStack":
+          ok = c.zone === "Stack";
+          break;
+        case "TriggeredCards":
+          ok = !!ctx.event?.changed?.includes(c);
+          break;
         case "StrictlySelf":
           ok = c === host;
           break;
@@ -467,7 +487,9 @@ export function amount(
       n = host.kicked;
       break;
     case "Kicked":
-      return host.kicked ? amount(b, ctx, a.by) : (a.otherwise ?? 0);
+      return (ctx.kicked ?? host.kicked)
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
     case "IfCastInOwnMainPhase":
       return host.mainCast ||
         (host.zone !== "Stack" &&
@@ -477,6 +499,11 @@ export function amount(
           ))
         ? amount(b, ctx, a.by)
         : (a.otherwise ?? 0);
+    case "Domain":
+      n = ["Plains", "Island", "Swamp", "Mountain", "Forest"].filter((t) =>
+        b.field.some((c) => c.ctrl === me && c.is("Land") && c.is(t)),
+      ).length;
+      break;
     case "Devotion":
     case "DevotionDual":
       for (const c of b.field)
@@ -510,17 +537,19 @@ export function amount(
     }
     case "Valid": {
       const cards =
-        a.zone === "TriggeredCard"
-          ? event?.card
-            ? [event.card]
-            : []
-          : a.zone === "Remembered"
-            ? (ctx.remembered ?? [])
-            : a.zone === "Graveyard"
-              ? b.players.flatMap((p) => p.Graveyard)
-              : a.zone === "Hand"
-                ? b.players.flatMap((p) => p.Hand)
-                : b.field;
+        a.zone === "Cast"
+          ? (event?.cast ?? [])
+          : a.zone === "TriggeredCard"
+            ? event?.card
+              ? [event.card]
+              : []
+            : a.zone === "Remembered"
+              ? (ctx.remembered ?? [])
+              : a.zone === "Graveyard"
+                ? b.players.flatMap((p) => p.Graveyard)
+                : a.zone === "Hand"
+                  ? b.players.flatMap((p) => p.Hand)
+                  : b.field;
       const valid = cards.filter((c) => matches(c, a.filter, ctx));
       n =
         a.arg === "DifferentCardPower"
@@ -567,7 +596,7 @@ export function amount(
       n = me.gained;
       break;
     case "AttackersDeclared":
-      n = b.field.filter((c) => c.attacking).length;
+      n = me.attackersDeclared;
       break;
     case "xPaid":
       n = ctx.x ?? host.x;
@@ -709,7 +738,11 @@ export function layers(b: Board) {
     c.rules = c.def.rules;
     c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
-    c.types = c.def.types;
+    c.types = c.setBy?.lists.AddType
+      ? c.def.types.concat(c.setBy.lists.AddType)
+      : c.def.types;
+    if (c.setBy?.lists.AddKeyword)
+      c.keys = c.keys.concat(c.setBy.lists.AddKeyword);
     c.power = c.def.power;
     c.toughness = c.def.toughness;
     for (const r of c.def.rules)

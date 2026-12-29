@@ -52,6 +52,7 @@ export function declare(g: Game, attackers: Card[], defender: Seat) {
     }
   }
   const declared = g.field.filter((c) => c.attacking);
+  g.active.attackersDeclared += declared.length;
   if (declared.length)
     g.emit("AttackersDeclared", { player: g.active, victim: defender });
   for (const c of declared) {

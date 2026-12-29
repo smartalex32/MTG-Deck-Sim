@@ -1178,3 +1178,109 @@ test("disguise pays three, has zero mana value, turns up and loses ward", () => 
   assert.ok(down.turnedUp);
   assert.equal(down.def, c.def);
 });
+
+test("top-library permission is scoped to a live source and a matching top card", () => {
+  const { g, p, add } = setup();
+  const source = add(
+    "Types:Artifact\nManaCost:2\nS:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayLookAt$ You\nS:Mode$ Continuous | Affected$ Creature.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True",
+  );
+  const lower = add(creature + "\nManaCost:0", p, "Library");
+  const top = add(creature + "\nManaCost:0", p, "Library");
+  assert.deepEqual(source.def.missing, []);
+  assert.deepEqual(g.available(p), [top]);
+  assert.equal(g.play(lower), false);
+  assert.ok(g.play(top));
+  g.priority();
+  assert.deepEqual(g.available(p), [lower]);
+  g.die([source]);
+  assert.equal(g.play(lower), false);
+});
+test("permission to cast once from a graveyard is consumed by the cast", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouOwn | AffectedZone$ Graveyard | MayPlay$ True | MayPlayLimit$ 1",
+  );
+  const a = g.move(add(creature + "\nManaCost:0"), "Graveyard")!;
+  const b = g.move(add(creature + "\nManaCost:0"), "Graveyard")!;
+  assert.ok(g.play(a));
+  g.priority();
+  assert.equal(g.play(b), false);
+  assert.equal(p.Graveyard.length, 1);
+});
+test("a paid X restricts free casts to remembered exiled cards, preserving ownership", () => {
+  const { g, p, o, add } = setup();
+  add("Types:Land Plains");
+  add("Types:Land Plains");
+  const big = add(creature + "\nManaCost:3", o, "Library");
+  const small = add(creature + "\nManaCost:2\nAI:RemoveDeck:All", o, "Library");
+  const f = add(
+    "Types:Sorcery\nManaCost:X\nA:SP$ Dig | ValidTgts$ Opponent | DigNum$ X | DestinationZone$ Exile | ChangeNum$ All | RememberChanged$ True | SubAbility$ Cast\nSVar:Cast:DB$ Play | Valid$ Card.IsRemembered | ValidZone$ Exile | Amount$ All | ValidSA$ Spell.cmcLEX | WithoutManaCost$ True\nSVar:X:Count$xPaid",
+    p,
+    "Hand",
+  );
+  assert.deepEqual(f.def.missing, []);
+  assert.ok(g.play(f));
+  g.priority();
+  const took = g.field.find((x) => x.physical === small.physical)!;
+  assert.equal(took.ctrl, p);
+  assert.equal(took.owner, o);
+  assert.equal(o.Exile[0].def, big.def);
+  g.die([took]);
+  assert.equal(o.Graveyard[0].physical, small.physical);
+});
+test("reveal and piles move only the revealed window, and hideaway keeps a linked exile", () => {
+  const { g, p, add } = setup();
+  for (let i = 0; i < 7; i++) add(creature + "\nManaCost:4", p, "Library");
+  const f = add(
+    "Types:Instant\nManaCost:0\nA:SP$ PeekAndReveal | PeekAmount$ 5 | RememberRevealed$ True | SubAbility$ Divide\nSVar:Divide:DB$ TwoPiles | DefinedCards$ Remembered | Separator$ Opponent | ChosenPile$ Keep | UnchosenPile$ Lose\nSVar:Keep:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Hand\nSVar:Lose:DB$ ChangeZone | Defined$ Remembered | Origin$ Library | Destination$ Graveyard",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(f));
+  g.priority();
+  assert.equal(p.Library.length, 2);
+  assert.equal(p.Hand.length, 3);
+  assert.equal(p.Graveyard.length, 3);
+  const safe = add(
+    "Types:Artifact\nK:Hideaway:2\nA:AB$ Play | Cost$ T | Defined$ ExiledWith | WithoutManaCost$ True",
+  );
+  g.priority();
+  assert.equal(p.Exile.length, 1);
+  assert.ok(g.play(safe, safe.rules[0]));
+  g.priority();
+  assert.equal(p.Exile.length, 0);
+  assert.equal(g.field.length, 2);
+});
+test("a graveyard aura moves its attachment and tracks that exact return for a delayed sacrifice", () => {
+  const { g, p, o, add } = setup();
+  const fallen = g.move(add(creature, o), "Graveyard")!;
+  const spell = add(
+    "Types:Enchantment Aura\nManaCost:0\nK:Enchant:Creature.inZoneGraveyard\nT:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Restore\nSVar:Restore:DB$ ChangeZone | Defined$ Enchanted | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | RememberChanged$ True | SubAbility$ Bind\nSVar:Bind:DB$ Attach | Defined$ Remembered | SubAbility$ Wait\nSVar:Wait:DB$ DelayedTrigger | Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | RememberObjects$ RememberedLKI | Execute$ Gone\nSVar:Gone:DB$ SacrificeAll | Defined$ DelayTriggerRememberedLKI",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(spell));
+  g.priority();
+  const aura = g.field.find((x) => x.is("Aura"))!;
+  assert.equal(aura.attached?.physical, fallen.physical);
+  assert.equal(aura.attached?.ctrl, p);
+  g.die([aura]);
+  g.priority();
+  assert.equal(g.field.length, 0);
+  assert.equal(o.Graveyard.length, 1);
+});
+test("a paid counter tax leaves the spell and still runs an independent follow-up", () => {
+  const { g, p, o, add } = setup();
+  add("Types:Land Plains", o);
+  const victim = add(creature + "\nManaCost:0", o, "Hand");
+  const answer = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Counter | ValidTgts$ Card | TargetType$ Spell | UnlessCost$ 1 | SubAbility$ Heal\nSVar:Heal:DB$ GainLife | Defined$ You | LifeAmount$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(victim));
+  assert.ok(g.play(answer));
+  g.priority();
+  assert.equal(p.life, 42);
+  assert.equal(g.field.at(-1)?.def, victim.def);
+});

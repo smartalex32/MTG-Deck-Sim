@@ -92,8 +92,14 @@ export function target(
   }
   const bad =
     removal(r) ||
+    r.op === "Reveal" ||
+    (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
+  if (r.op === "Attach" && r.args.TgtZone === "Graveyard")
+    return options
+      .filter((x): x is Card => x instanceof Card)
+      .sort((a, b) => value(b) - value(a))[0];
   if (r.op === "Counter")
     return options.find((t) => t instanceof Card && t.ctrl !== ctx.me);
   if (r.op === "CopySpellAbility")
@@ -191,7 +197,7 @@ export function cycleAtEnd(g: Game, p: Seat) {
 export function land(g: Game, p: Seat) {
   const owned = g.field.filter((c) => c.ctrl === p);
   const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
-  const spells = [...p.available, ...p.Command].filter((c) => !c.is("Land"));
+  const spells = [...g.available(p), ...p.Command].filter((c) => !c.is("Land"));
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
     const mask = colors(c.def, p);
@@ -210,13 +216,14 @@ export function land(g: Game, p: Seat) {
       (mask ? 1 : 0)
     );
   };
-  const ordinary = p.available
+  const ordinary = g
+    .available(p)
     .filter(
       (c) =>
         c.is("Land") && (!c.def.needsLand || owned.some((x) => x.is("Land"))),
     )
     .sort((a, b) => score(b) - score(a))[0];
-  return ordinary ?? p.available.find((c) => c.def.landFace);
+  return ordinary ?? g.available(p).find((c) => c.def.landFace);
 }
 function worth(
   g: Game,
@@ -254,8 +261,7 @@ function worth(
     if (impact <= 0) return false;
   }
   if (
-    r?.op === "Pump" ||
-    r?.op === "PumpAll" ||
+    ((r?.op === "Pump" || r?.op === "PumpAll") && r.args.IsCurse !== "True") ||
     r?.op === "AddPhase" ||
     r?.next?.op === "AddPhase"
   )
@@ -289,7 +295,7 @@ export function main(g: Game, p: Seat, before: boolean) {
   for (;;) {
     g.budget();
     if (p.lost || !g.opponents(p).length) return;
-    const options = [...p.available, ...p.Command].filter((c) =>
+    const options = [...g.available(p), ...p.Command].filter((c) =>
       worth(g, p, c, spell(c), before),
     );
     const score = (c: Card) =>
@@ -473,6 +479,19 @@ export function response(g: Game, item: Item) {
         )
           return true;
     }
+    for (const c of [...g.field, ...p.Hand]) {
+      if (c.ctrl !== p) continue;
+      for (const r of c.rules)
+        if (
+          r.op === "Counter" &&
+          r.args.AB &&
+          !r.blocked &&
+          !c.used.has(r) &&
+          g.stackTargets(r).includes(item) &&
+          g.play(c, r)
+        )
+          return true;
+    }
     for (const c of p.Hand) {
       if (!c.is("Instant")) continue;
       const r = spell(c);
@@ -480,6 +499,18 @@ export function response(g: Game, item: Item) {
       if (r.op === "Counter" && g.stackTargets(r).includes(item) && g.play(c))
         return true;
       if (!allowed(g, c)) continue;
+      if (
+        r.op === "PumpAll" &&
+        r.lists.KW?.includes("Indestructible") &&
+        item.rule &&
+        ((["DestroyAll", "DamageAll"].includes(item.rule.op) &&
+          g.field.some((x) => x.ctrl === p && x.creature)) ||
+          (item.target instanceof Card &&
+            item.target.ctrl === p &&
+            ["Destroy", "DealDamage"].includes(item.rule.op))) &&
+        g.play(c)
+      )
+        return true;
       if (
         item.target instanceof Card &&
         item.target.ctrl === p &&
@@ -551,7 +582,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
   // Reserve the mana creatures needed for the most expensive postcombat play.
   const reserved = new Set<string>();
   if (attackers.some((c) => c.rules.some((r) => r.op === "Mana"))) {
-    for (const c of [...p.available, ...p.Command].sort(
+    for (const c of [...g.available(p), ...p.Command].sort(
       (a, b) => b.def.mv - a.def.mv,
     )) {
       if (!worth(g, p, c, spell(c), false)) continue;
@@ -852,7 +883,15 @@ export function tricks(g: Game, p: Seat) {
       if (!(
         r.nums.NumAtt ||
         r.nums.NumDef ||
-        r.lists.KW?.includes("Double Strike")
+        r.lists.KW?.includes("Double Strike") ||
+        (r.lists.KW?.includes("Indestructible") &&
+          g.field.some(
+            (x) =>
+              x.ctrl === p &&
+              g.field.some(
+                (y) => (y.blocking === x || x.blocking === y) && kills(y, x),
+              ),
+          ))
       ))
         continue;
     } else if (p === g.active || !removal(r)) continue;

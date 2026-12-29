@@ -225,6 +225,10 @@ export function quote(
     (free ? 0 : price.mana.generic) +
     (extra?.mana.generic ?? 0) +
     (!ability && c.zone === "Command" ? 2 * c.casts : 0);
+  if (!ability && c.ignoreColors) {
+    generic += pips.length;
+    pips.length = 0;
+  }
   if (!ability)
     for (const f of c.def.affinity ?? [])
       generic -= b.field.filter(
