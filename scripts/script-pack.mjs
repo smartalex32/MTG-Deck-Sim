@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { commanderFront, scriptEntries } from "./forge-scripts.mjs";
+import { scriptEntries } from "./forge-scripts.mjs";
 import { Catalog } from "../src/sim/deck.ts";
 import {
   digest,
@@ -56,10 +56,10 @@ const clean = (text) =>
     .join("\n");
 const usable = (text) =>
   /^Name:\s*\S/m.test(text) && /^Types:\s*\S/m.test(text);
-const front = commanderFront(res);
 const cards = new Map();
 for (const [key, text] of raw) {
-  if (front(text)) cards.set(key, clean(text));
+  // Decks may hold banned, joke or renamed cards. Keep every usable script.
+  if (usable(text)) cards.set(key, clean(text));
 }
 if (!cards.size) throw Error("No card scripts found");
 const tokens = new Map();

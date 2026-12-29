@@ -84,14 +84,24 @@ test("worker adapter only reads requested buckets, and compiles shared cards and
   assert.equal(decks[0].main[0], decks[1].main[1]);
   assert.deepEqual(decks[0].main[0].missing, []);
   assert.equal(tokens.get("fake")?.power, 1);
+  const empty = async (path: string) =>
+    JSON.stringify({
+      cards: {},
+      tokens: {},
+      types: path === "common.json" ? "[CreatureTypes]\nScout" : undefined,
+    });
+  // One unknown card is reported. A deck of unknown cards, or an unknown
+  // commander, is refused.
+  const one = { ...d, main: [{ ...entry, qty: 1 }] } as unknown as typeof d;
+  assert.deepEqual((await loadDeckScripts([one], empty)).decks[0].main[0].missing, [
+    "script missing",
+  ]);
   await assert.rejects(
-    loadDeckScripts([d], async (path) =>
-      JSON.stringify({
-        cards: {},
-        tokens: {},
-        types: path === "common.json" ? "[CreatureTypes]\nScout" : undefined,
-      }),
-    ),
+    loadDeckScripts([{ ...one, main: Array(6).fill(one.main[0]) }], empty),
+    /Missing packed script/,
+  );
+  await assert.rejects(
+    loadDeckScripts([{ ...one, commanders: one.main }], empty),
     /Missing packed script/,
   );
 });
@@ -147,10 +157,8 @@ test("release shards round trip through the worker loader and reject missing or 
     assert.doesNotMatch(text, /display only/);
     return new Response(text);
   };
-  await assert.rejects(
-    fetchScripts([deck("Excluded")], base, request),
-    /Missing packed script/,
-  );
+  // Banned cards still turn up in casual decks.
+  await fetchScripts([deck("Excluded")], base, request);
   const d = deck("Signal");
   const packed = await fetchScripts([d, d], base, request);
   assert.equal(packed.decks[0].commanders[0].power, 1);

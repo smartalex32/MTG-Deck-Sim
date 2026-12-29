@@ -137,8 +137,12 @@ export async function loadDeckScripts(
   const compiled = decks.map((d) => catalog.deck(d));
   for (const id of ["r_1_1_goblin", "c_a_treasure_sac", "c_a_clue_draw"])
     if (tokens.has(id)) catalog.get(id, true);
-  for (const def of [...catalog.cards.values(), ...catalog.tokens.values()])
-    if (def.missing.includes("script missing"))
-      throw Error("Missing packed script for " + def.name);
+  // A few unknown cards only weaken the estimate, and the result lists them.
+  // Without its commander, or with many unknown cards, a deck is not itself.
+  const unknown = (def: { missing: readonly string[] }) =>
+    def.missing.includes("script missing");
+  for (const deck of compiled)
+    if (deck.commanders.some(unknown) || deck.main.filter(unknown).length > 5)
+      throw Error("Missing packed scripts");
   return { decks: compiled, tokens: catalog.tokens };
 }
