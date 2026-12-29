@@ -1,6 +1,12 @@
-# DeckLab and Forge licensing
+# DeckLab, card data and Forge licensing
 
 DeckLab is offered under the [GNU Affero General Public License, version 3 or later](../LICENSE). Settings links to the [DeckLab source](https://github.com/smartalex32/MTG-Deck-Sim). Keep the source for each deployed version, including local changes and build instructions, available to everyone using it. Point the source offer at your own corresponding tree when distributing a fork.
+
+## Card data and images
+
+Card data, tags and images come from [Scryfall](https://scryfall.com). Follow [Scryfall’s API and image terms](https://scryfall.com/docs/api). Keep the credit in Settings. Access to the data must stay free, without a paywall, required subscription or other conditions. Do not simply repackage, republish or proxy Scryfall’s data. DeckLab uses a reduced catalog to build, check and play Magic decks. Keep the raw bulk downloads out of the site. Images remain on Scryfall.
+
+Magic names, rules text, symbols and artwork belong to Wizards of the Coast and their respective owners. DeckLab’s software license grants no rights to them. DeckLab is unofficial fan content.
 
 ## Browser distribution
 
@@ -8,7 +14,6 @@ A browser build with Forge sends executable code and card scripts to players. Th
 
 - [Manabrew](https://github.com/witchesofthehill/manabrew) and its contributors supply the WebAssembly harness, worker and JavaScript bridge under AGPL-3.0-or-later.
 - [Forge](https://github.com/Card-Forge/forge) and its contributors supply the rules engine, AI and card scripts under the GPL. Preserve the [GPL version 3 text](../scripts/forge-web/GPL-3.0.txt) and upstream notices. Manabrew’s tree pins its Forge fork as the `forge` submodule.
-- Magic names, text, symbols and art belong to Wizards of the Coast and their respective owners. The software license does not grant rights to those materials. Card data and images come from [Scryfall](https://scryfall.com).
 
 The [release workflow](../.github/workflows/forge-web.yml) checks out the [pinned revision](../scripts/forge-web/commit) recursively and builds from source. DeckLab supplies its own adapter and splits the compressed WebAssembly module for transport. The release includes both license texts, notices, a manifest and a link to the exact Manabrew tree. Test → Forge links to the source and notices. Clone the linked revision with its pinned submodule, then follow the workflow to reproduce the build and [README](../README.md#forge) to install it.
 

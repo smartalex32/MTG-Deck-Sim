@@ -1,6 +1,8 @@
+import { local, type Local } from "./local.ts";
+export { isExtra, isPrinting } from "./names.ts";
 import { COLORS, type CardData, type CardFace, type Color, type Legality, type ManaKind, type Rarity, type RelatedToken } from "./types.ts";
 import { colorsOf } from "./mana.ts";
-import { closestNames, collapseName, isCloseName, nameKey } from "./names.ts";
+import { closestNames, collapseName, isCloseName, isExtra, isPrinting, nameKey } from "./names.ts";
 
 const API = "https://api.scryfall.com";
 const BATCH = 75;
@@ -151,21 +153,21 @@ export interface CardMiss {
   readonly suggestions: readonly string[];
 }
 
-interface NamesResult {
+export interface NamesResult {
   readonly cards: readonly CardData[];
   readonly notFound: readonly CardMiss[];
   readonly matches: readonly CardMatch[];
 }
 
 export type SearchOrder = "name" | "set" | "released" | "rarity" | "color" | "usd" | "eur" | "tix" | "cmc" | "power" | "toughness" | "edhrec" | "penny" | "artist" | "review";
-interface SearchOptions {
+export interface SearchOptions {
   readonly page?: number;
   readonly unique?: "cards" | "art" | "prints";
   readonly order?: SearchOrder;
   readonly dir?: "auto" | "asc" | "desc";
   readonly signal?: AbortSignal;
 }
-interface SearchResult {
+export interface SearchResult {
   readonly cards: readonly CardData[];
   readonly total: number;
   readonly hasMore: boolean;
@@ -194,9 +196,6 @@ const pause = (ms: number, signal?: AbortSignal) =>
 const chunks = <T>(items: readonly T[], size: number) =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
-/** Not a card a deck can hold, though Scryfall also finds these by name ("Knight", "Treasure"). */
-export const isExtra = (card: Pick<CardData, "layout">) => /^(token|double_faced_token|emblem|art_series)$/.test(card.layout);
-
 /** Cards with this full name, else cards with a face of this name ("Fire", but not "Lightning Bolt" on another card's back). */
 export function withName(cards: Iterable<CardData>, name: string): CardData[] {
   const key = nameKey(name);
@@ -204,9 +203,6 @@ export function withName(cards: Iterable<CardData>, name: string): CardData[] {
   const full = all.filter((card) => nameKey(card.name) === key);
   return full.length ? full : all.filter((card) => card.faces.some((face) => nameKey(face.name) === key));
 }
-
-export const isPrinting = (ref: CardRef, card: CardData) =>
-  !ref.set || (card.set === ref.set.toLowerCase() && (!ref.collectorNumber || card.collectorNumber.toLowerCase() === ref.collectorNumber.toLowerCase()));
 
 const refKey = (ref: CardRef) => `${nameKey(ref.name)}|${ref.set?.toLowerCase() ?? ""}|${ref.collectorNumber?.toLowerCase() ?? ""}`;
 
@@ -390,6 +386,77 @@ export function createScryfall(options: ScryfallOptions = {}) {
 
 export type Scryfall = ReturnType<typeof createScryfall>;
 
-/** One shared client, so request spacing holds across the whole app. */
-export const scryfall = createScryfall();
+/** A missing bundle leaves the network client in charge, including its request spacing. */
+export function withLocal(api: Scryfall, data: Local) {
+  async function fetchByNames(refs: readonly CardRef[], signal?: AbortSignal): Promise<NamesResult> {
+    const wanted = [...new Map(refs.map((ref) => [refKey(ref), ref])).values()];
+    const answer = await data.resolve(wanted);
+    signal?.throwIfAborted();
+    if (!answer) return api.fetchByNames(wanted, signal);
+    const retry = [...answer.notFound.map((miss) => miss.ref), ...answer.matches.filter((m) => m.ref.set && m.how !== "printing").map((m) => m.ref)];
+    if (!retry.length) return answer;
+    const online = await api.fetchByNames(retry, signal);
+    const done = new Set(online.matches.map((m) => refKey(m.ref)));
+    const matches = [...answer.matches.filter((m) => !done.has(refKey(m.ref))), ...online.matches];
+    const notFound = answer.notFound.flatMap((miss) => {
+      const other = online.notFound.find((item) => refKey(item.ref) === refKey(miss.ref));
+      return !other ? [] : other.reason === "offline" && miss.suggestions.length ? miss : other;
+    });
+    return { matches, notFound, cards: [...new Map(matches.map((m) => [m.card.id, m.card])).values()] };
+  }
+  async function fetchByIds(ids: readonly string[], signal?: AbortSignal) {
+    const cards = await data.byIds([...new Set(ids)]);
+    signal?.throwIfAborted();
+    if (!cards?.length) return api.fetchByIds(ids, signal);
+    const have = new Set(cards.map((card) => card.id));
+    const rest = ids.filter((id) => !have.has(id));
+    if (!rest.length) return { cards, notFound: [] };
+    try {
+      const other = await api.fetchByIds(rest, signal);
+      return { cards: [...cards, ...other.cards], notFound: other.notFound };
+    } catch {
+      signal?.throwIfAborted();
+      return { cards, notFound: [] }; // Offline ids remain eligible for retry.
+    }
+  }
+  async function searchCards(query: string, { signal, ...options }: SearchOptions = {}): Promise<SearchResult> {
+    const found = await data.search(query, options);
+    signal?.throwIfAborted();
+    if (found) return found;
+    try {
+      return await api.searchCards(query, { ...options, signal });
+    } catch (error) {
+      if (found === null && error instanceof ScryfallError && error.kind === "offline")
+        throw new ScryfallError("offline", "Can't reach Scryfall. Try a simpler search, like a card name or t:elf.");
+      throw error;
+    }
+  }
+  async function autocomplete(query: string, signal?: AbortSignal) {
+    const found = await data.autocomplete(query);
+    signal?.throwIfAborted();
+    return found ?? api.autocomplete(query, signal);
+  }
+  /** On a slow connection the network answers long before the catalog is here. Wait for it only when the network can't. */
+  async function first<T>(own: () => Promise<T>, online: () => Promise<T>, enough: (result: T) => boolean = () => true): Promise<T> {
+    if (await (data.soon?.() ?? true)) return own();
+    try {
+      const result = await online();
+      if (enough(result)) return result;
+    } catch (error) {
+      if (!(error instanceof ScryfallError) || error.kind === "query") throw error;
+    }
+    return own();
+  }
+  return {
+    ...api,
+    fetchByNames: (refs: readonly CardRef[], signal?: AbortSignal) =>
+      first(() => fetchByNames(refs, signal), () => api.fetchByNames(refs, signal), ({ notFound }) => notFound.every((miss) => miss.reason !== "offline")),
+    fetchByIds: (ids: readonly string[], signal?: AbortSignal) => first(() => fetchByIds(ids, signal), () => api.fetchByIds(ids, signal)),
+    searchCards: (query: string, options?: SearchOptions) => first(() => searchCards(query, options), () => api.searchCards(query, options)),
+    autocomplete: (query: string, signal?: AbortSignal) => first(() => autocomplete(query, signal), () => api.autocomplete(query, signal)),
+    byOracle: data.byOracle, byTokens: data.byTokens, refresh: api.fetchByIds,
+  };
+}
+
+export const scryfall = withLocal(createScryfall(), local);
 export const { fetchByNames, searchCards, autocomplete, fetchPrintings } = scryfall;

@@ -4,6 +4,8 @@ on:
   push:
     branches: ["main"]
   workflow_dispatch:
+  schedule:
+    - cron: "37 12 * * 1"
 
 permissions:
   contents: read
@@ -32,6 +34,9 @@ jobs:
 
       - name: Run tests
         run: npm test
+
+      - name: Update card data
+        run: npm run cards:update
 
       - name: Build static site
         run: npm run build

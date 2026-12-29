@@ -1,4 +1,5 @@
 import type { Deck, DeckEntry } from "../deck/types.ts";
+import { dataDate } from "./local.ts";
 import type { CardData } from "./types.ts";
 import { indexedDbKv, memoryKv, type KvBackend } from "./kv.ts";
 import { collapseName, nameKey } from "./names.ts";
@@ -14,7 +15,7 @@ interface CachedCard {
 }
 
 interface CardStoreOptions {
-  readonly api?: Pick<Scryfall, "fetchByIds" | "fetchByNames">;
+  readonly api?: Pick<Scryfall, "fetchByIds" | "fetchByNames"> & Partial<Pick<typeof scryfall, "byOracle" | "byTokens" | "refresh">>;
   /** null result = memory only. */
   readonly backend?: Promise<KvBackend | null>;
   readonly now?: () => number;
@@ -52,7 +53,12 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
   /** `persist: false` keeps them for this visit only, e.g. search results. */
   function put(list: readonly CardData[], { persist = true, asDefault = false } = {}) {
     if (!list.length) return;
-    const fresh = list.map((card) => ({ card, fetchedAt: now(), isDefault: asDefault || (cards.get(card.id)?.isDefault ?? false) }));
+    const fresh = list.map((card) => {
+      const existing = cards.get(card.id);
+      const fetchedAt = dataDate(card) ?? now();
+      const isDefault = asDefault || (existing?.isDefault ?? false);
+      return existing && existing.fetchedAt > fetchedAt ? { ...existing, isDefault } : { card, fetchedAt, isDefault };
+    });
     fresh.forEach(remember);
     changed();
     if (persist) keep(fresh);
@@ -85,7 +91,8 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
     const key = nameKey(collapseName(name));
     return byName.get(key) ?? byFront.get(key);
   };
-  const lookup = (entry: Pick<DeckEntry, "printingId" | "oracleId">) => get(entry.printingId) ?? getByOracle(entry.oracleId);
+  const alternatives = new Map<string, string>();
+  const lookup = (entry: Pick<DeckEntry, "printingId" | "oracleId">) => get(entry.printingId) ?? getByOracle(entry.oracleId) ?? get(alternatives.get(entry.printingId) ?? "");
 
   let queue = new Set<string>();
   let flush: Promise<void> | null = null;
@@ -104,8 +111,7 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
         const batch = [...queue];
         queue = new Set();
         flush = null;
-        api
-          .fetchByIds(batch)
+        api.fetchByIds(batch)
           .then((result) => {
             for (const id of result.notFound) gone.add(id);
             put(result.cards);
@@ -116,16 +122,22 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
     });
   }
 
+  const refreshing = new Set<string>();
+
   /** Loads what is missing, and keeps on disk what so far was only a search result. Returns the ids that still are: unknown to Scryfall, or offline. */
   async function ensure(printingIds: readonly string[]): Promise<string[]> {
     await ready;
     const wanted = [...new Set(printingIds)];
     const missing = wanted.filter((id) => !cards.has(id) && !gone.has(id));
-    const stale = wanted.filter((id) => !gone.has(id) && now() - (cards.get(id)?.fetchedAt ?? Infinity) > PRICE_AGE_MS);
     const unsaved = wanted.flatMap((id) => (stored.has(id) ? [] : (cards.get(id) ?? [])));
     if (unsaved.length) keep(unsaved);
-    if (stale.length) load(stale).catch(() => {});
     if (missing.length) await load(missing).catch(() => {});
+    const stale = wanted.filter((id) => !refreshing.has(id) && now() - (cards.get(id)?.fetchedAt ?? Infinity) > PRICE_AGE_MS);
+    if (stale.length) {
+      stale.forEach((id) => refreshing.add(id));
+      void (api.refresh ?? api.fetchByIds)(stale).then((result) => put(result.cards))
+        .catch(() => {}).finally(() => stale.forEach((id) => refreshing.delete(id)));
+    }
     return wanted.filter((id) => !cards.has(id));
   }
 
@@ -133,7 +145,29 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
   async function ensureDeck(deck: Pick<Deck, "entries">): Promise<void> {
     const missing = new Set(await ensure(deck.entries.map((entry) => entry.printingId)));
     const lost = deck.entries.filter((entry) => missing.has(entry.printingId) && !byOracle.has(entry.oracleId));
-    if (lost.length) await resolveNames(lost.map((entry) => ({ name: entry.name })));
+    if (!lost.length) return;
+    const bundled = await api.byOracle?.(lost.map((entry) => entry.oracleId));
+    if (bundled) put(bundled);
+    const rest = lost.filter((entry) => !byOracle.has(entry.oracleId));
+    if (!rest.length) return;
+    const { matches } = await resolveNames(rest.map((entry) => ({ name: entry.name })));
+    const found = new Map(matches.map(({ ref, card }) => [nameKey(ref.name), card.id]));
+    for (const entry of rest) {
+      const id = found.get(nameKey(entry.name));
+      if (id) alternatives.set(entry.printingId, id);
+    }
+    if (found.size) changed();
+  }
+
+  /** Related pieces often point at a different printing of the same token. */
+  async function tokenCards(ids: readonly string[]) {
+    await ready;
+    const missing = ids.filter((id) => !get(id));
+    const tokens = missing.length ? await api.byTokens?.(missing) : [];
+    const aliases = new Map(missing.map((id, i) => [id, tokens?.[i]]));
+    const rest = missing.filter((id) => !aliases.get(id));
+    if (rest.length) await ensure(rest);
+    return ids.flatMap((id) => get(id) ?? aliases.get(id) ?? []);
   }
 
   function findLocal(ref: CardRef): CardMatch | undefined {
@@ -179,6 +213,7 @@ export function createCardStore({ api = scryfall, backend = indexedDbKv("decklab
     put,
     ensure,
     ensureDeck,
+    tokenCards,
     resolveNames,
   };
 }

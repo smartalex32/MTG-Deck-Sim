@@ -4,6 +4,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 
 ## In place
 
+- Weekly card data for starter decks, imports, search and play when Scryfall’s API is unavailable. Images, other printings and advanced searches still use Scryfall.
 - Deck builder with categories, printings, statistics, history, suggestions and bracket estimate
 - Import from and export to Arena, MTGO, Moxfield, Archidekt, CSV, Forge and DeckLab files
 - Table for all agreed formats: duel, Commander for 2 to 6, Two- and Three-Headed Giant, Pinnacle

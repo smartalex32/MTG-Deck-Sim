@@ -8,6 +8,7 @@
     "node": ">=22.6.0"
   },
   "scripts": {
+    "cards:update": "node --experimental-strip-types scripts/cards/update.mjs",
     "forge:package": "node scripts/forge-web/package.mjs",
     "forge:install": "node --experimental-strip-types scripts/forge-web/install.mjs",
     "simulate": "node --experimental-strip-types src/forge/cli.ts",
