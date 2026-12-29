@@ -216,6 +216,7 @@ export class Game {
       if (step === "cleanup") {
         c.regenerate = 0;
         c.shield = 0;
+        c.saddled = false;
       }
     }
     if (step === "cleanup") for (const p of this.players) p.shield = 0;
@@ -2711,6 +2712,24 @@ export class Game {
           me: p,
           storm: { original: item, count: priorSpells },
         });
+      const casKw = item.host.keys.find((k) => k.startsWith("Casualty:"));
+      if (casKw) {
+        const reqPow = Number(casKw.slice(9));
+        const myCreatures = this.field.filter(
+          (x) => x.ctrl === p && x.creature,
+        );
+        const fodder = myCreatures
+          .filter((x) => x.power >= reqPow && (x.token || myCreatures.length >= 2))
+          .sort((a, b) => sacrificeCost(a, item.host) - sacrificeCost(b, item.host))[0];
+        if (fodder) {
+          this.sacrifice([fodder]);
+          this.pending.push({
+            host: item.host,
+            me: p,
+            storm: { original: item, count: 1 },
+          });
+        }
+      }
       p.castThisTurn.push(item.host);
       p.observations.lastCast = this.turn;
       if (c.commander) p.observations.commanderTurn ??= p.stats.t;
@@ -2791,6 +2810,7 @@ export class Game {
     }
     if (price.sac) this.sacrifice([c]);
     if (price.returnSelf && this.field.includes(c)) this.move(c, "Hand");
+    if (price.exileSelf && this.field.includes(c)) this.move(c, "Exile");
 
     if (price.loyalty) c.counters.LOYALTY += price.loyalty;
     if (price.counter)
@@ -3379,12 +3399,24 @@ export class Game {
               !c.rules.some((x) => x.args.SP && !x.blocked))
           )
             continue;
-          if (!this.play(c, undefined, a.WithoutManaCost === "True", me))
-            continue;
+          let castOk: boolean;
+          if (a.CopyCard === "True") {
+            const copy = this.card(c.def, me, "Exile");
+            copy.token = true;
+            me.Exile.push(copy);
+            castOk = this.play(copy, undefined, a.WithoutManaCost === "True", me);
+            if (!castOk) {
+              const idx = me.Exile.indexOf(copy);
+              if (idx >= 0) me.Exile.splice(idx, 1);
+            }
+          } else {
+            castOk = this.play(c, undefined, a.WithoutManaCost === "True", me);
+          }
+          if (!castOk) continue;
           left--;
           if (a.ReplaceGraveyard === "Exile" && this.stack.length)
             this.stack.at(-1)!.host.flashback = true;
-          if (a.ForgetRemembered)
+          if (a.ForgetRemembered || a.ForgetPlayed)
             ctx.remembered = ctx.remembered?.filter((x) => x !== c);
           if (a.RememberPlayed) ctx.remembered = [this.stack.at(-1)!.host];
           if (a.ImprintPlayed && this.stack.length)
@@ -4173,6 +4205,16 @@ export class Game {
         if (a.ImprintChosen === "True") host.imprinted.push(...allChosen);
         break;
       }
+      case "AlterAttribute":
+        for (const c of chosen) {
+          if (!this.field.includes(c)) continue;
+          for (const attr of (a.Attributes ?? "").split(",")) {
+            const t = attr.trim();
+            if (t === "Suspected") c.suspected = true;
+            else if (t === "Saddled") c.saddled = true;
+          }
+        }
+        break;
       case "GainControl": {
         const lose = a.LoseControl
           ? a.LoseControl.split(",").map((x) => x.trim())
@@ -4229,6 +4271,7 @@ export class Game {
           : cards;
         for (const c of targets) {
           if (!this.field.includes(c)) continue;
+          if (c.cantChangeControl && newCtrl !== c.ctrl) continue;
           const prevCtrl = c.ctrl;
           if (dur) {
             c.buffs.push({

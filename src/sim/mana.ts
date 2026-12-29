@@ -285,11 +285,13 @@ export function quote(
   )
     return;
   const effReturnSelf = !!(price.returnSelf || extra?.returnSelf);
-  if (effReturnSelf && !b.field.includes(c)) return;
+  const effExileSelf = !!(price.exileSelf || extra?.exileSelf);
+  if ((effReturnSelf || effExileSelf) && !b.field.includes(c)) return;
   const effSacrifice = price.sacrifice ?? extra?.sacrifice;
   const effDiscard = price.discard ?? extra?.discard;
   const effExile = price.exile ?? extra?.exile;
   const effReturnPerm = price.returnPerm ?? extra?.returnPerm;
+  const effExilePerm = price.exilePerm ?? extra?.exilePerm;
   if (
     (price.isLoyalty || ability?.args.Planeswalker) &&
     ((c.counters.LOYALTY ?? 0) + price.loyalty < 0 ||
@@ -363,7 +365,7 @@ export function quote(
         .filter(
           (x) =>
             x.ctrl === p &&
-            (!price.sac && !effReturnSelf || x !== c) &&
+            ((!price.sac && !effReturnSelf && !effExileSelf) || x !== c) &&
             !victims.includes(x) &&
             matches(x, effReturnPerm.filter, ctx),
         )
@@ -371,6 +373,20 @@ export function quote(
         .slice(0, effReturnPerm.count)
     : [];
   if (effReturnPerm && returned.length !== effReturnPerm.count) return;
+  const exiledPerm = effExilePerm
+    ? b.field
+        .filter(
+          (x) =>
+            x.ctrl === p &&
+            ((!price.sac && !effReturnSelf && !effExileSelf) || x !== c) &&
+            !victims.includes(x) &&
+            !returned.includes(x) &&
+            matches(x, effExilePerm.filter, ctx),
+        )
+        .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
+        .slice(0, effExilePerm.count)
+    : [];
+  if (effExilePerm && exiledPerm.length !== effExilePerm.count) return;
   const exile = effExile
     ? (effExile.hand ? p.Hand : p.Graveyard)
         .filter(
@@ -405,7 +421,8 @@ export function quote(
   for (const source of pool)
     if (
       victims.some((v) => v.id === source.card) ||
-      returned.some((v) => v.id === source.card)
+      returned.some((v) => v.id === source.card) ||
+      exiledPerm.some((v) => v.id === source.card)
     ) {
       const i = pool.indexOf(source);
       pool[i] = {
@@ -572,12 +589,14 @@ export function quote(
         totalLife !== price.life ||
         needEnergy !== (price.energy ?? 0) ||
         effReturnSelf !== !!price.returnSelf ||
+        effExileSelf !== !!price.exileSelf ||
         effRemoveAny !== price.removeAnyCounter
           ? {
               ...price,
               life: totalLife,
               energy: needEnergy || undefined,
               returnSelf: effReturnSelf || undefined,
+              exileSelf: effExileSelf || undefined,
               removeAnyCounter: effRemoveAny,
             }
           : price,
@@ -586,7 +605,11 @@ export function quote(
       returned,
       discard,
       helpers,
-      exile: delve.length ? exile.concat(delve) : exile,
+      exile: [
+        ...exile,
+        ...delve,
+        ...exiledPerm,
+      ],
     };
 }
 

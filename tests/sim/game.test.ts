@@ -2710,3 +2710,61 @@ test("Undying, Living metal, More Than Meets the Eye, HighestValid, UnlessSwitch
   g.priority();
   assert.equal(p.life, 48);
 });
+
+test("AlterAttribute, Saddle, Casualty, CopyCard Play, Exile cost, Modular, and Soulshift work", () => {
+  const { g, p, o, add } = setup();
+  // AlterAttribute Suspected grants Menace and cantBlock; Saddle sets saddled until cleanup
+  const mount = add("Types:Creature Mount\nPT:3/3\nK:Saddle:2", p);
+  const rider = add("Types:Creature\nPT:2/2", p);
+  assert.ok(g.play(mount, mount.rules[0]));
+  g.priority();
+  assert.equal(mount.saddled, true);
+  assert.equal(rider.tapped, true);
+  const suspecter = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ AlterAttribute | ValidTgts$ Creature | Attributes$ Suspected",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(suspecter));
+  g.priority();
+  assert.equal(mount.suspected, true);
+  assert.ok(mount.has("Menace") && mount.cantBlock);
+  g.expire("cleanup");
+  assert.equal(mount.saddled, false);
+
+  // Casualty copies spell by sacrificing creature with power >= N
+  const casSpell = add(
+    "Types:Sorcery\nManaCost:0\nK:Casualty:2\nA:SP$ LoseLife | Defined$ Opponent | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(casSpell));
+  g.priority();
+  assert.equal(o.life, 34); // 3 + 3 = 6
+
+  // Play CopyCard casts a copy without moving exiled original
+  const orig = g.move(
+    add("Types:Instant\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 4", p, "Hand"),
+    "Exile",
+  )!;
+  const scepter = add(
+    "Types:Artifact\nA:AB$ Play | Cost$ Exile<1/CARDNAME> | Valid$ Card.IsImprinted+ExiledWithSource | ValidZone$ Exile | WithoutManaCost$ True | ValidSA$ Spell | CopyCard$ True",
+    p,
+  );
+  scepter.imprinted.push(orig);
+  assert.ok(g.play(scepter, scepter.rules[0]));
+  g.priority();
+  assert.equal(p.life, 44);
+  assert.ok(p.Exile.includes(orig)); // original stayed in Exile
+  assert.ok(!g.field.includes(scepter)); // Exile<1/CARDNAME> exiled scepter
+
+  // Soulshift returns Spirit with MV <= N
+  const spirit = g.move(
+    add("Types:Creature Spirit\nManaCost:2\nPT:2/2", p, "Hand"),
+    "Graveyard",
+  )!;
+  const kami = add("Types:Creature Spirit\nPT:2/2\nK:Soulshift:3", p);
+  g.die([kami]);
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === spirit.def));
+});

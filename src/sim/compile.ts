@@ -53,6 +53,8 @@ export interface Price {
   tapOthers?: { count: number; filter: Filter };
   returnSelf?: boolean;
   returnPerm?: { count: number; filter: Filter };
+  exileSelf?: boolean;
+  exilePerm?: { count: number; filter: Filter };
   counter?: { name: string; delta: number };
   removeAnyCounter?: {
     count: number;
@@ -162,13 +164,13 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace: "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -351,10 +353,12 @@ export function compile(text: string): Script {
       discardSelf = false,
       discardHand = false,
       returnSelf = false,
+      exileSelf = false,
       exile: Price["exile"],
       discard: Price["discard"],
       tapOthers: Price["tapOthers"],
       returnPerm: Price["returnPerm"],
+      exilePerm: Price["exilePerm"],
       counter: Price["counter"],
       removeAnyCounter: Price["removeAnyCounter"],
       sacrifice: Price["sacrifice"];
@@ -371,7 +375,7 @@ export function compile(text: string): Script {
       s === "no cost"
         ? ""
         : s.replace(
-            /(Sac|Discard|tapXType|ExileFromGrave|ExileFromHand|Return|PayLife)<([^/>]+)(?:\/([^/>]+))?(?:\/[^>]+)?>/g,
+            /(Sac|Discard|tapXType|ExileFromGrave|ExileFromHand|Exile|Return|PayLife)<([^/>]+)(?:\/([^/>]+))?(?:\/[^>]+)?>/g,
             (_, op, a, b) => (b ? `${op}<${a}/${b}>` : `${op}<${a}>`),
           ),
     )) {
@@ -382,6 +386,13 @@ export function compile(text: string): Script {
       else if (/^Return<\d+\/[^>]+>$/.test(w)) {
         const [count, type] = w.slice(7, -1).split("/");
         returnPerm = {
+          count: +count,
+          filter: filter(type.replaceAll(";", ",")),
+        };
+      } else if (/^Exile<1\/(CARDNAME|NICKNAME)>$/.test(w)) exileSelf = true;
+      else if (/^Exile<\d+\/[^>]+>$/.test(w)) {
+        const [count, type] = w.slice(6, -1).split("/");
+        exilePerm = {
           count: +count,
           filter: filter(type.replaceAll(";", ",")),
         };
@@ -482,6 +493,8 @@ export function compile(text: string): Script {
       discardHand,
       returnSelf: returnSelf || undefined,
       returnPerm,
+      exileSelf: exileSelf || undefined,
+      exilePerm,
       exile,
       tapOthers,
       isLoyalty,
@@ -902,7 +915,9 @@ export function compile(text: string): Script {
             "Lifelink",
             "Deathtouch",
             "Storm",
-          ].includes(kw) || /^Affinity:[A-Za-z-]+$/.test(kw),
+          ].includes(kw) ||
+          /^Affinity:[A-Za-z-]+$/.test(kw) ||
+          /^Casualty:\d+$/.test(kw),
       )
     )
       allow("AffectedZone");
@@ -983,6 +998,14 @@ export function compile(text: string): Script {
         allow("Duration");
       if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
       if (
+        a.AddSVars &&
+        !a.GainThisAbility &&
+        a.AddSVars.split(",").every(
+          (k) => aiOnlySVars.has(k.trim()) || !!vars[k.trim()],
+        )
+      )
+        allow("AddSVars");
+      if (
         a.WithCountersType &&
         supportedCounters.has(normalizeCounter(a.WithCountersType))
       ) {
@@ -1022,7 +1045,15 @@ export function compile(text: string): Script {
       else r.blocked = true;
       if (["Exile", "Hand", "Graveyard", "Library"].includes(a.ValidZone))
         allow("ValidZone");
-      allow("WithoutManaCost", "ForgetRemembered", "RememberPlayed", "ImprintPlayed");
+      allow(
+        "WithoutManaCost",
+        "ForgetRemembered",
+        "ForgetPlayed",
+        "RememberPlayed",
+        "ImprintPlayed",
+      );
+      if (a.CopyCard === "True" && !a.AnySupportedCard && !a.PlayReduceCost)
+        allow("CopyCard");
       if (a.ReplaceGraveyard === "Exile") allow("ReplaceGraveyard");
       if (
         !a.Defined &&
@@ -1034,7 +1065,7 @@ export function compile(text: string): Script {
         missing.add("play source");
         r.blocked = true;
       }
-      if (a.PlayCost || a.CopyCard || a.CopyOnce || a.MadnessCost)
+      if (a.PlayCost || (a.CopyCard && !handled.has("CopyCard")) || a.CopyOnce || a.MadnessCost)
         r.blocked = true;
       if (a.PlayerTurn === "True") allow("PlayerTurn");
     }
@@ -1140,6 +1171,27 @@ export function compile(text: string): Script {
     }
     if (op === "Continuous" && a.AddAllCreatureTypes === "True")
       allow("AddAllCreatureTypes");
+    if (
+      op === "Continuous" &&
+      a.AddHiddenKeyword &&
+      [
+        "CARDNAME can't block.",
+        "CARDNAME can't attack or block.",
+        "This card doesn't untap during your next untap step.",
+        "Other players can't gain control of CARDNAME.",
+      ].includes(a.AddHiddenKeyword)
+    )
+      allow("AddHiddenKeyword");
+    if (op === "AlterAttribute") {
+      if (
+        a.Attributes &&
+        a.Attributes.split(",").every((x) =>
+          ["Suspected", "Saddled"].includes(x.trim()),
+        )
+      )
+        allow("Attributes");
+      else r.blocked = true;
+    }
     if (op === "Incubate") {
       tokens.add("incubator_c_0_0_a_phyrexian");
     }
@@ -2005,6 +2057,14 @@ export function compile(text: string): Script {
       if (a.Transformed === "True" && a.Destination === "Battlefield")
         allow("Transformed");
       if (
+        a.AddSVars &&
+        !a.GainThisAbility &&
+        a.AddSVars.split(",").every(
+          (k) => aiOnlySVars.has(k.trim()) || !!vars[k.trim()],
+        )
+      )
+        allow("AddSVars");
+      if (
         a.WithCountersType &&
         supportedCounters.has(normalizeCounter(a.WithCountersType))
       ) {
@@ -2545,6 +2605,9 @@ export function compile(text: string): Script {
           else block("kw Ward");
         } else if (kw.startsWith("Toxic:")) {
           if (/^\d+$/.test(kw.slice(6))) block("kw Toxic");
+          else missing.add("kw " + kw);
+        } else if (kw.startsWith("Casualty:")) {
+          if (/^\d+$/.test(kw.slice(9))) block("kw Casualty");
           else missing.add("kw " + kw);
         } else block("kw " + kw);
       }
@@ -3140,6 +3203,86 @@ export function compile(text: string): Script {
         const k = price(arg);
         if (!arg || k.invalid || value) missing.add("more than meets cost");
         else moreThanMeets = k;
+      } else if (kw === "Saddle") {
+        if (/^\d+$/.test(arg)) {
+          const ab = rule("fx", {
+            AB: "AlterAttribute",
+            Cost: "0",
+            Defined: "Self",
+            Attributes: "Saddled",
+            SorcerySpeed: "True",
+          });
+          ab.price.crew = +arg;
+          rules.push(ab);
+        } else missing.add("saddle amount");
+      } else if (kw === "Casualty") {
+        if (/^\d+$/.test(arg)) keywords[keywords.length - 1] = "Casualty:" + arg;
+        else missing.add("casualty amount");
+      } else if (kw === "Modular") {
+        if (/^\d+$/.test(arg)) {
+          rules.push(
+            rule("enter", {
+              DB: "PutCounter",
+              Defined: "Self",
+              CounterType: "P1P1",
+              CounterNum: arg,
+            }),
+          );
+          const tr = rule("on", {
+            Mode: "ChangesZone",
+            Origin: "Battlefield",
+            Destination: "Graveyard",
+            ValidCard: "Card.Self",
+          });
+          tr.run = rule("fx", {
+            DB: "PutCounter",
+            ValidTgts: "Artifact.Creature+YouCtrl",
+            CounterType: "P1P1",
+            CounterNum: "TriggeredCardLKICopy$CardCounters.P1P1",
+          });
+          rules.push(tr);
+        } else missing.add("modular amount");
+      } else if (kw === "Fabricate") {
+        if (/^\d+$/.test(arg)) {
+          tokens.add("c_1_1_a_servo");
+          const tr = rule("on", {
+            Mode: "ChangesZone",
+            Destination: "Battlefield",
+            ValidCard: "Card.Self",
+          });
+          const opt1 = rule("fx", {
+            DB: "PutCounter",
+            Defined: "Self",
+            CounterType: "P1P1",
+            CounterNum: arg,
+          });
+          const opt2 = rule("fx", {
+            DB: "Token",
+            TokenScript: "c_1_1_a_servo",
+            TokenAmount: arg,
+            TokenOwner: "You",
+          });
+          const gc = rule("fx", { DB: "GenericChoice" });
+          gc.choices.push(opt1, opt2);
+          tr.run = gc;
+          rules.push(tr);
+        } else missing.add("fabricate amount");
+      } else if (kw === "Soulshift") {
+        if (/^\d+$/.test(arg)) {
+          const tr = rule("on", {
+            Mode: "ChangesZone",
+            Origin: "Battlefield",
+            Destination: "Graveyard",
+            ValidCard: "Card.Self",
+          });
+          tr.run = rule("fx", {
+            DB: "ChangeZone",
+            Origin: "Graveyard",
+            Destination: "Hand",
+            ValidTgts: "Spirit.YouOwn+cmcLE" + arg,
+          });
+          rules.push(tr);
+        } else missing.add("soulshift amount");
       } else if (kw === "Bushido") {
         if (/^\d+$/.test(arg)) {
           for (const mode of ["Blocks", "AttackerBlocked"]) {

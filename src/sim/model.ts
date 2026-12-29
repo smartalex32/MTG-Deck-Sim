@@ -111,6 +111,9 @@ export class Card {
   warpTurn?: number;
   converted = false;
   allCreatureTypes = false;
+  suspected = false;
+  saddled = false;
+  cantChangeControl = false;
   earthbentBy?: Seat;
   enteredFrom?: Zone;
   manaFromTreasure = false;
@@ -687,7 +690,11 @@ export function matches(
           ok = c.commander;
           break;
         case "ExiledWithSource":
-          ok = host.linked.includes(c) || host.hidden === c;
+          ok =
+            host.linked.includes(c) ||
+            host.exiled.includes(c) ||
+            host.imprinted.includes(c) ||
+            host.hidden === c;
           break;
         case "YourGraveyard":
           ok = c.zone === "Graveyard" && c.owner === me;
@@ -701,6 +708,12 @@ export function matches(
           break;
         case "IsImprinted":
           ok = host.imprinted.includes(c);
+          break;
+        case "IsSuspected":
+          ok = c.suspected;
+          break;
+        case "IsSaddled":
+          ok = c.saddled;
           break;
         case "IsChosenCard":
           ok = host.chosenCards.includes(c);
@@ -1608,10 +1621,11 @@ export function layers(b: Board) {
   for (const c of b.field) {
     c.goadSource = undefined;
     c.allCreatureTypes = false;
+    c.cantChangeControl = false;
     c.ctrl = c.base;
     c.attackHint = false;
     c.cantAttack = false;
-    c.cantBlock = c.has("Decayed");
+    c.cantBlock = c.has("Decayed") || c.suspected;
     c.equipped = false;
     c.enchanted = false;
     c.modified = false;
@@ -1620,7 +1634,7 @@ export function layers(b: Board) {
     for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.colors = c.def.colors;
-    c.keys = c.def.keywords;
+    c.keys = c.suspected ? c.def.keywords.concat("Menace") : c.def.keywords;
     for (const [key, n] of Object.entries(c.counters))
       if (
         n > 0 &&
@@ -1753,6 +1767,7 @@ export function layers(b: Board) {
             : layer === 2
               ? l.AddKeyword ||
                 l.RemoveKeyword ||
+                a.AddHiddenKeyword ||
                 a.RemoveAllAbilities ||
                 r.grants ||
                 r.attackHint ||
@@ -1811,6 +1826,21 @@ export function layers(b: Board) {
         if (layer === 2 && a.RemoveAllAbilities === "True") {
           c.rules = [];
           c.keys = [];
+        }
+        if (layer === 2 && a.AddHiddenKeyword) {
+          if (a.AddHiddenKeyword === "CARDNAME can't block.") c.cantBlock = true;
+          else if (a.AddHiddenKeyword === "CARDNAME can't attack or block.")
+            c.cantAttack = c.cantBlock = true;
+          else if (
+            a.AddHiddenKeyword ===
+            "This card doesn't untap during your next untap step."
+          )
+            c.skipUntap = true;
+          else if (
+            a.AddHiddenKeyword ===
+            "Other players can't gain control of CARDNAME."
+          )
+            c.cantChangeControl = true;
         }
         if (layer === 2 && a.Goad) c.goadSource = ctx.me;
         if (layer === 2 && r.attackHint) c.attackHint = true;
