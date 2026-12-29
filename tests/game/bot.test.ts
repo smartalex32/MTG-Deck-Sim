@@ -239,6 +239,7 @@ test("bots count what X stands for", () => {
   state.players[0].landsPlayed = 1;
   put(state, 0, card({ name: "Boss", type: "Creature — Goblin", pt: "3/3", text: "{T}: Create X 1/1 red Goblin creature tokens, where X is the number of Goblins you control." }));
   put(state, 0, C.goblin);
+  put(state, 1, C.wurm); // No profitable attack for the token maker.
   for (let i = 0; i < 3; i++) playBotStep(state, applyInPlace, half);
   assert.equal(state.players[0].battlefield.length, 4);
 });

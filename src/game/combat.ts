@@ -130,7 +130,7 @@ interface Fighter {
   dead: boolean;
 }
 
-const commanderKey = (table: Table, card: TableCard): string => `${card.owner}:${defOf(table, card)?.name ?? ""}`;
+export const commanderKey = (table: Table, card: TableCard): string => `${card.owner}:${defOf(table, card)?.name ?? ""}`;
 
 export function currentPlan(table: Table): CombatPlan {
   const attacks: { card: CardId; target: AttackTarget }[] = [];

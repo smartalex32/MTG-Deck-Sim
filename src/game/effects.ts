@@ -29,7 +29,7 @@ export type Effect =
   | { readonly kind: "scry" | "surveil"; readonly n: number }
   /** "transform": leaves and comes back with its other side up, as the last chapter of some Sagas does. */
   | { readonly kind: "shuffle" | "proliferate" | "transform" }
-  | { readonly kind: "counterSpell"; readonly what: CardFilter; readonly tax?: number }
+  | { readonly kind: "counterSpell"; readonly what: CardFilter; readonly tax?: number; readonly nextMainMana?: boolean }
   | { readonly kind: "mana"; readonly mana: readonly ManaKind[] }
   | { readonly kind: "amass"; readonly n: number; readonly type: string }
   /** `permanent` is a filter phrase: the player who chooses may not be who used the card. */
@@ -247,9 +247,11 @@ function readToken(description: string, abilities: string, x: number): TokenSpec
   const name = words.filter((word) => !COLOR[word]).map(capital).join(" ");
   if (!name) return null;
   const size = (value: string) => String(readNumber(value, x));
+  const mana = abilities.match(/^sacrifice ~: add (\{[wubrgc]\})$/);
   return {
     name, colors, power: size(m[1]), toughness: size(m[2]),
-    typeLine: `Token ${m[4].split(" ").map(capital).join(" ")} — ${name}`, text: capital(abilities.replace(/ and ~ /g, ".\n~ ").replace(/ and /g, ", ").replaceAll("~", "This token")),
+    typeLine: `Token ${m[4].split(" ").map(capital).join(" ")} — ${name}`,
+    text: mana ? `Sacrifice this token: Add ${mana[1].toUpperCase()}.` : capital(abilities.replace(/ and ~ /g, ".\n~ ").replace(/ and /g, ", ").replaceAll("~", "This token")),
   };
 }
 
@@ -262,6 +264,9 @@ function readMode(text: string, x: number): Mode {
   const effects: Effect[] = [];
   const conditional: Effect[] = [];
   const unknown: string[] = [];
+  if (text === "counter target spell. at the beginning of your next main phase, add an amount of {c} equal to that spell's mana value.") {
+    return { effects: [{ kind: "counterSpell", what: parseFilter("spell")!, nextMainMana: true }], conditional, unknown };
+  }
   const select = text.match(SELECT);
   if (select) return { effects: [{ kind: "select", n: readNumber(select[1], x), take: readNumber(select[2], x), rest: select[3].startsWith("on") ? "bottom" : "graveyard" }], conditional, unknown };
   let repeat = 1;
@@ -564,7 +569,7 @@ export function effectActions(effect: Effect, ctx: EffectContext, source?: CardD
     case "select": case "scry": case "surveil": return [{ type: "lookTop", count: effect.n }];
     case "shuffle": return [{ type: "shuffle" }];
     case "mana": return effect.mana.map((color) => ({ type: "mana", color, delta: 1 }));
-    case "counterSpell": return [{ type: "counterItem", item: ctx.targets?.find((t) => t.kind === "stack")?.id ?? ANY_CARD, ...(effect.tax !== undefined && { tax: effect.tax }) }];
+    case "counterSpell": return [{ type: "counterItem", item: ctx.targets?.find((t) => t.kind === "stack")?.id ?? ANY_CARD, ...(effect.tax !== undefined && { tax: effect.tax }), ...(effect.nextMainMana && { nextMainMana: true }) }];
     case "proliferate": return proliferate(ctx);
     case "transform": {
       const cards = [ctx.cardId ?? ANY_CARD];
@@ -816,6 +821,7 @@ function certain(effect: Effect, ctx: EffectContext, text: string, source: Table
     case "counterSpell": {
       const item = target?.kind === "stack" ? table.stack.find((other) => other.id === target.id) : undefined;
       const card = item?.kind === "spell" ? cardAt(table, item.cardId) : undefined;
+      if (effect.nextMainMana && (!card || card.faceDown || !card.defId || table.defs[card.defId]?.faces.length !== 1)) return false;
       return card !== undefined && matchesFilter(table, seat, card, effect.what, undefined, true) && !infoOf(table, card).text.includes("can't be countered");
     }
     default: return true;

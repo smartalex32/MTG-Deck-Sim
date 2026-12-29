@@ -183,16 +183,22 @@ export interface ManaSource {
   readonly weight: number;
 }
 
-/** Untapped permanents this seat can use for mana right now. */
+/** Permanents this seat can use for mana right now. */
 export function manaSources(table: Table, seat: Seat): ManaSource[] {
   const found: { card: TableCard; options: ManaOption[]; mask: number }[] = [];
   const perKind = [0, 0, 0, 0, 0, 0];
   const help = landHelp(table, seat);
   for (const id of table.players[seat].battlefield) {
     const card = table.cards[id];
-    if (card.tapped || card.phasedOut || card.faceDown || card.attacking) continue;
-    if (manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana).length === 0 && !(help.kinds.length && isType(table, card, "land")) || isSick(table, card)) continue;
-    const options = optionsNow(table, card, false, help);
+    if (card.phasedOut || card.faceDown || card.attacking) continue;
+    // Bots may spend a mana token even if it just arrived or is tapped.
+    // A human decides when to give up a creature, and blocks stay intact.
+    const spend = card.isToken && !card.blocking && table.players[seat].kind === "bot"
+      && /^sacrifice ~: add \{[wubrgc]\}\.$/.test(infoOf(table, card).text);
+    if (card.tapped && !spend) continue;
+    if (manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana).length === 0 && !(help.kinds.length && isType(table, card, "land"))) continue;
+    if (!spend && isSick(table, card)) continue;
+    const options = optionsNow(table, card, spend, help);
     if (options.length === 0) continue;
     const mask = options.reduce((all, option) => option.units.reduce((m, unit) => m | unit, all), 0);
     for (let i = 0; i < 6; i++) if (mask & (1 << i)) perKind[i]++;

@@ -94,7 +94,7 @@ const ACTIONS: Record<Action["type"], Fields> = {
   playLand: { card, face: faceIndex },
   cast: { card, face: faceIndex, targets, x: optional(int(0, 100_000)), free: optional(flag), kicked: optional(flag), faceDown: optional(flag), bargain: optional(id), paymentCard: optional(id), payLife: optional(flag) },
   activate: { card, text: text(1500), targets, x: optional(int(0, 100_000)), free: optional(flag) },
-  resolve: { item: id }, counterItem: { item: id, tax: optional(int(0, 100_000)) }, respond: { item: id, response: oneOf(["ok", "hold", "release"]) }, setTargets: { item: id, targets: list(target, 30) },
+  resolve: { item: id }, counterItem: { item: id, tax: optional(int(0, 100_000)), nextMainMana: optional(flag) }, respond: { item: id, response: oneOf(["ok", "hold", "release"]) }, setTargets: { item: id, targets: list(target, 30) },
   tap: { cards, tapped: flag }, tapForMana: { card, color: oneOf(MANA_KINDS) }, untapAll: {},
   move: {
     cards, to: oneOf(["library", "hand", "battlefield", "graveyard", "exile", "command"]), position: optional(either(oneOf(["top", "bottom"]), int(0, 10_000))),

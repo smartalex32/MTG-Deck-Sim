@@ -142,6 +142,49 @@ test("filtered counters check the spell, value cheap removal, and give the rider
   }
 });
 
+const delayedMana = "Counter target spell. At the beginning of your next main phase, add an amount of {C} equal to that spell's mana value.";
+
+test("a counter banks the spell's mana value including X for its caster’s next main phase, once", () => {
+  for (const seat of [0, 1]) {
+    const state = table("duel", { kinds: ["bot", "bot"] });
+    const me = state.players[seat];
+    for (const x of [3, 4]) {
+      const counter = spell(state, delayedMana, "{0}", "Instant", seat);
+      const threat = spell(state, "Draw X cards.", "{X}{X}{U}", "Instant", 1 - seat);
+      must(state, 1 - seat, { type: "cast", card: threat.id, x, free: true });
+      const answer = counterspell(viewFor(state, seat), seat);
+      assert.equal(answer?.type === "cast" && answer.card, counter.id);
+      must(state, seat, answer!);
+      resolve(state);
+      assert.equal(threat.zone, "graveyard");
+    }
+    assert.equal(me.nextMainMana, 16);
+    assert.equal(me.mana.C, 0);
+    must(state, 0, { type: "setPhase", phase: "main2" });
+    if (seat === 1) {
+      assert.equal(me.mana.C, 0);
+      must(state, 0, { type: "endTurn" });
+    }
+    assert.equal(me.mana.C, 16);
+    assert.equal(me.nextMainMana, undefined);
+    must(state, seat, { type: "nextPhase" });
+    assert.equal(me.mana.C, 0);
+  }
+});
+
+test("ambiguous mana values and other delayed rewards stay manual", () => {
+  for (const multi of [true, false]) {
+    const state = table();
+    const counter = spell(state, multi ? delayedMana : delayedMana.replace("{C}", "{U}"), "{0}", "Instant");
+    const target = put(state, 1, multi ? C.mdfc : C.wurm, "hand");
+    must(state, 1, { type: "cast", card: target.id, free: true });
+    assert.equal(counterspell(viewFor(state, 0), 0), null);
+    cast(state, counter, { kind: "stack", id: state.stack[0].id });
+    assert.equal(target.zone, "stack");
+    assert.equal(state.players[0].nextMainMana, undefined);
+  }
+});
+
 test("a tax gives the controller the choice to pay, and a bot saves it for a tapped-out opponent", () => {
   for (const pay of [true, false, null]) {
     const state = table();

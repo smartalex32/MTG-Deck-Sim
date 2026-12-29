@@ -313,6 +313,12 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
 
   const triggers = active.flatMap((line, i) => line === "extort" ? readTriggers(normalize(EXTORT), EXTORT) : (types.has("saga") ? readChapter(withChoices(lines, i), withChoices(printed, i)) : null) ?? readTriggers(withChoices(lines, i), withChoices(printed, i)));
   if (keywords.has("prowess")) triggers.push(...readTriggers(normalize(PROWESS), PROWESS));
+  for (const line of active) {
+    const match = line.match(/^(?:(?:flying|trample|haste|vigilance|indestructible), )*annihilator ([1-9]\d?)$/);
+    if (!match) continue;
+    const text = `Whenever this creature attacks, defending player sacrifices ${match[1]} permanent${match[1] === "1" ? "" : "s"} of their choice.`;
+    triggers.push(...readTriggers(normalize(text), text));
+  }
   return {
     text, lines, printed, types, keywords, protection, toxic, triggers,
     entersTapped: /(?:^|[.\n] ?)~ enters(?: the battlefield)? tapped(?=\.|$|\n| with | and )/.test(text),
@@ -931,6 +937,8 @@ export function settle(table: Table, text: string, ctx: SettleContext): string |
   let out = text.replace(/\bhave (that player|target player|target opponent|each opponent) (lose|draw|discard|mill)\b/g, "$1 $2s");
   // A final period inside a quoted token ability also ends the outer sentence.
   out = out.replace(/"~ can't block\."/g, "~ can't block.");
+  // Preserve the token's own cost and mana symbol as part of its rules text.
+  out = out.replace(/\b(creates? (?:an?|one|two|three|four|five|\d+) (?:tapped )?\d+\/\d+ (?:[a-z-]+ )+creature tokens?)(?: with |\. (?:it has|they have) )"sacrifice ~: add (\{[wubrgc]\})\."$/, "$1 with sacrifice ~: add $2.");
   const condition = ctx.triggered ? out.match(/^if ([^,.]+), /) : null;
   if (condition) {
     const holds = conditionHolds(table, condition[1], ctx);
