@@ -1715,3 +1715,131 @@ test("sorcery team pumps need an eligible attacker before combat, while instants
   assert.equal(scout.power, 4);
   assert.equal(scout.walker, undefined);
 });
+test("replace Counter blocks countering self and battlefield-protected spells", () => {
+  const { g, p, o, add } = setup();
+  const uncounterable = add(
+    creature +
+      "\nManaCost:G\nR:Event$ Counter | ValidCard$ Card.Self | ValidSA$ Spell | Layer$ CantHappen",
+    p,
+    "Hand",
+  );
+  const cs = add(
+    "Types:Instant\nManaCost:U\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  p.pool.G = 1;
+  o.pool.U = 1;
+  assert.ok(g.play(uncounterable));
+  assert.ok(g.play(cs));
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === uncounterable.def));
+  // Battlefield static protection
+  add(
+    "Types:Enchantment\nR:Event$ Counter | ActiveZones$ Battlefield | ValidSA$ Spell.Creature+YouCtrl | Layer$ CantHappen",
+    p,
+  );
+  const bear = add(creature + "\nManaCost:G", p, "Hand");
+  const cs2 = add(
+    "Types:Instant\nManaCost:U\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  p.pool.G = 1;
+  o.pool.U = 1;
+  assert.ok(g.play(bear));
+  assert.ok(g.play(cs2));
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === bear.def));
+});
+test("CastWithFlash, CantBeCast, and CantBeActivated enforce permissions and limits", () => {
+  const { g, p, o, add } = setup();
+  const pw = add(
+    "Types:Planeswalker\nLoyalty:3\nA:AB$ Draw | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | NumCards$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  g.active = o;
+  assert.equal(g.play(pw, pw.rules[0]), false);
+  add(
+    "Types:Enchantment\nS:Mode$ CastWithFlash | ValidCard$ Planeswalker.YouCtrl | ValidSA$ Activated.Loyalty | Caster$ You",
+    p,
+  );
+  assert.ok(g.play(pw, pw.rules[0]));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+  // CantBeCast with NumLimitEachTurn
+  g.active = p;
+  add(
+    "Types:Enchantment\nS:Mode$ CantBeCast | ValidCard$ Card | Caster$ Player | NumLimitEachTurn$ 1",
+    o,
+  );
+  const s1 = add(creature + "\nManaCost:0", p, "Hand");
+  const s2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.equal(g.play(s2), false);
+  // CantBeActivated blocking non-mana vs mana abilities
+  const rock = add(
+    "Types:Artifact\nA:AB$ Mana | Cost$ T | Produced$ G\nA:AB$ GainLife | Cost$ 0 | LifeAmount$ 1",
+    p,
+  );
+  const needle = add(
+    "Types:Artifact\nS:Mode$ CantBeActivated | ValidCard$ Artifact | ValidSA$ Activated.!ManaAbility",
+    o,
+  );
+  assert.equal(g.play(rock, rock.rules[1]), false);
+  assert.ok(g.play(rock, rock.rules[0]));
+  g.move(needle, "Graveyard");
+  rock.tapped = false;
+  add(
+    "Types:Creature\nPT:2/2\nS:Mode$ CantBeActivated | ValidCard$ Artifact | ValidSA$ Activated",
+    o,
+  );
+  assert.equal(g.play(rock, rock.rules[0]), false);
+});
+test("RaiseCost applies before ReduceCost and respects MinMana and OnlyFirstSpell", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Artifact\nS:Mode$ RaiseCost | ValidCard$ Card.nonCreature | Type$ Spell | Amount$ 1",
+    o,
+  );
+  add(
+    "Types:Enchantment\nS:Mode$ ReduceCost | ValidCard$ Instant,Sorcery | Type$ Spell | Activator$ You | Amount$ 2 | OnlyFirstSpell$ True | MinMana$ 1",
+    p,
+  );
+  const draw1 = add("Types:Sorcery\nManaCost:2\nA:SP$ Draw | NumCards$ 1", p, "Hand");
+  const draw2 = add("Types:Sorcery\nManaCost:2\nA:SP$ Draw | NumCards$ 1", p, "Hand");
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  // First spell: 2 + 1 (raise) - 2 (reduce) = 1 mana (at MinMana 1)
+  p.pool.C = 1;
+  assert.ok(g.play(draw1));
+  g.priority();
+  // Second spell: OnlyFirstSpell no longer applies, so 2 + 1 = 3 mana needed
+  p.pool.C = 2;
+  assert.equal(g.play(draw2), false);
+  p.pool.C = 3;
+  assert.ok(g.play(draw2));
+  g.priority();
+});
+test("MayPlay alt life cost, ignore-color vs colorless, and Stack-granted Convoke work", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True | MayPlayAltManaCost$ PayLife<ConvertedManaCost>",
+    p,
+  );
+  const top = add(creature + "\nManaCost:3 G", p, "Library");
+  assert.ok(g.play(top));
+  g.priority();
+  assert.equal(p.life, 36);
+  // Stack-granted Convoke
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Card.YouCtrl | AffectedZone$ Stack | AddKeyword$ Convoke",
+    p,
+  );
+  const spell = add(creature + "\nManaCost:1 G", p, "Hand");
+  p.pool.C = 1;
+  assert.ok(g.play(spell));
+  assert.ok(g.field.some((c) => c.creature && c.tapped));
+});

@@ -6,10 +6,13 @@ import {
   Card,
   Seat,
   amount,
+  cantBeActivated,
   compare,
   condition,
   layers,
   matches,
+  matchesAbility,
+  matchesPlayer,
   type Event,
   type Context,
   type Zone,
@@ -85,6 +88,7 @@ export class Game {
     };
     this.effects = this.effects.filter((x) => keep(x.expires));
     for (const c of this.field) {
+      if (step === "start") c.usedCount.clear();
       if (c.buffs.length) c.buffs = c.buffs.filter((v) => keep(v.expires));
       if (step === "start" && c.goadedBy === this.active)
         c.goadedBy = undefined;
@@ -105,6 +109,10 @@ export class Game {
           c.playUntil = -1;
           c.permission = undefined;
           c.ignoreColors = false;
+          c.ignoreColorOnly = false;
+          c.playFree = false;
+          c.playWithFlash = false;
+          c.playAltCost = undefined;
         }
   }
   lore(c: Card, n = 1) {
@@ -629,6 +637,187 @@ export class Game {
             }
       }
   }
+  cantBeCountered(target: Item, cause?: Card): boolean {
+    if (target.spell && target.host.uncounterable) return true;
+    const check = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ): boolean => {
+      if (r.kind !== "replace" || r.op !== "Counter" || r.blocked) return false;
+      if (r.level > host.level) return false;
+      const ctx: Context = { host, me, remembered };
+      if (!condition(this, ctx, r)) return false;
+      if (r.filters.ValidCard && !matches(target.host, r.filters.ValidCard, ctx))
+        return false;
+      if (
+        r.args.ValidSA &&
+        !matchesAbility(
+          r.args.ValidSA,
+          target.host,
+          target.spell ? undefined : target.rule,
+          ctx,
+          r.filters.ValidSA,
+        )
+      )
+        return false;
+      if (r.filters.ValidCause && (!cause || !matches(cause, r.filters.ValidCause, ctx)))
+        return false;
+      return true;
+    };
+    for (const r of target.host.rules)
+      if (!r.args.ActiveZones || r.args.ActiveZones === "Stack")
+        if (check(target.host, r, target.me)) return true;
+    for (const host of this.field)
+      for (const r of host.rules)
+        if (r.args.ActiveZones === "Battlefield")
+          if (check(host, r, host.ctrl)) return true;
+    for (const e of this.effects)
+      if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+    return false;
+  }
+  hasFlash(p: Seat, c: Card, ability?: Rule): boolean {
+    if (!ability && (c.is("Instant") || c.has("Flash") || c.playWithFlash))
+      return true;
+    const check = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ): boolean => {
+      if (r.kind !== "static" || r.op !== "CastWithFlash" || r.blocked)
+        return false;
+      if (r.level > host.level) return false;
+      if (host === c && r.args.EffectZone !== "All" && r.args.EffectZone !== c.zone)
+        return false;
+      const ctx: Context = { host, me, remembered };
+      if (!condition(this, ctx, r)) return false;
+      if (!matchesPlayer(p, r.args.Caster, ctx, this)) return false;
+      if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, ctx))
+        return false;
+      return matchesAbility(r.args.ValidSA, c, ability, ctx, r.filters.ValidSA);
+    };
+    for (const host of this.field)
+      for (const r of host.rules) if (check(host, r, host.ctrl)) return true;
+    for (const e of this.effects)
+      if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+    if (!this.field.includes(c))
+      for (const r of c.rules) if (check(c, r, p)) return true;
+    return false;
+  }
+  cantBeCast(p: Seat, c: Card): boolean {
+    const check = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ): boolean => {
+      if (r.kind !== "static" || r.op !== "CantBeCast" || r.blocked)
+        return false;
+      if (r.level > host.level) return false;
+      if (host === c && r.args.EffectZone !== "All" && r.args.EffectZone !== c.zone)
+        return false;
+      const ctx: Context = { host, me, remembered };
+      if (!condition(this, ctx, r)) return false;
+      if (!matchesPlayer(p, r.args.Caster, ctx, this)) return false;
+      if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, ctx))
+        return false;
+      if (r.lists.Origin && !r.lists.Origin.includes(c.zone)) return false;
+      if (
+        r.args.OnlySorcerySpeed === "True" &&
+        p === this.active &&
+        !this.stack.length &&
+        (this.phase === "Main1" || this.phase === "Main2")
+      )
+        return false;
+      if (r.lists.Phases) {
+        const inPhase = r.lists.Phases.some((ph) =>
+          ph === "BeginCombat->EndCombat"
+            ? ["BeginCombat", "Combat", "EndCombat"].includes(this.phase)
+            : ph === this.phase,
+        );
+        if (!inPhase) return false;
+      }
+      if (r.nums.NumLimitEachTurn !== undefined) {
+        const limit = amount(this, ctx, r.nums.NumLimitEachTurn);
+        const cast = p.castThisTurn.filter(
+          (x) => !r.filters.ValidCard || matches(x, r.filters.ValidCard, ctx),
+        ).length;
+        if (cast < limit) return false;
+      }
+      return true;
+    };
+    for (const host of this.field)
+      for (const r of host.rules) if (check(host, r, host.ctrl)) return true;
+    for (const e of this.effects)
+      if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+    if (!this.field.includes(c))
+      for (const r of c.rules) if (check(c, r, p)) return true;
+    return false;
+  }
+  cantPlayLand(p: Seat, c: Card): boolean {
+    const check = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ): boolean => {
+      if (r.kind !== "static" || r.op !== "CantPlayLand" || r.blocked)
+        return false;
+      if (r.level > host.level) return false;
+      const ctx: Context = { host, me, remembered };
+      if (!condition(this, ctx, r)) return false;
+      if (!matchesPlayer(p, r.args.Player, ctx, this)) return false;
+      if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, ctx))
+        return false;
+      if (r.lists.Origin && !r.lists.Origin.includes(c.zone)) return false;
+      return true;
+    };
+    for (const host of this.field)
+      for (const r of host.rules) if (check(host, r, host.ctrl)) return true;
+    for (const e of this.effects)
+      if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+    return false;
+  }
+  mayPlayGrant(p: Seat, c: Card): { host: Card; r: Rule } | undefined {
+    const matchesGrant = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ) => {
+      if (r.args.MayPlay !== "True" || r.blocked || r.level > host.level)
+        return false;
+      if (r.lists.AffectedZone && !r.lists.AffectedZone.includes(c.zone))
+        return false;
+      if (r.nums.MayPlayLimit !== undefined) {
+        const limit = amount(this, { host, me, remembered }, r.nums.MayPlayLimit);
+        if ((host.usedCount.get(r) ?? 0) >= limit) return false;
+      }
+      const scope: Context = { host, me, remembered };
+      if (!matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this))
+        return false;
+      if (!condition(this, scope, r)) return false;
+      return matches(c, r.filters.Affected, scope);
+    };
+    if (c.zone === "Graveyard")
+      for (const r of c.rules)
+        if (r.args.EffectZone === "Graveyard" && matchesGrant(c, r, c.owner))
+          return { host: c, r };
+    for (const host of this.field)
+      for (const r of host.rules)
+        if (
+          r.args.MayPlay === "True" &&
+          !r.args.Affected?.includes("IsRemembered") &&
+          matchesGrant(host, r, host.ctrl)
+        )
+          return { host, r };
+    for (const e of this.effects)
+      if (matchesGrant(e.host, e.r, e.me ?? e.host.ctrl, e.remembered))
+        return { host: e.host, r: e.r };
+    return undefined;
+  }
   // Only look at a library card when a continuous effect explicitly
   // grants permission for that top card. Never offer an entire library.
   available(p: Seat) {
@@ -637,46 +826,73 @@ export class Game {
       if (owner !== p)
         for (const c of owner.Exile)
           if (c.permission?.me === p && c.playUntil >= p.stats.t) cards.push(c);
+    for (const c of p.Graveyard)
+      if (!cards.includes(c) && this.mayPlayGrant(p, c)) cards.push(c);
+    const checkGrant = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ) => {
+      if (
+        r.args.MayPlay !== "True" ||
+        r.blocked ||
+        r.level > host.level ||
+        !r.lists.AffectedZone
+      )
+        return;
+      if (r.nums.MayPlayLimit !== undefined) {
+        const limit = amount(this, { host, me, remembered }, r.nums.MayPlayLimit);
+        if ((host.usedCount.get(r) ?? 0) >= limit) return;
+      }
+      const scope: Context = { host, me, remembered };
+      if (!matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this)) return;
+      if (!condition(this, scope, r)) return;
+      const candidates: Card[] = [];
+      for (const zone of r.lists.AffectedZone) {
+        if (zone === "Graveyard") {
+          for (const pl of this.players) candidates.push(...pl.Graveyard);
+        } else if (zone === "Library") {
+          for (const pl of this.players)
+            if (pl.Library.length) candidates.push(pl.Library.at(-1)!);
+        } else if (zone === "Exile") {
+          candidates.push(
+            ...(remembered ?? [
+              ...(host.hidden ? [host.hidden] : []),
+              ...host.linked,
+            ]).filter((x) => x.zone === "Exile" && x.owner.Exile.includes(x)),
+          );
+        } else if (zone === "Hand") candidates.push(...p.Hand);
+      }
+      for (const c of candidates)
+        if (matches(c, r.filters.Affected, scope) && !cards.includes(c))
+          cards.push(c);
+    };
     for (const host of this.field)
-      if (host.ctrl === p)
-        for (const r of host.rules) {
-          if (
-            r.args.MayPlay !== "True" ||
-            r.args.Affected === "Card.IsRemembered" ||
-            (r.args.MayPlayLimit && host.used.has(r))
-          )
-            continue;
-          const scope = { host, me: p };
-          if (!condition(this, scope, r)) continue;
-          const candidates =
-            r.args.AffectedZone === "Graveyard"
-              ? p.Graveyard
-              : p.Library.slice(-1);
-          for (const c of candidates)
-            if (matches(c, r.filters.Affected, scope) && !cards.includes(c))
-              cards.push(c);
-        }
+      for (const r of host.rules)
+        if (
+          r.args.MayPlay === "True" &&
+          !r.args.Affected?.includes("IsRemembered")
+        )
+          checkGrant(host, r, host.ctrl);
+    for (const e of this.effects)
+      if (e.r.args.MayPlay === "True")
+        checkGrant(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
     return cards;
   }
   consumeGrant(p: Seat, c: Card) {
-    if (c.zone !== "Graveyard" && c.zone !== "Library") return;
-    for (const host of this.field)
-      if (host.ctrl === p)
-        for (const r of host.rules)
-          if (
-            r.args.MayPlay === "True" &&
-            r.args.MayPlayLimit &&
-            !host.used.has(r) &&
-            r.args.AffectedZone === c.zone &&
-            condition(this, { host, me: p }, r) &&
-            matches(c, r.filters.Affected, { host, me: p })
-          ) {
-            host.used.add(r);
-            return;
-          }
+    if (c.zone === "Hand" || c.zone === "Command" || c.zone === "Battlefield")
+      return;
+    const grant = this.mayPlayGrant(p, c);
+    if (grant && grant.r.nums.MayPlayLimit !== undefined)
+      grant.host.usedCount.set(
+        grant.r,
+        (grant.host.usedCount.get(grant.r) ?? 0) + 1,
+      );
   }
   playLand(c: Card) {
     const p = c.permission?.me ?? c.ctrl;
+    if (this.cantPlayLand(p, c)) return;
     this.consumeGrant(p, c);
     const after = this.move(
       c,
@@ -1175,11 +1391,13 @@ export class Game {
         ((r.price.isLoyalty ||
           r.args.Planeswalker ||
           r.args.SorcerySpeed === "True") &&
+          !this.hasFlash(p, c, r) &&
           (this.active !== p ||
             this.stack.length ||
             (this.phase !== "Main1" && this.phase !== "Main2"))) ||
         (r.op === "Level" && r.level !== c.level + 1) ||
-        !condition(this, { host: c, me: p }, r))
+        !condition(this, { host: c, me: p }, r) ||
+        cantBeActivated(this, p, c, r))
     )
       return false;
     if (
@@ -1190,9 +1408,31 @@ export class Game {
           c.owner[c.zone].includes(c)
         : p.Command.includes(c) || this.available(p).includes(c)) ||
         c.is("Land") ||
-        c.def.missing.includes("script missing"))
+        c.def.missing.includes("script missing") ||
+        this.cantBeCast(p, c))
     )
       return false;
+    const grant = spell && !effectCaster ? this.mayPlayGrant(p, c) : undefined;
+    if (spell && !free && (c.playFree || grant?.r.args.MayPlayWithoutManaCost === "True"))
+      free = true;
+    const grantAlt =
+      spell && !free
+        ? (c.playAltCost ??
+          (grant?.r.args.MayPlayAltManaCost === "PayLife<ConvertedManaCost>"
+            ? { ...c.def.cost, mana: { generic: 0, pips: [] }, x: 0, life: c.def.mv, noCost: false, invalid: false }
+            : grant?.r.args.MayPlayAltManaCost
+              ? grant.r.price
+              : undefined))
+        : undefined;
+    const prevIgnoreColors = c.ignoreColors,
+      prevIgnoreColorOnly = c.ignoreColorOnly;
+    if (grant?.r.args.MayPlayIgnoreType === "True") c.ignoreColors = true;
+    else if (grant?.r.args.MayPlayIgnoreColor === "True")
+      c.ignoreColorOnly = true;
+    const restoreIgnore = () => {
+      c.ignoreColors = prevIgnoreColors;
+      c.ignoreColorOnly = prevIgnoreColorOnly;
+    };
     const item: Item = { host: c, me: p, rule, spell };
     let kicked = 0,
       evoked = false;
@@ -1235,6 +1475,7 @@ export class Game {
                 !a.price.invalid,
             )
           : undefined;
+      if (!q && grantAlt) q = quote(this, p, c, r, undefined, false, grantAlt);
       if (!q && alt?.price.exile?.hand) q = quote(this, p, c, r);
       if (!q && alt) q = quote(this, p, c, r, undefined, false, alt.price);
       q ??= quote(this, p, c, r, undefined, free);
@@ -1264,19 +1505,29 @@ export class Game {
           kicked = n;
         }
       }
-      if (!q) return false;
+      if (!q) {
+        restoreIgnore();
+        return false;
+      }
       item.x = q.x;
       item.kicked = kicked;
       if (!this.aim(item)) {
-        if (!kicked || !base) return false;
+        if (!kicked || !base) {
+          restoreIgnore();
+          return false;
+        }
         q = base;
         item.kicked = kicked = 0;
         item.x = q.x;
         item.announced = undefined;
         item.countered = undefined;
-        if (!this.aim(item)) return false;
+        if (!this.aim(item)) {
+          restoreIgnore();
+          return false;
+        }
       }
     }
+    restoreIgnore();
     if (!q) return false;
     const { x } = q;
     item.x = x;
@@ -1330,16 +1581,28 @@ export class Game {
             trigger,
             event: { card: item.host, player: p },
           });
-      const cascade = this.field.some((host) =>
-        host.rules.some(
-          (mod) =>
-            mod.args.AffectedZone === "Stack" &&
-            mod.lists.AddKeyword?.includes("Cascade") &&
-            condition(this, { host, me: host.ctrl }, mod) &&
-            matches(item.host, mod.filters.Affected, { host, me: host.ctrl }),
-        ),
-      );
-      if (c.has("Cascade") || cascade)
+      const stackMods = (
+        host: Card,
+        mod: Rule,
+        me: Seat,
+        remembered?: Card[],
+      ) => {
+        if (
+          mod.args.AffectedZone === "Stack" &&
+          mod.lists.AddKeyword &&
+          !mod.blocked &&
+          mod.level <= host.level &&
+          condition(this, { host, me, remembered }, mod) &&
+          (!mod.filters.Affected ||
+            matches(item.host, mod.filters.Affected, { host, me, remembered }))
+        )
+          item.host.keys = item.host.keys.concat(mod.lists.AddKeyword);
+      };
+      for (const host of this.field)
+        for (const mod of host.rules) stackMods(host, mod, host.ctrl);
+      for (const e of this.effects)
+        stackMods(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+      if (item.host.has("Cascade"))
         this.pending.push({ host: item.host, me: p, cascade: true });
       p.castThisTurn.push(item.host);
       p.observations.lastCast = this.turn;
@@ -1439,7 +1702,7 @@ export class Game {
         if (index >= 0) {
           const q = quote(this, target.me, target.host, cost);
           if (q) this.pay(target.me, target.host, q);
-          else {
+          else if (!this.cantBeCountered(target, host)) {
             this.stack.splice(index, 1);
             if (target.spell) this.move(target.host, "Graveyard");
           }
@@ -1892,19 +2155,38 @@ export class Game {
         ).filter((x): x is Card => x instanceof Card);
         for (const child of r.statics ?? []) {
           if (child.blocked) continue;
-          if (child.args.MayPlay === "True") {
+          if (child.args.MayPlay === "True" && child.args.Affected?.includes("IsRemembered")) {
             for (const c of remembered)
               if (
-                c.zone === child.args.AffectedZone &&
+                (!child.lists.AffectedZone ||
+                  child.lists.AffectedZone.includes(c.zone)) &&
                 matches(c, child.filters.Affected, { ...ctx, remembered })
               ) {
+                const who =
+                  child.args.MayPlayPlayer === "CardOwner" ? c.owner : me;
                 c.playUntil =
                   a.Duration === "Permanent"
                     ? Infinity
-                    : me.stats.t +
+                    : who.stats.t +
                       (a.Duration === "UntilTheEndOfYourNextTurn" ? 1 : 0);
-                c.permission = this.expiry(ctx, a.Duration);
+                c.permission = this.expiry({ ...ctx, me: who }, a.Duration);
                 c.ignoreColors = child.args.MayPlayIgnoreType === "True";
+                c.ignoreColorOnly = child.args.MayPlayIgnoreColor === "True";
+                c.playFree = child.args.MayPlayWithoutManaCost === "True";
+                c.playWithFlash = child.args.MayPlayWithFlash === "True";
+                c.playAltCost =
+                  child.args.MayPlayAltManaCost === "PayLife<ConvertedManaCost>"
+                    ? {
+                        ...c.def.cost,
+                        mana: { generic: 0, pips: [] },
+                        x: 0,
+                        life: c.def.mv,
+                        noCost: false,
+                        invalid: false,
+                      }
+                    : child.args.MayPlayAltManaCost
+                      ? child.price
+                      : undefined;
                 this.seen(c);
               }
           } else
@@ -2744,7 +3026,7 @@ export class Game {
             ? this.stack.find((i) => i.host === event?.card && i.spell)
             : undefined);
         const index = entry ? this.stack.indexOf(entry) : -1;
-        if (index >= 0 && !(entry!.spell && entry!.host.uncounterable)) {
+        if (index >= 0 && !this.cantBeCountered(entry!, host)) {
           const [removed] = this.stack.splice(index, 1);
           if (removed.spell)
             this.move(

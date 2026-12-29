@@ -101,7 +101,11 @@ export function target(
       .filter((x): x is Card => x instanceof Card)
       .sort((a, b) => value(b) - value(a))[0];
   if (r.op === "Counter")
-    return options.find((t) => t instanceof Card && t.ctrl !== ctx.me);
+    return options.find((t) => {
+      if (!(t instanceof Card) || t.ctrl === ctx.me) return false;
+      const entry = g.stackTargets(r).find((i) => i.host === t);
+      return !entry || !g.cantBeCountered(entry, ctx.host);
+    });
   if (r.op === "CopySpellAbility")
     return (
       options.find((x) => x instanceof Card && x.ctrl === ctx.me) ?? options[0]
@@ -220,10 +224,15 @@ export function land(g: Game, p: Seat) {
     .available(p)
     .filter(
       (c) =>
-        c.is("Land") && (!c.def.needsLand || owned.some((x) => x.is("Land"))),
+        c.is("Land") &&
+        !g.cantPlayLand(p, c) &&
+        (!c.def.needsLand || owned.some((x) => x.is("Land"))),
     )
     .sort((a, b) => score(b) - score(a))[0];
-  return ordinary ?? g.available(p).find((c) => c.def.landFace);
+  return (
+    ordinary ??
+    g.available(p).find((c) => c.def.landFace && !g.cantPlayLand(p, c))
+  );
 }
 function worth(
   g: Game,
@@ -517,7 +526,7 @@ export function response(g: Game, item: Item) {
           return true;
     }
     for (const c of p.Hand) {
-      if (!c.is("Instant")) continue;
+      if (!g.hasFlash(p, c)) continue;
       const r = spell(c);
       if (!r || r.blocked) continue;
       if (r.op === "Counter" && g.stackTargets(r).includes(item) && g.play(c))

@@ -110,6 +110,11 @@ export class Card {
   hidden?: Card;
   linked: Card[] = [];
   ignoreColors = false;
+  ignoreColorOnly = false;
+  playFree = false;
+  playWithFlash = false;
+  playAltCost?: import("./compile.ts").Price;
+  usedCount = new Map<Rule, number>();
   attackHint = false;
   setBy?: Rule;
   damageToughness = false;
@@ -435,6 +440,15 @@ export function matches(
           break;
         case "IsCommander":
           ok = c.commander;
+          break;
+        case "ExiledWithSource":
+          ok = host.linked.includes(c) || host.hidden === c;
+          break;
+        case "YourGraveyard":
+          ok = c.zone === "Graveyard" && c.owner === me;
+          break;
+        case "OppGraveyard":
+          ok = c.zone === "Graveyard" && c.owner !== me;
           break;
         case "IsRemembered":
           ok = !!ctx.remembered?.includes(c);
@@ -814,6 +828,92 @@ export function condition(b: Board, ctx: Context, r: Rule) {
   )
     return false;
   return true;
+}
+export function matchesPlayer(
+  p: Seat,
+  spec: string | undefined,
+  ctx: Context,
+  b: Board,
+): boolean {
+  if (!spec || spec === "Player") return true;
+  if (spec === "You") return p === ctx.me;
+  if (spec === "Opponent" || spec === "Player.Opponent") return p !== ctx.me;
+  if (spec === "Player.IsRemembered") return p === ctx.rememberedPlayer;
+  if (spec === "Player.ActivePlayer") return p === b.active;
+  if (spec === "Player.NonActive") return p !== b.active;
+  if (spec === "CardOwner") return p === ctx.host.owner;
+  return false;
+}
+export function matchesAbility(
+  spec: string | undefined,
+  c: Card,
+  ability: Rule | undefined,
+  ctx: Context,
+  filter?: Filter,
+): boolean {
+  if (!spec) return true;
+  return spec.split(",").some((raw) => {
+    const part = raw.trim();
+    if (part.startsWith("SpellAbility")) {
+      const isMana =
+        !!ability &&
+        (ability.op === "Mana" || ability.op === "ManaReflected") &&
+        !ability.price.isLoyalty;
+      if (part.includes("!ManaAbility") && isMana) return false;
+      return true;
+    }
+    if (part.startsWith("Activated")) {
+      if (!ability || !ability.args.AB) return false;
+      const isMana =
+        (ability.op === "Mana" || ability.op === "ManaReflected") &&
+        !ability.price.isLoyalty;
+      if (part.includes("!ManaAbility") && isMana) return false;
+      if (
+        part.includes("Loyalty") &&
+        !(ability.price.isLoyalty || ability.args.Planeswalker)
+      )
+        return false;
+      if (part.includes("Equip") && !(ability.op === "Attach" && c.is("Equipment")))
+        return false;
+      return true;
+    }
+    if (part.startsWith("Spell")) {
+      if (ability) return false;
+      return filter ? matches(c, filter, ctx) : true;
+    }
+    return false;
+  });
+}
+export function cantBeActivated(
+  b: Board,
+  p: Seat,
+  c: Card,
+  ability: Rule,
+): boolean {
+  const check = (
+    host: Card,
+    r: Rule,
+    me: Seat,
+    remembered?: Card[],
+  ): boolean => {
+    if (r.kind !== "static" || r.op !== "CantBeActivated" || r.blocked)
+      return false;
+    if (r.level > host.level) return false;
+    const ctx: Context = { host, me, remembered };
+    if (!condition(b, ctx, r)) return false;
+    if (!matchesPlayer(p, r.args.Activator, ctx, b)) return false;
+    if (r.lists.AffectedZone && !r.lists.AffectedZone.includes(c.zone))
+      return false;
+    if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, ctx))
+      return false;
+    return matchesAbility(r.args.ValidSA, c, ability, ctx, r.filters.ValidSA);
+  };
+  for (const host of b.field)
+    for (const r of host.rules)
+      if (check(host, r, host.ctrl)) return true;
+  for (const e of b.effects ?? [])
+    if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+  return false;
 }
 // Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
 export function layers(b: Board) {

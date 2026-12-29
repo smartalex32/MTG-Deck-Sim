@@ -5,8 +5,18 @@ import {
   type ManaSource,
   type ManaOption,
 } from "../game/mana.ts";
-import type { Price, Rule, Script } from "./compile.ts";
-import { Card, Seat, amount, condition, matches, type Board } from "./model.ts";
+import { filter, bits, type Price, type Rule, type Script } from "./compile.ts";
+import {
+  Card,
+  Seat,
+  amount,
+  cantBeActivated,
+  condition,
+  matches,
+  matchesAbility,
+  matchesPlayer,
+  type Board,
+} from "./model.ts";
 
 export function colors(def: Script, p: Seat) {
   let mask = def.basicMana;
@@ -16,6 +26,31 @@ export function colors(def: Script, p: Seat) {
         mask |= unit === 64 ? p.deck.identity : unit === 128 ? 31 : unit;
   return mask;
 }
+function stackKeywords(b: Board, spell: Card): string[] {
+  const out: string[] = [];
+  const check = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
+    if (
+      r.kind !== "static" ||
+      r.op !== "Continuous" ||
+      r.args.AffectedZone !== "Stack" ||
+      !r.lists.AddKeyword ||
+      r.blocked ||
+      r.level > host.level
+    )
+      return;
+    const ctx = { host, me, remembered };
+    if (
+      condition(b, ctx, r) &&
+      (!r.filters.Affected || matches(spell, r.filters.Affected, ctx))
+    )
+      out.push(...r.lists.AddKeyword);
+  };
+  for (const host of b.field)
+    for (const r of host.rules) check(host, r, host.ctrl);
+  for (const e of b.effects ?? [])
+    check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  return out;
+}
 export function sources(
   b: Board,
   p: Seat,
@@ -24,10 +59,17 @@ export function sources(
   activation?: Card,
 ) {
   const out: ManaSource[] = [];
+  const granted = spell ? stackKeywords(b, spell) : [];
   for (const c of b.field) {
     if (c.ctrl !== p || c === exclude) continue;
-    const improvise = spell?.has("Improvise") && c.is("Artifact") && !c.tapped;
-    const convoke = spell?.has("Convoke") && c.creature && !c.tapped;
+    const improvise =
+      (spell?.has("Improvise") || granted.includes("Improvise")) &&
+      c.is("Artifact") &&
+      !c.tapped;
+    const convoke =
+      (spell?.has("Convoke") || granted.includes("Convoke")) &&
+      c.creature &&
+      !c.tapped;
     if (
       !c.ready &&
       !convoke &&
@@ -62,7 +104,8 @@ export function sources(
         (r.args.ActivationZone && r.args.ActivationZone !== "Battlefield") ||
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
-        !condition(b, ctx, r)
+        !condition(b, ctx, r) ||
+        cantBeActivated(b, p, c, r)
       )
         continue;
       if (
@@ -246,38 +289,123 @@ export function quote(
     (free ? 0 : price.mana.generic) +
     (extra?.mana.generic ?? 0) +
     (!ability && c.zone === "Command" ? 2 * c.casts : 0);
-  if (!ability && c.ignoreColors) {
-    generic += pips.length;
-    pips.length = 0;
+  let extraLife = 0;
+  const costMods: {
+    host: Card;
+    r: Rule;
+    me: Seat;
+    remembered?: Card[];
+  }[] = [];
+  const collectCostMod = (
+    host: Card,
+    r: Rule,
+    me: Seat,
+    remembered?: Card[],
+  ) => {
+    if (
+      r.kind !== "static" ||
+      (r.op !== "RaiseCost" && r.op !== "ReduceCost") ||
+      r.blocked ||
+      r.level > host.level
+    )
+      return;
+    if (host === c && r.args.EffectZone !== "All") return;
+    if (r.args.Type === "Spell" && ability) return;
+    if (r.args.Type === "Ability" && !ability) return;
+    const modCtx = { host, me, remembered };
+    if (!matchesPlayer(p, r.args.Activator, modCtx, b)) return;
+    if (r.lists.AffectedZone && !r.lists.AffectedZone.includes(c.zone)) return;
+    if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, modCtx)) return;
+    if (
+      r.args.ValidSpell &&
+      !matchesAbility(r.args.ValidSpell, c, ability, modCtx, r.filters.ValidSpell)
+    )
+      return;
+    if (condition(b, modCtx, r)) costMods.push({ host, r, me, remembered });
+  };
+  for (const host of b.field)
+    for (const r of host.rules) collectCostMod(host, r, host.ctrl);
+  for (const e of b.effects ?? [])
+    collectCostMod(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  if (!b.field.includes(c))
+    for (const r of c.rules) collectCostMod(c, r, p);
+  // Forge CostAdjustment: apply RaiseCost before ReduceCost.
+  for (const { host, r, me, remembered } of costMods) {
+    if (r.op !== "RaiseCost") continue;
+    const n = amount(b, { host, me, remembered }, r.nums.Amount, 1);
+    if (n <= 0) continue;
+    if (r.args.Cost) {
+      generic += r.price.mana.generic * n;
+      for (let i = 0; i < n; i++) pips.push(...r.price.mana.pips);
+      extraLife += r.price.life * n;
+    } else generic += n;
   }
-  if (!ability)
-    for (const f of c.def.affinity ?? [])
+  if (price.life + extraLife >= p.life) return;
+  if (!ability) {
+    const affinities = [...(c.def.affinity ?? [])];
+    for (const kw of stackKeywords(b, c))
+      if (kw.startsWith("Affinity:")) affinities.push(filter(kw.slice(9)));
+    for (const f of affinities)
       generic -= b.field.filter(
         (x) => x.ctrl === p && matches(x, f, ctx),
       ).length;
-  if (!ability)
-    for (const host of [...b.field, c]) {
-      if (host.ctrl !== p) continue;
-      for (const r of host.def.rules) {
-        if (
-          r.op !== "ReduceCost" ||
-          r.args.Type !== "Spell" ||
-          (host === c && r.args.EffectZone !== "All")
-        )
-          continue;
-        const ctx = { host, me: p };
-        if (condition(b, ctx, r) && matches(c, r.filters.ValidCard, ctx))
-          generic -= amount(b, ctx, r.nums.Amount, 1);
+  }
+  for (const { host, r, me, remembered } of costMods) {
+    if (r.op !== "ReduceCost") continue;
+    const modCtx = { host, me, remembered };
+    if (
+      r.args.OnlyFirstSpell === "True" &&
+      p.castThisTurn.some(
+        (x) => !r.filters.ValidCard || matches(x, r.filters.ValidCard, modCtx),
+      )
+    )
+      continue;
+    const n = amount(b, modCtx, r.nums.Amount, 1);
+    if (n <= 0) continue;
+    const minMana = amount(b, modCtx, r.nums.MinMana, 0);
+    if (r.args.Color) {
+      for (const token of r.args.Color.split(/\s+/)) {
+        if (/^\d+$/.test(token)) {
+          const cap = Math.max(0, generic + pips.length - minMana);
+          generic -= Math.min(Number(token) * n, cap);
+        } else {
+          const mask = bits[token] ?? 0;
+          let left = n;
+          for (let i = pips.length - 1; i >= 0 && left > 0; i--) {
+            if (pips[i].mask & mask && generic + pips.length > minMana) {
+              pips.splice(i, 1);
+              left--;
+            }
+          }
+          if (left > 0 && r.args.IgnoreGeneric !== "True") {
+            const cap = Math.max(0, generic + pips.length - minMana);
+            generic -= Math.min(left, cap);
+          }
+        }
       }
+    } else {
+      const cap = Math.max(0, generic + pips.length - minMana);
+      generic -= Math.min(n, cap);
     }
+  }
   if (ability?.nums.ReduceCost !== undefined)
     generic -= amount(b, ctx, ability.nums.ReduceCost);
+  if (!ability && c.ignoreColors) {
+    generic += pips.length;
+    pips.length = 0;
+  } else if (!ability && c.ignoreColorOnly) {
+    const colorless = pips.filter((pip) => pip.mask === 32);
+    generic += pips.length - colorless.length;
+    pips.length = 0;
+    pips.push(...colorless);
+  }
   generic = Math.max(0, generic);
+  const totalLife = price.life + extraLife;
   const available = manaCapacity(p.pool, pool) - generic - pips.length;
   const x = price.x && !free ? Math.floor(available / price.x) : 0;
   if (price.x && !free && x <= 0) return;
   const pay = payment(
-    { mana: p.pool, life: p.life - price.life },
+    { mana: p.pool, life: p.life - totalLife },
     { generic: generic + price.x * x, pips },
     pool,
   );
@@ -285,7 +413,7 @@ export function quote(
     return {
       pay,
       manaSpent: generic + price.x * x + pips.length,
-      price,
+      price: extraLife ? { ...price, life: totalLife } : price,
       x,
       victims,
       discard,
