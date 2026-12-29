@@ -653,6 +653,10 @@ function startTurn(state: GameState, seat: Seat, extra = false): void {
   else if (!extra && state.round !== undefined && fromFirst(state, seat) <= fromFirst(state, state.resumeAfter ?? state.active)) state.round++;
   if (!extra) delete state.resumeAfter;
   state.active = seat;
+  if (state.permits?.some((p) => p.untilNextTurn)) {
+    const active = activeSeats(state);
+    state.permits = state.permits.map((p) => p.untilNextTurn && active.includes(p.seat) ? { ...p, untilNextTurn: false, turn: state.turn } : p);
+  }
   for (const player of state.players) {
     player.landsPlayed = 0;
     delete player.lostLife;
@@ -1483,8 +1487,10 @@ const HANDLERS: Handlers = {
     if (!activeSeats(state).includes(who)) refuse("You can play a land on your own turn. Move it to the battlefield if an effect allows it now");
     const { defId } = card;
     const { [who]: owner } = state.players;
+    const from = card.zone;
     const moved = moveCard(state, card, "battlefield", { controller: who, face, tapped: entersTappedNow(faces[face], state, who) })!;
     owner.landsPlayed++;
+    if (from === "exile") raise(state, { kind: "playExile", seat: who, card: moved, amount: 1, times: 1 });
     state.resolved = { seat: who, kind: "land", cardId: moved.id, defId, face, text: "", targets: [], x: 0, done: 0 };
     say(ctx, `${actor(ctx, who)} plays ${faces[face].name}${owner.landsPlayed > 1 ? " (extra land)" : ""}`, { cardId: moved.id });
     if (arrive(state, moved)) state.resolved.applied = true;
@@ -1539,6 +1545,7 @@ const HANDLERS: Handlers = {
     if (flashback) onStack.note = "Flashback";
     state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: power == null ? action.x ?? 0 : Math.max(0, power), from, ...(action.kicked && { kicked: true }), ...(action.bargain && { bargained: true }) });
     raise(state, { kind: "cast", seat: who, card: onStack, amount: 1, times: 1 });
+    if (from === "exile") raise(state, { kind: "playExile", seat: who, card: onStack, amount: 1, times: 1 });
     const extras = [
       action.kicked ? " with kicker" : "",
       action.x !== undefined && (printed.manaCost.includes("{X}") || extra?.life === "x") ? ` with X = ${action.x}` : "",
@@ -2031,6 +2038,19 @@ const HANDLERS: Handlers = {
     stopSearching(state);
     if (open) Object.assign(state, { searching: seat, ...(other !== undefined && { searchOf: other }) });
     say(ctx, `${nameOf(state, seat)} ${open ? "searches" : "closes"} ${other === undefined ? "their" : `${nameOf(state, other)}'s`} library`);
+  },
+  extraLand(ctx) {
+    const { state, seat } = ctx;
+    state.handled = [...(state.handled ?? []), `extraLand:${seat}`];
+    say(ctx, `${nameOf(state, seat)} may play another land this turn`);
+  },
+  exileTop(ctx, { count, untilNextTurn }) {
+    const { state, seat } = ctx;
+    const ids = state.players[seat].library.slice(0, count).map((id) => moveCard(state, state.cards[id], "exile")!.id);
+    if (!ids.length) return;
+    const permits = ids.map((card) => ({ seat, card, ...(untilNextTurn ? { untilNextTurn } : { turn: state.turn }) }));
+    state.permits = [...(state.permits ?? []), ...permits];
+    say(ctx, `${nameOf(state, seat)} exiles ${listNames(state, ids)} and may play ${ids.length === 1 ? "it" : "them"} until ${untilNextTurn ? "the end of their next turn" : "end of turn"}`);
   },
   lookTop(ctx, { count }) {
     const { state, seat } = ctx;

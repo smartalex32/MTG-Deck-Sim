@@ -117,7 +117,7 @@ function stateShape(players: number): Record<string, Check> {
     count: opt(number), what: opt(any), times: number, unsure: opt(bool), optional: opt(bool), privateHand: opt(ids), used: opt(list(number, 10)),
   };
   const delayed: ShapeOf<Delayed> = { seat: orNull(seat), cards: list(has({ id: any, to: seat }), 10_000), discard: seats, name: any };
-  const permit: ShapeOf<Permit> = { seat, card: any, free: opt(bool), anyMana: opt(bool), turn: opt(number) };
+  const permit: ShapeOf<Permit> = { seat, card: any, free: opt(bool), anyMana: opt(bool), untilNextTurn: opt(bool), turn: opt(number) };
   const outcome = opt(orNull(has({ kind: oneOf("win", "draw"), seats, text: any })));
   const state: ShapeOf<GameState> = {
     schema: oneOf(1), id: any, preset, rules: has(rules), status: oneOf("mulligan", "playing", "finished"), revision: total, turn: total, active: seat, phase: oneOf(...PHASES),

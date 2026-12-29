@@ -474,6 +474,7 @@ const EVENTS: readonly [EventKind, RegExp][] = [
 ];
 
 function momentsOf(head: string, event: string): Moment[] {
+  if (event === "you play a card from exile" || event === "you cast a spell from exile or a land you control enters from exile") return ["playExile"];
   const moments: Moment[] = [];
   if (head === "at the beginning of") {
     const step = STEP_EVENTS.find(([, pattern]) => pattern.test(event));
@@ -890,6 +891,7 @@ export function watches(table: Table, card: TableCard, { moment, event }: Trigge
   let m: RegExpMatchArray | null;
   const counted = (phrase: string) => (phrase.startsWith("one or more") ? 1 : what.times);
   switch (moment) {
+    case "playExile": return what.seat === you ? 1 : 0;
     case "draws": {
       if (!(m = event.match(DRAWS))) return "unsure";
       if (!isWatched(table, you, m[1], what.seat)) return 0;

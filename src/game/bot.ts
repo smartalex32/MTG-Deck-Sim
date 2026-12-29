@@ -12,7 +12,7 @@ import { commanderReturnable, finishedSagas, losingSeats, mulliganBottom, thresh
 import { activeSeats, groupOf, livingOpponents, teammatesOf } from "./presets.ts";
 import { activeHolds, battlefield, cardAt, defOf, faceOf, isProtected, landRules, permitFor, permitted } from "./table.ts";
 import type { TableCard } from "./table.ts";
-import { creatureTypes, effectivePT, entersTappedNow, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, interferes, keywordsOf, matchesFilter, parseFilter, restrictions, settle, triggers } from "./text.ts";
+import { placedCounters, creatureTypes, effectivePT, entersTappedNow, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, interferes, keywordsOf, matchesFilter, parseFilter, restrictions, settle, triggers } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
 import type { Action, ApplyResult, AttackTarget, CardDef, CardId, GameState, GameView, ResolvedItem, Seat, TargetRef, Waiting } from "./types.ts";
 import { viewFor } from "./view.ts";
@@ -495,6 +495,9 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
       const cards = returnsFor(view, seat, effect, source);
       return cards.length || effect.all ? { worth: sum(cards.map((id) => costOf(view, id) * (effect.to === "battlefield" ? 1.3 : 0.5) + 1)), target: effect.all || !cards.length ? null : { kind: "card", id: cards[0] } } : null;
     }
+    case "extraLand": return { worth: 1, target: null };
+    case "exileTop": return { worth: Math.min(me.libraryCount, effect.n) * (effect.untilNextTurn ? 1.6 : 1), target: null };
+    case "explore": return effect.on === "target" ? one(effect.what!, "own", () => 1.5) : { worth: 1.5, target: null };
     case "experience": return { worth: effect.n, target: null };
     case "counters": case "pump": {
       const size = effect.kind === "pump" ? (effect.power + effect.toughness) * 0.3 : effect.name.startsWith("-") ? -effect.n * 2 : effect.n;
@@ -590,6 +593,29 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
   const me = view.players[seat];
   const hand = () => me.hand.map((id) => view.cards[id]);
   switch (effect.kind) {
+    case "explore": {
+      const target = effect.on === "target" ? aim(view, seat, effect, source)?.target : undefined;
+      const explorers = me.battlefield.map((id) => view.cards[id]).filter((card) => !card.phasedOut && isType(view, card, "creature")
+        && (effect.on === "self" ? card.id === source.cardId : effect.on === "target" ? target?.kind === "card" && target.id === card.id : matchesFilter(view, seat, card, effect.what!)));
+      const doubles = me.battlefield.filter((id) => !view.cards[id].phasedOut && infoOf(view, view.cards[id]).lines.includes("if a creature you control would explore, instead it explores, then it explores again.")).length;
+      // Each explorer finishes before the next sees the top card. Never
+      // inspect the hidden library or reuse a previous explorer's result.
+      return explorers.flatMap((card) => Array.from({ length: 2 ** Math.min(6, doubles) }, () => [
+        (): Action | null => me.libraryCount ? { type: "lookTop", count: 1 } : null,
+        (): Action | null => me.library?.length === 1 ? { type: "reveal", cards: [me.library[0]], to: "all" } : null,
+        (): Action | null => {
+          if (me.libraryCount && (me.library?.length !== 1 || isType(view, view.cards[me.library[0]], "land"))) return null;
+          return { type: "counters", card: card.id, name: "+1/+1", delta: placedCounters(view, card, "+1/+1", 1) };
+        },
+        (): Action | null => {
+          if (me.library?.length !== 1) return null;
+          const id = me.library[0];
+          const land = isType(view, view.cards[id], "land");
+          const keep = !land && findWorth(view, seat, view.cards[id]) >= 5;
+          return { type: "arrange", top: keep ? [id] : [], bottom: [], hand: land ? [id] : [], graveyard: land || keep ? [] : [id] };
+        },
+      ]).flat());
+    }
     case "discard": if (effect.who === "you") return [() => (me.hand.length ? { type: "move", cards: worstCards(view, hand(), effect.n), to: "graveyard" } : null)];
       break;
     case "search": {

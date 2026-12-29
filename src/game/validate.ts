@@ -110,6 +110,7 @@ const ACTIONS: Record<Action["type"], Fields> = {
   demand: { seat, kind: oneOf(["discard", "sacrifice", "punish"]), count: int(1, 1_000_000), what: optional(text(100)), times: optional(int(1, 1000)) },
   answerTrigger: { id, creatureType: optional(text(40)), targets: optional(manyTargets), modes: optional(list(int(0, 9), 10, true)), skip: optional(flag) },
   draw: { count: int(1, 1000), seat: optional(seat) }, mill: { count: int(1, 1000), seat: optional(seat) }, shuffle: {}, search: { open: flag, of: optional(seat) }, lookTop: { count: int(1, 1000) },
+  exileTop: { count: int(1, 100), untilNextTurn: flag }, extraLand: {},
   arrange: { top: cards, bottom: cards, graveyard: cards, hand: cards },
   life: { seat, delta, times: optional(int(1, 1000)) }, poison: { seat, delta }, playerCounter: { seat, name: label, delta }, commanderDamage: { seat, key: text(250), delta },
   mana: { color: oneOf(MANA_KINDS), delta: int(-1000, 1000) }, emptyMana: {},
