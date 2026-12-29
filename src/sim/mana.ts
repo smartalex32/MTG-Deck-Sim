@@ -245,14 +245,27 @@ export function quote(
     (c.zone === "Graveyard" ? c.def.flashback : undefined) ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??
     c.def.cost;
+  const baseLife =
+    price.life +
+    (price.lifeCMC ? c.def.mv : 0) +
+    (extra?.life ?? 0) +
+    (extra?.lifeCMC ? c.def.mv : 0);
+  const needEnergy = (price.energy ?? 0) + (extra?.energy ?? 0);
   if (
     (price.noCost && !free) ||
     extra?.invalid ||
     price.invalid ||
-    price.life >= p.life ||
+    baseLife >= p.life ||
+    needEnergy > p.energy ||
     (price.tap && !c.ready)
   )
     return;
+  const effReturnSelf = !!(price.returnSelf || extra?.returnSelf);
+  if (effReturnSelf && !b.field.includes(c)) return;
+  const effSacrifice = price.sacrifice ?? extra?.sacrifice;
+  const effDiscard = price.discard ?? extra?.discard;
+  const effExile = price.exile ?? extra?.exile;
+  const effReturnPerm = price.returnPerm ?? extra?.returnPerm;
   if (
     (price.isLoyalty || ability?.args.Planeswalker) &&
     ((c.counters.LOYALTY ?? 0) + price.loyalty < 0 ||
@@ -286,39 +299,52 @@ export function quote(
     }
     if (left > 0) return;
   }
-  const victims = price.sacrifice
+  const victims = effSacrifice
     ? b.field
         .filter(
           (x) =>
             x.ctrl === p &&
             (!price.sac || x !== c) &&
-            matches(x, price.sacrifice!.filter, { host: c, me: p }),
+            matches(x, effSacrifice.filter, { host: c, me: p }),
         )
         .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
-        .slice(0, price.sacrifice.count)
+        .slice(0, effSacrifice.count)
     : [];
-  if (price.sacrifice && victims.length !== price.sacrifice.count) return;
-  const exile = price.exile
-    ? (price.exile.hand ? p.Hand : p.Graveyard)
+  if (effSacrifice && victims.length !== effSacrifice.count) return;
+  const returned = effReturnPerm
+    ? b.field
         .filter(
-          (x) => matches(x, price.exile!.filter, ctx) && (!!ability || x !== c),
+          (x) =>
+            x.ctrl === p &&
+            (!price.sac && !effReturnSelf || x !== c) &&
+            !victims.includes(x) &&
+            matches(x, effReturnPerm.filter, ctx),
+        )
+        .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
+        .slice(0, effReturnPerm.count)
+    : [];
+  if (effReturnPerm && returned.length !== effReturnPerm.count) return;
+  const exile = effExile
+    ? (effExile.hand ? p.Hand : p.Graveyard)
+        .filter(
+          (x) => matches(x, effExile.filter, ctx) && (!!ability || x !== c),
         )
         .sort((a, b) => a.def.mv - b.def.mv)
-        .slice(0, price.exile.count)
+        .slice(0, effExile.count)
     : [];
-  if (price.exile && exile.length !== price.exile.count) return;
+  if (effExile && exile.length !== effExile.count) return;
   if (price.discardSelf && (!p.Hand.includes(c) || exile.includes(c))) return;
-  const discard = price.discard
+  const discard = effDiscard
     ? p.Hand.filter(
         (x) =>
           x !== c &&
           !exile.includes(x) &&
-          matches(x, price.discard!.filter, ctx),
+          matches(x, effDiscard.filter, ctx),
       )
         .sort((a, b) => b.def.mv - a.def.mv)
-        .slice(0, price.discard.count)
+        .slice(0, effDiscard.count)
     : [];
-  if (price.discard && discard.length !== price.discard.count) return;
+  if (effDiscard && discard.length !== effDiscard.count) return;
   let pool = sources(
     b,
     p,
@@ -328,7 +354,10 @@ export function quote(
   );
   // A Treasure cannot both pay a sacrifice cost and sacrifice itself for mana.
   for (const source of pool)
-    if (victims.some((c) => c.id === source.card)) {
+    if (
+      victims.some((v) => v.id === source.card) ||
+      returned.some((v) => v.id === source.card)
+    ) {
       const i = pool.indexOf(source);
       pool[i] = {
         ...source,
@@ -397,7 +426,7 @@ export function quote(
       extraLife += r.price.life * n;
     } else generic += n;
   }
-  if (price.life + extraLife >= p.life) return;
+  if (baseLife + extraLife >= p.life) return;
   if (!ability) {
     const affinities = [...(c.def.affinity ?? [])];
     for (const kw of stackKeywords(b, c))
@@ -457,10 +486,21 @@ export function quote(
     pips.push(...colorless);
   }
   generic = Math.max(0, generic);
-  const totalLife = price.life + extraLife;
+  const lifeX = !!(price.lifeX || extra?.lifeX);
+  let totalLife = baseLife + extraLife;
   const available = manaCapacity(p.pool, pool) - generic - pips.length;
-  const x = price.x && !free ? Math.floor(available / price.x) : 0;
-  if (price.x && !free && x <= 0) return;
+  let x = 0;
+  if (price.x && !free) {
+    x = Math.floor(available / price.x);
+    if (lifeX) x = Math.min(x, Math.max(0, p.life - totalLife - 1));
+    if (x <= 0) return;
+    if (lifeX) totalLife += x;
+  } else if (lifeX && !free) {
+    const safeLife = p.life - totalLife;
+    x = safeLife > 5 ? Math.min(4, safeLife - 4) : Math.min(3, safeLife - 1);
+    if (x <= 0) return;
+    totalLife += x;
+  }
   const pay = payment(
     { mana: p.pool, life: p.life - totalLife },
     { generic: generic + price.x * x, pips },
@@ -470,9 +510,20 @@ export function quote(
     return {
       pay,
       manaSpent: generic + price.x * x + pips.length,
-      price: extraLife ? { ...price, life: totalLife } : price,
+      price:
+        totalLife !== price.life ||
+        needEnergy !== (price.energy ?? 0) ||
+        effReturnSelf !== !!price.returnSelf
+          ? {
+              ...price,
+              life: totalLife,
+              energy: needEnergy || undefined,
+              returnSelf: effReturnSelf || undefined,
+            }
+          : price,
       x,
       victims,
+      returned,
       discard,
       helpers,
       exile,

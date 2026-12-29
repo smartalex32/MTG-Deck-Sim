@@ -25,6 +25,10 @@ export class Seat {
   observations = new Observations();
   hexproof = false;
   shroud = false;
+  protEverything = false;
+  protExpires?: Expiry;
+  poison = 0;
+  energy = 0;
   id: number;
   deck: Deck;
   shield = 0;
@@ -85,6 +89,11 @@ export class Card {
   commander = false;
   kicked = 0;
   evoked = false;
+  offspring = false;
+  warped = false;
+  warpTurn?: number;
+  echoPending = false;
+  discardedThisTurn = false;
   turnedUp = false;
   uncounterable = false;
   manifested = false;
@@ -129,6 +138,7 @@ export class Card {
     return this.damageToughness ? this.toughness : this.power;
   }
   protectsFrom(c: Card): boolean {
+    if (this.has("Protection from everything")) return true;
     if (
       this.def.protection?.some((f) =>
         matches(c, f, { host: this, me: this.ctrl }),
@@ -1092,8 +1102,15 @@ export function layers(b: Board) {
           "Haste",
           "Lifelink",
           "First Strike",
+          "Double Strike",
           "Trample",
           "Reach",
+          "Indestructible",
+          "Menace",
+          "Hexproof",
+          "Shadow",
+          "Decayed",
+          "Defender",
         ].includes(key)
       )
         c.keys = c.keys.concat(key);
@@ -1274,8 +1291,20 @@ export function layers(b: Board) {
     c.cantAttack ||= c.has("HIDDEN CARDNAME can't attack.");
     c.cantBlock ||= c.has("HIDDEN CARDNAME can't block.");
     const delta = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
-    c.power += delta;
-    c.toughness += delta;
+    c.power +=
+      delta +
+      (c.counters.P1P0 ?? 0) +
+      (c.counters.P1P2 ?? 0) +
+      2 * (c.counters.P2P2 ?? 0) -
+      (c.counters.M1M0 ?? 0) -
+      2 * (c.counters.M2M2 ?? 0);
+    c.toughness +=
+      delta +
+      (c.counters.P0P1 ?? 0) +
+      2 * (c.counters.P1P2 ?? 0) +
+      2 * (c.counters.P2P2 ?? 0) -
+      (c.counters.M0M1 ?? 0) -
+      2 * (c.counters.M2M2 ?? 0);
     for (const v of c.buffs) {
       c.power += v.power;
       c.toughness += v.toughness;

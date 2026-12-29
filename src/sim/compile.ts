@@ -50,11 +50,16 @@ export interface Price {
   exile?: { count: number; filter: Filter; hand: boolean };
   discard?: { count: number; filter: Filter };
   tapOthers?: { count: number; filter: Filter };
+  returnSelf?: boolean;
+  returnPerm?: { count: number; filter: Filter };
   counter?: { name: string; delta: number };
   crew?: number;
   isLoyalty: boolean;
   sacrifice?: { count: number; filter: Filter };
   life: number;
+  lifeX?: boolean;
+  lifeCMC?: boolean;
+  energy?: number;
   invalid: boolean;
   noCost: boolean;
 }
@@ -102,6 +107,15 @@ export interface Script {
   entwine?: Price;
   kicker?: Price;
   evoke?: Price;
+  offspring?: Price;
+  warp?: Price;
+  webSlinging?: Price;
+  madness?: Price;
+  mayhem?: Price;
+  echo?: Price;
+  cumulativeUpkeep?: Price;
+  altAdditional?: [Price, Price];
+  toxic?: number;
   partner?: string;
   hideaway?: number;
   cycle?: Rule;
@@ -140,7 +154,7 @@ for (const [family, names] of Object.entries({
     "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace: "CreateToken Moved RollDice BeginPhase Counter DamageDone Untap",
   enter: "PutCounter Tap Untap Animate Clone",
-  kw: "Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -153,6 +167,9 @@ for (const kw of [
   "Double Strike",
   "First Strike",
   "Choose a Background",
+  "Doctor's companion",
+  "Cumulative upkeep",
+  "Protection from everything",
   "Protection from white",
   "Protection from black",
   "Protection from red",
@@ -160,6 +177,21 @@ for (const kw of [
   "Protection from blue",
 ])
   supported.add("kw " + kw);
+export function normalizeCounter(name: string): string {
+  if (name === "Stun") return "STUN";
+  if (name === "Shield") return "SHIELD";
+  if (name === "Finality") return "FINALITY";
+  if (name === "Energy") return "ENERGY";
+  if (name === "Poison") return "POISON";
+  return name;
+}
+const supportedCounters = new Set(
+  words(
+    "P1P1 M1M1 P1P0 P0P1 P1P2 P2P2 M1M0 M0M1 M2M2 Experience LOYALTY LORE BURDEN CHARGE STUN SHIELD FINALITY ENERGY POISON AGE TIME OIL QUEST SPORE STORAGE DEPLETION VERSE KI BRICK BLOOD STUDY DIVINITY DOOM GOLD FEATHER PAGE SOUL WISH SLIME LUCK NET BLAZE HOPE BOUNTY FATE GEM ICE LEVEL OMEN PLOT PREY SILVER SLEEP SOOT SPARK STRIFE TASK TIDE TOWER TRAINING TREASURE VALOR VELOCITY VOID VOW VOYAGE WAGE WIND Flying Vigilance Deathtouch Haste Lifelink Trample Reach Indestructible Menace Hexproof Shadow Decayed Defender",
+  ),
+);
+supportedCounters.add("First Strike");
+supportedCounters.add("Double Strike");
 const knownFields = new Set(
   words(`
 CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult Natural ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
@@ -192,7 +224,7 @@ export function filter(s: string): Filter {
             not,
             op: counters[1],
             value: +counters[2],
-            counter: counters[3],
+            counter: normalizeCounter(counters[3]),
           };
         const m = key.match(/^(cmc|power|toughness)(GE|LE|EQ|GT|LT)(\d+)$/);
         return m ? { key: m[1], not, op: m[2], value: +m[3] } : { key, not };
@@ -293,14 +325,19 @@ export function compile(text: string): Script {
     let loyalty = 0,
       isLoyalty = false,
       discardSelf = false,
+      returnSelf = false,
       exile: Price["exile"],
       discard: Price["discard"],
       tapOthers: Price["tapOthers"],
+      returnPerm: Price["returnPerm"],
       counter: Price["counter"],
       sacrifice: Price["sacrifice"];
     let tap = false,
       sac = false,
       life = 0,
+      lifeX = false,
+      lifeCMC = false,
+      energy = 0,
       x = 0,
       invalid = false,
       mana = "";
@@ -308,22 +345,30 @@ export function compile(text: string): Script {
       s === "no cost"
         ? ""
         : s.replace(
-            /(Sac|Discard|tapXType|ExileFromGrave|ExileFromHand)<(\d+)\/([^/>]+)\/[^>]+>/g,
-            "$1<$2/$3>",
+            /(Sac|Discard|tapXType|ExileFromGrave|ExileFromHand|Return|PayLife)<([^/>]+)(?:\/([^/>]+))?(?:\/[^>]+)?>/g,
+            (_, op, a, b) => (b ? `${op}<${a}/${b}>` : `${op}<${a}>`),
           ),
     )) {
       if (w === "T") tap = true;
       else if (w === "X") x++;
       else if (/^Sac<1\/CARDNAME(?:\/[^>]*)?>$/.test(w)) sac = true;
-      else if (/^(Add|Sub)Counter<\d+\/LOYALTY>$/.test(w)) {
+      else if (/^Return<1\/(CARDNAME|NICKNAME)>$/.test(w)) returnSelf = true;
+      else if (/^Return<\d+\/[^>]+>$/.test(w)) {
+        const [count, type] = w.slice(7, -1).split("/");
+        returnPerm = {
+          count: +count,
+          filter: filter(type.replaceAll(";", ",")),
+        };
+      } else if (/^(Add|Sub)Counter<\d+\/LOYALTY>$/.test(w)) {
         isLoyalty = true;
         loyalty = (w.startsWith("Add") ? 1 : -1) * Number(w.match(/\d+/)![0]);
-      } else if (/^(Add|Sub)Counter<\d+\/\w+>$/.test(w)) {
-        const [n, name] = w.slice(11, -1).split("/");
+      } else if (/^(Add|Sub)Counter<\d+\/[^>]+>$/.test(w)) {
+        const [n, rawName] = w.slice(11, -1).split("/");
+        const name = normalizeCounter(rawName);
         counter = { name, delta: (w.startsWith("Add") ? 1 : -1) * Number(n) };
-        if (!["P1P1", "M1M1", "BURDEN", "CHARGE"].includes(name))
-          missing.add("counter " + name);
-      } else if (/^Sac<\d+\/[^>]+>$/.test(w)) {
+        if (!supportedCounters.has(name)) missing.add("counter " + rawName);
+      } else if (/^PayEnergy<\d+>$/.test(w)) energy += Number(w.slice(10, -1));
+      else if (/^Sac<\d+\/[^>]+>$/.test(w)) {
         const [count, type] = w.slice(4, -1).split("/");
         sacrifice = {
           count: +count,
@@ -358,6 +403,8 @@ export function compile(text: string): Script {
       } else if (/^[2WUBRG][WUBRGP]$/.test(w))
         mana += "{" + w[0] + "/" + w[1] + "}";
       else if (/^PayLife<\d+>$/.test(w)) life += Number(w.slice(8, -1));
+      else if (w === "PayLife<X>") lifeX = true;
+      else if (w === "PayLife<ConvertedManaCost>") lifeCMC = true;
       else if (/^(\d+|[WUBRGC]|[2WUBRG]\/([WUBRG]|P)(\/P)?)$/.test(w))
         mana += "{" + w + "}";
       else {
@@ -370,12 +417,17 @@ export function compile(text: string): Script {
       tap,
       sac,
       life,
+      lifeX: lifeX || undefined,
+      lifeCMC: lifeCMC || undefined,
+      energy: energy || undefined,
       x,
       invalid,
       noCost: s === "no cost",
       loyalty,
       discard,
       discardSelf,
+      returnSelf: returnSelf || undefined,
+      returnPerm,
       exile,
       tapOthers,
       isLoyalty,
@@ -552,7 +604,13 @@ export function compile(text: string): Script {
     if (body) block("count " + kind);
     return {
       kind: body ? kind : "variable",
-      arg: body ? (prefix === "Count" ? arg : prefix) : v,
+      arg: body
+        ? prefix === "Count"
+          ? kind === "CardCounters"
+            ? normalizeCounter(arg)
+            : arg
+          : prefix
+        : v,
       op,
       by: by ? amount(by, depth + 1) : undefined,
     };
@@ -675,9 +733,14 @@ export function compile(text: string): Script {
       !a.AddTrigger &&
       a.AddKeyword.split(/\s*(?:,| & )\s*/).every(
         (kw) =>
-          ["Cascade", "Convoke", "Improvise", "Lifelink", "Deathtouch"].includes(
-            kw,
-          ) || /^Affinity:[A-Za-z-]+$/.test(kw),
+          [
+            "Cascade",
+            "Convoke",
+            "Improvise",
+            "Lifelink",
+            "Deathtouch",
+            "Storm",
+          ].includes(kw) || /^Affinity:[A-Za-z-]+$/.test(kw),
       )
     )
       allow("AffectedZone");
@@ -741,20 +804,9 @@ export function compile(text: string): Script {
       if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
       if (
         a.WithCountersType &&
-        [
-          "Flying",
-          "Vigilance",
-          "Deathtouch",
-          "Haste",
-          "Lifelink",
-          "First Strike",
-          "Trample",
-          "Reach",
-          "FINALITY",
-          "P1P1",
-          "M1M1",
-        ].includes(a.WithCountersType)
+        supportedCounters.has(normalizeCounter(a.WithCountersType))
       ) {
+        a.WithCountersType = normalizeCounter(a.WithCountersType);
         allow("WithCountersType", "WithCountersAmount");
         if (a.WithCountersAmount)
           r.nums.WithCountersAmount = amount(a.WithCountersAmount);
@@ -776,19 +828,7 @@ export function compile(text: string): Script {
     if (
       op === "ChangeZone" &&
       a.WithCountersType &&
-      ![
-        "Flying",
-        "Vigilance",
-        "Deathtouch",
-        "Haste",
-        "Lifelink",
-        "First Strike",
-        "Trample",
-        "Reach",
-        "FINALITY",
-        "P1P1",
-        "M1M1",
-      ].includes(a.WithCountersType)
+      !supportedCounters.has(normalizeCounter(a.WithCountersType))
     )
       r.blocked = true;
     if (op === "Play") {
@@ -1463,21 +1503,11 @@ export function compile(text: string): Script {
       allow("TgtZone");
     if (
       op === "ChangeZone" &&
-      [
-        "Flying",
-        "Vigilance",
-        "Deathtouch",
-        "Haste",
-        "Lifelink",
-        "First Strike",
-        "Trample",
-        "Reach",
-        "FINALITY",
-        "P1P1",
-        "M1M1",
-      ].includes(a.WithCountersType) &&
+      a.WithCountersType &&
+      supportedCounters.has(normalizeCounter(a.WithCountersType)) &&
       a.Destination === "Battlefield"
     ) {
+      a.WithCountersType = normalizeCounter(a.WithCountersType);
       allow("WithCountersType", "WithCountersAmount");
       if (a.WithCountersAmount)
         r.nums.WithCountersAmount = amount(a.WithCountersAmount);
@@ -1915,19 +1945,11 @@ export function compile(text: string): Script {
     }
     if (a.TokenOwner && !["You", "TargetedController"].includes(a.TokenOwner))
       missing.add("owner " + a.TokenOwner);
-    if (
-      a.CounterType &&
-      ![
-        "P1P1",
-        "M1M1",
-        "Experience",
-        "LOYALTY",
-        "LORE",
-        "BURDEN",
-        "CHARGE",
-      ].includes(a.CounterType)
-    )
-      missing.add("counter " + a.CounterType);
+    if (a.CounterType) {
+      a.CounterType = normalizeCounter(a.CounterType);
+      if (!supportedCounters.has(a.CounterType))
+        missing.add("counter " + a.CounterType);
+    }
     for (const k of filterKeys) if (a[k]) r.filters[k] = filter(a[k]);
     for (const k of numKeys) {
       if (
@@ -1948,8 +1970,18 @@ export function compile(text: string): Script {
       if (a[k]) r.lists[k] = a[k].split(/\s*(?:,| & )\s*/);
     for (const id of r.lists.TokenScript ?? []) tokens.add(id);
     for (const key of ["KW", "AddKeyword", "RemoveKeyword", "AddKeywords", "PumpKeywords"])
-      for (const kw of r.lists[key] ?? [])
-        block("kw " + (kw.startsWith("Affinity:") ? "Affinity" : kw));
+      for (const kw of r.lists[key] ?? []) {
+        if (kw.startsWith("Affinity:")) block("kw Affinity");
+        else if (kw.startsWith("Ward:")) {
+          const wcost = price(kw.split(":")[1]);
+          if (wcost.invalid || wcost.x || wcost.sac || wcost.tap)
+            missing.add("kw " + kw);
+          else block("kw Ward");
+        } else if (kw.startsWith("Toxic:")) {
+          if (/^\d+$/.test(kw.slice(6))) block("kw Toxic");
+          else missing.add("kw " + kw);
+        } else block("kw " + kw);
+      }
     for (const group of Object.values(r.filters))
       for (const clause of group)
         for (const t of clause)
@@ -2374,6 +2406,15 @@ export function compile(text: string): Script {
     unearth: Rule | undefined,
     kicker: Price | undefined,
     evoke: Price | undefined,
+    offspring: Price | undefined,
+    warp: Price | undefined,
+    webSlinging: Price | undefined,
+    madness: Price | undefined,
+    mayhem: Price | undefined,
+    echo: Price | undefined,
+    cumulativeUpkeep: Price | undefined,
+    altAdditional: [Price, Price] | undefined,
+    toxic: number | undefined,
     partner: string | undefined;
   const rules: Rule[] = [],
     keywords: string[] = [];
@@ -2429,9 +2470,61 @@ export function compile(text: string): Script {
         else missing.add("hideaway count");
       } else if (kw === "Ward") {
         const ward = rule("fx", { DB: "Counter", Cost: arg });
-        if (!arg || value || ward.price.x || ward.price.sac || ward.price.tap)
+        if (!arg || ward.price.invalid || ward.price.x || ward.price.sac || ward.price.tap)
           missing.add("ward cost");
         else wards.push(ward);
+      } else if (kw === "Toxic") {
+        if (/^\d+$/.test(arg)) toxic = (toxic ?? 0) + +arg;
+        else missing.add("toxic amount");
+      } else if (kw === "Firebending") {
+        if (arg) {
+          const trig = rule("on", { Mode: "Attacks", ValidCard: "Card.Self" });
+          trig.run = rule("fx", {
+            DB: "Mana",
+            Produced: "R",
+            Amount: arg,
+          });
+          rules.push(trig);
+        } else missing.add("firebending amount");
+      } else if (kw === "Offspring") {
+        const k = price(arg);
+        if (!arg || k.invalid || value) missing.add("offspring cost");
+        else offspring = k;
+      } else if (kw === "Warp") {
+        const k = price(arg);
+        if (!arg || k.invalid || value) missing.add("warp cost");
+        else warp = k;
+      } else if (kw === "Web-slinging") {
+        const k = price(arg);
+        if (!arg || k.invalid || value) missing.add("web-slinging cost");
+        else
+          webSlinging = {
+            ...k,
+            returnPerm: { count: 1, filter: filter("Creature.tapped+YouCtrl") },
+          };
+      } else if (kw === "Madness") {
+        const k = price(arg);
+        if (!arg || k.invalid || value) missing.add("madness cost");
+        else madness = k;
+      } else if (kw === "Mayhem") {
+        const k = price(arg ?? data.ManaCost);
+        if (k.invalid || value) missing.add("mayhem cost");
+        else mayhem = k;
+      } else if (kw === "Echo") {
+        const k = price(arg ?? data.ManaCost);
+        if (k.invalid || value) missing.add("echo cost");
+        else echo = k;
+      } else if (kw === "Cumulative upkeep") {
+        const k = price(arg);
+        if (!arg || k.invalid || k.x || k.sac || k.tap || k.discard || k.sacrifice || k.exile || k.tapOthers || k.returnPerm || k.returnSelf)
+          missing.add("cumulative upkeep cost");
+        else cumulativeUpkeep = k;
+      } else if (kw === "AlternateAdditionalCost") {
+        const a1 = price(arg),
+          a2 = price(value);
+        if (!arg || !value || a1.invalid || a2.invalid || extra)
+          missing.add("alternate additional cost");
+        else altAdditional = [a1, a2];
       } else if (kw === "Kicker" || kw === "Multikicker") {
         const k = price(arg);
         if (
@@ -2718,6 +2811,15 @@ export function compile(text: string): Script {
     hideaway,
     kicker,
     evoke,
+    offspring,
+    warp,
+    webSlinging,
+    madness,
+    mayhem,
+    echo,
+    cumulativeUpkeep,
+    altAdditional,
+    toxic,
     partner,
     unearth,
     faceDown: morph

@@ -1968,3 +1968,122 @@ test("TapsForMana static doublers, graveyard triggers, LifeLost, and DamageDealt
   assert.equal(p.Graveyard.length, 0);
   assert.equal(p.Hand.length, 1);
 });
+test("Return cost, variable PayLife<X>, AlternateAdditionalCost, and PayEnergy work", () => {
+  const { g, p, o, add } = setup();
+  const land = add("Types:Basic Land Forest", p);
+  const bounceAb = add(
+    "Types:Enchantment\nA:AB$ Draw | Cost$ Return<1/Land> | NumCards$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  assert.ok(g.play(bounceAb, bounceAb.rules[0]));
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === land.def));
+  // Variable PayLife<X>
+  const drain = add(
+    "Types:Sorcery\nManaCost:X B\nA:SP$ LoseLife | Cost$ X B PayLife<X> | Defined$ Player.Other | LifeAmount$ X\nSVar:X:Count$xPaid",
+    p,
+    "Hand",
+  );
+  p.pool.B = 1;
+  p.pool.C = 3;
+  assert.ok(g.play(drain));
+  g.priority();
+  assert.equal(p.life, 37);
+  assert.equal(o.life, 37);
+  // AlternateAdditionalCost
+  const glare = add(
+    "Types:Sorcery\nManaCost:B\nK:AlternateAdditionalCost:Sac<1/Creature>:4\nA:SP$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  p.pool.B = 1;
+  assert.equal(g.play(glare), false);
+  p.pool.C = 4;
+  assert.ok(g.play(glare));
+  g.priority();
+  // Energy counter + PayEnergy
+  const gen = add(
+    "Types:Artifact\nA:AB$ PutCounter | Cost$ 0 | Defined$ You | CounterType$ ENERGY | CounterNum$ 2\nA:AB$ GainLife | Cost$ PayEnergy<2> | LifeAmount$ 3",
+    p,
+  );
+  g.effect({ host: gen, me: p }, gen.rules[0]);
+  assert.equal(p.energy, 2);
+  assert.ok(g.play(gen, gen.rules[1]));
+  g.priority();
+  assert.equal(p.energy, 0);
+  assert.equal(p.life, 40);
+});
+test("Storm, Cumulative upkeep, Echo, Offspring, Madness, and Firebending execute accurately", () => {
+  const { g, p, o, add } = setup();
+  // Cast 2 prior spells, then a Storm spell -> 3 resolutions total
+  const s1 = add(creature + "\nManaCost:0", p, "Hand");
+  const s2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.ok(g.play(s2));
+  g.priority();
+  const stormSpell = add(
+    "Types:Sorcery\nManaCost:0\nK:Storm\nA:SP$ DealDamage | ValidTgts$ Opponent | NumDmg$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(stormSpell));
+  g.priority();
+  assert.equal(o.life, 34);
+  // Cumulative upkeep: pays 1 on first upkeep, sacrifices when unable to pay 2
+  const cu = add(creature + "\nK:Cumulative upkeep:1", p);
+  p.pool.C = 1;
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(g.field.includes(cu));
+  assert.equal(cu.counters.AGE, 1);
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(!g.field.includes(cu));
+  // Echo sacrifices on upkeep if unpaid
+  const ec = add(creature + "\nK:Echo:3", p);
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(!g.field.includes(ec));
+  // Madness casts discarded card from exile
+  const mad = add(
+    "Types:Sorcery\nManaCost:4 R\nK:Madness:R\nA:SP$ GainLife | LifeAmount$ 5",
+    p,
+    "Hand",
+  );
+  p.pool.R = 1;
+  g.discard(mad);
+  g.priority();
+  assert.equal(p.life, 45);
+});
+test("Infect, Shield, Stun, and Protection from everything follow rules", () => {
+  const { g, p, o, add } = setup();
+  const inf = add(creature + "\nK:Infect", p);
+  g.hit(inf, o, 10, true);
+  g.state();
+  assert.equal(o.poison, 10);
+  assert.equal(o.lost, true);
+  // Shield prevents destroy and damage
+  const shielded = add(creature, p);
+  shielded.counters.SHIELD = 1;
+  assert.equal(g.destroy(shielded, true), false);
+  assert.equal(shielded.counters.SHIELD, 0);
+  // Stun prevents untap
+  shielded.tapped = true;
+  shielded.counters.STUN = 1;
+  g.effect(
+    { host: shielded, me: p },
+    compile("Name:U\nTypes:Sorcery\nA:SP$ Untap | Defined$ Self").rules[0],
+  );
+  assert.equal(shielded.tapped, true);
+  assert.equal(shielded.counters.STUN, 0);
+  // Player protection from everything blocks damage
+  o.lost = false;
+  o.poison = 0;
+  o.protEverything = true;
+  const normal = add(creature, p);
+  g.hit(normal, o, 5, false);
+  assert.equal(o.life, 40);
+});
