@@ -7,6 +7,8 @@ import { amount, condition, matches } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
   chooseDefender,
+  exploreDiscard,
+  declineDraw,
   vote,
   afterAttack,
   cycleAtEnd,
@@ -60,6 +62,10 @@ export function play(
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
   g.modeScore = (r, ctx) => modeValue(g, r, ctx);
   g.respond = (item, priority) => response(g, item, priority);
+  if (decks.length > 2) {
+    g.exploreDiscard = (p, top) => exploreDiscard(g, p, top);
+    g.declineOptionalDraw = (ctx, r) => declineDraw(g, ctx, r);
+  }
   g.attackDestination = (p) => chooseDefender(g, p);
   g.vote = (p, options, r, first) => vote(g, p, options, r, first);
   const first = g.active.id;

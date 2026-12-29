@@ -55,6 +55,8 @@ export class Game {
   delayed: Item[] = [];
   effects: Continuous[] = [];
   damageBatch?: Map<Card | Seat, Map<Card, number>>;
+  exploreDiscard?: (p: Seat, top: Card) => boolean;
+  declineOptionalDraw?: (ctx: Context, r: Rule) => boolean;
   attackDestination?: (p: Seat) => Seat | undefined;
   modeScore?: (r: Rule, ctx: Context) => number;
   expiry(ctx: Context, duration?: string): Expiry {
@@ -1141,6 +1143,11 @@ export class Game {
   aim(item: Item, entwine = false): boolean {
     const r = item.rule;
     if (!r) return true;
+    if (
+      item.trigger?.args.OptionalDecider === "You" &&
+      this.declineOptionalDraw?.(item, r)
+    )
+      return false;
     if (r.op === "Charm") {
       const options: { rule: Rule; ctx: Context }[] = [];
       for (const choice of r.choices) {
@@ -2182,9 +2189,11 @@ export class Game {
             c.counters.P1P1 = (c.counters.P1P1 ?? 0) + 1;
             if (
               top &&
-              (top.def.mv >
-                this.field.filter((x) => x.ctrl === p && x.is("Land")).length ||
-                p.Hand.length >= 5)
+              (this.exploreDiscard
+                ? this.exploreDiscard(p, top)
+                : top.def.mv >
+                    this.field.filter((x) => x.ctrl === p && x.is("Land")).length ||
+                  p.Hand.length >= 5)
             )
               this.move(top, "Graveyard");
           }
