@@ -517,3 +517,16 @@ test("survivors see departures leave play without a death or an ability for the 
   g.priority();
   assert.deepEqual([a.life, b.life, c.life], [42, 0, 41]);
 });
+
+test("Forge's Player.Opponent damage alias never hits its caster in duels or pods", () => {
+  const damageOpponents = effect(
+    "DamageAll | ValidPlayers$ Player.Opponent | NumDmg$ 1",
+  );
+  for (const seats of [2, 4]) {
+    const g = new Game(Array(seats).fill(deck), new Map(), 1);
+    const me = g.active;
+    g.effect({ me, host: g.card(bear, me, "Stack") }, damageOpponents);
+    assert.equal(me.life, 40);
+    for (const opponent of g.opponents(me)) assert.equal(opponent.life, 39);
+  }
+});
