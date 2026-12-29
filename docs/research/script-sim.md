@@ -1,6 +1,6 @@
 # Do Forge scripts improve matchup estimates?
 
-This is a local, headless experiment. It has no imports from the playable table into the simulator apart from the pure mana utilities and types. Nothing in the app imports the experiment. No Java process, script bundle, card data, network request or server is needed at game time.
+The experiments below used a local, headless runner. The later [decision for Commander duels](../decisions/0005-commander-matchups.md) supersedes their provisional recommendations and packaging estimates. Matchups now runs the same interpreter in workers with an optional [static script pack](../../README.md#commander-matchup-scripts). The command-line tests still use local scripts and need no Java process or server.
 
 ## Run it
 

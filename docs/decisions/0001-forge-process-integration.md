@@ -1,6 +1,6 @@
 # ADR 0001: Keep Forge as a Replaceable External Simulation Process
 
-Status: accepted, with the limits below.
+Status: accepted for the local Java runner. [Browser Forge](../adr/0003-browser-forge.md) and [the Commander script simulator](0005-commander-matchups.md) have separate distribution and execution decisions.
 
 ## Context
 
