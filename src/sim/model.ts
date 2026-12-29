@@ -287,20 +287,52 @@ export function matches(
 ): boolean {
   if (!f) return true;
   const { me, host } = ctx;
-  return f.some((group) =>
-    group.every(({ key, not, op, value, counter, threshold }) => {
-      if (c instanceof Seat)
-        return (
-          !not &&
-          (key === "Player" ||
+  groups: for (const group of f) {
+    for (const part of group) {
+      const { key, not } = part;
+      if (c instanceof Seat) {
+        if (
+          not ||
+          !(
+            key === "Player" ||
             key === "Any" ||
             ((key === "Opponent" || key === "Other") && c !== me) ||
             (key === "DefendingPlayer" &&
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
             (key === "ChosenPlayer" && c === host.chosenPlayer) ||
             (key === "ActivePlayer" && c.active) ||
-            (key === "You" && c === me))
-        );
+            (key === "You" && c === me)
+          )
+        )
+          continue groups;
+        continue;
+      }
+      // Type, controller and self clauses dominate continuous effects.
+      // Avoid the general property dispatch for every permanent in each layer.
+      if (
+        key === "Creature" ||
+        key === "Land" ||
+        key === "Artifact" ||
+        key === "Enchantment"
+      ) {
+        if (c.is(key) === not) continue groups;
+        continue;
+      }
+      if (key === "Card") {
+        if (not) continue groups;
+        continue;
+      }
+      if (key === "Self" || key === "YouCtrl" || key === "OppCtrl") {
+        if (
+          (key === "Self"
+            ? c === host
+            : key === "YouCtrl"
+              ? c.ctrl === me
+              : c.ctrl !== me) === not
+        )
+          continue groups;
+        continue;
+      }
       let ok: boolean;
       switch (key) {
         case "DefendingPlayerCtrl":
@@ -407,9 +439,7 @@ export function matches(
         case "withDevoid":
           ok = c.has("Devoid");
           break;
-        case "Card":
-          ok = true;
-          break;
+
         case "inZoneBattlefield":
           ok = c.zone === "Battlefield";
           break;
@@ -432,10 +462,8 @@ export function matches(
           ok = !c.is("Instant") && !c.is("Sorcery");
           break;
         case "YourTeamCtrl":
-        case "YouCtrl":
           ok = c.ctrl === me;
           break;
-        case "OppCtrl":
         case "YouDontCtrl":
           ok = c.ctrl !== me;
           break;
@@ -446,9 +474,7 @@ export function matches(
         case "YouDontOwn":
           ok = c.owner !== me;
           break;
-        case "Self":
-          ok = c === host;
-          break;
+
         case "Other":
         case "StrictlyOther":
           ok = c !== host;
@@ -495,11 +521,12 @@ export function matches(
           ok = c.has("Flying");
           break;
         case "counters":
-          ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
+          ok = compare(c.counters[part.counter!] ?? 0, [part.op!, part.value!]);
           break;
         case "power":
         case "toughness":
-        case "cmc":
+        case "cmc": {
+          const { op, value, threshold } = part;
           ok =
             !!op &&
             compare(key === "cmc" ? c.def.mv : c[key], [
@@ -513,6 +540,7 @@ export function matches(
                     : (ctx.x ?? host.x),
             ]);
           break;
+        }
         case "White":
         case "Blue":
         case "Black":
@@ -532,9 +560,11 @@ export function matches(
         default:
           ok = c.is(key);
       }
-      return ok !== not;
-    }),
-  );
+      if (ok === not) continue groups;
+    }
+    return true;
+  }
+  return false;
 }
 export function amount(
   b: Board,
@@ -839,7 +869,13 @@ export function condition(b: Board, ctx: Context, r: Rule) {
 export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
   const effects: Continuous[] = [];
+  const buffed: Card[] = [],
+    setters: Card[] = [],
+    attachments: Card[] = [];
   for (const c of b.field) {
+    if (c.buffs.length) buffed.push(c);
+    if (c.setBy) setters.push(c);
+    if (c.attached) attachments.push(c);
     c.goadSource = undefined;
     c.staticGoaders?.clear();
     c.ctrl = c.control?.at(-1) ?? c.base;
@@ -849,14 +885,14 @@ export function layers(b: Board) {
     c.equipped = false;
     c.enchanted = false;
     c.modified = false;
-    c.blockedBy.length = 0;
+    if (c.blockedBy.length) c.blockedBy.length = 0;
     c.rules = c.def.rules;
     for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
-    for (const [key, n] of Object.entries(c.counters))
+    for (const key in c.counters)
       if (
-        n > 0 &&
+        c.counters[key] > 0 &&
         [
           "Flying",
           "Vigilance",
@@ -903,7 +939,7 @@ export function layers(b: Board) {
           !r.blocked
         )
           effects.push({ host, r });
-  for (const c of b.field) {
+  for (const c of attachments) {
     if (c.attached && c.is("Aura")) c.attached.enchanted = true;
     if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
       c.attached.modified = true;
@@ -941,9 +977,25 @@ export function layers(b: Board) {
           if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
           if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
         }
-      for (const c of b.field) {
-        if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
-        const local = { ...ctx, affected: c };
+      // A self or attachment restriction has at most one candidate. This
+      // matters when many copies of the same effect share a battlefield.
+      const clause = f.Affected?.length === 1 ? f.Affected[0] : undefined;
+      const single =
+        !f.Affected || clause?.some((k) => !k.not && k.key === "Self")
+          ? host
+          : clause?.some(
+                (k) =>
+                  !k.not &&
+                  (k.key === "EquippedBy" ||
+                    k.key === "AttachedBy" ||
+                    k.key === "EnchantedBy"),
+              )
+            ? (host.attached ?? null)
+            : undefined;
+      if (single === null || (single && !b.field.includes(single))) continue;
+      for (const c of single ? [single] : b.field) {
+        if (!matches(c, f.Affected, ctx)) continue;
+
         if (layer === 0) c.ctrl = ctx.me;
         if (layer === 1)
           c.types = [
@@ -964,34 +1016,36 @@ export function layers(b: Board) {
             ...(l.AddKeyword ?? []),
           ];
         if (layer === 3) {
+          const local = { ...ctx, affected: c };
           c.power = amount(b, local, n.SetPower, c.power);
           c.toughness = amount(b, local, n.SetToughness, c.toughness);
         }
         if (layer === 4) {
+          const local = { ...ctx, affected: c };
           c.power += amount(b, local, n.AddPower);
           c.toughness += amount(b, local, n.AddToughness);
         }
       }
     }
     if (layer === 3)
-      for (const c of b.field)
+      for (const c of setters)
         if (c.setBy) {
           const ctx = { host: c, me: c.ctrl };
           c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
           c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
         }
     if (layer === 1)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const buff of c.buffs)
           if (buff.types) c.types = c.types.concat(buff.types);
     if (layer === 3)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const buff of c.buffs) {
           c.power = buff.setPower ?? c.power;
           c.toughness = buff.setToughness ?? c.toughness;
         }
     if (layer === 2)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const v of c.buffs)
           if (v.keys.length) c.keys = c.keys.concat(v.keys);
   }

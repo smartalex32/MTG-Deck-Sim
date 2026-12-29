@@ -143,19 +143,23 @@ export class Game {
   // A new rules object still represents the same physical card. The only
   // objects outside this initial manifest must be tokens or spell copies.
   enableChecks() {
-    const original = new Map<number, { def: Script; owner: Seat }>();
+    // Physical ids are dense within a game. Stamp entries by check number
+    // instead of allocating a new set for all 400 cards at every boundary.
+    const original: ({ owner: Seat; def: Script } | undefined)[] = [];
+    const seen: number[] = [];
+    let generation = 0;
     for (const p of this.players)
       for (const c of [...p.Library, ...p.Command])
-        original.set(c.physical, { def: c.def, owner: p });
+        original[c.physical] = { owner: p, def: c.def };
     this.check = () => {
-      const seen = new Set<number>();
+      generation++;
       const check = (c: Card, zone: Zone, owner?: Seat) => {
         if (c.zone !== zone || (owner && owner !== c.owner))
           throw Error("wrong zone " + c.id + " " + zone);
-        if (seen.has(c.physical))
+        if (seen[c.physical] === generation)
           throw Error("duplicate physical card " + c.physical);
-        seen.add(c.physical);
-        const initial = original.get(c.physical);
+        seen[c.physical] = generation;
+        const initial = original[c.physical];
         if (c.token) {
           if (initial) throw Error("physical card became token");
         } else if (
@@ -179,11 +183,19 @@ export class Game {
       }
       for (const c of this.field) check(c, "Battlefield");
       for (const item of this.stack) if (item.spell) check(item.host, "Stack");
-      for (const [id, { owner }] of original)
-        if (seen.has(id) === (this.players.length > 2 && owner.lost))
+      for (let id = 1; id < original.length; id++) {
+        const card = original[id];
+        if (
+          card &&
+          (seen[id] === generation) ===
+            (this.players.length > 2 && card.owner.lost)
+        )
           throw Error(
-            (seen.has(id) ? "retained" : "lost") + " physical card " + id,
+            (seen[id] === generation ? "retained" : "lost") +
+              " physical card " +
+              id,
           );
+      }
       if (
         this.players.length > 2 &&
         (this.field.some((c) => c.owner.lost || c.ctrl.lost) ||
@@ -218,7 +230,7 @@ export class Game {
     _r: Rule,
     _ctx: Context,
   ): Card | Seat | undefined => options[0];
-  respond?: (item: Item) => boolean;
+  respond?: (item: Item, priority?: Seat) => boolean;
   vote?: (
     voter: Seat,
     options: (Card | Seat | Rule)[],
@@ -249,13 +261,14 @@ export class Game {
   budget(n = 1) {
     this.work +=
       n * (this.field.length + this.pending.length + this.stack.length);
-    if (this.work > 8_000_000) throw new Limit("work");
+    if (this.work > 4_000_000 * this.players.length) throw new Limit("work");
     if (
       this.field.length > 2048 ||
       this.stack.length + this.pending.length > 4096
     )
       throw new Limit("objects");
-    if ((this.actions += n) > 12000) throw new Limit("actions");
+    if ((this.actions += n) > 6000 * this.players.length)
+      throw new Limit("actions");
   }
   random(n: number) {
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
@@ -329,7 +342,8 @@ export class Game {
     }
   }
   hit(source: Card, target: Seat | Card, n: number, combat = false) {
-    if (target instanceof Seat && target.lost) return;
+    if (this.players.length > 2 && target instanceof Seat && target.lost)
+      return;
     if (!Number.isFinite(n)) throw new Limit("invalid amount");
     if (n <= 0 || (target instanceof Card && target.protectsFrom(source)))
       return;
@@ -1555,10 +1569,12 @@ export class Game {
     if (victims.length) this.sacrifice(victims);
   }
   priority() {
+    let priority = this.stack.at(-1)?.me ?? this.active;
     for (;;) {
       this.state();
       this.check?.();
       if (this.players.filter((p) => !p.lost).length < 2) return;
+      if (!this.pending.length && !this.stack.length) return;
       const pending = this.pending.splice(0);
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[(this.active.id + i) % this.players.length];
@@ -1568,7 +1584,12 @@ export class Game {
       }
       if (this.pending.length) continue;
       if (!this.stack.length) return;
-      if (this.respond?.(this.stack.at(-1)!)) continue;
+      if (pending.length) priority = this.active;
+      if (this.respond?.(this.stack.at(-1)!, priority)) {
+        priority = this.stack.at(-1)?.me ?? this.active;
+        continue;
+      }
+      priority = this.active;
       const item = this.stack.pop()!,
         { host, rule, spell, target } = item;
       if (item.ward) {
@@ -2094,11 +2115,27 @@ export class Game {
       case "SetState":
         for (const c of chosen) {
           if (a.Mode === "TurnFaceUp") this.turnUp(c, true);
-          else if (a.Mode === "Transform" && this.field.includes(c)) {
+          else if (
+            a.Mode === "Flip" &&
+            c.def.mode === "Flip" &&
+            c.def.transform &&
+            this.field.includes(c)
+          ) {
+            c.front = c.def;
+            c.def = c.def.transform;
+            layers(this);
+          } else if (
+            a.Mode === "Transform" &&
+            c.def.mode !== "Flip" &&
+            this.field.includes(c)
+          ) {
             if (c.def.transform) {
               c.front = c.def;
               c.def = c.def.transform;
-            } else if (c.front?.transform === c.def) {
+            } else if (
+              c.front?.mode !== "Flip" &&
+              c.front?.transform === c.def
+            ) {
               c.def = c.front;
               c.front = undefined;
             } else continue;
@@ -2305,6 +2342,7 @@ export class Game {
       case "Destroy": {
         const dying = chosen.filter(
           (c) =>
+            (!players.length || !f.ValidTgts || players.includes(c.ctrl)) &&
             this.field.includes(c) &&
             (a.NoRegen === "True" ? !c.has("Indestructible") : this.destroy(c)),
         );
@@ -2614,8 +2652,13 @@ export class Game {
                         ? this.players.flatMap((p) => p.Graveyard)
                         : searcher.Graveyard
                       : this.field;
-            list = source.filter((c) =>
-              matches(c, f.ChangeType ?? f.ValidCards ?? f.Valid, ctx),
+            list = source.filter(
+              (c) =>
+                (source !== this.field ||
+                  !f.ValidTgts ||
+                  !players.length ||
+                  c.ctrl === searcher) &&
+                matches(c, f.ChangeType ?? f.ValidCards ?? f.Valid, ctx),
             );
             if (a.Origin === "Exile")
               list = searcher.Exile.filter((c) =>

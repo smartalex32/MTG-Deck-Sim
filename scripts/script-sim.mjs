@@ -84,6 +84,7 @@ else if (mode === "play") {
   const totals = {},
     counts = new Map();
   let elapsed = 0,
+    worst = 0,
     played = 0;
   for (const row of pairs) {
     const pod = row.length === 5;
@@ -102,7 +103,9 @@ else if (mode === "play") {
           false,
           cardUse,
         );
-        elapsed += performance.now() - start;
+        const duration = performance.now() - start;
+        elapsed += duration;
+        worst = Math.max(worst, duration);
         totals[record.status] = (totals[record.status] ?? 0) + 1;
         for (const [c, n] of misses) counts.set(c, (counts.get(c) ?? 0) + n);
         if (record.status !== "completed")
@@ -154,6 +157,6 @@ else if (mode === "play") {
     );
   }
   console.error(
-    JSON.stringify({ played, totals, msPerGame: elapsed / played }),
+    JSON.stringify({ played, totals, msPerGame: elapsed / played, worst }),
   );
 } else throw Error("Expected coverage or play");

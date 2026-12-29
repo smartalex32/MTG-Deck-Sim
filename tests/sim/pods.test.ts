@@ -4,7 +4,15 @@ import { compile } from "../../src/sim/compile.ts";
 import { Game } from "../../src/sim/game.ts";
 import { summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
-import { mulligan } from "../../src/sim/ai.ts";
+import { declare, damage, endCombat } from "../../src/sim/combat.ts";
+import {
+  mulligan,
+  block,
+  chooseDefender,
+  target,
+  vote,
+  attack,
+} from "../../src/sim/ai.ts";
 
 const land = compile("Name:Field\nTypes:Basic Land Plains\nManaCost:no cost");
 const bear = compile("Name:Bear\nTypes:Creature Bear\nPT:2/2\nManaCost:1 G");
@@ -147,8 +155,6 @@ test("APNAP places triggers in turn order and resolves in reverse, skipping an e
   assert.deepEqual(order, [1, 0, 2]);
 });
 
-import { declare, damage, endCombat } from "../../src/sim/combat.ts";
-import { block } from "../../src/sim/ai.ts";
 test("split attacks use their own defending player, attack triggers, blockers and Myriad copies", () => {
   const { g, a, b, c, d, add } = pod();
   const one = add(
@@ -256,7 +262,6 @@ test("a lethal hit cannot give the departed defender a new token", () => {
   assert.equal(g.field.length, 1);
 });
 
-import { chooseDefender, target, vote, attack } from "../../src/sim/ai.ts";
 test("threat selection sees the board, the crown, lethal burn and competing planeswalkers", () => {
   const { g, a, b, c, d, add } = pod();
   g.monarch = c;
@@ -332,4 +337,61 @@ test("non-targeted player choices, tied votes and named voting hints resolve in 
     ),
   );
   assert.equal(b.Exile[0].physical, victim.physical);
+});
+
+test("player-targeted sweepers spare other boards and every searcher uses their own library", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(a);
+  add(b);
+  add(c);
+  add(d);
+  g.effect(
+    { host, me: a, target: c },
+    effect("DestroyAll | ValidTgts$ Player.Opponent | ValidCards$ Creature"),
+  );
+  assert.deepEqual(
+    g.field.map((x) => x.ctrl.id),
+    [0, 1, 3],
+  );
+  for (const p of g.players) p.Library.push(g.card(land, p, "Library"));
+  g.effect(
+    { host, me: a },
+    effect(
+      "ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Land | Defined$ Player",
+    ),
+  );
+  for (const p of g.players) {
+    assert.equal(p.Hand.length, 1);
+    assert.equal(p.Hand[0].owner, p);
+  }
+});
+
+test("flip is one-way and copying a spell cannot recursively retarget the copy effect", () => {
+  const { g, a, add } = pod();
+  const host = add(
+    a,
+    compile(
+      "Name:Front\nTypes:Creature\nPT:2/2\nAlternateMode:Flip\nALTERNATE\nName:Back\nTypes:Enchantment",
+    ),
+  );
+  const ctx = { host, me: a };
+  const flip = effect("SetState | Mode$ Flip | Defined$ Self");
+  g.effect(ctx, flip);
+  g.effect(ctx, flip);
+  assert.equal(host.def.name, "Back");
+  assert.ok(!host.creature);
+  const copy = g.card(
+    compile(
+      "Name:Copy\nTypes:Instant\nManaCost:0\nA:SP$ CopySpellAbility | ValidTgts$ Spell",
+    ),
+    a,
+    "Stack",
+  );
+  const draw = g.card(
+    compile("Name:Draw\nTypes:Instant\nManaCost:0\nA:SP$ Draw"),
+    a,
+    "Stack",
+  );
+  assert.equal(target(g, [copy, draw], copy.rules[0], ctx), draw);
+  assert.equal(target(g, [copy], copy.rules[0], ctx), undefined);
 });

@@ -59,7 +59,7 @@ export function play(
   g.trace = trace;
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
   g.modeScore = (r, ctx) => modeValue(g, r, ctx);
-  g.respond = (item) => response(g, item);
+  g.respond = (item, priority) => response(g, item, priority);
   g.vote = (p, options, r, first) => vote(g, p, options, r, first);
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
@@ -67,7 +67,18 @@ export function play(
     g.phase = phase;
     for (const p of g.players) p.pool = emptyPool();
     g.emit("Phase", { player: g.active, phase });
-    g.priority();
+    // Mana empties here, but beginning combat, second main and the end
+    // step otherwise only queue triggers in this interpreter. No second
+    // layer pass is necessary if nothing happened since the last priority.
+    if (
+      decks.length === 2 ||
+      g.pending.length ||
+      g.stack.length ||
+      phase === "Upkeep" ||
+      phase === "Draw" ||
+      phase === "Main1"
+    )
+      g.priority();
   };
   let status = "completed";
   try {
@@ -203,7 +214,10 @@ export function play(
       if (living().length < 2) break;
       phase("End of Turn");
       if (g.monarch === p) g.draw(p);
-      for (const other of g.opponents(p)) cycleAtEnd(g, other);
+      for (const other of decks.length > 2
+        ? g.order().filter((o) => o !== p)
+        : g.opponents(p))
+        cycleAtEnd(g, other);
       g.die(g.field.filter((c) => c.expires === "Sacrifice"));
       g.die(
         g.field.filter((c) => c.expires === "Exile"),
@@ -222,7 +236,7 @@ export function play(
           g.discard(worst);
         }
       }
-      if (!p.lost) {
+      if (!p.lost || decks.length === 2) {
         p.observations.end(g, p, played);
         p.stats.hand.push(p.Hand.length);
       }

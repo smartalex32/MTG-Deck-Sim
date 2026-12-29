@@ -151,7 +151,8 @@ export function declare(
   const declared = g.field.filter((c) => c.attacking);
   g.active.attackersDeclared += declared.length;
   if (!declared.length) {
-    g.priority();
+    if (g.players.length === 2 || g.pending.length || g.stack.length)
+      g.priority();
     return;
   }
   const defenders = [...new Set(declared.map((c) => c.walker ?? c.attacking!))];
@@ -222,7 +223,8 @@ export function damage(g: Game, blocked: Set<Card>) {
 }
 export function endCombat(g: Game) {
   g.emit("Phase", { phase: "EndCombat", player: g.active });
-  g.priority();
+  if (g.players.length === 2 || g.pending.length || g.stack.length)
+    g.priority();
   g.expire("combat");
   g.sacrifice(g.field.filter((c) => c.expires === "Decay"));
   g.die(

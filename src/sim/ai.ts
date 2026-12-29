@@ -126,10 +126,17 @@ export function target(
       .sort((a, b) => value(b) - value(a))[0];
   if (r.op === "Counter")
     return options.find((t) => t instanceof Card && t.ctrl !== ctx.me);
-  if (r.op === "CopySpellAbility")
-    return (
-      options.find((x) => x instanceof Card && x.ctrl === ctx.me) ?? options[0]
+  if (r.op === "CopySpellAbility") {
+    // CopySpellAbilityAi excludes copy effects. Otherwise a storm copy
+    // can retarget its still-pending original forever.
+    const eligible = options.filter(
+      (x) => x instanceof Card && spell(x)?.op !== "CopySpellAbility",
     );
+    return (
+      eligible.find((x) => x instanceof Card && x.ctrl === ctx.me) ??
+      eligible[0]
+    );
+  }
   const damage = r.op === "DealDamage" ? amount(g, ctx, r.nums.NumDmg) : 0;
   // ComputerUtilCard.evaluateRemovalTargetPriority evaluates the controller
   // once per choice. DamageDealAi first looks for a lethal player target.
@@ -189,6 +196,7 @@ export function target(
         (n === high &&
           t instanceof Seat &&
           best instanceof Seat &&
+          r.op !== "LoseLife" &&
           t.life < best.life)
       ) {
         high = n;
@@ -577,15 +585,16 @@ export function main(g: Game, p: Seat, before: boolean) {
     g.priority();
   }
 }
-export function response(g: Game, item: Item) {
+export function response(g: Game, item: Item, priority?: Seat) {
   // After a cast the caster retains priority. After resolution or APNAP
   // trigger placement the active player receives it first.
   const order =
     g.players.length > 2
       ? g.order(
-          item.trigger || (!item.spell && !item.rule?.args.AB)
-            ? g.active
-            : item.me,
+          priority ??
+            (item.trigger || (!item.spell && !item.rule?.args.AB)
+              ? g.active
+              : item.me),
         )
       : [item.me, ...g.opponents(item.me)];
   for (const p of order) {
@@ -860,6 +869,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
 }
 function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
+  if (!attackers.length) return [];
   const defenders = g.field.filter(
     (c) => c.ctrl === o && c.creature && !c.tapped,
   );
@@ -972,7 +982,10 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     if (allOut && (g.players.length === 2 || !reserved.has(c.id))) return true;
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger =
-      c.attackHint || c.rules.some((r) => r.op === "Attacks" && !r.blocked);
+      c.attackHint ||
+      c.rules.some((r) => r.op === "Attacks" && !r.blocked) ||
+      (g.players.length > 2 &&
+        (c.has("Myriad") || c.has("Lifelink") || c.has("Wither")));
     if (!power(c) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
@@ -1027,6 +1040,7 @@ export function block(g: Game, defender: Seat) {
     .sort(
       (a, b) => Number(!!a.walker) - Number(!!b.walker) || power(b) - power(a),
     );
+  if (!attackers.length) return new Set<Card>();
   const available = g.field
     .filter((c) => c.ctrl === defender && c.creature && !c.tapped)
     .sort((a, b) => value(a) - value(b));

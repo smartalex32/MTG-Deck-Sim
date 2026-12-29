@@ -220,7 +220,7 @@ export function compile(text: string): Script {
       : undefined;
   const mode = text.match(/^AlternateMode:(.+)$/m)?.[1].trim();
   const transform =
-    alternate && mode === "DoubleFaced"
+    alternate && (mode === "DoubleFaced" || mode === "Flip")
       ? compile(alternate[1].split(/^ALTERNATE/m)[0])
       : undefined;
   const otherFace =
@@ -947,7 +947,10 @@ export function compile(text: string): Script {
       missing.add("alternative scope");
       r.blocked = true;
     }
-    if (op === "SetState" && !["TurnFaceUp", "Transform"].includes(a.Mode)) {
+    if (
+      op === "SetState" &&
+      !["TurnFaceUp", "Transform", "Flip"].includes(a.Mode)
+    ) {
       r.blocked = true;
       missing.add("state " + a.Mode);
     }
