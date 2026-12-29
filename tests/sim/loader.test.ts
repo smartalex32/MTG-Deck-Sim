@@ -44,3 +44,41 @@ test("recursive Forge catalog resolves variant and face names, protecting real f
   assert.match(r.stderr, /MISSING CARD SCRIPT Other/);
   assert.equal(JSON.parse(r.stdout).totals.none, 2);
 });
+
+test("worker adapter only reads requested buckets, and compiles shared cards and tokens once", async () => {
+  const { loadDeckScripts, scriptPath } = await import("../../src/sim/pack.ts");
+  const entry = {
+    qty: 2,
+    card: { faces: [{ name: "Hero’s Call" }], colorIdentity: [] },
+  };
+  const d = {
+    name: "Demo",
+    commanders: [],
+    main: [entry],
+  } as unknown as import("../../src/deck/types.ts").GameDeckCopy;
+  const reads: string[] = [];
+  const { decks, tokens } = await loadDeckScripts([d, d], async (path) => {
+    reads.push(path);
+    return JSON.stringify(
+      path === "common.json"
+        ? { cards: {}, tokens: {} }
+        : {
+            cards: {
+              "hero's call":
+                "Name:Hero's Call\nTypes:Sorcery\nManaCost:1\nA:SP$ Token | TokenScript$ fake",
+            },
+            tokens: {
+              fake: "Name:Pet\nManaCost:no cost\nTypes:Creature\nPT:1/1",
+            },
+          },
+    );
+  });
+  assert.deepEqual(reads, ["common.json", scriptPath("hero's call")]);
+  assert.equal(decks[0].main[0], decks[1].main[1]);
+  assert.deepEqual(decks[0].main[0].missing, []);
+  assert.equal(tokens.get("fake")?.power, 1);
+  await assert.rejects(
+    loadDeckScripts([d], async () => '{"cards":{},"tokens":{}}'),
+    /Missing packed script/,
+  );
+});

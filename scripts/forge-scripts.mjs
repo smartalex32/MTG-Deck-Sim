@@ -2,6 +2,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { scriptKey as key } from "../src/sim/pack.ts";
+
 export function* scriptFiles(root) {
   for (const f of readdirSync(root, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name),
@@ -11,14 +13,7 @@ export function* scriptFiles(root) {
     else if (f.isFile() && f.name.endsWith(".txt")) yield path;
   }
 }
-const key = (s) =>
-  s
-    .normalize("NFKC")
-    .replace(/[’‘]/g, "'")
-    .replace(/\s*\/\/\s*/g, " // ")
-    .trim()
-    .toLowerCase();
-export function scriptIndex(root) {
+export function scriptEntries(root) {
   const primary = new Map(),
     aliases = new Map();
   for (const file of scriptFiles(root)) {
@@ -36,6 +31,11 @@ export function scriptIndex(root) {
       aliases.set(k, aliases.has(k) && aliases.get(k) !== name ? null : name);
     }
   }
-  return (name) =>
-    primary.get(key(name)) ?? primary.get(aliases.get(key(name)));
+  for (const [alias, name] of aliases)
+    if (name && !primary.has(alias)) primary.set(alias, primary.get(name));
+  return primary;
+}
+export function scriptIndex(root) {
+  const entries = scriptEntries(root);
+  return (name) => entries.get(key(name));
 }
