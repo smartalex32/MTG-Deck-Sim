@@ -1,15 +1,22 @@
 // Simplified declare and damage steps after Forge 2.0.14 forge-game (GPL-3.0).
 import type { Game } from "./game.ts";
-import type { Card, Seat } from "./model.ts";
+import { matches, type Card, type Seat } from "./model.ts";
 
 export function canAttack(c: Card) {
-  return c.creature && c.ready && !c.has("Defender");
+  return c.creature && c.ready && (!c.has("Defender") || c.ignoreDefender);
 }
 export function canBlock(c: Card, a: Card) {
   return (
     c.creature &&
+    !a.def.rules.some(
+      (r) =>
+        r.op === "CantBlockBy" &&
+        !r.blocked &&
+        matches(c, r.filters.ValidBlocker, { host: a, me: a.ctrl }),
+    ) &&
     !c.tapped &&
     !c.blocking &&
+    !a.protectsFrom(c) &&
     (!a.has("Flying") || c.has("Flying") || c.has("Reach"))
   );
 }
@@ -23,7 +30,10 @@ export function declare(g: Game, attackers: Card[], defender: Seat) {
     if (c.ctrl !== g.active || !canAttack(c) || !g.field.includes(c)) continue;
     c.attacking = defender;
     c.attacks++;
-    if (!c.has("Vigilance")) c.tapped = true;
+    if (!c.has("Vigilance")) {
+      c.tapped = true;
+      g.emit("Taps", { card: c, player: c.ctrl });
+    }
   }
   const declared = g.field.filter((c) => c.attacking);
   if (declared.length)
@@ -52,9 +62,9 @@ export function damage(g: Game, blocked: Set<Card>) {
     for (const a of g.field) {
       if (!a.attacking || !a.creature) continue;
       const blockers = g.field.filter((c) => c.blocking === a && c.creature);
-      let power = Math.max(0, a.power);
+      let power = Math.max(0, a.strength);
       for (const [i, c] of blockers.entries()) {
-        if (deals(c)) hits.push([c, a, c.power]);
+        if (deals(c)) hits.push([c, a, c.strength]);
         const n =
           i === blockers.length - 1 && !a.has("Trample")
             ? power

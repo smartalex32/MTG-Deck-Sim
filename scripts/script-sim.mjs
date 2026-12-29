@@ -7,6 +7,10 @@ if (!folder) throw Error("Expected coverage <directory with decks.json>");
 const root = process.env.FORGE_TOOLS ?? ".tools";
 const scripts = join(root, "forge-scripts"),
   tokens = join(root, "forge-2.0.14/res/tokenscripts");
+if (!existsSync(scripts) || !existsSync(tokens))
+  throw Error(
+    "Set FORGE_TOOLS to a directory containing forge-scripts and forge-2.0.14/res/tokenscripts",
+  );
 const normalized = (s) =>
   s
     .normalize("NFD")
@@ -54,6 +58,16 @@ else if (mode === "play") {
         ),
       );
   if (
+    !Number.isSafeInteger(Number(process.env.SEED ?? 1)) ||
+    !pairs.length ||
+    pairs.some(
+      ([a, b]) =>
+        !Number.isInteger(a) ||
+        !Number.isInteger(b) ||
+        !decks[a] ||
+        !decks[b] ||
+        decks[a].commander !== decks[b].commander,
+    ) ||
     !Number.isInteger(games) ||
     games < 1 ||
     (process.argv[5] && !existsSync(path))
@@ -77,6 +91,8 @@ else if (mode === "play") {
         elapsed += performance.now() - start;
         totals[record.status] = (totals[record.status] ?? 0) + 1;
         for (const [c, n] of misses) counts.set(c, (counts.get(c) ?? 0) + n);
+        if (record.status !== "completed")
+          console.error(JSON.stringify({ a, b, seed, status: record.status }));
         console.log(JSON.stringify(record));
         played++;
       } catch (e) {

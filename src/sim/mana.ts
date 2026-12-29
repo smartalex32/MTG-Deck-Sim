@@ -21,7 +21,15 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
   for (const c of b.field) {
     if (c.ctrl !== p || !c.ready || c === exclude) continue;
     const options: ManaOption[] = [];
-    if (c.def.basicMana)
+    if (
+      c.types.includes("Plains") &&
+      c.types.includes("Forest") &&
+      c.types.includes("Island") &&
+      c.types.includes("Mountain") &&
+      c.types.includes("Swamp")
+    )
+      options.push({ units: [31], life: 0, sacrifice: false, filter: false });
+    else if (c.def.basicMana)
       options.push({
         units: [c.def.basicMana],
         life: 0,
@@ -39,7 +47,7 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         continue;
       if (
         r.args.RestrictValid &&
-        (!spell || !spell.creature || !c.chosen || !spell.is(c.chosen))
+        (!spell || !matches(spell, r.filters.RestrictValid, ctx))
       )
         continue;
       let units = r.produce.map((n) => (n === 64 ? p.deck.identity : n));
@@ -83,13 +91,51 @@ export function quote(b: Board, p: Seat, c: Card, ability?: Rule) {
     ability?.price ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??
     c.def.cost;
-  if (price.invalid || price.life >= p.life || (price.tap && !c.ready)) return;
-  const pool = sources(
+  if (
+    price.noCost ||
+    price.invalid ||
+    price.life >= p.life ||
+    (price.tap && !c.ready)
+  )
+    return;
+  if (
+    price.loyalty &&
+    ((c.counters.LOYALTY ?? 0) + price.loyalty < 0 ||
+      [...c.used].some((v) => v.price.loyalty))
+  )
+    return;
+  const victims = price.sacrifice
+    ? b.field
+        .filter(
+          (x) =>
+            x.ctrl === p &&
+            x !== c &&
+            matches(x, price.sacrifice!.filter, { host: c, me: p }),
+        )
+        .sort((a, b) => a.def.mv - b.def.mv)
+        .slice(0, price.sacrifice.count)
+    : [];
+  if (price.sacrifice && victims.length !== price.sacrifice.count) return;
+  const discard = price.discard
+    ? p.Hand.filter((x) => x !== c).sort((a, b) => b.def.mv - a.def.mv)[0]
+    : undefined;
+  if (price.discard && !discard) return;
+  let pool = sources(
     b,
     p,
     ability ? undefined : c,
     price.sac || price.tap ? c : undefined,
   );
+  // A Treasure cannot both pay a sacrifice cost and sacrifice itself for mana.
+  for (const source of pool)
+    if (victims.some((c) => c.id === source.card)) {
+      const i = pool.indexOf(source);
+      pool[i] = {
+        ...source,
+        options: source.options.filter((o) => !o.sacrifice),
+      };
+    }
+  pool = pool.filter((s) => s.options.length);
   let generic = price.mana.generic + (c.zone === "Command" ? 2 * c.casts : 0);
   if (!ability)
     for (const host of [...b.field, c]) {
@@ -116,5 +162,5 @@ export function quote(b: Board, p: Seat, c: Card, ability?: Rule) {
     { generic: generic + price.x * x, pips: price.mana.pips },
     pool,
   );
-  if (pay) return { pay, price, x };
+  if (pay) return { pay, price, x, victims, discard };
 }

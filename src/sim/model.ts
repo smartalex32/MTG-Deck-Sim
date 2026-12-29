@@ -32,6 +32,14 @@ export class Seat {
   damage = new Map<Script, number>();
   lost = false;
   gained = 0;
+  experience = 0;
+  commandCasts = 0;
+  castThisTurn: Card[] = [];
+  get available() {
+    return this.Hand.concat(
+      this.Exile.filter((c) => c.playUntil >= this.stats.t),
+    );
+  }
   rooms = 0;
   underground = false;
   completed = 0;
@@ -51,6 +59,26 @@ export class Card {
   zone: Zone;
   commander = false;
   casts = 0;
+  playUntil = -1;
+  front?: Script;
+  castFrom?: Zone;
+  finality = false;
+  setBy?: Rule;
+  damageToughness = false;
+  ignoreDefender = false;
+  get strength() {
+    return this.damageToughness ? this.toughness : this.power;
+  }
+  protectsFrom(c: Card) {
+    return !!(
+      c.def.colors &
+      ((this.has("Protection from white") ? 1 : 0) |
+        (this.has("Protection from blue") ? 2 : 0) |
+        (this.has("Protection from black") ? 4 : 0) |
+        (this.has("Protection from red") ? 8 : 0) |
+        (this.has("Protection from green") ? 16 : 0))
+    );
+  }
   token = false;
   tapped = false;
   sick = true;
@@ -76,6 +104,7 @@ export class Card {
     this.def = def;
     this.owner = this.ctrl = this.base = owner;
     this.zone = zone;
+    if (def.loyalty) this.counters.LOYALTY = def.loyalty;
     this.types = def.types;
     this.keys = def.keywords;
     this.power = def.power;
@@ -145,7 +174,7 @@ export function matches(
   if (!f) return true;
   const { me, host } = ctx;
   return f.some((group) =>
-    group.every(({ key, not, op, value }) => {
+    group.every(({ key, not, op, value, counter }) => {
       if (c instanceof Seat)
         return (
           !not &&
@@ -159,9 +188,35 @@ export function matches(
         case "Any":
           ok = c.creature || c.is("Planeswalker") || c.is("Battle");
           break;
+        case "Spell":
+          ok = c.zone !== "Battlefield";
+          break;
+        case "HasCounters":
+          ok = Object.values(c.counters).some((n) => n > 0);
+          break;
+        case "withDevoid":
+          ok = c.has("Devoid");
+          break;
         case "Card":
-        case "inZoneBattlefield":
           ok = true;
+          break;
+        case "inZoneBattlefield":
+          ok = c.zone === "Battlefield";
+          break;
+        case "inZoneGraveyard":
+          ok = c.zone === "Graveyard";
+          break;
+        case "attackedThisTurn":
+          ok = c.attacks > 0;
+          break;
+        case "wasCastFromExile":
+          ok = c.castFrom === "Exile";
+          break;
+        case "TargetedPlayerCtrl":
+          ok = c.ctrl === ctx.target;
+          break;
+        case "withDefender":
+          ok = c.has("Defender");
           break;
         case "Permanent":
           ok = !c.is("Instant") && !c.is("Sorcery");
@@ -222,8 +277,8 @@ export function matches(
         case "withFlying":
           ok = c.has("Flying");
           break;
-        case "counters_GE1_P1P1":
-          ok = c.counters.P1P1 > 0;
+        case "counters":
+          ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
           break;
         case "power":
         case "toughness":
@@ -265,18 +320,38 @@ export function amount(
   const ref =
     a.arg === "Targeted" && target instanceof Card
       ? target
-      : a.arg === "TriggeredCardLKICopy" || a.arg === "TriggeredAttackerLKICopy"
+      : a.arg === "TriggeredCard" ||
+          a.arg === "TriggeredCardLKICopy" ||
+          a.arg === "TriggeredAttackerLKICopy"
         ? (event?.card ?? host)
         : host;
   let n = 0;
   switch (a.kind) {
+    case "CardNumColors":
+      for (let mask = ref.def.colors; mask; mask &= mask - 1) n++;
+      break;
+    case "YourCountersExperience":
+      n = me.experience;
+      break;
+    case "ThisTurnCast": {
+      const cast = b.players
+        .flatMap((p) => p.castThisTurn)
+        .filter((c) => matches(c, a.filter, ctx));
+      n =
+        a.arg === "GreatestCardManaCost"
+          ? Math.max(0, ...cast.map((c) => c.def.mv))
+          : cast.length;
+      break;
+    }
     case "Valid": {
       const cards =
-        a.zone === "Graveyard"
-          ? b.players.flatMap((p) => p.Graveyard)
-          : a.zone === "Hand"
-            ? b.players.flatMap((p) => p.Hand)
-            : b.field;
+        a.zone === "Remembered"
+          ? (ctx.remembered ?? [])
+          : a.zone === "Graveyard"
+            ? b.players.flatMap((p) => p.Graveyard)
+            : a.zone === "Hand"
+              ? b.players.flatMap((p) => p.Hand)
+              : b.field;
       const valid = cards.filter((c) => matches(c, a.filter, ctx));
       n =
         a.arg === "GreatestCardPower"
@@ -286,6 +361,19 @@ export function amount(
             : valid.length;
       break;
     }
+    case "CardManaCost":
+      n = ref.def.mv;
+      break;
+    case "TotalCommanderCastFromCommandZone":
+      n = me.commandCasts;
+      break;
+    case "UrzaLands":
+      n = ["Mine", "Power-Plant", "Tower"].every((t) =>
+        b.field.some((c) => c.ctrl === me && c.is("Urza's") && c.is(t)),
+      )
+        ? amount(b, ctx, a.by, 2)
+        : (a.otherwise ?? 1);
+      break;
     case "CardPower":
       n = ref.power;
       break;
@@ -323,7 +411,7 @@ export function amount(
     case "variable":
       n = ctx.vars?.[a.arg] ?? 0;
   }
-  const y = a.by===undefined?0:amount(b,ctx,a.by);
+  const y = a.by === undefined ? 0 : amount(b, ctx, a.by);
   switch (a.op) {
     case "Plus":
       return n + y;
@@ -363,7 +451,16 @@ export function condition(b: Board, ctx: Context, r: Rule) {
   if (
     f.ConditionPresent &&
     !compare(
-      b.field.filter((x) => matches(x, f.ConditionPresent, ctx)).length,
+      (r.args.ConditionDefined === "Remembered"
+        ? (ctx.remembered ?? [])
+        : r.args.ConditionDefined === "Targeted"
+          ? ctx.target
+            ? [ctx.target]
+            : []
+          : r.args.ConditionDefined === "Self"
+            ? [ctx.host]
+            : b.field
+      ).filter((x) => matches(x, f.ConditionPresent, ctx)).length,
       c.ConditionCompare,
     )
   )
@@ -375,6 +472,7 @@ export function layers(b: Board) {
   const effects: { host: Card; r: Rule }[] = [];
   for (const c of b.field) {
     c.ctrl = c.base;
+    c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
     c.types = c.def.types;
     c.power = c.def.power;
@@ -382,12 +480,24 @@ export function layers(b: Board) {
     for (const r of c.def.rules)
       if (
         r.kind === "static" &&
-        r.op === "Continuous" &&
+        ["Continuous", "CombatDamageToughness", "CanAttackDefender"].includes(
+          r.op,
+        ) &&
         r.level <= c.level &&
         !r.blocked
       )
         effects.push({ host: c, r });
   }
+  for (const { host, r } of effects)
+    if (r.op !== "Continuous") {
+      const ctx = { host, me: host.ctrl };
+      if (condition(b, ctx, r))
+        for (const c of b.field)
+          if (matches(c, r.filters.ValidCard, ctx)) {
+            if (r.op === "CombatDamageToughness") c.damageToughness = true;
+            if (r.op === "CanAttackDefender") c.ignoreDefender = true;
+          }
+    }
   for (let layer = 0; layer < 5; layer++) {
     for (const { host, r } of effects) {
       const { lists: l, nums: n, filters: f, args: a } = r;
@@ -412,8 +522,22 @@ export function layers(b: Board) {
         if (layer === 1)
           c.types = [
             ...c.types.filter((k) => !l.RemoveType?.includes(k)),
-            ...(l.AddType ?? []),
+            ...(l.AddType ?? []).map((t) =>
+              t === "ChosenType" ? host.chosen : t,
+            ),
           ];
+        if (layer === 3)
+          for (const c of b.field)
+            if (c.setBy) {
+              const ctx = { host: c, me: c.ctrl };
+              c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+              c.toughness = amount(
+                b,
+                ctx,
+                c.setBy.nums.SetToughness,
+                c.toughness,
+              );
+            }
         if (layer === 2)
           c.keys = [
             ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
@@ -429,6 +553,13 @@ export function layers(b: Board) {
         }
       }
     }
+    if (layer === 3)
+      for (const c of b.field)
+        if (c.setBy) {
+          const ctx = { host: c, me: c.ctrl };
+          c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+          c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
+        }
     if (layer === 2)
       for (const c of b.field)
         for (const v of c.buffs)

@@ -43,3 +43,11 @@ test("attackers avoid a losing block and defenders block to survive", () => {
   p.life = 4;
   assert.ok(block(g, p).has(b));
 });
+
+test("the seed stride balances starting seats independently of deck size", () => {
+  const starts = Array.from(
+    { length: 100 },
+    (_, i) => new Game([deck, deck], new Map(), 1 + i * 7919).active.id,
+  );
+  assert.equal(starts.filter((id) => id === 0).length, 50);
+});

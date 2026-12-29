@@ -159,3 +159,277 @@ test("token quantity is fixed before the first token changes the count", () => {
   g.priority();
   assert.equal(g.field.length, 2);
 });
+
+test("declaring an attacker puts a creature in attacking without a second attack event", () => {
+  const { g, p, o, add } = setup();
+  const a = add(
+    creature +
+      "\nK:Haste\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Join\nSVar:Join:DB$ ChangeZone | Origin$ Hand | ChangeType$ Creature.Scout | Destination$ Battlefield | Tapped$ True | Attacking$ TriggeredDefender",
+  );
+  add(
+    creature +
+      "\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Ping\nSVar:Ping:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 5",
+    p,
+    "Hand",
+  );
+  declare(g, [a], o);
+  assert.ok(g.field[1].tapped);
+  assert.equal(g.field[1].attacking, o);
+  damage(g, new Set());
+  assert.equal(o.life, 36);
+});
+
+test("trigger costs are paid on resolution and an unaffordable cost gives no benefit", () => {
+  const { g, p, add } = setup();
+  const a = add(
+    creature +
+      "\nT:Mode$ Phase | Phase$ Upkeep | Execute$ Trade\nSVar:Trade:AB$ GainLife | Cost$ Sac<1/Land> | LifeAmount$ 2",
+  );
+  const land = add("Types:Land Forest");
+  for (let j = 0; j < 2; j++) {
+    g.emit("Phase", { phase: "Upkeep", player: p });
+    g.priority();
+  }
+  assert.equal(p.life, 42);
+  assert.deepEqual(g.field, [a]);
+  assert.ok(!g.field.includes(land));
+});
+
+test("self cast triggers resolve above the spell, even if it gets countered", () => {
+  const { g, p, o, add } = setup();
+  const spell = add(
+    creature +
+      "\nT:Mode$ SpellCast | ValidCard$ Card.Self | Execute$ Reward\nSVar:Reward:DB$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  const answer = add(
+    "Types:Instant\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  assert.ok(g.play(spell));
+  assert.ok(g.play(answer));
+  g.priority();
+  assert.equal(p.life, 43);
+  assert.equal(g.field.length, 0);
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(o.Graveyard.length, 1);
+});
+
+test("a linked count expression uses only matching cards, including in graveyards", () => {
+  const { g, p, o, add } = setup();
+  const x = add(
+    "Types:Creature\nPT:0/0\nS:Mode$ Continuous | Affected$ Card.Self | SetPower$ N | SetToughness$ N\nSVar:N:Count$Valid Land.YouCtrl/Plus.M\nSVar:M:Count$ValidGraveyard Land.YouOwn",
+  );
+  add("Types:Land", o);
+  add("Types:Land");
+  g.die([add("Types:Land")]);
+  g.priority();
+  assert.equal(x.power, 2);
+  assert.equal(x.toughness, 2);
+  assert.equal(p.Graveyard.length, 1);
+});
+
+test("a roll replacement adds a die and ignores the lowest before consulting the table", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Enchantment\nR:Event$ RollDice | ValidPlayer$ You | ReplaceWith$ Again\nSVar:Again:DB$ ReplaceEffect | VarName$ Number | VarValue$ ReplaceCount$Number/Plus.1 | SubAbility$ Ignore\nSVar:Ignore:DB$ ReplaceEffect | VarName$ Ignore | VarValue$ ReplaceCount$Ignore/Plus.1",
+  );
+  const rolls = [0, 5];
+  g.random = () => rolls.shift()!;
+  const c = add(
+    "Types:Instant\nA:SP$ RollDice | Sides$ 6 | ResultSVar$ Out | ResultSubAbilities$ 6:Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ Out",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(c));
+  g.priority();
+  assert.equal(p.life, 46);
+  assert.deepEqual(rolls, []);
+});
+
+test("explore affects only the selected subtype, with land and nonland reveals", () => {
+  const { g, p, add } = setup();
+  const c = add(creature),
+    other = add("Types:Creature Beast\nPT:1/1");
+  add(creature, p, "Library");
+  add("Types:Land", p, "Library");
+  const r = compile(
+    "Name:Path\nTypes:Sorcery\nA:SP$ Explore | Defined$ Valid Creature.Scout+YouCtrl",
+  ).rules[0];
+  for (let i = 0; i < 2; i++) g.effect({ host: c, me: p }, r);
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+  assert.equal(c.power, 3);
+  assert.equal(other.power, 1);
+});
+
+test("remembered exile permissions expire and the cast origin is available to triggers", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    creature +
+      "\nT:Mode$ SpellCast | ValidCard$ Card.wasCastFromExile | Execute$ Reward\nSVar:Reward:DB$ GainLife | LifeAmount$ 4",
+  );
+  add(creature, p, "Library");
+  const r = compile(
+    "Name:Sight\nTypes:Sorcery\nA:SP$ Dig | DigNum$ 1 | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ Allow\nSVar:Allow:DB$ Effect | StaticAbilities$ Permit | RememberObjects$ Remembered\nSVar:Permit:Mode$ Continuous | AffectedZone$ Exile | MayPlay$ True | Affected$ Card.IsRemembered",
+  ).rules[0];
+  g.effect({ host: c, me: p }, r);
+  p.stats.t++;
+  assert.equal(p.available.length, 0);
+  p.stats.t--;
+  assert.ok(g.play(p.available[0]));
+  g.priority();
+  assert.equal(p.life, 44);
+});
+
+test("type and control changes precede an anthem, and an unsupported sibling is reported", () => {
+  const { g, p, o, add } = setup();
+  const c = add("Types:Artifact\nPT:1/1\nK:Unknown", o);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 2\nS:Mode$ Continuous | Affected$ Artifact.YouCtrl | AddType$ Creature\nS:Mode$ Continuous | Affected$ Artifact | GainControl$ True",
+  );
+  g.priority();
+  assert.equal(c.ctrl, p);
+  assert.ok(c.creature);
+  assert.equal(c.power, 3);
+  assert.ok(c.def.missing.includes("kw Unknown"));
+});
+
+test("a cost reduction follows the spell's type and cannot waive colored pips", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Artifact\nS:Mode$ ReduceCost | Type$ Spell | ValidCard$ Creature | Amount$ 3",
+  );
+  const c = add(creature + "\nManaCost:2 G", p, "Hand");
+  p.pool.C = 4;
+  assert.ok(!g.play(c));
+  p.pool.G = 1;
+  assert.ok(g.play(c));
+  assert.equal(p.pool.C, 4);
+  assert.equal(p.pool.G, 0);
+});
+
+test("an unsupported face-down return does not loop a sacrifice trigger", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Artifact\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature | Execute$ Return\nSVar:Return:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredNewCardLKICopy | FaceDown$ True",
+  );
+  g.die([add(creature)]);
+  g.priority();
+  assert.equal(p.Graveyard.length, 1);
+});
+
+test("an effect with a Mode argument stays an effect when referenced as an SVar", () => {
+  const { g, p, o, add } = setup();
+  add(creature, o, "Hand");
+  add(creature, o, "Hand");
+  const c = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | SubAbility$ Empty\nSVar:Empty:DB$ Discard | Mode$ Hand | Defined$ Opponent",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(c));
+  g.priority();
+  assert.equal(o.Hand.length, 0);
+  assert.equal(o.Graveyard.length, 2);
+});
+test("a modal land reverts to its front face on leaving play", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    creature +
+      "\nManaCost:2 G\nAlternateMode:Modal\nALTERNATE\nName:Quiet Stream\nTypes:Land Island\nManaCost:no cost",
+    p,
+    "Hand",
+  );
+  g.playLand(c);
+  assert.ok(g.field[0].is("Island"));
+  assert.ok(!g.field[0].creature);
+  g.move(g.field[0], "Hand");
+  assert.equal(p.Hand[0].def, c.def);
+});
+test("a repeat that cannot terminate trips the game budget", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Repeat | RepeatSubAbility$ More | RepeatCheckSVar$ Again | RepeatSVarCompare$ GT0\nSVar:More:DB$ StoreSVar | Type$ Number | SVar$ Again | Expression$ 1",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(c));
+  assert.throws(() => g.priority(), /actions/);
+});
+
+test("mass effects respect control filters, lethal state checks and indestructible", () => {
+  const { g, p, o, add } = setup();
+  const hero = add(creature + "\nK:Indestructible"),
+    friend = add(creature),
+    rival = add(creature, o);
+  const run = (s: string) => {
+    const r = compile("Name:Wave\nTypes:Sorcery\nManaCost:0\nA:SP$ " + s)
+      .rules[0];
+    g.effect({ host: hero, me: p }, r);
+    g.priority();
+  };
+  run("TapAll | ValidCards$ Creature.OppCtrl");
+  assert.ok(rival.tapped && !hero.tapped);
+  run("UntapAll | ValidCards$ Creature");
+  assert.ok(!rival.tapped);
+  run(
+    "PutCounterAll | CounterType$ P1P1 | CounterNum$ 1 | ValidCards$ Creature.YouCtrl",
+  );
+  run("Proliferate");
+  assert.equal(friend.toughness, 4);
+  run("PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ 1 | KW$ Vigilance");
+  assert.ok(hero.has("Vigilance"));
+  assert.equal(friend.power, 5);
+  run("DamageAll | ValidCards$ Creature | NumDmg$ 2");
+  assert.ok(!g.field.includes(rival));
+  run("DestroyAll | ValidCards$ Creature");
+  assert.deepEqual(g.field, [hero]);
+  run("SacrificeAll | ValidCards$ Creature");
+  assert.equal(g.field.length, 0);
+});
+test("draw, mill, dig, scry and surveil use the library top and separate zones", () => {
+  const { g, p, add } = setup();
+  const c = add(creature);
+  for (let i = 0; i < 4; i++) add("Types:Land", p, "Library");
+  const run = (s: string) =>
+    g.effect(
+      { host: c, me: p },
+      compile("Name:Look\nTypes:Sorcery\nManaCost:0\nA:SP$ " + s).rules[0],
+    );
+  add(creature, p, "Library");
+  run("Scry | ScryNum$ 1");
+  assert.ok(p.Library[0].creature);
+  add(creature, p, "Library");
+  run("Surveil | SurveilNum$ 1");
+  assert.equal(p.Graveyard.length, 1);
+  run("Dig | DigNum$ 2 | ChangeValid$ Land | ChangeNum$ 1");
+  run("Mill | NumCards$ 1");
+  run("Draw | NumCards$ 1");
+  assert.equal(p.Graveyard.length, 2);
+  assert.equal(p.Hand.length, 2);
+  assert.equal(p.Library.length, 2);
+});
+test("one permanent cannot pay for a sacrifice twice", () => {
+  const { g, p, add } = setup();
+  add("Types:Artifact\nA:AB$ Mana | Cost$ T Sac<1/CARDNAME> | Produced$ Any");
+  const c = add(
+    "Types:Sorcery\nManaCost:G\nA:SP$ Draw | Cost$ G Sac<1/Artifact>",
+    p,
+    "Hand",
+  );
+  assert.equal(g.play(c), false);
+  assert.equal(g.field.length, 1);
+});
+test("a first-striking deathtouch blocker stops a trampler before normal damage", () => {
+  const { g, o, add } = setup();
+  const c = add("Types:Creature\nPT:6/6\nK:Haste\nK:Trample");
+  const b = add(creature + "\nK:First Strike\nK:Deathtouch\nK:Lifelink", o);
+  declare(g, [c], o);
+  b.blocking = c;
+  damage(g, new Set([c]));
+  assert.deepEqual(g.field, [b]);
+  assert.equal(o.life, 42);
+});

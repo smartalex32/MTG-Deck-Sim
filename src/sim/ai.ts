@@ -3,7 +3,7 @@
 // Card-Forge contributors, GPL-3.0. No opponent hand or library inspection.
 import { Card, Seat, amount, matches, type Context } from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
-import { colors } from "./mana.ts";
+import { colors, quote } from "./mana.ts";
 import type { Game, Item } from "./game.ts";
 import type { Rule } from "./compile.ts";
 
@@ -107,7 +107,7 @@ export function target(
 export function land(g: Game, p: Seat) {
   const owned = g.field.filter((c) => c.ctrl === p);
   const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
-  const spells = [...p.Hand, ...p.Command].filter((c) => !c.is("Land"));
+  const spells = [...p.available, ...p.Command].filter((c) => !c.is("Land"));
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
     const mask = colors(c.def, p);
@@ -126,10 +126,13 @@ export function land(g: Game, p: Seat) {
       (mask ? 1 : 0)
     );
   };
-  return p.Hand.filter(
-    (c) =>
-      c.is("Land") && (!c.def.needsLand || owned.some((x) => x.is("Land"))),
-  ).sort((a, b) => score(b) - score(a))[0];
+  const ordinary = p.available
+    .filter(
+      (c) =>
+        c.is("Land") && (!c.def.needsLand || owned.some((x) => x.is("Land"))),
+    )
+    .sort((a, b) => score(b) - score(a))[0];
+  return ordinary ?? p.available.find((c) => c.def.landFace);
 }
 function worth(
   g: Game,
@@ -165,7 +168,13 @@ function worth(
     r?.next?.op === "AddPhase"
   )
     return false;
-  if (!before) return true;
+  if (
+    !before ||
+    c.def.main1 ||
+    p.Command.some((x) => x.def.main1) ||
+    g.field.some((x) => x.ctrl === p && x.def.main1)
+  )
+    return true;
   if (r && removal(r)) return g.field.some((x) => x.ctrl === p && canAttack(x));
   return (
     c.has("Haste") ||
@@ -183,7 +192,7 @@ export function main(g: Game, p: Seat, before: boolean) {
   for (;;) {
     g.budget();
     if (p.lost || !g.opponents(p).length) return;
-    const options = [...p.Hand, ...p.Command].filter((c) =>
+    const options = [...p.available, ...p.Command].filter((c) =>
       worth(g, p, c, spell(c), before),
     );
     const score = (c: Card) =>
@@ -229,7 +238,13 @@ export function main(g: Game, p: Seat, before: boolean) {
           p.Hand.length
         )
           continue;
-        if (c.creature && r.price.sac && !c.damage) continue;
+        if (
+          c.creature &&
+          r.price.sac &&
+          !c.damage &&
+          r.args.Origin !== "Library"
+        )
+          continue;
         if (g.play(c, r)) {
           used = true;
           break;
@@ -268,11 +283,11 @@ export function response(g: Game, item: Item) {
 }
 const kills = (a: Card, b: Card) =>
   !b.has("Indestructible") &&
-  a.power * (a.has("Double Strike") ? 2 : 1) >= lethal(a, b) &&
+  a.strength * (a.has("Double Strike") ? 2 : 1) >= lethal(a, b) &&
   !(
     first(b) &&
     !first(a) &&
-    b.power >= lethal(b, a) &&
+    b.strength >= lethal(b, a) &&
     !a.has("Indestructible")
   );
 export function attack(g: Game, p: Seat, o: Seat) {
@@ -280,12 +295,26 @@ export function attack(g: Game, p: Seat, o: Seat) {
   const defenders = g.field.filter(
     (c) => c.ctrl === o && c.creature && !c.tapped,
   );
-  const force = attackers.reduce((s, c) => s + c.power, 0);
-  const crackback = defenders.reduce((s, c) => s + c.power, 0);
+  // Reserve the mana creatures needed for the most expensive postcombat play.
+  const reserved = new Set<string>();
+  if (attackers.some((c) => c.def.rules.some((r) => r.op === "Mana"))) {
+    for (const c of [...p.available, ...p.Command].sort(
+      (a, b) => b.def.mv - a.def.mv,
+    )) {
+      if (!worth(g, p, c, spell(c), false)) continue;
+      const q = quote(g, p, c);
+      if (!q) continue;
+      for (const t of q.pay.taps) reserved.add(t.card);
+      break;
+    }
+  }
+  const force = attackers.reduce((s, c) => s + c.strength, 0);
+  const crackback = defenders.reduce((s, c) => s + c.strength, 0);
   const race = force >= o.life && attackers.length > defenders.length;
   return attackers.filter((c) => {
+    if (!race && reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger = c.def.rules.some((r) => r.op === "Attacks");
-    if (c.power <= 0 && !trigger) return false;
+    if (c.strength <= 0 && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2) || race)
       return true;
@@ -301,12 +330,12 @@ export function attack(g: Game, p: Seat, o: Seat) {
 export function block(g: Game, defender: Seat) {
   const attackers = g.field
     .filter((c) => c.attacking === defender)
-    .sort((a, b) => b.power - a.power);
+    .sort((a, b) => b.strength - a.strength);
   const available = g.field
     .filter((c) => c.ctrl === defender && c.creature && !c.tapped)
     .sort((a, b) => value(a) - value(b));
   let incoming = attackers.reduce(
-    (s, c) => s + c.power * (c.has("Double Strike") ? 2 : 1),
+    (s, c) => s + c.strength * (c.has("Double Strike") ? 2 : 1),
     0,
   );
   const blocked = new Set<Card>();
@@ -319,7 +348,30 @@ export function block(g: Game, defender: Seat) {
     const trade = candidates.find((b) => kills(b, a) && value(b) <= value(a));
     const danger =
       incoming >= defender.life ||
-      (a.commander && (defender.damage.get(a.def) ?? 0) + a.power >= 21);
+      (a.commander && (defender.damage.get(a.def) ?? 0) + a.strength >= 21);
+    // Consider a gang block when no individual blocker can kill the attacker.
+    if (
+      !trade &&
+      (!safe || !kills(safe, a)) &&
+      !first(a) &&
+      !a.has("Indestructible") &&
+      candidates.length > 1
+    ) {
+      const gang = candidates
+        .filter((b) => b.strength > 0)
+        .sort((x, y) => y.strength - x.strength);
+      const pair = gang.slice(0, 2);
+      if (
+        pair.length === 2 &&
+        pair[0].strength + pair[1].strength >= a.toughness - a.damage &&
+        pair.reduce((s, b) => s + (kills(a, b) ? value(b) : 0), 0) <= value(a)
+      ) {
+        for (const c of pair) c.blocking = a;
+        blocked.add(a);
+        incoming -= a.strength;
+        continue;
+      }
+    }
     const best = safe ?? trade ?? (danger ? candidates[0] : undefined);
     if (!best) continue;
     const second = candidates.find((b) => b !== best);
@@ -332,7 +384,7 @@ export function block(g: Game, defender: Seat) {
     best.blocking = a;
     if (a.has("Menace") && second) second.blocking = a;
     blocked.add(a);
-    incoming -= a.power * (a.has("Double Strike") ? 2 : 1);
+    incoming -= a.strength * (a.has("Double Strike") ? 2 : 1);
   }
   return blocked;
 }

@@ -2,6 +2,7 @@
 import { emptyPool } from "../game/mana.ts";
 import type { Deck } from "./deck.ts";
 import type { Script } from "./compile.ts";
+import { amount, condition } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
   afterAttack,
@@ -48,7 +49,10 @@ export function play(
           " life " +
           g.players.map((p) => p.life).join("/"),
       );
-      for (const x of g.players) x.gained = 0;
+      for (const x of g.players) {
+        x.gained = 0;
+        x.castThisTurn = [];
+      }
       for (const c of g.field) {
         c.attacks = 0;
         c.used.clear();
@@ -63,11 +67,19 @@ export function play(
       phase("Draw");
       if (living().length < 2) break;
       phase("Main1");
-      const drop = land(g, p);
-      if (drop) {
-        g.move(drop, "Battlefield");
-        p.stats.land.push(p.stats.t);
-        g.priority();
+      let drops = 1;
+      for (const host of g.field)
+        for (const r of host.def.rules)
+          if (
+            r.args.AdjustLandPlays &&
+            (host.ctrl === p || r.args.Affected === "Player") &&
+            condition(g, { host, me: p }, r)
+          )
+            drops += amount(g, { host, me: p }, r.nums.AdjustLandPlays);
+      for (let i = 0; i < drops; i++) {
+        const drop = land(g, p);
+        if (!drop) break;
+        g.playLand(drop);
       }
       main(g, p, true);
       do {
@@ -80,6 +92,10 @@ export function play(
           const blocked = new Set(
             g.opponents(p).flatMap((d) => [...block(g, d)]),
           );
+          for (const c of g.field)
+            if (c.blocking)
+              g.emit("Blocks", { card: c, player: c.ctrl, victim: c.blocking });
+          g.priority();
           trace?.(
             "attack " +
               g.field
