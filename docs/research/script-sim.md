@@ -512,3 +512,17 @@ The full development run averaged **14.78 ms/game** (median 11.58, p95 29.90, p9
 All seats started exactly 3,000 times. There were 11,977 wins, three draws, 17 object limits and three work limits. The 20 limits (0.167%) exceed the 0.1% goal and the previous ten. Nineteen involved Desert Bloom, which had the longest mean games at 25.50 ms, followed by Painbow at 17.06 and Growing Threat at 16.72. Replays showed exponential landfall copies. The remaining limit at seed 3106449 came from a Goblin army exceeding 2,048 permanents. The pre-declaration forecast can apply opposing attack penalties too broadly when a third party owns the effect. Forge's `ComputerUtilCombat.combatTriggerWillTrigger` at lines 732–787 also has limited defender information before declaration. The actual trigger checks the attacked player.
 
 **Recommendation.** Keep the prior policy as the prediction benchmark. The revised port is useful for testing specific Forge decisions, and the runtime optimizations brought the observed maximum under one second without reducing the budgets. Revised point estimates beat the table engine on both probability scores, but every paired interval for the revised policy spans zero. Damage through turn ten remains too low, and the first two exits are later. Reassess with at least 200 Java games and independent decks before using four-seat win estimates in the UI.
+
+## Commander coverage round
+
+This round added mechanics by general mechanism, ranked over the whole script pool with commanders first. Commanders without a diagnostic rose from 36.65% to 60.24% (2,091 of 3,471) and all card fronts from 50.21% to 66.72% (21,206 of 31,782). Seven audits of 60 newly recognized cards each found 10, 8, 10, 7, 5, 5 and a few more errors. Their causes are fixed and described in the commits, but the last audit was not repeated, so expect several percent of recognized cards to still behave wrongly in some situation.
+
+Mean absolute matchup error against Java Forge, one-on-one, 100 games per pair, same pairs before and after:
+
+| Set | Pairs | Before | After |
+| --- | ---: | ---: | ---: |
+| 12 older decks | 46 | 8.66 | 8.38 |
+| 30 precons | 90 | 12.45 | 12.03 |
+| Decks not used for development | 253 | 14.64 | 13.64 |
+
+The gain is largest on unseen decks, which suggests it comes from coverage and not from fitting. A stress run of 2,000 random two-seat games had no crash and one turn limit. Games take roughly twice as long, 5 to 18 ms at low priority depending on the decks. The largest remaining single blockers are Suspend, `GainControl` parameters, Shadow, counter removal costs and Foretell.

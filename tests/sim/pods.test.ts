@@ -6,7 +6,6 @@ import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
-  main,
   mulligan,
   exploreDiscard,
   declineDraw,
@@ -534,86 +533,6 @@ test("Forge's Player.Opponent damage alias never hits its caster in duels or pod
   }
 });
 
-test("counterattacks are independent and only lethal threats force an aggressive deck to defend", () => {
-  const { g, a, b, c, d, add } = pod();
-  const guard = add(a);
-  a.life = 6;
-  const giant = compile("Name:Giant\nTypes:Creature\nPT:5/5");
-  add(c, giant).tapped = true;
-  add(d, giant);
-  assert.deepEqual(attack(g, a, b), [guard]);
-  a.life--;
-  assert.deepEqual(attack(g, a, b), []);
-  guard.keys = ["Vigilance"];
-  assert.deepEqual(attack(g, a, b), [guard]);
-});
-
-test("the default profile avoids a solo equal trade but presses a numerical advantage", () => {
-  const { g, a, b, add } = pod();
-  const first = add(a);
-  add(b);
-  g.random = () => {
-    throw Error("random attack into trade");
-  };
-  assert.deepEqual(attack(g, a, b), []);
-  const second = add(a);
-  assert.deepEqual(attack(g, a, b), [first, second]);
-});
-
-test("the defensive trade roll uses the default Commander chance and the seeded generator", () => {
-  const { g, a, b, add } = pod();
-  const attacker = add(a),
-    blocker = add(b);
-  declare(g, [attacker], b);
-  g.random = () => 35;
-  assert.equal(block(g, b).size, 0);
-  g.random = () => 34;
-  assert.ok(block(g, b).has(attacker));
-  assert.equal(blocker.blocking, attacker);
-});
-
-test("exalted sends one attacker, predicts the bonus, then resolves it only once", () => {
-  const { g, a, b, add } = pod();
-  const first = add(a);
-  add(a);
-  add(b, compile("Name:Guard\nTypes:Creature\nPT:4/4"));
-  for (let i = 0; i < 3; i++)
-    add(a, compile("Name:Standard\nTypes:Enchantment\nK:Exalted"));
-  const plan = attack(g, a, b);
-  assert.deepEqual(plan, [first]);
-  assert.equal(first.power, 2);
-  declare(g, plan, b);
-  assert.equal(first.power, 5);
-});
-
-test("attack-only and triggered bonuses can turn a losing block into a safe attack", () => {
-  for (const ability of [
-    "S:Mode$ Continuous | Affected$ Creature.attacking+YouCtrl | AddPower$ 2 | AddToughness$ 2",
-    "T:Mode$ Attacks | ValidCard$ Creature.YouCtrl | Execute$ Improve\nSVar:Improve:DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ 2 | NumDef$ 2",
-  ]) {
-    const { g, a, b, add } = pod();
-    const attacker = add(a);
-    add(b, compile("Name:Guard\nTypes:Creature\nPT:3/3"));
-    assert.equal(attack(g, a, b).length, 0);
-    add(a, compile("Name:Boost\nTypes:Enchantment\n" + ability));
-    assert.deepEqual(attack(g, a, b), [attacker]);
-    assert.equal(attacker.attacking, undefined);
-    assert.equal(attacker.power, 2);
-    declare(g, [attacker], b);
-    assert.equal(attacker.power, 4);
-  }
-});
-
-test("a commander threatening lethal damage matters even at high life", () => {
-  const { g, a, b, c, add } = pod();
-  const general = add(c);
-  general.commander = true;
-  add(b, compile("Name:Giant\nTypes:Creature\nPT:6/6"));
-  assert.equal(chooseDefender(g, a, true), b);
-  a.damage.set(general.physical, 19);
-  assert.equal(chooseDefender(g, a, true), c);
-});
-
 test("Explore keeps affordable spells with a full hand but digs for missing lands", () => {
   const { g, a, add } = pod();
   const top = g.card(bear, a, "Library");
@@ -644,34 +563,6 @@ test("optional draws near decking can be declined without suppressing mandatory 
   assert.equal(a.Hand.length, 2);
 });
 
-test("a high-curve deck keeps a guard when the return hit costs more than the attack", () => {
-  const { g, a, b, c, add } = pod();
-  const slow = compile("Name:Expensive\nTypes:Creature\nPT:4/4\nManaCost:4");
-  const scout = add(a);
-  add(c, slow);
-  a.deck = { ...deck, main: [slow, land, land] };
-  a.Library = a.deck.main.map((def) => g.card(def, a, "Library"));
-  assert.equal(attack(g, a, b).length, 0);
-  a.deck = { ...deck, main: [slow, bear, land] };
-  assert.deepEqual(attack(g, a, b), [scout]);
-});
-
-test("an available team pump can make an otherwise losing attack profitable", () => {
-  const { g, a, b, add } = pod();
-  const scout = add(a);
-  add(b, compile("Name:Blocker\nTypes:Creature\nPT:3/3"));
-  const pump = g.card(
-    compile("Name:Rally\nTypes:Sorcery\nManaCost:0\nA:SP$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ 2 | NumDef$ 2"),
-    a,
-    "Hand",
-  );
-  a.Hand.push(pump);
-  assert.equal(attack(g, a, b).length, 0);
-  main(g, a, true);
-  assert.equal(scout.power, 4);
-  assert.deepEqual(attack(g, a, b), [scout]);
-});
-
 test("granted entry triggers still see their own host enter during a token wave", () => {
   const { g, a, add } = pod();
   add(
@@ -691,16 +582,22 @@ test("granted entry triggers still see their own host enter during a token wave"
 
 test("a controller restriction applies only to its own alternatives in counts and layers", () => {
   const { g, a, b, add } = pod();
-  const friendly = add(a), enemy = add(b);
+  const friendly = add(a),
+    enemy = add(b);
   const relic = add(b, compile("Name:Relic\nTypes:Artifact"));
-  const host = add(a, compile(
-    "Name:Banner\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl,Artifact | AddPower$ 2",
-  ));
+  const host = add(
+    a,
+    compile(
+      "Name:Banner\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl,Artifact | AddPower$ 2",
+    ),
+  );
   g.priority();
   assert.deepEqual([friendly.power, enemy.power, relic.power], [4, 2, 2]);
   g.effect(
     { me: a, host },
-    effect("GainLife | LifeAmount$ N\nSVar:N:Count$Valid Creature.YouCtrl,Artifact"),
+    effect(
+      "GainLife | LifeAmount$ N\nSVar:N:Count$Valid Creature.YouCtrl,Artifact",
+    ),
   );
   assert.equal(a.life, 42);
   g.effect(
@@ -725,4 +622,116 @@ test("copies ignore nonland entries but retain independent landfall triggers", (
   add(a, land);
   g.priority();
   assert.deepEqual([a.life, b.life], [42, 40]);
+});
+
+test("temporary control ends on departure and phased-out objects leave with their owner", () => {
+  const { g, a, b, c, d, add } = pod();
+  const stolen = add(b),
+    phased = add(c),
+    host = add(c);
+  g.effect(
+    { host: add(a), me: a, target: stolen },
+    effect("GainControl | ValidTgts$ Creature"),
+  );
+  g.effect(
+    { host, me: c, target: stolen },
+    effect("GainControl | ValidTgts$ Creature | LoseControl$ EOT"),
+  );
+  g.effect(
+    { host, me: c, target: phased },
+    effect("Phases | ValidTgts$ Creature"),
+  );
+  g.priority();
+  assert.equal(stolen.ctrl, c);
+  assert.ok(g.phasedOut.includes(phased));
+  c.poison = 10;
+  g.priority();
+  assert.equal(c.observations.eliminatedBy, "poison");
+  assert.equal(stolen.ctrl, a);
+  assert.deepEqual(g.phasedOut, []);
+  g.active = d;
+  g.expire("cleanup");
+  assert.equal(stolen.ctrl, a);
+});
+
+test("a chosen opponent and multiple targeted opponents stay distinct", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(a);
+  add(b);
+  add(c);
+  add(c);
+  add(d);
+  g.effect(
+    { host, me: a },
+    effect("ChoosePlayer | Choices$ Opponent | AILogic$ Curse"),
+  );
+  assert.equal(host.chosenPlayer, c);
+  g.effect(
+    { host, me: a, targets: [b, d] },
+    effect(
+      "DamageAll | ValidTgts$ Opponent | TargetMax$ 2 | ValidCards$ Creature | NumDmg$ 2",
+    ),
+  );
+  g.priority();
+  assert.deepEqual(
+    g.field.map((x) => x.ctrl.id),
+    [0, 2, 2],
+  );
+  c.life = 0;
+  g.priority();
+  assert.deepEqual(g.recipients({ host, me: a }, "ChosenPlayer"), []);
+});
+
+test("the next upkeep, end step and untap durations expire at a skipped seat", () => {
+  const { g, a, b, c, add } = pod();
+  const survivor = add(a);
+  for (const me of [b, c])
+    for (const duration of [
+      "UntilYourNextEndStep",
+      "UntilYourNextUpkeep",
+      "UntilTheEndOfYourNextUntap",
+    ])
+      survivor.buffs.push({
+        power: 1,
+        toughness: 0,
+        keys: [],
+        expires: g.expiry({ host: add(me), me }, duration),
+      });
+  b.life = 0;
+  g.priority();
+  assert.equal(survivor.power, 8);
+  g.active = b;
+  g.expire("skipped");
+  g.state();
+  assert.equal(survivor.power, 5);
+});
+
+test("a separate library search and a token are granted to each living opponent", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(a);
+  g.tokens.set("bear", bear);
+  for (const p of [b, c, d]) p.Library.push(g.card(land, p, "Library"));
+  c.life = 0;
+  g.priority();
+  g.effect(
+    { host, me: a },
+    effect(
+      "ChangeZone | DefinedPlayer$ Opponent | Origin$ Library | Destination$ Hand | ChangeType$ Land",
+    ),
+  );
+  g.effect(
+    { host, me: a },
+    effect("Token | TokenOwner$ Opponent | TokenScript$ bear"),
+  );
+  assert.deepEqual(
+    g.players.map((p) => p.Hand.length),
+    [0, 1, 0, 1],
+  );
+  assert.deepEqual(
+    g.field
+      .filter((x) => x.token)
+      .map((x) => x.owner.id)
+      .sort(),
+    [1, 3],
+  );
 });

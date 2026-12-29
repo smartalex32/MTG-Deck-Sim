@@ -6,7 +6,7 @@ import type { Game } from "./game.ts";
 import type { Seat } from "./model.ts";
 import { quote, sources } from "./mana.ts";
 
-type End = "life" | "commander damage" | "library";
+type End = "life" | "commander damage" | "library" | "poison" | "effect";
 export interface SimSeatStats extends SeatStats {
   ownTurns: number;
   eliminatedBy: End | null;

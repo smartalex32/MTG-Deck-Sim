@@ -71,7 +71,7 @@ export function canAttack(c: Card) {
     (!c.has("Defender") || c.ignoreDefender)
   );
 }
-export function canBlock(c: Card, a: Card, field: Card[] = [], nextTurn = false) {
+export function canBlock(c: Card, a: Card, field: Card[] = []) {
   return (
     c.creature &&
     !c.cantBlock &&
@@ -90,7 +90,7 @@ export function canBlock(c: Card, a: Card, field: Card[] = [], nextTurn = false)
           matches(x, f, { host: a, me: a.ctrl }),
       ),
     ) &&
-    (!c.tapped || (nextTurn && !c.skipUntap)) &&
+    !c.tapped &&
     !c.blocking &&
     !a.protectsFrom(c) &&
     (!a.has("Flying") || c.has("Flying") || c.has("Reach"))

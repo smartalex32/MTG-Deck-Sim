@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { compile } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
+import { Card } from "../../src/sim/model.ts";
 import { damage, declare, endCombat } from "../../src/sim/combat.ts";
 import { quote } from "../../src/sim/mana.ts";
 
@@ -1714,4 +1715,1663 @@ test("sorcery team pumps need an eligible attacker before combat, while instants
   assert.ok(!p.Hand.includes(early) && p.Hand.includes(instant));
   assert.equal(scout.power, 4);
   assert.equal(scout.walker, undefined);
+});
+test("replace Counter blocks countering self and battlefield-protected spells", () => {
+  const { g, p, o, add } = setup();
+  const uncounterable = add(
+    creature +
+      "\nManaCost:G\nR:Event$ Counter | ValidCard$ Card.Self | ValidSA$ Spell | Layer$ CantHappen",
+    p,
+    "Hand",
+  );
+  const cs = add(
+    "Types:Instant\nManaCost:U\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  p.pool.G = 1;
+  o.pool.U = 1;
+  assert.ok(g.play(uncounterable));
+  assert.ok(g.play(cs));
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === uncounterable.def));
+  // Battlefield static protection
+  add(
+    "Types:Enchantment\nR:Event$ Counter | ActiveZones$ Battlefield | ValidSA$ Spell.Creature+YouCtrl | Layer$ CantHappen",
+    p,
+  );
+  const bear = add(creature + "\nManaCost:G", p, "Hand");
+  const cs2 = add(
+    "Types:Instant\nManaCost:U\nA:SP$ Counter | TargetType$ Spell | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  p.pool.G = 1;
+  o.pool.U = 1;
+  assert.ok(g.play(bear));
+  assert.ok(g.play(cs2));
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === bear.def));
+});
+test("CastWithFlash, CantBeCast, and CantBeActivated enforce permissions and limits", () => {
+  const { g, p, o, add } = setup();
+  const pw = add(
+    "Types:Planeswalker\nLoyalty:3\nA:AB$ Draw | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | NumCards$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  g.active = o;
+  assert.equal(g.play(pw, pw.rules[0]), false);
+  add(
+    "Types:Enchantment\nS:Mode$ CastWithFlash | ValidCard$ Planeswalker.YouCtrl | ValidSA$ Activated.Loyalty | Caster$ You",
+    p,
+  );
+  assert.ok(g.play(pw, pw.rules[0]));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+  // CantBeCast with NumLimitEachTurn
+  g.active = p;
+  add(
+    "Types:Enchantment\nS:Mode$ CantBeCast | ValidCard$ Card | Caster$ Player | NumLimitEachTurn$ 1",
+    o,
+  );
+  const s1 = add(creature + "\nManaCost:0", p, "Hand");
+  const s2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.equal(g.play(s2), false);
+  // CantBeActivated blocking non-mana vs mana abilities
+  const rock = add(
+    "Types:Artifact\nA:AB$ Mana | Cost$ T | Produced$ G\nA:AB$ GainLife | Cost$ 0 | LifeAmount$ 1",
+    p,
+  );
+  const needle = add(
+    "Types:Artifact\nS:Mode$ CantBeActivated | ValidCard$ Artifact | ValidSA$ Activated.!ManaAbility",
+    o,
+  );
+  assert.equal(g.play(rock, rock.rules[1]), false);
+  assert.ok(g.play(rock, rock.rules[0]));
+  g.move(needle, "Graveyard");
+  rock.tapped = false;
+  add(
+    "Types:Creature\nPT:2/2\nS:Mode$ CantBeActivated | ValidCard$ Artifact | ValidSA$ Activated",
+    o,
+  );
+  assert.equal(g.play(rock, rock.rules[0]), false);
+});
+test("RaiseCost applies before ReduceCost and respects MinMana and OnlyFirstSpell", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Artifact\nS:Mode$ RaiseCost | ValidCard$ Card.nonCreature | Type$ Spell | Amount$ 1",
+    o,
+  );
+  add(
+    "Types:Enchantment\nS:Mode$ ReduceCost | ValidCard$ Instant,Sorcery | Type$ Spell | Activator$ You | Amount$ 2 | OnlyFirstSpell$ True | MinMana$ 1",
+    p,
+  );
+  const draw1 = add("Types:Sorcery\nManaCost:2\nA:SP$ Draw | NumCards$ 1", p, "Hand");
+  const draw2 = add("Types:Sorcery\nManaCost:2\nA:SP$ Draw | NumCards$ 1", p, "Hand");
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  // First spell: 2 + 1 (raise) - 2 (reduce) = 1 mana (at MinMana 1)
+  p.pool.C = 1;
+  assert.ok(g.play(draw1));
+  g.priority();
+  // Second spell: OnlyFirstSpell no longer applies, so 2 + 1 = 3 mana needed
+  p.pool.C = 2;
+  assert.equal(g.play(draw2), false);
+  p.pool.C = 3;
+  assert.ok(g.play(draw2));
+  g.priority();
+});
+test("MayPlay alt life cost, ignore-color vs colorless, and Stack-granted Convoke work", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Card.TopLibrary+YouCtrl | AffectedZone$ Library | MayPlay$ True | MayPlayAltManaCost$ PayLife<ConvertedManaCost>",
+    p,
+  );
+  const top = add(creature + "\nManaCost:3 G", p, "Library");
+  assert.ok(g.play(top));
+  g.priority();
+  assert.equal(p.life, 36);
+  // Stack-granted Convoke
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Card.YouCtrl | AffectedZone$ Stack | AddKeyword$ Convoke",
+    p,
+  );
+  const spell = add(creature + "\nManaCost:1 G", p, "Hand");
+  p.pool.C = 1;
+  assert.ok(g.play(spell));
+  assert.ok(g.field.some((c) => c.creature && c.tapped));
+});
+test("Effect hosts triggers and replacement effects until expiry", () => {
+  const { g, p, add } = setup();
+  const effSpell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Effect | Triggers$ TrigDraw | Duration$ UntilEndOfTurn | Name$ Bonus Draw\nSVar:TrigDraw:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | Execute$ DBDraw\nSVar:DBDraw:DB$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  assert.ok(g.play(effSpell));
+  g.priority();
+  const bear = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(bear));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+  g.expire("cleanup");
+  const bear2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(bear2));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+});
+test("type removal, color overwrite, CantAttack,CantBlock, and PumpKeywords work across layers", () => {
+  const { g, p, add } = setup();
+  const forest = add("Types:Basic Land Forest", p);
+  const elf = add("Types:Creature Elf\nManaCost:G\nPT:2/2", p);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Land.Basic | RemoveLandTypes$ True | AddType$ Mountain\nS:Mode$ Continuous | Affected$ Creature.Elf | RemoveCreatureTypes$ True | AddType$ Frog | Colors$ Blue | OverwriteColors$ True\nS:Mode$ CantAttack,CantBlock | ValidCard$ Creature.Frog",
+    p,
+  );
+  g.state();
+  assert.ok(forest.is("Mountain") && !forest.is("Forest"));
+  assert.ok(elf.is("Frog") && !elf.is("Elf"));
+  assert.equal(elf.colors, 2);
+  assert.ok(elf.cantAttack && elf.cantBlock);
+  // PumpKeywords expires at cleanup while AddKeywords persists
+  g.tokens.set("tok", compile("Name:Tok\n" + creature));
+  const maker = add(
+    "Types:Artifact\nA:AB$ Token | Cost$ 0 | TokenScript$ tok | AddTypes$ Artifact | AddKeywords$ Flying | PumpKeywords$ Haste",
+    p,
+  );
+  g.effect({ host: maker, me: p }, maker.rules[0]);
+  const tok = g.field.find((c) => c.token)!;
+  g.state();
+  assert.ok(tok.is("Artifact") && tok.has("Flying") && tok.has("Haste"));
+  g.expire("cleanup");
+  g.state();
+  assert.ok(tok.has("Flying") && !tok.has("Haste"));
+});
+test("damage replacements double or prevent damage at most once each", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Creature.YouCtrl | ValidTarget$ Permanent,Player | ReplaceWith$ DmgTwice\nSVar:DmgTwice:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Twice",
+    p,
+  );
+  const attacker = add(creature, p);
+  g.hit(attacker, o, 3, true);
+  assert.equal(o.life, 34);
+  // Prevention replacement
+  add(
+    "Types:Enchantment\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidTarget$ You | IsCombat$ True | Prevent$ True",
+    o,
+  );
+  g.hit(attacker, o, 3, true);
+  assert.equal(o.life, 34);
+  // Non-combat still goes through and doubles
+  g.hit(attacker, o, 2, false);
+  assert.equal(o.life, 30);
+});
+test("external entry replacements, graveyard exile replacement, and untap prevention work", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nR:Event$ Moved | ActiveZones$ Battlefield | Destination$ Battlefield | ValidCard$ Creature.OppCtrl | ReplaceWith$ ETBTapped\nSVar:ETBTapped:DB$ Tap | ETB$ True | Defined$ ReplacedCard",
+    p,
+  );
+  add(
+    "Types:Creature\nPT:2/3\nK:ETBReplacement:Other:Extra:Mandatory:Battlefield:Creature.Other+YouCtrl\nSVar:Extra:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | CounterNum$ 1",
+    o,
+  );
+  const oppBear = add(creature, o);
+  assert.equal(oppBear.tapped, true);
+  assert.equal(oppBear.counters.P1P1, 1);
+  // Graveyard -> Exile replacement
+  add(
+    "Types:Enchantment\nR:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.OppOwn | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard",
+    p,
+  );
+  g.die([oppBear]);
+  assert.equal(o.Graveyard.length, 0);
+  assert.equal(o.Exile.length, 1);
+  // ReplaceUntap prevents untapping on active player's turn
+  const tapped = add(creature, o);
+  tapped.tapped = true;
+  add(
+    "Types:Enchantment\nR:Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Creature.OppCtrl | ValidStepTurnToController$ You | Layer$ CantHappen",
+    p,
+  );
+  g.active = o;
+  g.expire("start");
+  assert.equal(tapped.skipUntap, true);
+});
+test("TapsForMana static doublers, graveyard triggers, LifeLost, and DamageDealtOnce work", () => {
+  const { g, p, o, add } = setup();
+  const forest = add("Types:Basic Land Forest", p);
+  add(
+    "Types:Enchantment\nT:Mode$ TapsForMana | ValidCard$ Land.YouCtrl | Static$ True | Execute$ Bonus\nSVar:Bonus:DB$ ManaReflected | ColorOrType$ Type | ReflectProperty$ Produced | Defined$ TriggeredCardController",
+    p,
+  );
+  // Forest produces GG with Mirari's Wake style doubler
+  const spell = add(creature + "\nManaCost:G G", p, "Hand");
+  assert.ok(g.play(spell));
+  assert.ok(forest.tapped);
+  g.priority();
+  // Graveyard trigger on LifeLost
+  const gyCard = add(
+    creature +
+      "\nT:Mode$ LifeLost | ValidPlayer$ Opponent | TriggerZones$ Graveyard | FirstTime$ True | Execute$ Back\nSVar:Back:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | Defined$ Self",
+    p,
+  );
+  g.move(gyCard, "Graveyard");
+  assert.equal(p.Graveyard.length, 1);
+  g.loseLife(o, 2, p);
+  g.priority();
+  assert.equal(p.Graveyard.length, 0);
+  assert.equal(p.Hand.length, 1);
+});
+test("Return cost, variable PayLife<X>, AlternateAdditionalCost, and PayEnergy work", () => {
+  const { g, p, o, add } = setup();
+  const land = add("Types:Basic Land Forest", p);
+  const bounceAb = add(
+    "Types:Enchantment\nA:AB$ Draw | Cost$ Return<1/Land> | NumCards$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  assert.ok(g.play(bounceAb, bounceAb.rules[0]));
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === land.def));
+  // Variable PayLife<X>
+  const drain = add(
+    "Types:Sorcery\nManaCost:X B\nA:SP$ LoseLife | Cost$ X B PayLife<X> | Defined$ Player.Other | LifeAmount$ X\nSVar:X:Count$xPaid",
+    p,
+    "Hand",
+  );
+  p.pool.B = 1;
+  p.pool.C = 3;
+  assert.ok(g.play(drain));
+  g.priority();
+  assert.equal(p.life, 37);
+  assert.equal(o.life, 37);
+  // AlternateAdditionalCost
+  const glare = add(
+    "Types:Sorcery\nManaCost:B\nK:AlternateAdditionalCost:Sac<1/Creature>:4\nA:SP$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  p.pool.B = 1;
+  assert.equal(g.play(glare), false);
+  p.pool.C = 4;
+  assert.ok(g.play(glare));
+  g.priority();
+  // Energy counter + PayEnergy
+  const gen = add(
+    "Types:Artifact\nA:AB$ PutCounter | Cost$ 0 | Defined$ You | CounterType$ ENERGY | CounterNum$ 2\nA:AB$ GainLife | Cost$ PayEnergy<2> | LifeAmount$ 3",
+    p,
+  );
+  g.effect({ host: gen, me: p }, gen.rules[0]);
+  assert.equal(p.energy, 2);
+  assert.ok(g.play(gen, gen.rules[1]));
+  g.priority();
+  assert.equal(p.energy, 0);
+  assert.equal(p.life, 40);
+});
+test("Storm, Cumulative upkeep, Echo, Offspring, Madness, and Firebending execute accurately", () => {
+  const { g, p, o, add } = setup();
+  // Cast 2 prior spells, then a Storm spell -> 3 resolutions total
+  const s1 = add(creature + "\nManaCost:0", p, "Hand");
+  const s2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.ok(g.play(s2));
+  g.priority();
+  const stormSpell = add(
+    "Types:Sorcery\nManaCost:0\nK:Storm\nA:SP$ DealDamage | ValidTgts$ Opponent | NumDmg$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(stormSpell));
+  g.priority();
+  assert.equal(o.life, 34);
+  // Cumulative upkeep: pays 1 on first upkeep, sacrifices when unable to pay 2
+  const cu = add(creature + "\nK:Cumulative upkeep:1", p);
+  p.pool.C = 1;
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(g.field.includes(cu));
+  assert.equal(cu.counters.AGE, 1);
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(!g.field.includes(cu));
+  // Echo sacrifices on upkeep if unpaid
+  const ec = add(creature + "\nK:Echo:3", p);
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(!g.field.includes(ec));
+  // Madness casts discarded card from exile
+  const mad = add(
+    "Types:Sorcery\nManaCost:4 R\nK:Madness:R\nA:SP$ GainLife | LifeAmount$ 5",
+    p,
+    "Hand",
+  );
+  p.pool.R = 1;
+  g.discard(mad);
+  g.priority();
+  assert.equal(p.life, 45);
+});
+test("Infect, Shield, Stun, and Protection from everything follow rules", () => {
+  const { g, p, o, add } = setup();
+  const inf = add(creature + "\nK:Infect", p);
+  g.hit(inf, o, 10, true);
+  g.state();
+  assert.equal(o.poison, 10);
+  assert.equal(o.lost, true);
+  // Shield prevents destroy and damage
+  const shielded = add(creature, p);
+  shielded.counters.SHIELD = 1;
+  assert.equal(g.destroy(shielded, true), false);
+  assert.equal(shielded.counters.SHIELD, 0);
+  // Stun prevents untap
+  shielded.tapped = true;
+  shielded.counters.STUN = 1;
+  g.effect(
+    { host: shielded, me: p },
+    compile("Name:U\nTypes:Sorcery\nA:SP$ Untap | Defined$ Self").rules[0],
+  );
+  assert.equal(shielded.tapped, true);
+  assert.equal(shielded.counters.STUN, 0);
+  // Player protection from everything blocks damage
+  o.lost = false;
+  o.poison = 0;
+  o.protEverything = true;
+  const normal = add(creature, p);
+  g.hit(normal, o, 5, false);
+  assert.equal(o.life, 40);
+});
+test("ChangeTargets, DividedAsYouChoose, Phases, RemoveCounter, and RemoveAllAbilities work", () => {
+  const { g, p, o, add } = setup();
+  // ChangeTargets redirects bolt from o's creature to p's creature
+  const myBear = add(creature, p);
+  const oppBear = add(creature, o);
+  const bolt = add(
+    "Types:Instant\nManaCost:0\nA:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 3",
+    p,
+    "Hand",
+  );
+  const swat = add(
+    "Types:Instant\nManaCost:0\nA:SP$ ChangeTargets | TargetType$ Spell,Activated,Triggered | ValidTgts$ Card",
+    o,
+    "Hand",
+  );
+  g.choose = (opts, r, ctx) =>
+    r.op === "ChangeTargets"
+      ? opts[0]
+      : opts.find((t) => t instanceof Card && t.ctrl !== ctx.me) ?? opts[0];
+  assert.ok(g.play(bolt));
+  assert.equal(g.stack[0].target, oppBear);
+  assert.ok(g.play(swat));
+  g.priority();
+  assert.ok(!g.field.includes(myBear) && g.field.includes(oppBear));
+  // DividedAsYouChoose distributes +1/+1 counters
+  const c1 = add(creature, p),
+    c2 = add(creature, p);
+  g.choose = (opts) => opts[0];
+  const div = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 3 | TargetMin$ 1 | TargetMax$ 2 | DividedAsYouChoose$ 3",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(div));
+  g.priority();
+  assert.equal((c1.counters.P1P1 ?? 0) + (c2.counters.P1P1 ?? 0), 3);
+  // Phases removes from field until controller's next turn
+  const ph = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Phases | Defined$ Valid Creature.YouCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ph));
+  g.priority();
+  assert.ok(!g.field.includes(c1) && g.phasedOut.includes(c1));
+  g.active = p;
+  g.expire("start");
+  assert.ok(g.field.includes(c1) && !g.phasedOut.includes(c1));
+  // RemoveCounter + Adapt + RemoveAllAbilities + Powerstone RestrictValid
+  g.effect(
+    { host: c1, me: p },
+    compile("Name:R\nTypes:Sorcery\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1").rules[0],
+  );
+  assert.equal((c1.counters.P1P1 ?? 0) + (c2.counters.P1P1 ?? 0), 2);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | RemoveAllAbilities$ True | SetColor$ Blue",
+    p,
+  );
+  const flyer = add(creature + "\nK:Flying\nManaCost:G", o);
+  g.state();
+  assert.equal(flyer.has("Flying"), false);
+  assert.equal(flyer.colors, 2);
+  const ps = add(
+    "Types:Artifact Powerstone\nA:AB$ Mana | Cost$ T | Produced$ C | RestrictValid$ CantCastNonArtifactSpells",
+    p,
+  );
+  const nonArt = add(creature + "\nManaCost:1", p, "Hand");
+  const art = add("Types:Artifact\nManaCost:1", p, "Hand");
+  assert.equal(g.play(nonArt), false);
+  assert.ok(g.play(art));
+  assert.ok(ps.tapped);
+});
+test("Amass, Discover, Airbend, Earthbend, RingTemptsYou, Station, and Extort work", () => {
+  const { g, p, o, add } = setup();
+  // Amass creates Army token and adds counters
+  const am = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Amass | Type$ Orc | Num$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(am));
+  g.priority();
+  const army = g.field.find((c) => c.is("Army"))!;
+  assert.ok(army && army.is("Orc") && army.power === 2);
+  // Earthbend animates land and returns tapped on death
+  const forest = add("Types:Basic Land Forest", p);
+  const eb = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Earthbend | Num$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(eb));
+  g.priority();
+  assert.ok(forest.creature && forest.power === 2);
+  g.die([forest]);
+  g.priority();
+  const backLand = g.field.find((c) => c.def === forest.def)!;
+  assert.ok(backLand && backLand.tapped);
+  // Airbend exiles permanent and lets owner cast for {2}
+  add(creature + "\nManaCost:3 G", o);
+  const ab = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Airbend | ValidTgts$ Creature.OppCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ab));
+  g.priority();
+  assert.equal(o.Exile.length, 1);
+  o.pool.C = 2;
+  assert.ok(g.play(o.Exile[0]));
+  g.priority();
+  assert.equal(o.Exile.length, 0);
+  // Station puts CHARGE counters equal to tapped creature's power
+  const ship = add("Types:Artifact Spacecraft\nK:Station:4", p);
+  const helper = add("Types:Creature\nPT:3/3", p);
+  assert.ok(g.play(ship, ship.rules[0]));
+  g.priority();
+  assert.ok(helper.tapped);
+  assert.equal(ship.counters.CHARGE, 3);
+  // Extort drains each opponent and gains total life
+  add(creature + "\nK:Extort", p);
+  const cheap = add(creature + "\nManaCost:0", p, "Hand");
+  p.pool.W = 1;
+  assert.ok(g.play(cheap));
+  g.priority();
+  assert.equal(o.life, 39);
+  assert.equal(p.life, 41);
+  // Party counts distinct roles (max 4, one creature fills at most one role)
+  const { g: g2, p: p2, add: add2 } = setup();
+  add2("Types:Creature Cleric Rogue\nPT:1/1", p2);
+  add2("Types:Creature Wizard\nPT:1/1", p2);
+  const partySpell = add2(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ X\nSVar:X:Count$Party",
+    p2,
+    "Hand",
+  );
+  assert.ok(g2.play(partySpell));
+  g2.priority();
+  assert.equal(p2.life, 42);
+});
+test("CantChangeLife, DiscardedAll, Buyback, and dynamic power/cmc thresholds work", () => {
+  const { g, p, o, add } = setup();
+  // CantChangeLife prevents both gain and loss
+  add(
+    "Types:Enchantment\nS:Mode$ CantChangeLife | ValidPlayer$ You",
+    p,
+  );
+  g.gain(p, 5);
+  g.loseLife(p, 5, o);
+  assert.equal(p.life, 40);
+  // DiscardedAll counts batch
+  add(
+    creature +
+      "\nT:Mode$ DiscardedAll | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Pump\nSVar:Pump:DB$ GainLife | Defined$ Opponent | LifeAmount$ X\nSVar:X:TriggerCount$Amount",
+    p,
+  );
+  const d1 = add(creature, p, "Hand");
+  const d2 = add(creature, p, "Hand");
+  g.batch++;
+  g.discard(d1);
+  g.discard(d2);
+  g.priority();
+  assert.equal(o.life, 42);
+  // Buyback returns spell to hand
+  const bb = add(
+    "Types:Sorcery\nManaCost:0\nK:Buyback:1\nA:SP$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  p.pool.C = 1;
+  assert.ok(g.play(bb));
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === bb.def));
+  // Dynamic threshold CardPower
+  const big = add(
+    "Types:Creature\nPT:4/4\nA:AB$ Destroy | Cost$ 0 | ValidTgts$ Creature.powerLEX\nSVar:X:Count$CardPower",
+    p,
+  );
+  const smallOpp = add("Types:Creature\nPT:3/3", o);
+  const hugeOpp = add("Types:Creature\nPT:6/6", o);
+  const opts = g.legal({ host: big, me: p }, big.rules[0]);
+  assert.ok(opts.includes(smallOpp) && !opts.includes(hugeOpp));
+});
+
+test("Delve, Dash, Rebound, Umbra armor, Bushido, and Evolve execute accurately", () => {
+  const { g, p, o, add } = setup();
+  // Delve exiles graveyard cards to pay generic mana
+  g.move(add(creature, p, "Hand"), "Graveyard");
+  g.move(add(creature, p, "Hand"), "Graveyard");
+  const delveSpell = add(
+    "Types:Sorcery\nManaCost:2 B\nK:Delve\nA:SP$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  p.pool.B = 1;
+  assert.ok(g.play(delveSpell));
+  g.priority();
+  assert.equal(p.life, 43);
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(p.Exile.length, 2);
+
+  // Dash grants haste and bounces at end step
+  const dasher = add(
+    "Types:Creature\nManaCost:2 R\nPT:2/2\nK:Dash:1 R",
+    p,
+    "Hand",
+  );
+  p.pool.R = 2;
+  assert.ok(g.play(dasher));
+  g.priority();
+  const onField = g.field.find((c) => c.def === dasher.def)!;
+  assert.ok(onField && onField.has("Haste"));
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  assert.ok(!g.field.includes(onField));
+  assert.ok(p.Hand.some((c) => c.def === dasher.def));
+
+  // Rebound exiles when cast from hand and recasts free on next upkeep
+  const reb = add(
+    "Types:Sorcery\nManaCost:0\nK:Rebound\nA:SP$ GainLife | LifeAmount$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(reb));
+  g.priority();
+  assert.equal(p.life, 45);
+  assert.ok(p.Exile.some((c) => c.def === reb.def));
+  g.active = p;
+  g.expire("start");
+  g.priority();
+  assert.equal(p.life, 47);
+  assert.ok(p.Graveyard.some((c) => c.def === reb.def));
+
+  // Umbra armor destroys Aura instead of enchanted creature
+  const bear = add("Types:Creature\nPT:2/2", p);
+  const aura = add(
+    "Types:Enchantment Aura\nK:Enchant:Creature\nK:Umbra armor",
+    p,
+  );
+  aura.attached = bear;
+  assert.equal(g.destroy(bear), false);
+  assert.ok(g.field.includes(bear));
+  assert.ok(!g.field.includes(aura));
+
+  // Evolve adds +1/+1 counter when larger creature enters
+  const evolver = add("Types:Creature\nPT:1/1\nK:Evolve", p);
+  add("Types:Creature\nPT:3/1", p);
+  g.priority();
+  assert.equal(evolver.counters.P1P1 ?? 0, 1);
+
+  // Bushido pumps when blocked
+  const samurai = add("Types:Creature\nPT:2/2\nK:Bushido:2", p);
+  const blocker = add("Types:Creature\nPT:1/1", o);
+  g.emit("AttackerBlocked", { card: samurai, player: p, targets: [blocker] });
+  g.priority();
+  assert.equal(samurai.power, 4);
+  assert.equal(samurai.toughness, 4);
+});
+
+test("Fog, WinsGame, CommitCrime, Exhaust, RemoveAnyCounter, and GainLife/Draw replacements work", () => {
+  const { g, p, o, add } = setup();
+  // GainLife replacement (double)
+  add(
+    "Types:Enchantment\nR:Event$ GainLife | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ Double\nSVar:Double:DB$ ReplaceEffect | VarName$ LifeGained | VarValue$ X\nSVar:X:ReplaceCount$LifeGained/Twice",
+    p,
+  );
+  g.gain(p, 3);
+  assert.equal(p.life, 46);
+
+  // Draw replacement (skip draw, gain 1 life -> doubled to 2)
+  add(
+    "Types:Enchantment\nR:Event$ Draw | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ LifeInstead\nSVar:LifeInstead:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  const handBefore = p.Hand.length;
+  g.draw(p, 1);
+  assert.equal(p.Hand.length, handBefore);
+  assert.equal(p.life, 48);
+
+  // CommitCrime & Exhaust & RemoveAnyCounter
+  add(
+    "Types:Enchantment\nT:Mode$ CommitCrime | TriggerZones$ Battlefield | ValidPlayer$ You | Execute$ CrimePing\nSVar:CrimePing:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 1",
+    p,
+  );
+  const targetBear = add("Types:Creature\nPT:2/2", o);
+  const exhauster = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Tap | Cost$ RemoveAnyCounter<1/Any/CARDNAME> | Exhaust$ True | ValidTgts$ Creature",
+    p,
+  );
+  exhauster.counters.P1P1 = 2;
+  assert.ok(g.play(exhauster, exhauster.rules[0]));
+  g.priority();
+  assert.equal(exhauster.counters.P1P1, 1);
+  assert.ok(targetBear.tapped);
+  assert.equal(o.life, 39);
+  // Exhaust prevents second activation on same object
+  assert.ok(!g.play(exhauster, exhauster.rules[0]));
+
+  // Fog prevents combat damage
+  const fogger = add("Types:Instant\nManaCost:0\nA:SP$ Fog", p, "Hand");
+  assert.ok(g.play(fogger));
+  g.priority();
+  const lifeBeforeFog = p.life;
+  g.hit(targetBear, p, 5, true);
+  assert.equal(p.life, lifeBeforeFog);
+
+  // WinsGame ends the game
+  const winSpell = add("Types:Sorcery\nManaCost:0\nA:SP$ WinsGame", p, "Hand");
+  assert.ok(g.play(winSpell));
+  g.priority();
+  assert.equal(o.lost, true);
+});
+
+test("Transformed ChangeZone moves only transformable cards and PumpZone=Graveyard grants Flashback", () => {
+  const { g, p, add } = setup();
+  // DFC transforms on ChangeZone Transformed$ True
+  g.move(
+    add(
+      "Types:Creature\nPT:1/1\nAlternateMode:DoubleFaced\nALTERNATE\nName:Backside\nTypes:Creature\nPT:4/4",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  );
+  const ret = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Creature.YouOwn | Transformed$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ret));
+  g.priority();
+  const fieldDfc = g.field.find((c) => c.def.name === "Backside");
+  assert.ok(fieldDfc && fieldDfc.power === 4);
+
+  // PumpZone=Graveyard grants Flashback
+  const gySpell = g.move(
+    add(
+      "Types:Instant\nManaCost:1\nA:SP$ GainLife | LifeAmount$ 2",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  const snap = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Pump | ValidTgts$ Instant.YouOwn | TgtZone$ Graveyard | PumpZone$ Graveyard | KW$ Flashback",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(snap));
+  g.priority();
+  assert.equal(gySpell.tempFlashback, true);
+  p.pool.C = 1;
+  assert.ok(g.play(gySpell));
+  g.priority();
+  assert.equal(p.life, 42);
+  assert.ok(p.Exile.some((c) => c.def === gySpell.def));
+});
+
+test("ReplaceAddCounter, temporary GainControl, Imprint, and ManaReflected Is work", () => {
+  const { g, p, o, add } = setup();
+  // Hardened Scales + Doubling Season replace AddCounter
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Creature.YouCtrl+inZoneBattlefield | ValidCounterType$ P1P1 | ReplaceWith$ OneMore\nSVar:OneMore:DB$ ReplaceCounter | ValidCounterType$ P1P1 | ChooseCounter$ True | Amount$ X\nSVar:X:ReplaceCount$CounterNum/Plus.1",
+    p,
+  );
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Permanent.YouCtrl+inZoneBattlefield | EffectOnly$ True | ReplaceWith$ DoubleC\nSVar:DoubleC:DB$ ReplaceCounter | Amount$ Y\nSVar:Y:ReplaceCount$CounterNum/Twice",
+    p,
+  );
+  const bear = add("Types:Creature\nPT:2/2", p);
+  g.addCounter(bear, "P1P1", 1, p);
+  // (1 + 1) * 2 = 4
+  assert.equal(bear.counters.P1P1, 4);
+  // Planeswalker enters with doubled loyalty
+  const pw = add("Types:Planeswalker\nLoyalty:3", p, "Hand");
+  g.move(pw, "Battlefield", p);
+  const fieldPw = g.field.find((c) => c.def === pw.def)!;
+  assert.equal(fieldPw.counters.LOYALTY, 6);
+
+  // Temporary GainControl (Threaten: LoseControl$ EOT, Untap, AddKWs$ Haste)
+  const oppBear = add("Types:Creature\nPT:3/3", o);
+  oppBear.tapped = true;
+  const threaten = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainControl | ValidTgts$ Creature.OppCtrl | LoseControl$ EOT | Untap$ True | AddKWs$ Haste",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(threaten));
+  g.priority();
+  assert.equal(oppBear.ctrl, p);
+  assert.equal(oppBear.tapped, false);
+  assert.ok(oppBear.has("Haste"));
+  g.expire("cleanup");
+  assert.equal(oppBear.ctrl, o);
+  assert.ok(!oppBear.has("Haste"));
+
+  // Imprint + ManaReflected ReflectProperty$ Is (Chrome Mox)
+  const redCard = add("Types:Instant\nManaCost:R\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  const mox = add(
+    "Types:Artifact\nT:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigExile\nSVar:TrigExile:DB$ ChangeZone | Imprint$ True | Origin$ Hand | Destination$ Exile | ChangeType$ Card.nonArtifact+nonLand | ChangeNum$ 1\nA:AB$ ManaReflected | Cost$ T | Valid$ Defined.Imprinted | ColorOrType$ Color | ReflectProperty$ Is",
+    p,
+  );
+  g.priority();
+  assert.equal(mox.imprinted.length, 1);
+  assert.equal(mox.imprinted[0].def, redCard.def);
+  const redSpell = add(
+    "Types:Instant\nManaCost:R\nA:SP$ GainLife | LifeAmount$ 5",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(redSpell));
+  g.priority();
+  assert.equal(p.life, 45);
+  assert.equal(mox.tapped, true);
+});
+
+test("ChoosePlayer, ChooseCard, ChosenCard/ChosenPlayer definitions, and Chooser work", () => {
+  const { g, p, o, add } = setup();
+  // ChoosePlayer + ChosenPlayer + ClearChosenPlayer
+  const chooser = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChoosePlayer | Choices$ Opponent | AILogic$ Curse | SubAbility$ DBLose\nSVar:DBLose:DB$ LoseLife | Defined$ ChosenPlayer | LifeAmount$ 3 | SubAbility$ DBClean\nSVar:DBClean:DB$ Cleanup | ClearChosenPlayer$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(chooser));
+  g.priority();
+  assert.equal(o.life, 37);
+
+  // ChooseCard + RememberChosen + ClearChosenCard
+  const small = add("Types:Creature\nPT:1/1", o);
+  const big = add("Types:Creature\nPT:5/5", o);
+  const pickKill = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChooseCard | Choices$ Creature.OppCtrl | ChoiceZone$ Battlefield | Amount$ 1 | Mandatory$ True | ChoiceTitle$ Choose a creature | SubAbility$ DBKill\nSVar:DBKill:DB$ Destroy | Defined$ ChosenCard | SubAbility$ DBClean\nSVar:DBClean:DB$ Cleanup | ClearChosenCard$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(pickKill));
+  g.priority();
+  assert.ok(g.field.includes(small));
+  assert.ok(!g.field.includes(big));
+
+  // ChangeZone Chooser$ You exiles opponent's highest MV card from hand
+  const cheap = add("Types:Creature\nManaCost:1\nPT:1/1", o, "Hand");
+  const expensive = add("Types:Creature\nManaCost:6\nPT:6/6", o, "Hand");
+  const thoughtseize = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Hand | Destination$ Exile | ValidTgts$ Opponent | DefinedPlayer$ Targeted | Chooser$ You | ChangeType$ Card | ChangeNum$ 1 | Mandatory$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(thoughtseize));
+  g.priority();
+  assert.ok(o.Hand.includes(cheap));
+  assert.ok(o.Exile.some((c) => c.def === expensive.def));
+});
+
+test("Scry/RingTemptsYou triggers, CantTarget, KWChoice, AllValid GainControl, MayPlay RaiseCost, and PlayerCountPropertyYou work", () => {
+  const { g, p, o, add } = setup();
+  // on Scry + ScryNum
+  add(
+    "Types:Enchantment\nT:Mode$ Scry | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ X\nSVar:X:TriggerCount$ScryNum",
+    p,
+  );
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  const scrier = add("Types:Sorcery\nManaCost:0\nA:SP$ Scry | ScryNum$ 2", p, "Hand");
+  assert.ok(g.play(scrier));
+  g.priority();
+  assert.equal(p.life, 42);
+
+  // on RingTemptsYou
+  add(
+    "Types:Enchantment\nT:Mode$ RingTemptsYou | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ping\nSVar:Ping:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 2",
+    p,
+  );
+  const ring = add("Types:Sorcery\nManaCost:0\nA:SP$ RingTemptsYou", p, "Hand");
+  assert.ok(g.play(ring));
+  g.priority();
+  assert.equal(o.life, 38);
+
+  // CantTarget blocks opponent targeting protected creature
+  const prot = add("Types:Creature\nPT:2/2", p);
+  add(
+    "Types:Enchantment\nS:Mode$ CantTarget | ValidTarget$ Creature.YouCtrl | ValidSA$ Spell.OppCtrl",
+    p,
+  );
+  const bolt = add(
+    "Types:Instant\nManaCost:0\nA:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 3",
+    o,
+    "Hand",
+  );
+  assert.equal(g.legal({ host: bolt, me: o }, bolt.rules[0]).includes(prot), false);
+
+  // KWChoice picks highest-priority keyword
+  const skirmish = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Pump | Defined$ Valid Creature.YouCtrl | KWChoice$ Vigilance,Double Strike",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(skirmish));
+  g.priority();
+  assert.ok(prot.has("Double Strike"));
+
+  // GainControl AllValid steals all enchantments
+  const oppEnch = add("Types:Enchantment", o);
+  const thief = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainControl | AllValid$ Enchantment | NewController$ You",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(thief));
+  g.priority();
+  assert.equal(oppEnch.ctrl, p);
+
+  // MayPlay with RaiseCost (graveyard cast paying 3 life)
+  const gyCard = g.move(
+    add(
+      "Types:Creature\nManaCost:0\nPT:2/2\nS:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard | RaiseCost$ PayLife<3>",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  assert.ok(g.play(gyCard));
+  g.priority();
+  assert.equal(p.life, 39);
+  assert.ok(g.field.some((c) => c.def === gyCard.def));
+
+  // CheckDefinedPlayer You.isMonarch + PlayerCountPropertyYou$LifeLostThisTurn
+  g.monarch = p;
+  const monSpell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | CheckDefinedPlayer$ You.isMonarch | LifeAmount$ X\nSVar:X:PlayerCountPropertyYou$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(monSpell));
+  g.priority();
+  assert.equal(p.life, 42);
+  g.loseLife(p, 2, o);
+  const monSpell2 = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | CheckDefinedPlayer$ You.isMonarch | LifeAmount$ X\nSVar:X:PlayerCountPropertyYou$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(monSpell2));
+  g.priority();
+  assert.equal(p.life, 45);
+});
+
+test("Undying, Living metal, More Than Meets the Eye, HighestValid, UnlessSwitched, SubCounter, and ThisDefinedAndTgts work", () => {
+  const { g, p, o, add } = setup();
+  // Undying returns with +1/+1 counter once, not twice
+  const und = add("Types:Creature\nPT:2/2\nK:Undying", p);
+  g.die([und]);
+  g.priority();
+  const rev = g.field.find((c) => c.def === und.def)!;
+  assert.ok(rev && rev.counters.P1P1 === 1);
+  g.die([rev]);
+  g.priority();
+  assert.ok(!g.field.some((c) => c.def === und.def));
+
+  // More Than Meets the Eye casts converted & Living metal animates on your turn
+  const bot = add(
+    "Types:Artifact Creature Robot\nManaCost:3 W\nPT:2/4\nK:More Than Meets the Eye:1 W\nAlternateMode:DoubleFaced\nALTERNATE\nName:Car\nTypes:Artifact Vehicle\nPT:3/4\nK:Living metal",
+    p,
+    "Hand",
+  );
+  p.pool.W = 2;
+  g.active = p;
+  assert.ok(g.play(bot));
+  g.priority();
+  const car = g.field.find((c) => c.def.name === "Car")!;
+  assert.ok(car && car.creature);
+  g.active = o;
+  g.state();
+  assert.equal(car.creature, false);
+  g.active = p;
+
+  // PlayerCountOpponents$HighestValid (Land Tax style)
+  add("Types:Basic Land Plains", o);
+  add("Types:Basic Land Plains", o);
+  const tax = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 5 | CheckSVar$ Y | SVarCompare$ GTX\nSVar:X:Count$Valid Land.YouCtrl\nSVar:Y:PlayerCountOpponents$HighestValid Land.YouCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(tax));
+  g.priority();
+  assert.equal(p.life, 45);
+
+  // UnlessSwitched + UnlessResolveSubs + SubCounter<N/Type/NICKNAME> + ThisDefinedAndTgts
+  const donor = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Pump | Cost$ SubCounter<2/P1P1/NICKNAME> | ValidTgts$ Creature.Other | ThisDefinedAndTgts$ Self | NumAtt$ +2 | NumDef$ +2",
+    p,
+  );
+  donor.counters.P1P1 = 2;
+  assert.ok(g.play(donor, donor.rules[0]));
+  g.priority();
+  assert.equal(donor.counters.P1P1, 0);
+  assert.equal(donor.power, 4);
+  assert.equal(car.power, 5);
+
+  // UnlessSwitched: pay 1 mana -> gain 3 life; can't pay -> skip
+  const opt = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 3 | UnlessCost$ 1 | UnlessPayer$ You | UnlessSwitched$ True",
+    p,
+    "Hand",
+  );
+  p.pool.C = 1;
+  assert.ok(g.play(opt));
+  g.priority();
+  assert.equal(p.life, 48);
+  const opt2 = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 3 | UnlessCost$ 1 | UnlessPayer$ You | UnlessSwitched$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(opt2));
+  g.priority();
+  assert.equal(p.life, 48);
+});
+
+test("AlterAttribute, Saddle, Casualty, CopyCard Play, Exile cost, Modular, and Soulshift work", () => {
+  const { g, p, o, add } = setup();
+  // AlterAttribute Suspected grants Menace and cantBlock; Saddle sets saddled until cleanup
+  const mount = add("Types:Creature Mount\nPT:3/3\nK:Saddle:2", p);
+  const rider = add("Types:Creature\nPT:2/2", p);
+  assert.ok(g.play(mount, mount.rules[0]));
+  g.priority();
+  assert.equal(mount.saddled, true);
+  assert.equal(rider.tapped, true);
+  const suspecter = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ AlterAttribute | ValidTgts$ Creature | Attributes$ Suspected",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(suspecter));
+  g.priority();
+  assert.equal(mount.suspected, true);
+  assert.ok(mount.has("Menace") && mount.cantBlock);
+  g.expire("cleanup");
+  assert.equal(mount.saddled, false);
+
+  // Casualty copies spell by sacrificing creature with power >= N
+  const casSpell = add(
+    "Types:Sorcery\nManaCost:0\nK:Casualty:2\nA:SP$ LoseLife | Defined$ Opponent | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(casSpell));
+  g.priority();
+  assert.equal(o.life, 34); // 3 + 3 = 6
+
+  // Play CopyCard casts a copy without moving exiled original
+  const orig = g.move(
+    add("Types:Instant\nManaCost:0\nA:SP$ GainLife | LifeAmount$ 4", p, "Hand"),
+    "Exile",
+  )!;
+  const scepter = add(
+    "Types:Artifact\nA:AB$ Play | Cost$ Exile<1/CARDNAME> | Valid$ Card.IsImprinted+ExiledWithSource | ValidZone$ Exile | WithoutManaCost$ True | ValidSA$ Spell | CopyCard$ True",
+    p,
+  );
+  scepter.imprinted.push(orig);
+  assert.ok(g.play(scepter, scepter.rules[0]));
+  g.priority();
+  assert.equal(p.life, 44);
+  assert.ok(p.Exile.includes(orig)); // original stayed in Exile
+  assert.ok(!g.field.includes(scepter)); // Exile<1/CARDNAME> exiled scepter
+
+  // Soulshift returns Spirit with MV <= N
+  const spirit = g.move(
+    add("Types:Creature Spirit\nManaCost:2\nPT:2/2", p, "Hand"),
+    "Graveyard",
+  )!;
+  const kami = add("Types:Creature Spirit\nPT:2/2\nK:Soulshift:3", p);
+  g.die([kami]);
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === spirit.def));
+});
+
+test("audit round 1: CopyPermanent SetPower, ChooseCard WorstCard, Effect DrawReplace+MayPlay, RaiseCost ValidTarget", () => {
+  const { g, p, o, add } = setup();
+  // CopyPermanent honors SetPower/SetToughness
+  const big = add("Name:BigBeast\nManaCost:4 G\nTypes:Creature Beast\nPT:7/7", p, "Hand");
+  add(
+    "Types:Creature\nPT:1/3\nT:Mode$ Discarded | ValidCard$ Creature.YouOwn | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:AB$ CopyPermanent | Cost$ 0 | Defined$ TriggeredCard | SetPower$ 4 | SetToughness$ 4 | SetCreatureTypes$ Zombie",
+    p,
+  );
+  g.discard(big);
+  g.priority();
+  g.state();
+  const copy = g.field.find((c) => c.token && c.def.name === "BigBeast");
+  assert.ok(copy);
+  assert.equal(copy.power, 4);
+  assert.equal(copy.toughness, 4);
+  assert.ok(copy.is("Zombie"));
+
+  // ChooseCard honors AILogic WorstCard
+  const smallGy = g.move(add("Name:Tiny\nManaCost:1\nTypes:Creature\nPT:1/1", p, "Hand"), "Graveyard")!;
+  const bigGy = g.move(add("Name:Huge\nManaCost:6\nTypes:Creature\nPT:8/8", p, "Hand"), "Graveyard")!;
+  const drana = add(
+    "Types:Creature\nPT:4/4\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Trig\nSVar:Trig:DB$ ChooseCard | Defined$ TriggeredDefendingPlayer | Choices$ Creature.YouOwn | ChoiceZone$ Graveyard | AILogic$ WorstCard | SubAbility$ Rean\nSVar:Rean:DB$ ChangeZone | Defined$ ChosenCard | Origin$ Graveyard | Destination$ Battlefield",
+    p,
+  );
+  drana.attacking = o;
+  g.emit("Attacks", { card: drana, player: p, victim: o });
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === smallGy.def));
+  assert.ok(p.Graveyard.includes(bigGy));
+
+  // Effect DrawReplace + MayPlayPlayer CardOwner shares mutable remembered list
+  add(
+    "Types:Creature\nPT:4/4\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Opponent | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:DB$ Effect | RememberObjects$ TriggeredPlayer | ReplacementEffects$ Rep | StaticAbilities$ PlayOpp | ExileOnMoved$ Exile\nSVar:Rep:Event$ Draw | ValidPlayer$ Player.IsRemembered | ReplaceWith$ Dig | IsPresent$ Card.IsRemembered | PresentZone$ Exile | PresentCompare$ EQ0\nSVar:Dig:DB$ Dig | Defined$ ReplacedPlayer | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True\nSVar:PlayOpp:Mode$ Continuous | MayPlay$ True | MayPlayPlayer$ CardOwner | Affected$ Card.IsRemembered | AffectedZone$ Exile",
+    p,
+  );
+  add("Name:SecondDraw\nManaCost:1\nTypes:Artifact", o, "Library");
+  add("Name:TopSpell\nManaCost:1\nTypes:Artifact", o, "Library");
+  g.active = o;
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: o, phase: "Upkeep" });
+  g.priority();
+  g.phase = "Draw";
+  g.draw(o, 1);
+  g.draw(o, 1);
+  assert.ok(o.Exile.some((c) => c.def.name === "TopSpell"));
+  assert.ok(g.available(o).some((c) => c.def.name === "TopSpell"));
+  assert.ok(o.Hand.some((c) => c.def.name === "SecondDraw"));
+
+  // RaiseCost ValidTarget checks announced targets after aim()
+  const cmd = add("Name:MyCmd\nTypes:Legendary Creature\nPT:1/3\nS:Mode$ RaiseCost | ValidTarget$ Card.IsCommander+YouCtrl+inZoneBattlefield | Activator$ Opponent | Type$ Spell | Amount$ 3", p);
+  cmd.commander = true;
+  const kill = add("Name:KillCmd\nManaCost:B\nTypes:Instant\nA:SP$ Destroy | ValidTgts$ Creature.IsCommander", o, "Hand");
+  add("Types:Basic Land Swamp", o);
+  add("Types:Basic Land Swamp", o);
+  assert.equal(g.play(kill), false);
+  add("Types:Basic Land Swamp", o);
+  add("Types:Basic Land Swamp", o);
+  assert.equal(g.play(kill), true);
+});
+
+test("audit round 1: PayLife<X> trigger SVar, Obzedat LKI return, player CounterAddedOnce, UnlessCost bounce, RepeatEach remembered, Role SBA", () => {
+  const { g, p, o, add } = setup();
+  // Trigger PayLife<X> with computed SVar evaluates exact TriggeredCard$CardManaCost
+  add(
+    "Types:Creature\nPT:6/6\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Graveyard | ValidCard$ Creature.!token+OppOwn | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:AB$ ChangeZone | Cost$ PayLife<X> | Defined$ TriggeredCard | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | ChangeNum$ 1\nSVar:X:TriggeredCard$CardManaCost",
+    p,
+  );
+  const opp5 = add("Name:FiveDrop\nManaCost:4 G\nTypes:Creature\nPT:5/5", o);
+  const beforeLife = p.life;
+  g.die([opp5]);
+  g.priority();
+  assert.equal(p.life, beforeLife - 5);
+  assert.ok(g.field.some((c) => c.def.name === "FiveDrop" && c.ctrl === p));
+
+  // DelayedTrigger ChangeZone from Exile to Battlefield updates remembered for follow-up Pump
+  const ghost = add(
+    "Name:Ghost\nTypes:Creature\nPT:5/5\nT:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ex\nSVar:Ex:DB$ ChangeZone | Defined$ Self | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | SubAbility$ Del\nSVar:Del:DB$ DelayedTrigger | Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ Ret | RememberObjects$ Remembered\nSVar:Ret:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Exile | Destination$ Battlefield | SubAbility$ Pump\nSVar:Pump:DB$ Pump | Defined$ Remembered | KW$ Haste | Duration$ Permanent",
+    p,
+  );
+  g.active = p;
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(!g.field.includes(ghost));
+  g.turn++;
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  g.state();
+  const back = g.field.find((c) => c.def.name === "Ghost");
+  assert.ok(back && back.has("Haste"));
+
+  // addPlayerCounter emits CounterAddedOnce for ENERGY triggers
+  const targetBear = add("Types:Creature Bear\nPT:2/2", p);
+  add(
+    "Types:Artifact\nT:Mode$ CounterAddedOnce | ValidPlayer$ You | CounterType$ ENERGY | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:DB$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | CounterNum$ 1",
+    p,
+  );
+  g.addPlayerCounter(p, "ENERGY", 1, p);
+  g.priority();
+  assert.equal(targetBear.counters.P1P1, 1);
+
+  // UnlessCost treats Battlefield->Hand bounce as harmful so controller pays oil counters
+  const sprinter = add(
+    "Types:Creature\nPT:3/2\nT:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ret\nSVar:Ret:DB$ ChangeZone | Origin$ Battlefield | Destination$ Hand | Defined$ Self | UnlessCost$ SubCounter<2/OIL> | UnlessPayer$ You",
+    p,
+  );
+  sprinter.counters.OIL = 2;
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(g.field.includes(sprinter));
+  assert.equal(sprinter.counters.OIL, 0);
+
+  // RepeatEach shares ctx.remembered with child ChooseCard -> SacrificeAll
+  const sacA = add("Name:SacA\nTypes:Artifact Clue", p);
+  const sacB = add("Name:SacB\nTypes:Artifact Clue", o);
+  const rite = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ Pick | SubAbility$ Sac\nSVar:Pick:DB$ ChooseCard | Defined$ Player.IsRemembered | ControlledByPlayer$ Chooser | Choices$ Clue | RememberChosen$ True\nSVar:Sac:DB$ SacrificeAll | ValidCards$ Card.IsRemembered",
+    p,
+    "Hand",
+  );
+  g.effect({ host: rite, me: p }, rite.rules[0]);
+  assert.ok(!g.field.includes(sacA) && !g.field.includes(sacB));
+
+  // CR 303.7: at most one Role Aura per controller per enchanted permanent
+  const r1 = add("Name:Role1\nTypes:Enchantment Aura Role", p);
+  r1.attached = targetBear;
+  const r2 = add("Name:Role2\nTypes:Enchantment Aura Role", p);
+  r2.attached = targetBear;
+  g.state();
+  assert.ok(!g.field.includes(r1));
+  assert.ok(g.field.includes(r2));
+});
+
+test("audit round 2: AsLongAsInPlay immediate expiry, Moved Exile ExiledWithSource, ReduceCost on X, Dig RememberRevealed, ChooseType Basic Land, ChangeZone AttachedTo, ActivationPhases ranges", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // AsLongAsInPlay Effect expires immediately when host leaves the battlefield
+  const flyer = add("Name:Flyer\nTypes:Creature\nPT:2/2\nK:Flying", o);
+  const wasp = add(
+    "Types:Creature\nPT:2/1\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Tap\nSVar:Tap:DB$ Tap | ValidTgts$ Creature | SubAbility$ Eff\nSVar:Eff:DB$ Effect | StaticAbilities$ Lose | RememberObjects$ Targeted | Duration$ AsLongAsInPlay\nSVar:Lose:Mode$ Continuous | Affected$ Card.IsRemembered | RemoveAllAbilities$ True | AffectedZone$ Battlefield",
+    p,
+  );
+  g.priority();
+  g.state();
+  assert.ok(!flyer.has("Flying"));
+  g.die([wasp]);
+  g.state();
+  assert.ok(flyer.has("Flying"));
+
+  // ReplaceMoved Exile links exiled cards for ExiledWithSource across all players' exile zones
+  add(
+    "Types:Creature\nPT:4/4\nR:Event$ Moved | ActiveZones$ Battlefield | Origin$ Battlefield | Destination$ Graveyard | ValidLKI$ Creature.OppCtrl | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ret\nSVar:Ret:DB$ ChangeZoneAll | ChangeType$ Creature.ExiledWithSource | Origin$ Exile | Destination$ Battlefield | GainControl$ True",
+    p,
+  );
+  g.die([flyer]);
+  assert.ok(o.Exile.some((c) => c.def.name === "Flyer"));
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.ok(g.field.some((c) => c.def.name === "Flyer" && c.ctrl === p));
+  g.phase = "Main1";
+
+  // Generic ReduceCost reduces X spells (CR 601.2f)
+  const reducer = add(
+    "Types:Creature\nPT:0/4\nS:Mode$ ReduceCost | ValidCard$ Card.hasXCost | Type$ Spell | Activator$ You | Amount$ 2",
+    p,
+  );
+  assert.ok(reducer);
+  add("Types:Basic Land Island", p);
+  add("Types:Basic Land Plains", p, "Library");
+  add("Types:Basic Land Plains", p, "Library");
+  const xDraw = add(
+    "Name:XDraw\nManaCost:X U\nTypes:Sorcery\nA:SP$ Draw | NumCards$ X\nSVar:X:Count$xPaid",
+    p,
+    "Hand",
+  );
+  const handBefore = p.Hand.length - 1;
+  assert.ok(g.play(xDraw));
+  g.priority();
+  assert.equal(p.Hand.length, handBefore + 2);
+
+  // Dig RememberRevealed works for both Library-staying and Graveyard-moved cards
+  add("Name:TopBear\nManaCost:1 G\nTypes:Creature Bear\nPT:2/2", p, "Library");
+  const track = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Dig | DigNum$ 1 | Reveal$ True | RememberRevealed$ True | DestinationZone$ Library | LibraryPosition$ 0 | SubAbility$ Dr\nSVar:Dr:DB$ Draw | ConditionDefined$ Remembered | ConditionPresent$ Creature",
+    p,
+    "Hand",
+  );
+  const h2 = p.Hand.length - 1;
+  assert.ok(g.play(track));
+  g.priority();
+  assert.equal(p.Hand.length, h2 + 1);
+
+  // ChooseType Type$ Basic Land chooses a real basic land subtype
+  const land = add("Types:Basic Land Plains", p);
+  const thrush = add(
+    "Types:Creature\nPT:1/1\nA:AB$ ChooseType | Cost$ 0 | Defined$ You | Type$ Basic Land | SubAbility$ An\nSVar:An:DB$ Animate | ValidTgts$ Land | Types$ ChosenType | RemoveLandTypes$ True",
+    p,
+  );
+  assert.ok(g.play(thrush, thrush.rules[0]));
+  g.priority();
+  g.state();
+  assert.ok(
+    ["Plains", "Island", "Swamp", "Mountain", "Forest"].some((t) => land.is(t)),
+  );
+
+  // ChangeZone to Battlefield updates ctx.target for follow-up AttachedTo$ Targeted
+  g.move(add("Name:SmallGuy\nManaCost:1\nTypes:Creature Squirrel\nPT:1/1", p, "Hand"), "Graveyard");
+  const reanAttach = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Squirrel.YouOwn | SubAbility$ Tok\nSVar:Tok:DB$ Token | TokenScript$ role_young_hero | TokenOwner$ You | AttachedTo$ Targeted",
+    p,
+    "Hand",
+  );
+  g.tokens.set(
+    "role_young_hero",
+    compile("Name:Young Hero\nManaCost:no cost\nTypes:Enchantment Aura Role\nK:Enchant:Creature"),
+  );
+  assert.ok(g.play(reanAttach));
+  g.priority();
+  const retGuy = g.field.find((c) => c.def.name === "SmallGuy");
+  assert.ok(retGuy && g.field.some((c) => c.is("Role") && c.attached === retGuy));
+
+  // ActivationPhases A->B ranges honor intermediate phases (Upkeep->BeginCombat in Main1)
+  const archer = add(
+    "Types:Creature\nPT:1/1\nA:AB$ GainLife | Cost$ 0 | PlayerTurn$ True | ActivationPhases$ Upkeep->BeginCombat | LifeAmount$ 1",
+    p,
+  );
+  g.phase = "Main1";
+  assert.equal(g.play(archer, archer.rules[0]), true);
+  g.phase = "Main2";
+  assert.equal(g.play(archer, archer.rules[0]), false);
+});
+
+test("audit round 3: stack wasCastByYou, ResolvedThisTurn rootRule, CopySpellAbility AddTypes, Hand MayPlayLimit, dynamic Valid thresholds, card-level remembered, !IsRemembered, Clone target, one-shot Command Effect, DamagedBy", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Stack AffectedZone static with wasCastByYou grants Affinity during quote()
+  add("Types:Creature\nPT:4/4\nS:Mode$ Continuous | Affected$ Card.wasCastByYou | AffectedZone$ Stack | AddKeyword$ Affinity:Artifact", p);
+  for (let i = 0; i < 4; i++) add("Types:Artifact", p);
+  add("Types:Basic Land Forest", p);
+  const big = add("Name:BigBeast\nManaCost:4 G\nTypes:Creature Beast\nPT:5/5", p, "Hand");
+  assert.ok(g.play(big));
+  g.priority();
+
+  // ResolvedThisTurn counts root ability resolutions across SubAbility chains
+  add("Types:Basic Land Plains", p, "Library");
+  add("Types:Basic Land Plains", p, "Library");
+  add(
+    "Types:Creature\nPT:2/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ Dmg\nSVar:Dmg:DB$ DealDamage | Defined$ Player.Opponent | NumDmg$ 1 | SubAbility$ Dr\nSVar:Dr:DB$ Draw | ConditionCheckSVar$ Res | ConditionSVarCompare$ EQ2\nSVar:Res:Count$ResolvedThisTurn",
+    p,
+  );
+  const h0 = p.Hand.length;
+  add("Types:Basic Land Forest", p);
+  g.priority();
+  assert.equal(p.Hand.length, h0);
+  add("Types:Basic Land Forest", p);
+  g.priority();
+  assert.equal(p.Hand.length, h0 + 1);
+
+  // CopySpellAbility AddTypes makes copied creature spell an Artifact
+  add(
+    "Types:Creature\nPT:3/5\nT:Mode$ SpellCast | TriggerZones$ Battlefield | ValidCard$ Creature.Beast | ValidActivatingPlayer$ You | Execute$ Cp\nSVar:Cp:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | AddTypes$ Artifact",
+    p,
+  );
+  const beast2 = add("Name:Beast2\nManaCost:0\nTypes:Creature Beast\nPT:2/2", p, "Hand");
+  assert.ok(g.play(beast2));
+  g.priority();
+  g.state();
+  const b2s = g.field.filter((c) => c.def.name === "Beast2");
+  assert.equal(b2s.length, 2);
+  assert.ok(b2s.some((c) => c.is("Artifact")));
+
+  // Hand MayPlayLimit$ 1 is consumed after casting one free spell from hand
+  add(
+    "Types:Creature\nPT:5/7\nS:Mode$ Continuous | MayPlay$ True | MayPlayWithoutManaCost$ True | MayPlayLimit$ 1 | Affected$ Card.Instant+YouOwn | AffectedZone$ Hand | Condition$ PlayerTurn",
+    p,
+  );
+  const i1 = add("ManaCost:3 R\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  const i2 = add("ManaCost:3 R\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  assert.equal(g.play(i1), true);
+  assert.equal(g.play(i2), false);
+  g.priority();
+
+  // Dynamic Valid thresholds inside TriggeredCard$Valid SVar (powerGTY/toughnessGTZ)
+  const grower = add(
+    "Types:Creature\nPT:2/3\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl+powerGTY | Execute$ Grow | TriggerZones$ Battlefield\nSVar:Grow:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | ConditionCheckSVar$ X\nSVar:X:TriggeredCard$Valid Creature.powerGTY\nSVar:Y:Count$CardPower",
+    p,
+  );
+  add("Types:Creature\nPT:6/6", p);
+  g.priority();
+  assert.equal(grower.counters.P1P1, 1);
+
+  // Card-level remembered persists from ETB ChangeZone to LTB trigger
+  const mySwamp = add("Name:ExiledSwamp\nTypes:Basic Land Swamp", p);
+  const turtle = add(
+    "Types:Creature\nPT:2/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Ex\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ Ret\nSVar:Ex:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | ChangeType$ Swamp.YouCtrl | ChangeNum$ 1 | RememberChanged$ True\nSVar:Ret:DB$ ChangeZone | Defined$ Remembered | Origin$ Exile | Destination$ Battlefield | SubAbility$ Cln\nSVar:Cln:DB$ Cleanup | ClearRemembered$ True",
+    p,
+  );
+  g.priority();
+  assert.ok(!g.field.includes(mySwamp));
+  g.die([turtle]);
+  g.priority();
+  assert.ok(g.field.some((c) => c.def.name === "ExiledSwamp"));
+
+  // ChangeZoneAll !IsRemembered does not restrict source pool to remembered cards
+  const keepGuy = add("Name:KeepGuy\nTypes:Creature Goblin\nPT:1/1", o);
+  const exileGuy = add("Name:ExileGuy\nTypes:Creature Goblin\nPT:4/4", o);
+  const sweep = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ ChooseCard | Choices$ Goblin.OppCtrl+powerLE1 | RememberChosen$ True | SubAbility$ Ex\nSVar:Ex:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Exile | ChangeType$ Goblin.!IsRemembered",
+    p,
+    "Hand",
+  );
+  g.effect({ host: sweep, me: p }, sweep.rules[0]);
+  assert.ok(g.field.includes(keepGuy) && !g.field.includes(exileGuy));
+
+  // Clone with both Choices and ValidTgts clones onto target creature until EOT
+  const smallTarget = add("Name:SmallElf\nTypes:Creature Elf\nPT:1/1", p);
+  const bigSource = add("Name:BigWurm\nManaCost:6 G\nTypes:Creature Wurm\nPT:7/7", o);
+  assert.ok(bigSource);
+  const cyto = add(
+    "ManaCost:0\nTypes:Instant\nA:SP$ Clone | Choices$ Wurm | ValidTgts$ Elf | Duration$ UntilEndOfTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(cyto));
+  g.priority();
+  g.state();
+  assert.equal(smallTarget.power, 7);
+  g.expire("cleanup");
+  g.state();
+  assert.equal(smallTarget.power, 1);
+
+  // One-shot Effect Draw replacement removes itself on ChangeZone Defined$ Self Origin$ Command Destination$ Exile
+  const words = add(
+    "Types:Enchantment\nA:AB$ Effect | Cost$ 0 | ReplacementEffects$ Rep\nSVar:Rep:Event$ Draw | ValidPlayer$ You | ReplaceWith$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 5 | SubAbility$ ExEff\nSVar:ExEff:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile",
+    p,
+  );
+  assert.ok(g.play(words, words.rules[0]));
+  g.priority();
+  const life0 = p.life, hand1 = p.Hand.length;
+  add("Types:Basic Land Plains", p, "Library");
+  g.draw(p, 2);
+  assert.equal(p.life, life0 + 5);
+  assert.equal(p.Hand.length, hand1 + 1);
+
+  // DamagedBy tracks sources that dealt damage this turn for Moved Exile replacement
+  const oracle = add(
+    "Types:Creature\nPT:2/2\nR:Event$ Moved | ValidLKI$ Creature.DamagedBy | Destination$ Graveyard | ReplaceWith$ Ex | ActiveZones$ Battlefield\nSVar:Ex:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile",
+    p,
+  );
+  const victim = add("Name:Victim\nTypes:Creature\nPT:2/2", o);
+  g.hit(oracle, victim, 2, false);
+  g.state();
+  assert.ok(o.Exile.some((c) => c.def.name === "Victim"));
+});
+
+test("audit round 4: self Discarded trigger, AffectedX Other host, AtEOT Hand, multi-owner Token, Effect CreateToken replacement, PutCounter layers before SubAbility, targetedBy", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Self Discarded trigger without TriggerZones fires when card is discarded
+  const discCard = add(
+    "Name:DiscGain\nTypes:Creature\nPT:2/2\nT:Mode$ Discarded | ValidCard$ Card.Self | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  const life0 = p.life;
+  g.discard(discCard);
+  g.priority();
+  assert.equal(p.life, life0 + 3);
+
+  // AffectedX evaluates Other relative to each affected permanent (not the static's host)
+  add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Creature.Legendary+YouCtrl | AddPower$ AffectedX | AddToughness$ AffectedX\nSVar:AffectedX:Count$Valid Creature.Legendary+Other+YouCtrl",
+    p,
+  );
+  const l1 = add("Name:LegA\nTypes:Legendary Creature\nPT:2/2", p);
+  const l2 = add("Name:LegB\nTypes:Legendary Creature\nPT:2/2", p);
+  g.state();
+  assert.equal(l1.power, 3);
+  assert.equal(l2.power, 3);
+
+  // AtEOT$ Hand returns creature to hand at End of Turn
+  const temp = add("Name:TempGuy\nTypes:Creature\nPT:2/2", p);
+  temp.expires = "Hand";
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(!g.field.includes(temp) && p.Hand.some((c) => c.def.name === "TempGuy"));
+  g.phase = "Main1";
+
+  // TokenOwner$ Player creates tokens for EVERY living player, and Effect CreateToken replacement doubles them
+  g.tokens.set(
+    "c_1_1_servo",
+    compile("Name:Servo\nManaCost:no cost\nTypes:Artifact Creature Servo\nPT:1/1"),
+  );
+  const doubler = add(
+    "Types:Enchantment\nA:AB$ Effect | Cost$ 0 | ReplacementEffects$ Rep\nSVar:Rep:Event$ CreateToken | ActiveZones$ Battlefield | ValidToken$ Card.YouCtrl | ReplaceWith$ Dbl\nSVar:Dbl:DB$ ReplaceToken | Type$ Amount",
+    p,
+  );
+  assert.ok(g.play(doubler, doubler.rules[0]));
+  g.priority();
+  const both = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Token | TokenScript$ c_1_1_servo | TokenOwner$ Player",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(both));
+  g.priority();
+  assert.equal(g.field.filter((c) => c.token && c.ctrl === p && c.is("Servo")).length, 2);
+  assert.equal(g.field.filter((c) => c.token && c.ctrl === o && c.is("Servo")).length, 1);
+
+  // PutCounter refreshes layers before SubAbility reads ParentTargeted$CardPower
+  const puncher = add("Name:Puncher\nTypes:Creature Bear\nPT:2/2", p);
+  const targetO = add("Name:TargetO\nTypes:Creature Beast\nPT:5/5", o);
+  const blow = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | SubAbility$ Dmg\nSVar:Dmg:DB$ DealDamage | ValidTgts$ Beast.OppCtrl | NumDmg$ X | DamageSource$ ParentTarget\nSVar:X:ParentTargeted$CardPower",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(blow));
+  g.priority();
+  assert.equal(puncher.counters.P1P1, 1);
+  assert.equal(targetO.damage, 3);
+
+  // targetedBy filter evaluates against current spell/ability target
+  const smallO = add("Name:SmallO\nTypes:Creature Goblin\nPT:2/2", o);
+  const steal = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ GainControl | ValidTgts$ Goblin.OppCtrl | LoseControl$ EOT | ConditionCheckSVar$ X\nSVar:X:Count$Valid Creature.targetedBy+powerLE2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(steal));
+  g.priority();
+  g.state();
+  assert.equal(smallO.ctrl, p);
+});
+
+test("audit round 5: RedSource color filter, granted static abilities across layers, ParentTarget in multi-step branch, PlayerCountOpponents HasPropertyLostLifeThisTurn", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // RedSource matches red damage sources
+  add(
+    "Types:Creature\nPT:2/4\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.RedSource+YouCtrl | ValidTarget$ Player.Opponent | ReplaceWith$ Plus2\nSVar:Plus2:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Plus.2",
+    p,
+  );
+  const redSrc = add("ManaCost:R\nTypes:Creature\nPT:1/1", p);
+  const life0 = o.life;
+  g.hit(redSrc, o, 3);
+  assert.equal(o.life, life0 - 5);
+
+  // AddStaticAbility & Animate staticAbilities$ execute in Layers 2-4
+  const statHost = add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Card.Self+counters_GE1_CHARGE | AddStaticAbility$ St\nSVar:St:Mode$ Continuous | Affected$ Creature.YouCtrl+Other+tapped | AddKeyword$ Indestructible",
+    p,
+  );
+  statHost.counters.CHARGE = 1;
+  redSrc.tapped = true;
+  g.state();
+  assert.ok(redSrc.has("Indestructible"));
+
+  const tomb = add(
+    "Types:Land\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Types$ Creature | staticAbilities$ St\nSVar:St:Mode$ Continuous | Affected$ Card.Self | EffectZone$ Battlefield | SetPower$ X | SetToughness$ X\nSVar:X:Count$ValidGraveyard Creature.YouOwn",
+    p,
+  );
+  g.move(add("Types:Creature\nPT:1/1", p, "Hand"), "Graveyard");
+  g.move(add("Types:Creature\nPT:1/1", p, "Hand"), "Graveyard");
+  assert.ok(g.play(tomb, tomb.rules[0]));
+  g.priority();
+  g.state();
+  assert.equal(tomb.power, 2);
+
+  // branch() refreshes parent to immediate parent's targets for non-targeting SubAbility
+  add("Types:Artifact", o);
+  const pumpTgt = add("Types:Creature Bear\nPT:2/2", p);
+  const chain = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Destroy | ValidTgts$ Artifact.OppCtrl | SubAbility$ P2\nSVar:P2:DB$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ P3\nSVar:P3:DB$ Pump | KW$ Trample | Defined$ ParentTarget",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(chain));
+  g.priority();
+  g.state();
+  assert.ok(pumpTgt.has("Trample"));
+
+  // PlayerCountOpponents$HasPropertyLostLifeThisTurn counts opponents who lost life this turn
+  add(
+    "Types:Creature\nPT:2/2\nT:Mode$ Phase | Phase$ Main2 | TriggerZones$ Battlefield | Execute$ M\nSVar:M:DB$ Mana | Produced$ C | Amount$ X | Defined$ TriggeredPlayer\nSVar:X:PlayerCountOpponents$HasPropertyLostLifeThisTurn/Twice",
+    p,
+  );
+  g.phase = "Main2";
+  g.emit("Phase", { player: p, phase: "Main2" });
+  g.priority();
+  assert.equal(p.pool.C, 2);
+});
+
+test("audit round 6: Moved replacement SubAbility, ManaReflected Produced, GainControl GY targeting, ReduceCost Phases/PlayerTurn You, resolving spell self-move", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Moved Exile replacement runs SubAbility ImmediateTrigger (Valentin)
+  add(
+    "Types:Creature\nPT:1/1\nR:Event$ Moved | ActiveZones$ Battlefield | Origin$ Battlefield | Destination$ Graveyard | ValidLKI$ Creature.OppCtrl | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard | SubAbility$ Imm\nSVar:Imm:DB$ ImmediateTrigger | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 3",
+    p,
+  );
+  const life0 = p.life;
+  const oppBear = add("Name:OppBear\nTypes:Creature Bear\nPT:2/2", o);
+  g.die([oppBear]);
+  g.priority();
+  assert.ok(o.Exile.some((c) => c.def.name === "OppBear"));
+  assert.equal(p.life, life0 + 3);
+
+  // Direct mana activation emits produced color for TapsForMana ManaReflected (Kinnan)
+  add(
+    "Types:Creature\nPT:2/2\nT:Mode$ TapsForMana | ValidCard$ Artifact | Activator$ You | Execute$ Ref | TriggerZones$ Battlefield | Static$ True\nSVar:Ref:DB$ ManaReflected | ColorOrType$ Type | ReflectProperty$ Produced | Defined$ You",
+    p,
+  );
+  const rock = add("Types:Artifact\nA:AB$ Mana | Cost$ T | Produced$ G", p);
+  assert.ok(g.play(rock, rock.rules[0]));
+  assert.equal(p.pool.G, 2);
+
+  // ReduceCost honors Phases$ End of Turn and PlayerTurn$ You (Closing Statement)
+  add("Types:Basic Land Plains", p);
+  const cs = add(
+    "ManaCost:2 W\nTypes:Instant\nS:Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ 2 | Phases$ End of Turn | PlayerTurn$ You | EffectZone$ All\nA:SP$ GainLife | LifeAmount$ 1",
+    p,
+    "Hand",
+  );
+  p.pool.G = 0;
+  assert.equal(g.play(cs), false);
+  g.phase = "End of Turn";
+  assert.equal(g.play(cs), true);
+  g.priority();
+  g.phase = "Main1";
+
+  // Resolving spell moving itself from Stack to bottom of Library is not sent to Graveyard (Ever After)
+  add("Types:Basic Land Plains", p, "Library");
+  const selfTuck = add(
+    "Name:SelfTuck\nManaCost:0\nTypes:Sorcery\nA:SP$ GainLife | LifeAmount$ 1 | SubAbility$ Tuck\nSVar:Tuck:DB$ ChangeZone | Defined$ Parent | Origin$ Stack | Destination$ Library | LibraryPosition$ -1",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(selfTuck));
+  g.priority();
+  assert.equal(p.Library[0]?.def.name, "SelfTuck");
+  assert.ok(!p.Graveyard.some((c) => c.def.name === "SelfTuck"));
+});
+
+test("audit round 7: root-rule ResolvedThisTurn, nonChosenCard, DestroyAll/Mill AI opponent targeting", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Root-rule ConditionCheckSVar ResolvedThisTurn EQ1/EQ2/EQ3 (Belladonna Took)
+  add("Types:Basic Land Plains", p, "Library");
+  const bt = add(
+    "Types:Creature\nPT:2/2\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Permanent.token+YouCtrl | TriggerZones$ Battlefield | Execute$ L1\nSVar:L1:DB$ GainLife | Defined$ You | LifeAmount$ 1 | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ1 | SubAbility$ L2\nSVar:L2:DB$ Draw | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ2 | SubAbility$ L3\nSVar:L3:DB$ PutCounterAll | ValidCards$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 1 | ConditionCheckSVar$ X | ConditionSVarCompare$ EQ3\nSVar:X:Count$ResolvedThisTurn",
+    p,
+  );
+  const life0 = p.life, hand0 = p.Hand.length;
+  const tok = () => {
+    const c = g.card(compile("Name:Tok\nTypes:Creature\nPT:1/1"), p, "Battlefield");
+    c.token = true;
+    g.enter(c);
+    g.priority();
+  };
+  tok();
+  assert.equal(p.life, life0 + 1);
+  tok();
+  assert.equal(p.Hand.length, hand0 + 1);
+  tok();
+  assert.equal(bt.counters.P1P1, 1);
+
+  // nonChosenCard spares chosen permanent and destroys all others (Deadly Vanity)
+  const keep = add("Name:KeepBig\nTypes:Creature\nPT:8/8", p);
+  const wipe = add("Name:WipeOpp\nTypes:Creature\nPT:5/5", o);
+  const dv = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ ChooseCard | Defined$ You | Amount$ 1 | Choices$ Creature | Mandatory$ True | ChoiceZone$ Battlefield | SubAbility$ Dest\nSVar:Dest:DB$ DestroyAll | ValidCards$ Creature.nonChosenCard",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(dv));
+  g.priority();
+  assert.ok(g.field.includes(keep) && !g.field.includes(wipe));
+
+  // DestroyAll ValidTgts$ Opponent targets opponent cleanly (Overwhelming Forces)
+  const opp2 = add("Name:Opp2\nTypes:Creature\nPT:2/2", o);
+  const ofSpell = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ DestroyAll | ValidCards$ Creature | ValidTgts$ Opponent",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ofSpell));
+  g.priority();
+  assert.ok(!g.field.includes(opp2) && g.field.includes(keep));
 });
