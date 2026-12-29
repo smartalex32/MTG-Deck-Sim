@@ -2505,3 +2505,42 @@ test("ReplaceAddCounter, temporary GainControl, Imprint, and ManaReflected Is wo
   assert.equal(p.life, 45);
   assert.equal(mox.tapped, true);
 });
+
+test("ChoosePlayer, ChooseCard, ChosenCard/ChosenPlayer definitions, and Chooser work", () => {
+  const { g, p, o, add } = setup();
+  // ChoosePlayer + ChosenPlayer + ClearChosenPlayer
+  const chooser = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChoosePlayer | Choices$ Opponent | AILogic$ Curse | SubAbility$ DBLose\nSVar:DBLose:DB$ LoseLife | Defined$ ChosenPlayer | LifeAmount$ 3 | SubAbility$ DBClean\nSVar:DBClean:DB$ Cleanup | ClearChosenPlayer$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(chooser));
+  g.priority();
+  assert.equal(o.life, 37);
+
+  // ChooseCard + RememberChosen + ClearChosenCard
+  const small = add("Types:Creature\nPT:1/1", o);
+  const big = add("Types:Creature\nPT:5/5", o);
+  const pickKill = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChooseCard | Choices$ Creature.OppCtrl | ChoiceZone$ Battlefield | Amount$ 1 | Mandatory$ True | ChoiceTitle$ Choose a creature | SubAbility$ DBKill\nSVar:DBKill:DB$ Destroy | Defined$ ChosenCard | SubAbility$ DBClean\nSVar:DBClean:DB$ Cleanup | ClearChosenCard$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(pickKill));
+  g.priority();
+  assert.ok(g.field.includes(small));
+  assert.ok(!g.field.includes(big));
+
+  // ChangeZone Chooser$ You exiles opponent's highest MV card from hand
+  const cheap = add("Types:Creature\nManaCost:1\nPT:1/1", o, "Hand");
+  const expensive = add("Types:Creature\nManaCost:6\nPT:6/6", o, "Hand");
+  const thoughtseize = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Hand | Destination$ Exile | ValidTgts$ Opponent | DefinedPlayer$ Targeted | Chooser$ You | ChangeType$ Card | ChangeNum$ 1 | Mandatory$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(thoughtseize));
+  g.priority();
+  assert.ok(o.Hand.includes(cheap));
+  assert.ok(o.Exile.some((c) => c.def === expensive.def));
+});

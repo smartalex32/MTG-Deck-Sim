@@ -3018,6 +3018,19 @@ export class Game {
         return host.imprinted.length
           ? [host.imprinted.at(-1)!.owner]
           : [];
+      case "ChosenCard":
+      case "ChosenCards":
+        return host.chosenCards.slice();
+      case "ChosenCardController":
+        return host.chosenCards.length
+          ? [host.chosenCards.at(-1)!.ctrl]
+          : [];
+      case "ChosenCardOwner":
+        return host.chosenCards.length
+          ? [host.chosenCards.at(-1)!.owner]
+          : [];
+      case "ChosenPlayer":
+        return host.chosenPlayer ? [host.chosenPlayer] : [];
       case "ThisTargetedCard":
         return ctx.targets ?? (ctx.target ? [ctx.target] : []);
       case "TriggeredCardController":
@@ -3831,6 +3844,157 @@ export class Game {
         this.sacrifice(sacrificed);
         break;
       }
+      case "ChoosePlayer": {
+        const choices = a.Choices
+          ? this.recipients(ctx, a.Choices).filter(
+              (x): x is Seat => x instanceof Seat && !x.lost,
+            )
+          : this.players.filter((p) => !p.lost);
+        const harm =
+          a.AILogic === "Curse" ||
+          (r.next &&
+            [
+              "LoseLife",
+              "DealDamage",
+              "Sacrifice",
+              "Discard",
+              "Mill",
+              "Destroy",
+            ].includes(r.next.op));
+        for (const p of players) {
+          if (p.lost) continue;
+          let picked: Seat | undefined;
+          if (!choices.length) picked = undefined;
+          else if (a.Random === "True")
+            picked = choices[this.random(choices.length)];
+          else if (a.AILogic === "MostCardsInHand")
+            picked = choices
+              .slice()
+              .sort((x, y) => y.Hand.length - x.Hand.length)[0];
+          else if (a.AILogic === "LeastCreatures") {
+            const cnt = (s: Seat) =>
+              this.field.filter((c) => c.ctrl === s && c.creature).length;
+            picked = choices.slice().sort((x, y) => cnt(x) - cnt(y))[0];
+          } else if (harm) {
+            const opps = choices.filter((x) => x !== p);
+            const score = (s: Seat) =>
+              this.field
+                .filter((c) => c.ctrl === s)
+                .reduce((t, c) => t + (c.creature ? c.power : 1), 0);
+            picked = (opps.length ? opps : choices)
+              .slice()
+              .sort((x, y) => score(y) - score(x))[0];
+          } else {
+            picked = choices.includes(p) ? p : choices[0];
+          }
+          if (picked) {
+            host.chosenPlayer = picked;
+            if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
+            if (a.RememberChosen === "True") ctx.rememberedPlayer = picked;
+            if (r.yes) this.branch(ctx, r.yes);
+          } else if (r.no) {
+            this.branch(ctx, r.no);
+          }
+        }
+        break;
+      }
+      case "ChooseCard": {
+        const zones = a.ChoiceZone
+          ? a.ChoiceZone.split(",").map((z) => z.trim())
+          : ["Battlefield"];
+        const collect = (z: string): Card[] => {
+          if (z === "Battlefield") return this.field.slice();
+          if (z === "Stack")
+            return this.stack.filter((i) => i.spell).map((i) => i.host);
+          return this.players.flatMap((pl) =>
+            z === "Hand"
+              ? pl.Hand
+              : z === "Graveyard"
+                ? pl.Graveyard
+                : z === "Exile"
+                  ? pl.Exile
+                  : z === "Library"
+                    ? pl.Library
+                    : z === "Command"
+                      ? pl.Command
+                      : [],
+          );
+        };
+        let pool: Card[] = a.DefinedCards
+          ? this.recipients(ctx, a.DefinedCards).filter(
+              (x): x is Card => x instanceof Card,
+            )
+          : a.AllCards === "True"
+            ? [
+                ...this.field,
+                ...this.players.flatMap((pl) => [
+                  ...pl.Hand,
+                  ...pl.Graveyard,
+                  ...pl.Exile,
+                  ...pl.Library,
+                  ...pl.Command,
+                ]),
+              ]
+            : zones.flatMap(collect);
+        if (a.IncludeSpellsOnStack === "True")
+          pool = pool.concat(
+            this.stack.filter((i) => i.spell).map((i) => i.host),
+          );
+        if (f.Choices) pool = pool.filter((c) => matches(c, f.Choices, ctx, this));
+        if (a.TargetControls === "True")
+          pool = pool.filter((c) => players.includes(c.ctrl));
+        const validAmount =
+          a.Amount === "Random"
+            ? this.random(pool.length + 1)
+            : num("Amount", 1);
+        const minAmount = a.MinAmount !== undefined ? +a.MinAmount : validAmount;
+        if (validAmount <= 0) break;
+        const harm =
+          a.AILogic === "OppPreferred" ||
+          a.AILogic === "Curse" ||
+          (r.next &&
+            [
+              "Destroy",
+              "Sacrifice",
+              "Discard",
+              "Tap",
+              "DealDamage",
+              "LoseLife",
+            ].includes(r.next.op));
+        const allChosen: Card[] = [];
+        for (const p of players) {
+          let pPool =
+            a.ControlledByPlayer === "Chooser"
+              ? pool.filter((c) => c.ctrl === p)
+              : pool.slice();
+          if (!pPool.length) continue;
+          let picked: Card[];
+          if (a.Random === "True") {
+            this.shuffle(pPool);
+            picked = pPool.slice(0, validAmount);
+          } else {
+            const score = (c: Card) => {
+              const own = c.ctrl === p ? 1 : -1;
+              const val = c.creature ? c.power + c.toughness : c.def.mv + 1;
+              return (harm ? -own : own) * 100 + val;
+            };
+            pPool.sort((x, y) => score(y) - score(x));
+            picked =
+              !a.Mandatory && minAmount === 0
+                ? pPool.filter((c) => score(c) > 0).slice(0, validAmount)
+                : pPool.slice(0, validAmount);
+          }
+          allChosen.push(...picked);
+        }
+        host.chosenCards = allChosen;
+        if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
+        if (a.RememberChosen === "True")
+          (ctx.remembered ??= []).push(...allChosen);
+        if (a.ForgetChosen === "True")
+          ctx.remembered = ctx.remembered?.filter((c) => !allChosen.includes(c));
+        if (a.ImprintChosen === "True") host.imprinted.push(...allChosen);
+        break;
+      }
       case "GainControl": {
         const lose = a.LoseControl
           ? a.LoseControl.split(",").map((x) => x.trim())
@@ -3861,7 +4025,29 @@ export class Game {
                       : lose.includes("Untap")
                         ? "UntilUntaps"
                         : "UntilHostLeavesPlay";
-        for (const c of cards) {
+        const targets = f.Choices
+          ? (() => {
+              const chooser =
+                (a.Chooser
+                  ? this.recipients(ctx, a.Chooser).find(
+                      (x): x is Seat => x instanceof Seat,
+                    )
+                  : undefined) ?? me;
+              const opts = this.field.filter((c) =>
+                matches(c, f.Choices, ctx, this),
+              );
+              const score = (c: Card) =>
+                (c.ctrl === newCtrl ? -100 : 100) +
+                (c.creature ? c.power + c.toughness : c.def.mv + 1);
+              opts.sort((x, y) =>
+                chooser === newCtrl
+                  ? score(y) - score(x)
+                  : score(x) - score(y),
+              );
+              return opts.slice(0, 1);
+            })()
+          : cards;
+        for (const c of targets) {
           if (!this.field.includes(c)) continue;
           const prevCtrl = c.ctrl;
           if (dur) {
@@ -4466,6 +4652,17 @@ export class Game {
                 Number(x === host) - Number(y === host) ||
                 Number(y.tapped) - Number(x.tapped),
             );
+          else if (a.Chooser) {
+            const chooser =
+              this.recipients(ctx, a.Chooser).find(
+                (x): x is Seat => x instanceof Seat,
+              ) ?? me;
+            const goodDest = dest === "Battlefield" || dest === "Hand";
+            const wantBest = (chooser === searcher) === goodDest;
+            list.sort((x, y) =>
+              wantBest ? y.def.mv - x.def.mv : x.def.mv - y.def.mv,
+            );
+          }
           if (a.Origin === "Hand" && dest === "Battlefield")
             list.sort((a, b) => b.def.mv - a.def.mv);
           if (a.ShareLandType && list.length)
@@ -4644,9 +4841,16 @@ export class Game {
       }
       case "Cleanup":
         if (a.ClearImprinted === "True") host.imprinted = [];
-        if (a.ClearRemembered !== "False" && !a.ClearImprinted)
+        if (a.ClearChosenCard === "True") host.chosenCards = [];
+        if (a.ClearChosenPlayer === "True") host.chosenPlayer = undefined;
+        if (
+          a.ClearRemembered === "True" ||
+          (!a.ClearImprinted &&
+            !a.ClearChosenCard &&
+            !a.ClearChosenPlayer &&
+            a.ClearRemembered !== "False")
+        )
           ctx.remembered = [];
-        else if (a.ClearRemembered === "True") ctx.remembered = [];
         break;
       case "Connive":
         for (const c of chosen) {

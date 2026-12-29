@@ -186,6 +186,8 @@ export class Card {
   upkeepSacrifice?: Seat;
   chosen = "";
   chosenColor = 0;
+  chosenCards: Card[] = [];
+  chosenPlayer?: Seat;
   used = new Set<Rule>();
   exhausted = new Set<Rule>();
   resolvedCount = new Map<Rule, number>();
@@ -666,6 +668,17 @@ export function matches(
           break;
         case "IsImprinted":
           ok = host.imprinted.includes(c);
+          break;
+        case "IsChosenCard":
+          ok = host.chosenCards.includes(c);
+          break;
+        case "ChosenPlayerCtrl":
+        case "ChosenCtrl":
+          ok = !!host.chosenPlayer && c.ctrl === host.chosenPlayer;
+          break;
+        case "ChosenPlayerOwn":
+        case "ChosenOwn":
+          ok = !!host.chosenPlayer && c.owner === host.chosenPlayer;
           break;
         case "ExiledWithSourceLKI":
           ok =
@@ -1170,7 +1183,10 @@ export function condition(b: Board, ctx: Context, r: Rule) {
         ? (ctx.remembered ?? [])
         : r.args.PresentDefined === "Imprinted"
           ? ctx.host.imprinted
-          : r.args.PresentDefined === "Targeted"
+          : r.args.PresentDefined === "ChosenCard" ||
+              r.args.PresentDefined === "ChosenCards"
+            ? ctx.host.chosenCards
+            : r.args.PresentDefined === "Targeted"
           ? ctx.target
             ? [ctx.target]
             : []
@@ -1203,7 +1219,10 @@ export function condition(b: Board, ctx: Context, r: Rule) {
         ? (ctx.remembered ?? [])
         : r.args.ConditionDefined === "Imprinted"
           ? ctx.host.imprinted
-          : r.args.ConditionDefined === "Targeted"
+          : r.args.ConditionDefined === "ChosenCard" ||
+              r.args.ConditionDefined === "ChosenCards"
+            ? ctx.host.chosenCards
+            : r.args.ConditionDefined === "Targeted"
           ? ctx.target
             ? [ctx.target]
             : []
@@ -1229,6 +1248,8 @@ export function matchesPlayer(
     return p !== ctx.me;
   if (spec === "Opponent.Active") return p !== ctx.me && p === b.active;
   if (spec === "Player.IsRemembered") return p === ctx.rememberedPlayer;
+  if (spec === "Player.Chosen") return p === ctx.host.chosenPlayer;
+  if (spec === "Player.NotChosen") return p !== ctx.host.chosenPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
   if (spec === "Player.NonActive") return p !== b.active;
   if (spec === "CardOwner") return p === ctx.host.owner;

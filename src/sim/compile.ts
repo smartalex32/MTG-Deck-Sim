@@ -159,7 +159,7 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
@@ -208,11 +208,11 @@ supportedCounters.add("First Strike");
 supportedCounters.add("Double Strike");
 const knownFields = new Set(
   words(`
-CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult Natural ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
+CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult Natural ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
 );
 const definitions = new Set(
   words(
-    "Imprinted ImprintedController ImprintedOwner ThisTargetedCard ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -1287,7 +1287,79 @@ export function compile(text: string): Script {
         allow("NewController");
       if (a.RememberControlled === "True") allow("RememberControlled");
     }
-    if (op === "Cleanup") allow("ClearImprinted");
+    if (op === "Cleanup") allow("ClearImprinted", "ClearChosenCard", "ClearChosenPlayer");
+    if (op === "ChoosePlayer") {
+      allow(
+        "Choices",
+        "Random",
+        "RememberChosen",
+        "ForgetOtherRemembered",
+        "DontNotify",
+        "ChooseSubAbility",
+        "CantChooseSubAbility",
+      );
+      if (a.ChooseSubAbility) r.yes = ref(a.ChooseSubAbility, level);
+      if (a.CantChooseSubAbility) r.no = ref(a.CantChooseSubAbility, level);
+      if (a.Secretly || a.Protect) r.blocked = true;
+    }
+    if (op === "ChooseCard") {
+      const okZones =
+        !a.ChoiceZone ||
+        a.ChoiceZone.split(",").every((z) =>
+          [
+            "Battlefield",
+            "Hand",
+            "Graveyard",
+            "Exile",
+            "Library",
+            "Stack",
+            "Command",
+          ].includes(z.trim()),
+        );
+      const okDefCards = !a.DefinedCards || definitions.has(a.DefinedCards);
+      const okCtrl =
+        !a.ControlledByPlayer || a.ControlledByPlayer === "Chooser";
+      if (
+        okZones &&
+        okDefCards &&
+        okCtrl &&
+        !a.Secretly &&
+        !a.ChosenMap &&
+        !a.QuasiLibrarySearch
+      ) {
+        allow(
+          "Choices",
+          "ChoiceZone",
+          "DefinedCards",
+          "TargetControls",
+          "ControlledByPlayer",
+          "MinAmount",
+          "Random",
+          "RememberChosen",
+          "ForgetChosen",
+          "ForgetOtherRemembered",
+          "ImprintChosen",
+          "IncludeSpellsOnStack",
+          "AllCards",
+          "ChoiceDesc",
+          "FromDesc",
+          "RevealTitle",
+        );
+        if (a.Choices) r.filters.Choices = filter(a.Choices);
+      } else {
+        r.blocked = true;
+      }
+    }
+    if (
+      ["ChangeZone", "ChangeZoneAll", "GainControl"].includes(op) &&
+      a.Chooser &&
+      definitions.has(a.Chooser)
+    )
+      allow("Chooser");
+    if (op === "GainControl" && a.Choices) {
+      allow("Choices");
+      r.filters.Choices = filter(a.Choices);
+    }
     if (op === "Pump") {
       if (a.ForgetImprinted && definitions.has(a.ForgetImprinted))
         allow("ForgetImprinted");
@@ -2138,7 +2210,14 @@ export function compile(text: string): Script {
       r.blocked = true;
     if (
       a.ConditionDefined &&
-      !["Remembered", "Targeted", "Self", "Imprinted"].includes(a.ConditionDefined)
+      ![
+        "Remembered",
+        "Targeted",
+        "Self",
+        "Imprinted",
+        "ChosenCard",
+        "ChosenCards",
+      ].includes(a.ConditionDefined)
     ) {
       missing.add("condition " + a.ConditionDefined);
       r.blocked = true;
@@ -2167,6 +2246,8 @@ export function compile(text: string): Script {
         "Player.NonActive",
         "Opponent.Active",
         "Player.IsRemembered",
+        "Player.Chosen",
+        "Player.NotChosen",
       ].includes(a.ValidPlayer)
     ) {
       missing.add("player " + a.ValidPlayer);
@@ -2632,7 +2713,15 @@ export function compile(text: string): Script {
     if (
       (a.Populate && op !== "CopyPermanent") ||
       (a.NumCopies && op !== "CopyPermanent") ||
-      (a.Choices && !["Charm", "GenericChoice", "Clone"].includes(op)) ||
+      (a.Choices &&
+        ![
+          "Charm",
+          "GenericChoice",
+          "Clone",
+          "ChooseCard",
+          "ChoosePlayer",
+          "GainControl",
+        ].includes(op)) ||
       (a.RepeatSubAbility && op !== "RepeatEach")
     )
       missing.add("choice " + op);
