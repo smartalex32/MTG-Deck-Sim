@@ -134,7 +134,7 @@ export class Card {
   turnedUp = false;
   uncounterable = false;
   manifested = false;
-  revert?: { def: Script; front?: Script };
+  revert?: { def: Script; front?: Script; expires: Expiry };
   goadedBy?: Seat;
   goaders?: Set<Seat>;
   staticGoaders?: Set<Seat>;

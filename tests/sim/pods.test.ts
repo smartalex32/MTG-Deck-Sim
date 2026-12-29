@@ -824,3 +824,67 @@ test("a single-faced copy cannot transform into a different physical card", () =
   assert.equal(copy.def, target.def);
   assert.equal(g.move(copy, "Graveyard")?.def, original);
 });
+test("the attack forecast includes guaranteed bonuses once and ignores targeted tricks", () => {
+  const { g, a, b, add } = pod();
+  const scout = add(
+    a,
+    compile(
+      "Name:Scout\nTypes:Creature\nManaCost:2\nPT:2/2\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Boost\nSVar:Boost:DB$ Pump | Defined$ Self | NumAtt$ +2 | NumDef$ +2",
+    ),
+  );
+  add(b, compile("Name:Wall\nManaCost:3\nTypes:Creature\nPT:3/3"));
+  assert.deepEqual(attack(g, a, b), [scout]);
+  assert.equal(scout.power, 2);
+  declare(g, [scout], b);
+  assert.equal(scout.power, 4);
+  endCombat(g);
+  const other = add(
+    a,
+    compile(
+      "Name:Other\nTypes:Creature\nManaCost:2\nPT:2/2\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Boost\nSVar:Boost:DB$ Pump | ValidTgts$ Creature | NumAtt$ +2 | NumDef$ +2",
+    ),
+  );
+  assert.ok(!attack(g, a, b).includes(other));
+});
+test("mandatory attackers ignore an unfavourable trade and combat-effect hints break a safe stall", () => {
+  const { g, a, b, add } = pod();
+  const compelled = add(
+    a,
+    compile(
+      "Name:Forced\nTypes:Creature\nManaCost:1\nPT:1/1\nSVar:MustAttack:True",
+    ),
+  );
+  add(b, compile("Name:Guard\nTypes:Creature\nManaCost:3\nPT:3/4"));
+  assert.deepEqual(attack(g, a, b), [compelled]);
+  const effect = add(
+    a,
+    compile(
+      "Name:Combat\nTypes:Creature\nManaCost:3\nPT:1/4\nSVar:HasCombatEffect:TRUE",
+    ),
+  );
+  add(b, compile("Name:Guard\nTypes:Creature\nManaCost:1\nPT:0/3"));
+  assert.ok(attack(g, a, b).includes(effect));
+});
+test("a temporary copy lasts through other seats' turns and expires at the departed caster's skipped turn", () => {
+  const { g, a, b, c, d, add } = pod();
+  const victim = add(a),
+    target = add(
+      d,
+      compile("Name:Large\nTypes:Creature Giant\nManaCost:4\nPT:4/4"),
+    );
+  g.effect(
+    { host: add(b), me: b, target: victim },
+    effect(
+      "Clone | Choices$ Giant | ValidTgts$ Creature | Duration$ UntilYourNextTurn",
+    ),
+  );
+  b.life = 0;
+  g.state();
+  g.active = c;
+  g.expire("cleanup");
+  assert.equal(victim.def, target.def);
+  g.active = b;
+  g.expire("skipped");
+  g.state();
+  assert.equal(victim.def, bear);
+});

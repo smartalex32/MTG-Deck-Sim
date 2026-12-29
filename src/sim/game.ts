@@ -221,7 +221,7 @@ export class Game {
         c.goaders?.delete(this.active)
       )
         c.goadedBy = c.goaders.values().next().value;
-      if (step === "cleanup" && c.revert) {
+      if (c.revert && !keep(c.revert.expires)) {
         c.def = c.revert.def;
         c.front = c.revert.front;
         c.revert = undefined;
@@ -4158,6 +4158,7 @@ export class Game {
           cloneTarget.revert ??= {
             def: cloneTarget.def,
             front: cloneTarget.front,
+            expires: this.expiry(ctx, a.Duration),
           };
         cloneTarget.front ??= cloneTarget.def;
         const modify =

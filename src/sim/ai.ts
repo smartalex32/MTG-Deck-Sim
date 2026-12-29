@@ -1,7 +1,14 @@
 // A small deterministic policy after Forge 2.0.14 ComputerUtil.scoreHand,
 // PlayerControllerAi, AiController, AiAttackController and AiBlockController.
 // Card-Forge contributors, GPL-3.0. No opponent hand or library inspection.
-import { Card, Seat, amount, matches, type Context } from "./model.ts";
+import {
+  Card,
+  Seat,
+  amount,
+  condition,
+  matches,
+  type Context,
+} from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
 import { colors, quote } from "./mana.ts";
 import type { Game, Item } from "./game.ts";
@@ -941,6 +948,80 @@ export function vote(
       return options[g.random(options.length)];
   }
 }
+// ComputerUtilCombat.predictPowerBonusOfAttacker and its toughness
+// counterpart. Consider automatic bonuses when judging a possible block.
+// This is a read-only view. Real triggers still resolve after declaration.
+function attackBonuses(g: Game, o: Seat) {
+  const bonuses: { host: Card; r: Rule }[] = [];
+  for (const host of g.field)
+    for (const r of host.rules) {
+      if (r.blocked || r.level > host.level) continue;
+      if (
+        (r.op === "Continuous" &&
+          r.args.Affected?.includes("attacking") &&
+          (r.args.AddPower || r.args.AddToughness)) ||
+        (r.op === "Attacks" &&
+          !r.args.Alone &&
+          !r.args.AttackDifferentPlayers &&
+          r.run &&
+          !r.run.blocked &&
+          !r.run.filters.ValidTgts &&
+          !r.run.args.Cost &&
+          (r.run.op === "Pump" || r.run.op === "PumpAll"))
+      )
+        bonuses.push({ host, r });
+    }
+  if (!bonuses.length) return;
+  return (attacker: Card) => {
+    const view: Card = Object.create(attacker);
+    view.attacking = o;
+    for (const { host, r } of bonuses) {
+      const ctx = {
+        host: host === attacker ? view : host,
+        me: host.ctrl,
+        event: {
+          card: view,
+          player: attacker.ctrl,
+          defendingPlayer: o,
+          victim: o,
+        },
+        affected: view,
+      };
+      if (!condition(g, ctx, r)) continue;
+      if (r.op === "Continuous") {
+        if (!matches(view, r.filters.Affected, ctx, g)) continue;
+        view.power += amount(g, ctx, r.nums.AddPower);
+        view.toughness += amount(g, ctx, r.nums.AddToughness);
+        continue;
+      }
+      const pump = r.run!;
+      if (
+        !matches(view, r.filters.ValidCard, ctx, g) ||
+        !matches(o, r.filters.Attacked, ctx, g) ||
+        (r.args.FirstAttack && attacker.attacks > 0) ||
+        !condition(g, ctx, pump)
+      )
+        continue;
+      const filter =
+        pump.filters.ValidCards ?? pump.filters.Valid ?? pump.filters.Defined;
+      if (
+        filter
+          ? !matches(view, filter, ctx, g)
+          : !(
+              pump.args.Defined?.startsWith("TriggeredAttacker") ||
+              (pump.args.Defined === "Self" && host === attacker)
+            )
+      )
+        continue;
+      view.power +=
+        pump.args.NumAtt === "Double"
+          ? attacker.power
+          : amount(g, ctx, pump.nums.NumAtt);
+      view.toughness += amount(g, ctx, pump.nums.NumDef);
+    }
+    return view;
+  };
+}
 export function attack(g: Game, p: Seat, o: Seat) {
   return attackPlan(g, p, o, false);
 }
@@ -1054,39 +1135,59 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     }
     if (opponent === o) exposure = risk;
   }
+  const predict =
+    g.players.length > 2 && defenders.length ? attackBonuses(g, o) : undefined;
   const send = attackers.filter((c) => {
-    if (c.goadedBy || c.goadSource) return true;
+    // AiAttackController.declareAttackers handles forced attacks first.
+    if (
+      c.goadedBy ||
+      c.goadSource ||
+      (g.players.length > 2 && c.def.forceAttack)
+    )
+      return true;
     if (allOut && (g.players.length === 2 || !reserved.has(c.id))) return true;
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger =
       c.attackHint ||
       c.rules.some((r) => r.op === "Attacks" && !r.blocked) ||
       (g.players.length > 2 &&
-        (c.has("Myriad") || c.has("Lifelink") || c.has("Wither")));
-    if (!power(c) && !trigger) return false;
+        (c.def.combatEffect ||
+          c.has("Myriad") ||
+          c.has("Lifelink") ||
+          c.has("Wither")));
+    const projectedAttacker = predict?.(c) ?? c;
+    if (!power(projectedAttacker) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
     if (
       blocks.some(
         (b) =>
-          kills(b, c) &&
-          (!kills(c, b) || (!race && combatValue(c) >= combatValue(b))),
+          kills(b, projectedAttacker) &&
+          (!kills(projectedAttacker, b) ||
+            (!race && combatValue(c) >= combatValue(b))),
       )
     )
       return false;
     // With one attacker or a losing race Forge also anticipates a group block.
     const gang = blocks.filter(
-      (b) => !c.protectsFrom(b) && !(first(c) && !first(b) && kills(c, b)),
+      (b) =>
+        !c.protectsFrom(b) &&
+        !(first(c) && !first(b) && kills(projectedAttacker, b)),
     );
     if (
       !race &&
       !c.has("Indestructible") &&
       gang.length > 1 &&
       (attackers.length === 1 || lead < 0) &&
-      gang.reduce((sum, b) => sum + power(b), 0) >= lethal(gang[0], c)
+      gang.reduce((sum, b) => sum + power(b), 0) >=
+        lethal(gang[0], projectedAttacker)
     )
       return false;
-    if (trigger || c.has("Trample") || blocks.every((b) => kills(c, b)))
+    if (
+      trigger ||
+      c.has("Trample") ||
+      blocks.every((b) => kills(projectedAttacker, b))
+    )
       return true;
     return !exposure || attackers.length > defenders.length;
   });

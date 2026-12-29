@@ -152,6 +152,8 @@ export interface Script {
   mv: number;
   loyalty: number;
   main1?: string;
+  combatEffect?: boolean;
+  forceAttack?: boolean;
   priority: number;
   basicMana: number;
   needsLand: boolean;
@@ -3856,6 +3858,11 @@ export function compile(text: string): Script {
     mv: costSize(cost.mana),
     loyalty: Number(data.Loyalty) || 0,
     main1: vars.PlayMain1,
+    combatEffect:
+      vars.HasAttackEffect === "TRUE" ||
+      vars.HasAttackEffect === "Blocked" ||
+      vars.HasCombatEffect === "TRUE",
+    forceAttack: vars.MustAttack === "True",
     priority: Number(vars.AIPriorityModifier) || 0,
     basicMana: types.reduce((n, t) => n | (basics[t] ?? 0), 0),
     needsLand: !!vars.NeedsToPlay,
