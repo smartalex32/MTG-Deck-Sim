@@ -526,3 +526,169 @@ Mean absolute matchup error against Java Forge, one-on-one, 100 games per pair, 
 | Decks not used for development | 253 | 14.64 | 13.64 |
 
 The gain is largest on unseen decks, which suggests it comes from coverage and not from fitting. A stress run of 2,000 random two-seat games had no crash and one turn limit. Games take roughly twice as long, 5 to 18 ms at low priority depending on the decks. The largest remaining single blockers are Suspend, `GainControl` parameters, Shadow, counter removal costs and Foretell.
+
+## Four-player Commander after the coverage merge
+
+The new baseline is the round-one attack and block policy on top of the expanded script interpreter from `a6c9c57`. The round-two voluntary draw checks and Explore decisions remain in pods. This section supersedes the policy recommendation above. It describes the headless runner only.
+
+### Reproducing the combat comparison
+
+```sh
+nice -n 15 node scripts/script-sim.mjs combat "$FORGE_TOOLS/pod-dev" 3 > /tmp/combat.jsonl
+nice -n 15 node scripts/script-combat.mjs < /tmp/combat.jsonl
+```
+
+The first command reads only the lineups with a completed `logs/<seed>.log.gz` in that input directory. It emits one JSON record per game, with the lineup seed and a row per observed combat turn. A count of zero reads only the Forge logs. The second command accumulates raw numerators and denominators for each group. Use `active / n`, `sent / eligible`, `blocked / attackers`, `damage / attackers`, `deaths / attackers`, `creatures / known` and `power / known`. No division by zero is necessary when a group has no observations.
+
+- Forge 2.0.14 `GameLogFormatter.visit(GameEventAttackersDeclared)` and `visit(GameEventBlockersDeclared)` emit just one Combat prefix for a multiline event. The parser reads all continuation lines, including split attacks, multiple blockers, face-down IDs and explicit unblocked attackers. It counts direct combat damage to players and participating creatures put into the graveyard during combat. This includes removal during combat. It excludes extra-combat turns and turns that never reached declaration.
+- The diagnostic observer snapshots all four armies immediately before declarations. It records actual declarations after attack costs, then blocks, damage and deaths. Creatures that enter attacking can deal damage without being declared. Power is printed or at resolution, **not** a reconstruction of counters, equipment and continuous effects.
+- Ordinary Java creature resolutions usually omit IDs. The parser links casting seats to resolutions and binds IDs when an object first attacks, blocks, taps for mana or leaves. It handles fixed-size creature token batches. Ambiguous duplicate names, tokens of unknown quantity, uncertain control changes and untracked combatants exclude affected armies from subsequent inferred counts. Eligibility approximates sickness, haste, defender and visible mana taps. Silent entries, other taps and temporary effects can still be missed. Living opponents are estimated from logged life, so commander damage, alternate losses and players surviving at zero can affect those buckets.
+- Direct counts remain usable when an army is unknown. Relative size compares creature count to the largest opposing army, only when all remaining armies are known. Those rows disproportionately describe earlier turns and simpler boards. Differences in total board size on this subset cannot establish a general shortage of creatures.
+
+### Mechanic and policy checks
+
+Seat-scoped searches use the relevant library for each player. A multi-target sweeper uses all selected seats. `AbilityUtils.getDefinedPlayers` distinguishes the current mode's targets from its parent's. `TriggerAttackersDeclared.setTriggeringObjects` keeps just the matching attackers and their defenders. A player leaving ends their grants of control, removes their owned phased-out cards and prevents command-zone triggers from reappearing under their control. Effects with an ordinary duration can outlive them and expire at their skipped turn. A single-faced copy of a transforming permanent retains its physical identity.
+
+On turns 5–8, the simulator sent fewer attackers and dealt less damage per attacker. In the initial read of 113 Java logs, eligible flyers went in 75.1% of the time versus 75.8% here. Among creatures matched to deck scripts with implemented attack triggers, it was 52.6% of 171 eligible observations versus 45.5% of 885. The Java denominator excludes uncertain boards and the sample is small. Haste creatures attacked at least as often here. Block rates and deaths per attacker were close. There was no support for relaxing the block policy or making every deck more aggressive.
+
+For the narrower test, `ComputerUtilCombat.predictPowerBonusOfAttacker` and `predictToughnessBonusOfAttacker` prompted a change to consider non-targeted attack pumps and attacking-only statics when comparing a possible trade. This uses a temporary view and leaves actual triggers to resolve once. `AiAttackController.declareAttackers` and `SpellAbilityFactors.calculate` supply forced-attack and combat-effect hints. The simulator still approximates conditional buffs, gang blocks and counterattacks. It does not see hidden opposing cards. The earlier broad aggression rewrite stayed out.
+
+The **113 common log seeds** below have 337 completed simulator games per build from three attempts per lineup. The merged diagnostic run includes the elimination fixes and performance changes made before testing the narrow combat change. Its decisions use the restored round-one AI. The later run also includes rules fixes. The initial read omitted a few face-down IDs, which the final parser represents as opaque IDs. Java direct counts here use the corrected parser. Early means personal turns 1–4, middle 5–8 and late 9 onward.
+
+| Group | Turns | Known boards | Attack % | Sent % | Blocked % | Damage/attacker | Deaths/attacker | Creatures | Power | Attackers/turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| all · Java | 5346 | 3276 | 35.5 | 43.5 | 21.3 | 3.74 | 0.18 | 1.06 | 2.64 | 1.00 |
+| all · Merged | 17167 | 17167 | 34.2 | 41.9 | 19.8 | 3.49 | 0.18 | 2.51 | 5.88 | 0.97 |
+| all · Final | 17093 | 17093 | 34.4 | 42.6 | 19.4 | 3.36 | 0.19 | 2.49 | 5.83 | 0.98 |
+| early · Java | 1808 | 1754 | 11.7 | 63.5 | 2.3 | 2.33 | 0.03 | 0.23 | 0.44 | 0.14 |
+| early · Merged | 5391 | 5391 | 12.7 | 58.2 | 3.6 | 2.28 | 0.01 | 0.33 | 0.54 | 0.15 |
+| early · Final | 5391 | 5391 | 12.8 | 58.4 | 3.9 | 2.28 | 0.01 | 0.33 | 0.54 | 0.15 |
+| middle · Java | 1761 | 1124 | 46.6 | 45.1 | 12.3 | 3.85 | 0.15 | 1.67 | 4.17 | 0.89 |
+| middle · Merged | 5246 | 5246 | 41.2 | 39.8 | 11.7 | 3.45 | 0.14 | 2.20 | 5.07 | 0.79 |
+| middle · Final | 5246 | 5246 | 41.3 | 40.1 | 11.7 | 3.46 | 0.14 | 2.20 | 5.07 | 0.79 |
+| late · Java | 1777 | 398 | 48.7 | 34.9 | 26.6 | 3.79 | 0.21 | 2.97 | 8.01 | 1.99 |
+| late · Merged | 6530 | 6530 | 46.3 | 41.8 | 23.8 | 3.59 | 0.21 | 4.55 | 10.95 | 1.78 |
+| late · Final | 6456 | 6456 | 46.8 | 42.8 | 23.2 | 3.40 | 0.21 | 4.53 | 10.87 | 1.81 |
+| opponents 3 · Java | 4197 | 3036 | 31.0 | 45.0 | 17.4 | 3.48 | 0.20 | 0.91 | 2.20 | 0.62 |
+| opponents 3 · Merged | 13241 | 13241 | 29.2 | 37.3 | 17.3 | 3.18 | 0.19 | 1.73 | 3.94 | 0.58 |
+| opponents 3 · Final | 13206 | 13206 | 29.4 | 38.0 | 17.3 | 3.14 | 0.19 | 1.71 | 3.89 | 0.59 |
+| opponents 2 · Java | 733 | 177 | 50.2 | 36.3 | 24.8 | 3.91 | 0.19 | 2.90 | 8.15 | 1.83 |
+| opponents 2 · Merged | 2462 | 2462 | 46.7 | 39.9 | 24.2 | 3.62 | 0.21 | 4.48 | 11.01 | 1.69 |
+| opponents 2 · Final | 2431 | 2431 | 47.1 | 40.7 | 24.1 | 3.57 | 0.21 | 4.51 | 11.05 | 1.73 |
+| opponents 1 · Java | 416 | 63 | 54.1 | 41.7 | 25.0 | 4.03 | 0.14 | 2.95 | 8.19 | 3.45 |
+| opponents 1 · Merged | 1464 | 1464 | 58.1 | 55.5 | 20.0 | 3.89 | 0.15 | 6.22 | 14.88 | 3.24 |
+| opponents 1 · Final | 1456 | 1456 | 58.6 | 56.4 | 18.6 | 3.54 | 0.15 | 6.13 | 14.74 | 3.24 |
+| behind · Java | 942 | 942 | 10.2 | 40.1 | 5.2 | 4.27 | 0.06 | 0.35 | 0.87 | 0.12 |
+| behind · Merged | 10144 | 10144 | 26.4 | 27.3 | 25.8 | 3.75 | 0.30 | 1.82 | 4.64 | 0.46 |
+| behind · Final | 10106 | 10106 | 26.7 | 28.0 | 25.8 | 3.72 | 0.31 | 1.79 | 4.57 | 0.47 |
+| equal · Java | 990 | 990 | 10.0 | 49.6 | 5.9 | 3.64 | 0.06 | 0.29 | 0.64 | 0.12 |
+| equal · Merged | 4147 | 4147 | 25.2 | 39.8 | 18.8 | 3.50 | 0.19 | 1.18 | 2.73 | 0.42 |
+| equal · Final | 4112 | 4112 | 25.2 | 40.1 | 18.0 | 3.48 | 0.19 | 1.15 | 2.67 | 0.42 |
+| ahead · Java | 189 | 189 | 76.2 | 72.1 | 4.0 | 2.78 | 0.04 | 2.38 | 5.11 | 1.33 |
+| ahead · Merged | 2876 | 2876 | 74.4 | 56.3 | 17.1 | 3.37 | 0.13 | 6.85 | 14.80 | 3.53 |
+| ahead · Final | 2875 | 2875 | 74.5 | 57.0 | 16.7 | 3.18 | 0.13 | 6.85 | 14.77 | 3.57 |
+
+Values in the next table are Java / merged / final. Turns are personal. Known is the number of usable Java armies. Simulator armies are fully observed.
+
+| Turn | Known | Attack % | Sent % | Blocked % | Damage/attacker | Deaths/attacker | Creatures | Power |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 452/452 | 0.4 / 0.4 / 0.4 | 100.0 / 85.7 / 85.7 | 0.0 / 0.0 / 0.0 | 1.50 / 1.50 / 1.50 | 0.00 / 0.00 / 0.00 | 0.01 / 0.01 / 0.01 | 0.01 / 0.01 / 0.01 |
+| 2 | 447/452 | 5.1 / 4.7 / 4.7 | 75.0 / 77.4 / 77.4 | 0.0 / 4.6 / 4.6 | 1.31 / 1.25 / 1.25 | 0.00 / 0.00 / 0.00 | 0.06 / 0.07 / 0.07 | 0.07 / 0.07 / 0.07 |
+| 3 | 438/452 | 14.6 / 15.6 / 15.7 | 67.1 / 62.0 / 62.3 | 2.6 / 3.8 / 4.2 | 1.87 / 1.87 / 1.86 | 0.05 / 0.02 / 0.02 | 0.27 / 0.37 / 0.37 | 0.44 / 0.52 / 0.52 |
+| 4 | 417/452 | 26.5 / 30.2 / 30.4 | 60.4 / 54.7 / 54.9 | 2.6 / 3.5 / 3.6 | 2.74 / 2.61 / 2.60 | 0.02 / 0.01 / 0.01 | 0.63 / 0.87 / 0.87 | 1.29 / 1.55 / 1.55 |
+| 5 | 369/451 | 35.9 / 35.9 / 35.8 | 52.7 / 46.4 / 46.4 | 4.7 / 5.5 / 5.7 | 3.31 / 3.16 / 3.15 | 0.06 / 0.07 / 0.07 | 1.03 / 1.40 / 1.40 | 2.40 / 2.81 / 2.81 |
+| 6 | 309/448 | 48.7 / 42.0 / 41.9 | 50.1 / 41.9 / 42.1 | 8.3 / 7.7 / 7.7 | 3.56 / 3.55 / 3.56 | 0.10 / 0.11 / 0.11 | 1.50 / 1.96 / 1.96 | 3.61 / 4.46 / 4.45 |
+| 7 | 253/444 | 48.0 / 42.6 / 42.7 | 40.0 / 37.8 / 38.2 | 12.4 / 11.9 / 12.2 | 3.95 / 3.58 / 3.57 | 0.16 / 0.16 / 0.16 | 2.07 / 2.48 / 2.47 | 5.28 / 5.84 / 5.83 |
+| 8 | 193/418 | 54.3 / 44.3 / 45.0 | 40.9 / 37.2 / 37.5 | 18.3 / 17.9 / 17.6 | 4.21 / 3.44 / 3.49 | 0.21 / 0.20 / 0.20 | 2.66 / 3.03 / 3.03 | 6.98 / 7.35 / 7.35 |
+| 9 | 137/380 | 49.5 / 43.6 / 43.7 | 32.8 / 36.2 / 36.5 | 20.9 / 17.9 / 17.6 | 3.35 / 3.60 / 3.57 | 0.22 / 0.20 / 0.19 | 2.91 / 3.54 / 3.55 | 7.84 / 8.47 / 8.51 |
+| 10 | 90/334 | 50.6 / 44.5 / 44.6 | 38.7 / 38.1 / 38.7 | 21.4 / 21.2 / 21.7 | 3.86 / 3.45 / 3.42 | 0.20 / 0.22 / 0.23 | 3.00 / 4.07 / 4.07 | 7.92 / 9.75 / 9.76 |
+| 11 | 67/296 | 45.6 / 46.5 / 46.9 | 36.0 / 39.7 / 40.3 | 21.3 / 23.8 / 22.6 | 3.43 / 3.84 / 3.74 | 0.16 / 0.23 / 0.23 | 2.75 / 4.26 / 4.30 | 7.67 / 10.13 / 10.12 |
+| 12 | 37/221 | 44.8 / 46.5 / 48.2 | 45.8 / 43.8 / 45.9 | 27.8 / 24.2 / 24.4 | 4.13 / 4.24 / 3.75 | 0.23 / 0.21 / 0.20 | 3.57 / 4.86 / 4.88 | 10.00 / 11.47 / 11.38 |
+| 13 | 22/168 | 47.0 / 47.7 / 47.8 | 33.3 / 42.0 / 43.7 | 27.1 / 27.3 / 26.2 | 4.35 / 3.63 / 3.43 | 0.17 / 0.23 / 0.23 | 2.95 / 4.83 / 4.85 | 7.73 / 11.98 / 11.87 |
+| 14 | 14/116 | 50.9 / 48.7 / 49.8 | 15.2 / 45.3 / 47.4 | 29.4 / 26.1 / 26.9 | 5.26 / 4.02 / 3.35 | 0.25 / 0.22 / 0.24 | 2.79 / 5.19 / 5.08 | 7.50 / 12.62 / 12.46 |
+
+### Prediction and pace
+
+The final snapshot has **196 decided Java games**, one per lineup across 40 decks. The merged runner attempted 12,000 games across all 600 scheduled lineups. The final runner attempted 4,800 across the first 240, including every reference lineup. The table engine also covers every scored lineup. All comparisons use 20 attempts per matched lineup. The supplied scorer excludes draws and limits, uses one pseudo-win per seat for probability scores and counts a tied favourite as a hit. The deck gap is the mean absolute difference in win rate in percentage points. Uniform has no unique favourite.
+
+| Prediction | Decisions | Deck gap | Log loss | Brier | Favourite hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Uniform | — | 10.66 | 1.3863 | 0.7500 | — |
+| Table | 3919 | 12.27 | 1.4326 | 0.7668 | 34% |
+| Merged | 3909 | 8.80 | 1.3727 | 0.7322 | 37% |
+| Final | 3908 | 8.82 | 1.3881 | 0.7380 | 38% |
+
+Exits use the two lowest own-turn counts. First win is the starting player’s win rate. The last two columns are mean land plays / casts / player combat damage through that personal turn among seats that reached it.
+
+| Engine | Global turns | Rounds | First exit | Second exit | First win | Keep | Through 6 | Through 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | 47.68 | 13.78 | 9.28 | 11.37 | 23.98% | 6.96 | 5.15 / 4.75 / 6.23 | 7.39 / 10.11 / 25.92 |
+| Table | 44.41 | 13.49 | 7.89 | 10.06 | 26.74% | 6.68 | 5.16 / 5.37 / 7.49 | 7.34 / 10.49 / 32.50 |
+| Merged | 51.09 | 14.81 | 9.78 | 12.20 | 26.38% | 6.95 | 5.19 / 4.88 / 5.63 | 7.54 / 10.37 / 21.15 |
+| Final | 50.91 | 14.76 | 9.75 | 12.16 | 26.46% | 6.95 | 5.19 / 4.88 / 5.66 | 7.54 / 10.37 / 21.33 |
+
+The same three quantities **on** each turn, with no imputation after elimination, are below.
+
+| Turn | Java | Table | Merged | Final |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 1.01 / 0.52 / 0.06 | 1.00 / 0.64 / 0.05 | 1.00 / 0.57 / 0.06 | 1.00 / 0.57 / 0.06 |
+| 4 | 0.83 / 0.96 / 1.03 | 0.84 / 1.11 / 1.23 | 0.84 / 0.98 / 0.98 | 0.84 / 0.98 / 0.98 |
+| 6 | 0.65 / 1.22 / 2.96 | 0.65 / 1.28 / 3.51 | 0.67 / 1.20 / 2.51 | 0.67 / 1.20 / 2.52 |
+| 8 | 0.59 / 1.34 / 4.97 | 0.54 / 1.31 / 6.11 | 0.60 / 1.39 / 3.70 | 0.60 / 1.39 / 3.74 |
+| 10 | 0.53 / 1.48 / 6.66 | 0.50 / 1.25 / 7.84 | 0.58 / 1.46 / 5.29 | 0.58 / 1.46 / 5.36 |
+| 12 | 0.57 / 1.41 / 6.83 | 0.49 / 1.15 / 7.62 | 0.57 / 1.46 / 7.24 | 0.58 / 1.46 / 7.26 |
+| 14 | 0.51 / 1.35 / 10.95 | 0.49 / 1.07 / 7.07 | 0.59 / 1.42 / 8.40 | 0.59 / 1.42 / 8.16 |
+
+The life-leader proxy and repeat share use the combat-only method above through the first exit. Opponents hit counts distinct players per seat over the whole game.
+
+| Engine | Leader proxy | Repeat damage | Opponents hit |
+| --- | ---: | ---: | ---: |
+| Java | 22.6% | 59.7% | 1.84 |
+| Table | 15.4% | 59.1% | 2.15 |
+| Merged | 21.1% | 58.7% | 1.83 |
+| Final | 21.1% | 58.7% | 1.84 |
+
+### Duel verification
+
+Both branches replayed 100 seeds per pair against the same local Java results. Mean absolute errors are in percentage points.
+
+| Set | Java games | Replays each | Main pair | Final pair | Main deck | Final deck | Changed wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| engine-wide | 900 | 9,000 | 12.032 | 12.072 | 5.885 | 6.007 | 36 |
+| engine-compare | 920 | 4,600 | 8.382 | 8.382 | 4.045 | 4.045 | 0 |
+
+The wide run hit one work limit on each version. There were 258 changed wide records and three changed comparison records. The new combat forecast and multiplayer opponent selection are disabled in duels. To check the other differences, the first diverging action was traced in each changed wide game. Of the 36 winner changes, 16 first diverged at modes of Prismari Command, whose player-targeted effects now resolve using the current mode. Six diverged at Genestealer Locus, whose “attacked you” and “attacked an opponent” triggers now check different defenders. Both are examples of general script semantics. Other differences included giving every searcher the library search specified by the effect. The wide run is close to main but is not seed-identical.
+
+### Runtime and safeguards
+
+The merged CPU profile showed repeated layer evaluation, trigger dispatch and checks for permission to play from other zones. In particular, enumerating playable cards scanned the entire battlefield separately for each graveyard and exiled card, then scanned it again for top-of-library effects. The optimized path gathers granting permanents once per enumeration. It avoids enumerating all those zones again for an ordinary card in hand, narrows trigger dispatch and short-circuits the creature-type lookup. The combat forecast shares a prototype across its temporary card views.
+
+A sequential check used the same 60 lineups and ten seeds per lineup for each build. It excludes catalog compilation and includes one work limit in every run.
+
+| 600 games per build | Mean ms | Slowest ms |
+| --- | ---: | ---: |
+| Merge | 27.65 | 534 |
+| With only the speed changes | 26.07 | 523 |
+| New rules and forecast, before changing the view prototype | 40.61 | 951 |
+| Final | 27.32 | 553 |
+
+All 600 merge records were byte-identical after the isolated speed changes. All 600 forecast records were byte-identical after changing the prototype. Time varied considerably under concurrent reference work. These sequential samples are more comparable than the longer runs. The **15 ms target is unmet**.
+
+For the first 240 lineups at 20 games each, the original merge averaged 53.56 ms, median 39.83, p95 116.27, maximum 2,785. The prediction run with the narrow forecast, before the prototype optimization, averaged 38.72 ms, median 29.74, p95 70.77, maximum 1,833. The two runs differed in load. They had 14 and 15 limits respectively, with two additional draws in the latter. Across all 600 lineups the merge had 16 object and five work limits, five draws and one game taking 9.34 seconds. Large waves of copies still exceed the desired limit rate on the development schedules.
+
+The random-deck test initially exposed stale triggers, control grants to victims of lethal damage and transformation of a single-faced copy. The invariant check caught the last case when the card no longer matched its original physical definition. Three slow games reached the old 60-turn-per-seat cutoff. A pod now allows 100 turns per seat, enough draw steps to exhaust a normal Commander deck in a stall. This changes neither duel turns nor the independent work, action, live-object and queue caps. Those are bounds on interpreter work, not a wall-clock guarantee.
+
+The final random-deck run used seed 20270105 and checked card-zone invariants, including after eliminations. Timing includes those checks.
+
+| Seats | Games | Crashes | Limits | Mean ms | Slowest ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 3,000 | 0 | 0 | 45.48 | 761 |
+| 2 | 2,000 | 0 | 0 | 8.78 | 135 |
+
+### Interpretation and recommendation
+
+Through turn ten the narrow change recovered 0.18 damage per seat of the 4.77 gap to Java. The final simulator still runs about one personal turn long. In the 196 Java games there were 548 life losses, 15 commander kills, four spell-effect losses, one poison loss and one empty-library loss. Nineteen losers lacked a recorded reason. In the 3,908 matched final decisions the counts in the same order were 11,233, 388, eight, four and 91. The table engine did not supply comparable reasons.
+
+Paired percentile intervals use 10,000 resamples of the 196 Java lineups, holding the predictions from the 20 attempts fixed. Final minus merged log loss was +0.0154 (95% interval −0.0025 to +0.0339), and Brier was +0.0058 (−0.0018 to +0.0133). Lower is better for both. Even the merged log loss advantage over uniform was uncertain (−0.0136, interval −0.0922 to +0.0682). These intervals omit simulation noise from rerunning the same lineups and cannot establish generalization to new decks.
+
+Use the merged round-one attack policy as the prediction baseline. Keep the rules fixes, performance work and diagnostics. The branch includes the narrow attack forecast for evaluation, but its small improvement in midgame pace does not justify promoting it on these results. Keep pods out of the UI pending independent testing, more complete board observations and further work on expensive copy chains.
