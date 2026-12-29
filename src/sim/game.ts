@@ -411,7 +411,16 @@ export class Game {
         r: Rule,
         me: Seat,
         remembered?: Card[],
-      ): { host: Card; r: Rule; me: Seat; remembered?: Card[] } | undefined => {
+        rememberedPlayer?: Seat,
+      ):
+        | {
+            host: Card;
+            r: Rule;
+            me: Seat;
+            remembered?: Card[];
+            rememberedPlayer?: Seat;
+          }
+        | undefined => {
         if (
           r.kind !== "replace" ||
           r.op !== "Draw" ||
@@ -427,14 +436,20 @@ export class Game {
           p.drawsThisTurn === 0
         )
           return;
-        const ctx: Context = { host, me, remembered, board: this };
+        const ctx: Context = {
+          host,
+          me,
+          remembered,
+          rememberedPlayer,
+          board: this,
+        };
         if (!condition(this, ctx, r)) return;
         if (
           r.args.ValidPlayer &&
           !matchesPlayer(p, r.args.ValidPlayer, ctx, this)
         )
           return;
-        return { host, r, me, remembered };
+        return { host, r, me, remembered, rememberedPlayer };
       };
       for (const host of this.field.slice())
         for (const r of host.rules)
@@ -443,7 +458,13 @@ export class Game {
             if (hit) return hit;
           }
       for (const e of this.effects.slice()) {
-        const hit = check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+        const hit = check(
+          e.host,
+          e.r,
+          e.me ?? e.host.ctrl,
+          e.remembered,
+          e.rememberedPlayer,
+        );
         if (hit) return hit;
       }
       return undefined;
@@ -461,6 +482,7 @@ export class Game {
               host: rep.host,
               me: rep.me,
               remembered: rep.remembered,
+              rememberedPlayer: rep.rememberedPlayer,
               event: { player: p },
               replacedDraw: nextReplaced,
             },
@@ -851,6 +873,12 @@ export class Game {
     if (counter === "ENERGY") p.energy += amt;
     else if (counter === "POISON") p.poison += amt;
     else if (counter === "Experience") p.experience += amt;
+    this.emit("CounterAddedOnce", {
+      player: p,
+      amount: amt,
+      counter,
+      sourcePlayer,
+    });
   }
   addCounter(
     c: Card,
@@ -1500,7 +1528,11 @@ export class Game {
         if ((host.usedCount.get(r) ?? 0) >= limit) return false;
       }
       const scope: Context = { host, me, remembered };
-      if (!matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this))
+      if (
+        r.args.MayPlayPlayer === "CardOwner"
+          ? p !== c.owner
+          : !matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this)
+      )
         return false;
       if (!condition(this, scope, r)) return false;
       if (
@@ -1571,7 +1603,11 @@ export class Game {
         if ((host.usedCount.get(r) ?? 0) >= limit) return;
       }
       const scope: Context = { host, me, remembered };
-      if (!matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this)) return;
+      if (
+        r.args.MayPlayPlayer !== "CardOwner" &&
+        !matchesPlayer(p, r.args.MayPlayPlayer ?? "You", scope, this)
+      )
+        return;
       if (!condition(this, scope, r)) return;
       const candidates: Card[] = [];
       for (const zone of r.lists.AffectedZone) {
@@ -1590,7 +1626,11 @@ export class Game {
         } else if (zone === "Hand") candidates.push(...p.Hand);
       }
       for (const c of candidates)
-        if (matches(c, r.filters.Affected, scope) && !cards.includes(c))
+        if (
+          (r.args.MayPlayPlayer !== "CardOwner" || c.owner === p) &&
+          matches(c, r.filters.Affected, scope) &&
+          !cards.includes(c)
+        )
           cards.push(c);
     };
     for (const host of this.field)
@@ -2021,6 +2061,7 @@ export class Game {
           }
         }
       const legends = new Map<Seat, Set<string>>(),
+        roles = new Map<string, Card>(),
         dead: Card[] = [];
       for (const c of this.field) {
         if (
@@ -2047,6 +2088,12 @@ export class Game {
         ) {
           dead.push(c);
           continue;
+        }
+        if (c.is("Aura") && c.is("Role") && c.attached) {
+          const roleKey = `${c.ctrl.id}:${c.attached.id}`;
+          const prevRole = roles.get(roleKey);
+          if (prevRole) dead.push(prevRole);
+          roles.set(roleKey, c);
         }
         if (!c.is("Legendary")) continue;
         if (!legends.has(c.ctrl)) legends.set(c.ctrl, new Set());
@@ -2588,24 +2635,103 @@ export class Game {
         }
       }
       if (!q) {
-        restoreIgnore();
-        return false;
-      }
-      item.x = q.x;
-      item.kicked = kicked;
-      if (!this.aim(item)) {
-        if (!kicked || !base) {
+        const hasTargetReduce = (card: Card) =>
+          card.rules.some(
+            (st) =>
+              st.kind === "static" &&
+              st.op === "ReduceCost" &&
+              !st.blocked &&
+              st.level <= card.level &&
+              !!st.args.ValidTarget,
+          );
+        if (
+          (this.field.some(hasTargetReduce) ||
+            this.effects.some(
+              (e) =>
+                e.r.kind === "static" &&
+                e.r.op === "ReduceCost" &&
+                !e.r.blocked &&
+                !!e.r.args.ValidTarget,
+            ) ||
+            hasTargetReduce(c)) &&
+          this.aim(item)
+        ) {
+          const allTargets = [...(item.announced?.values() ?? [])].flat();
+          if (allTargets.length)
+            q = quote(
+              this,
+              p,
+              c,
+              r,
+              grantExtra,
+              free,
+              grantAlt,
+              undefined,
+              false,
+              allTargets,
+            );
+        }
+        if (!q) {
           restoreIgnore();
           return false;
         }
-        q = base;
-        item.kicked = kicked = 0;
+      } else {
         item.x = q.x;
-        item.announced = undefined;
-        item.countered = undefined;
+        item.kicked = kicked;
         if (!this.aim(item)) {
-          restoreIgnore();
-          return false;
+          if (!kicked || !base) {
+            restoreIgnore();
+            return false;
+          }
+          q = base;
+          item.kicked = kicked = 0;
+          item.x = q.x;
+          item.announced = undefined;
+          item.countered = undefined;
+          if (!this.aim(item)) {
+            restoreIgnore();
+            return false;
+          }
+        }
+        const allTargets = [...(item.announced?.values() ?? [])].flat();
+        if (allTargets.length) {
+          const hasTargetCostMod = (card: Card) =>
+            card.rules.some(
+              (st) =>
+                st.kind === "static" &&
+                (st.op === "RaiseCost" || st.op === "ReduceCost") &&
+                !st.blocked &&
+                st.level <= card.level &&
+                !!st.args.ValidTarget,
+            );
+          if (
+            this.field.some(hasTargetCostMod) ||
+            this.effects.some(
+              (e) =>
+                e.r.kind === "static" &&
+                (e.r.op === "RaiseCost" || e.r.op === "ReduceCost") &&
+                !e.r.blocked &&
+                !!e.r.args.ValidTarget,
+            ) ||
+            hasTargetCostMod(c)
+          ) {
+            q = quote(
+              this,
+              p,
+              c,
+              r,
+              q.extra,
+              free,
+              q.alternative,
+              undefined,
+              false,
+              allTargets,
+            );
+            if (!q) {
+              restoreIgnore();
+              return false;
+            }
+          }
         }
       }
     }
@@ -3077,7 +3203,19 @@ export class Game {
           item.me.blessing = true;
         if (ok && rule) {
           if (item.trigger && rule.args.AB && rule.args.Cost) {
-            const q = quote(this, item.me, host, rule);
+            const q = quote(
+              this,
+              item.me,
+              host,
+              rule,
+              undefined,
+              false,
+              undefined,
+              undefined,
+              false,
+              undefined,
+              item.event,
+            );
             if (!q || (q.price.tap && !this.field.includes(host))) continue;
             item.sacrificed = q.victims[0] ?? (q.price.sac ? host : undefined);
             item.x = q.x;
@@ -3276,16 +3414,20 @@ export class Game {
       const resolveSubs = a.UnlessResolveSubs;
       const execSubsWhenPaid = !resolveSubs || resolveSubs === "WhenPaid";
       const execSubsWhenNotPaid = !resolveSubs || resolveSubs === "WhenNotPaid";
-      const harmful = [
-        "Sacrifice",
-        "Discard",
-        "LoseLife",
-        "DealDamage",
-        "Destroy",
-        "Tap",
-        "Counter",
-        "Mill",
-      ].includes(op);
+      const harmful =
+        [
+          "Sacrifice",
+          "Discard",
+          "LoseLife",
+          "DealDamage",
+          "Destroy",
+          "Tap",
+          "Counter",
+          "Mill",
+        ].includes(op) ||
+        (op === "ChangeZone" &&
+          a.Origin === "Battlefield" &&
+          a.Destination !== "Battlefield");
       const costRule = r.unlessMana
         ? r.nums.UnlessCost === undefined
           ? r.unlessMana
@@ -3629,7 +3771,8 @@ export class Game {
             if (child.blocked) continue;
             if (
               child.args.MayPlay === "True" &&
-              child.args.Affected?.includes("IsRemembered")
+              child.args.Affected?.includes("IsRemembered") &&
+              remembered.length
             ) {
               for (const c of remembered)
                 if (
@@ -3686,10 +3829,12 @@ export class Game {
         break;
       }
       case "RepeatEach": {
-        if (r.run && a.RepeatPlayers)
+        if (r.run && a.RepeatPlayers) {
+          ctx.remembered ??= [];
           for (const p of this.recipients(ctx, a.RepeatPlayers))
             if (p instanceof Seat)
               this.branch({ ...ctx, rememberedPlayer: p }, r.run);
+        }
         if (r.run && f.RepeatCards)
           for (const c of this.field.filter((c) =>
             matches(c, f.RepeatCards, ctx),
@@ -4184,9 +4329,12 @@ export class Game {
             picked = pPool.slice(0, validAmount);
           } else {
             const score = (c: Card) => {
-              const own = c.ctrl === p ? 1 : -1;
               const val = c.creature ? c.power + c.toughness : c.def.mv + 1;
-              return (harm ? -own : own) * 100 + val;
+              if (a.AILogic === "WorstCard" || a.AILogic === "Worst")
+                return -val;
+              const own = c.ctrl === p ? 1 : -1;
+              const sign = harm ? -own : own;
+              return sign * 100 + sign * val;
             };
             pPool.sort((x, y) => score(y) - score(x));
             picked =
@@ -4727,6 +4875,8 @@ export class Game {
           for (let i = 0; i < total; i++) {
             const modify =
               a.NonLegendary ||
+              a.SetPower ||
+              a.SetToughness ||
               a.TokenPower ||
               a.TokenToughness ||
               l.AddTypes ||
@@ -4774,8 +4924,14 @@ export class Game {
                 types,
                 keywords,
                 colors,
-                power: num("TokenPower", d.power),
-                toughness: num("TokenToughness", d.toughness),
+                power:
+                  a.SetPower !== undefined
+                    ? num("SetPower", d.power)
+                    : num("TokenPower", d.power),
+                toughness:
+                  a.SetToughness !== undefined
+                    ? num("SetToughness", d.toughness)
+                    : num("TokenToughness", d.toughness),
               };
             }
             const c = this.card(def, owner, "Battlefield");
@@ -5040,6 +5196,13 @@ export class Game {
         if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         if (a.RememberChanged || a.RememberTargets) ctx.remembered = moved;
         else if (a.RememberLKI) ctx.remembered = list;
+        else if (
+          dest === "Battlefield" &&
+          a.Defined?.includes("Remembered") &&
+          !a.ForgetChanged &&
+          moved.length
+        )
+          ctx.remembered = moved;
         if (a.Unimprint === "True") host.imprinted = [];
         if (a.Imprint === "True" && moved.length) {
           if (a.ImprintLast === "True") host.imprinted = [moved.at(-1)!];

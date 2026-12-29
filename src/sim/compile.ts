@@ -781,6 +781,8 @@ export function compile(text: string): Script {
     // SpellAbility.isPowerUp exposes a classification to ability filters.
     // AdditionalDescription and ConditionDescription are text for prompts.
     allow("PowerUp", "AdditionalDescription");
+    if (r.price.lifeX && !r.price.x && vars.X && vars.X !== "Count$xPaid")
+      r.nums.LifeX = amount("X");
     if (a.ValidActivatingPlayer === "Player.Opponent")
       a.ValidActivatingPlayer = "Opponent";
     if (op === "Drawn" && a.Number && /^\d+$/.test(a.Number)) {
@@ -1505,6 +1507,7 @@ export function compile(text: string): Script {
         );
         if (a.Choices) r.filters.Choices = filter(a.Choices);
       } else {
+        missing.add("choose card variant");
         r.blocked = true;
       }
     }
@@ -1754,17 +1757,17 @@ export function compile(text: string): Script {
         costOk &&
         colorOk &&
         !a.ForEachShard &&
-        !a.ValidTarget &&
         !a.UpTo &&
         !a.Relative
       ) {
-        allow("AffectedZone", "ValidSpell");
+        allow("AffectedZone", "ValidSpell", "ValidTarget");
         if (op === "ReduceCost")
           allow("OnlyFirstSpell", "MinMana", "Color", "IgnoreGeneric");
       } else {
         if (!okAmt) missing.add("cost amount " + a.Amount);
-        if (!costOk) missing.add("raise nonmana cost");
-        if (!colorOk) missing.add("reduce color " + a.Color);
+        else if (!costOk) missing.add("raise nonmana cost");
+        else if (!colorOk) missing.add("reduce color " + a.Color);
+        else missing.add("cost mod variant");
         r.blocked = true;
       }
     }

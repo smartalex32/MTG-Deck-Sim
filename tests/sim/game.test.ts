@@ -2768,3 +2768,138 @@ test("AlterAttribute, Saddle, Casualty, CopyCard Play, Exile cost, Modular, and 
   g.priority();
   assert.ok(p.Hand.some((c) => c.def === spirit.def));
 });
+
+test("audit round 1: CopyPermanent SetPower, ChooseCard WorstCard, Effect DrawReplace+MayPlay, RaiseCost ValidTarget", () => {
+  const { g, p, o, add } = setup();
+  // CopyPermanent honors SetPower/SetToughness
+  const big = add("Name:BigBeast\nManaCost:4 G\nTypes:Creature Beast\nPT:7/7", p, "Hand");
+  add(
+    "Types:Creature\nPT:1/3\nT:Mode$ Discarded | ValidCard$ Creature.YouOwn | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:AB$ CopyPermanent | Cost$ 0 | Defined$ TriggeredCard | SetPower$ 4 | SetToughness$ 4 | SetCreatureTypes$ Zombie",
+    p,
+  );
+  g.discard(big);
+  g.priority();
+  g.state();
+  const copy = g.field.find((c) => c.token && c.def.name === "BigBeast");
+  assert.ok(copy);
+  assert.equal(copy.power, 4);
+  assert.equal(copy.toughness, 4);
+  assert.ok(copy.is("Zombie"));
+
+  // ChooseCard honors AILogic WorstCard
+  const smallGy = g.move(add("Name:Tiny\nManaCost:1\nTypes:Creature\nPT:1/1", p, "Hand"), "Graveyard")!;
+  const bigGy = g.move(add("Name:Huge\nManaCost:6\nTypes:Creature\nPT:8/8", p, "Hand"), "Graveyard")!;
+  const drana = add(
+    "Types:Creature\nPT:4/4\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Trig\nSVar:Trig:DB$ ChooseCard | Defined$ TriggeredDefendingPlayer | Choices$ Creature.YouOwn | ChoiceZone$ Graveyard | AILogic$ WorstCard | SubAbility$ Rean\nSVar:Rean:DB$ ChangeZone | Defined$ ChosenCard | Origin$ Graveyard | Destination$ Battlefield",
+    p,
+  );
+  drana.attacking = o;
+  g.emit("Attacks", { card: drana, player: p, victim: o });
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === smallGy.def));
+  assert.ok(p.Graveyard.includes(bigGy));
+
+  // Effect DrawReplace + MayPlayPlayer CardOwner shares mutable remembered list
+  add(
+    "Types:Creature\nPT:4/4\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ Opponent | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:DB$ Effect | RememberObjects$ TriggeredPlayer | ReplacementEffects$ Rep | StaticAbilities$ PlayOpp | ExileOnMoved$ Exile\nSVar:Rep:Event$ Draw | ValidPlayer$ Player.IsRemembered | ReplaceWith$ Dig | IsPresent$ Card.IsRemembered | PresentZone$ Exile | PresentCompare$ EQ0\nSVar:Dig:DB$ Dig | Defined$ ReplacedPlayer | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | RememberChanged$ True\nSVar:PlayOpp:Mode$ Continuous | MayPlay$ True | MayPlayPlayer$ CardOwner | Affected$ Card.IsRemembered | AffectedZone$ Exile",
+    p,
+  );
+  add("Name:SecondDraw\nManaCost:1\nTypes:Artifact", o, "Library");
+  add("Name:TopSpell\nManaCost:1\nTypes:Artifact", o, "Library");
+  g.active = o;
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: o, phase: "Upkeep" });
+  g.priority();
+  g.phase = "Draw";
+  g.draw(o, 1);
+  g.draw(o, 1);
+  assert.ok(o.Exile.some((c) => c.def.name === "TopSpell"));
+  assert.ok(g.available(o).some((c) => c.def.name === "TopSpell"));
+  assert.ok(o.Hand.some((c) => c.def.name === "SecondDraw"));
+
+  // RaiseCost ValidTarget checks announced targets after aim()
+  const cmd = add("Name:MyCmd\nTypes:Legendary Creature\nPT:1/3\nS:Mode$ RaiseCost | ValidTarget$ Card.IsCommander+YouCtrl+inZoneBattlefield | Activator$ Opponent | Type$ Spell | Amount$ 3", p);
+  cmd.commander = true;
+  const kill = add("Name:KillCmd\nManaCost:B\nTypes:Instant\nA:SP$ Destroy | ValidTgts$ Creature.IsCommander", o, "Hand");
+  add("Types:Basic Land Swamp", o);
+  add("Types:Basic Land Swamp", o);
+  assert.equal(g.play(kill), false);
+  add("Types:Basic Land Swamp", o);
+  add("Types:Basic Land Swamp", o);
+  assert.equal(g.play(kill), true);
+});
+
+test("audit round 1: PayLife<X> trigger SVar, Obzedat LKI return, player CounterAddedOnce, UnlessCost bounce, RepeatEach remembered, Role SBA", () => {
+  const { g, p, o, add } = setup();
+  // Trigger PayLife<X> with computed SVar evaluates exact TriggeredCard$CardManaCost
+  add(
+    "Types:Creature\nPT:6/6\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Graveyard | ValidCard$ Creature.!token+OppOwn | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:AB$ ChangeZone | Cost$ PayLife<X> | Defined$ TriggeredCard | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True | ChangeNum$ 1\nSVar:X:TriggeredCard$CardManaCost",
+    p,
+  );
+  const opp5 = add("Name:FiveDrop\nManaCost:4 G\nTypes:Creature\nPT:5/5", o);
+  const beforeLife = p.life;
+  g.die([opp5]);
+  g.priority();
+  assert.equal(p.life, beforeLife - 5);
+  assert.ok(g.field.some((c) => c.def.name === "FiveDrop" && c.ctrl === p));
+
+  // DelayedTrigger ChangeZone from Exile to Battlefield updates remembered for follow-up Pump
+  const ghost = add(
+    "Name:Ghost\nTypes:Creature\nPT:5/5\nT:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ex\nSVar:Ex:DB$ ChangeZone | Defined$ Self | Origin$ Battlefield | Destination$ Exile | RememberChanged$ True | SubAbility$ Del\nSVar:Del:DB$ DelayedTrigger | Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ Ret | RememberObjects$ Remembered\nSVar:Ret:DB$ ChangeZone | Defined$ DelayTriggerRememberedLKI | Origin$ Exile | Destination$ Battlefield | SubAbility$ Pump\nSVar:Pump:DB$ Pump | Defined$ Remembered | KW$ Haste | Duration$ Permanent",
+    p,
+  );
+  g.active = p;
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(!g.field.includes(ghost));
+  g.turn++;
+  g.phase = "Upkeep";
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  g.state();
+  const back = g.field.find((c) => c.def.name === "Ghost");
+  assert.ok(back && back.has("Haste"));
+
+  // addPlayerCounter emits CounterAddedOnce for ENERGY triggers
+  const targetBear = add("Types:Creature Bear\nPT:2/2", p);
+  add(
+    "Types:Artifact\nT:Mode$ CounterAddedOnce | ValidPlayer$ You | CounterType$ ENERGY | TriggerZones$ Battlefield | Execute$ Trig\nSVar:Trig:DB$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | CounterNum$ 1",
+    p,
+  );
+  g.addPlayerCounter(p, "ENERGY", 1, p);
+  g.priority();
+  assert.equal(targetBear.counters.P1P1, 1);
+
+  // UnlessCost treats Battlefield->Hand bounce as harmful so controller pays oil counters
+  const sprinter = add(
+    "Types:Creature\nPT:3/2\nT:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ret\nSVar:Ret:DB$ ChangeZone | Origin$ Battlefield | Destination$ Hand | Defined$ Self | UnlessCost$ SubCounter<2/OIL> | UnlessPayer$ You",
+    p,
+  );
+  sprinter.counters.OIL = 2;
+  g.phase = "End of Turn";
+  g.emit("Phase", { player: p, phase: "End of Turn" });
+  g.priority();
+  assert.ok(g.field.includes(sprinter));
+  assert.equal(sprinter.counters.OIL, 0);
+
+  // RepeatEach shares ctx.remembered with child ChooseCard -> SacrificeAll
+  const sacA = add("Name:SacA\nTypes:Artifact Clue", p);
+  const sacB = add("Name:SacB\nTypes:Artifact Clue", o);
+  const rite = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ RepeatEach | RepeatPlayers$ Player | RepeatSubAbility$ Pick | SubAbility$ Sac\nSVar:Pick:DB$ ChooseCard | Defined$ Player.IsRemembered | ControlledByPlayer$ Chooser | Choices$ Clue | RememberChosen$ True\nSVar:Sac:DB$ SacrificeAll | ValidCards$ Card.IsRemembered",
+    p,
+    "Hand",
+  );
+  g.effect({ host: rite, me: p }, rite.rules[0]);
+  assert.ok(!g.field.includes(sacA) && !g.field.includes(sacB));
+
+  // CR 303.7: at most one Role Aura per controller per enchanted permanent
+  const r1 = add("Name:Role1\nTypes:Enchantment Aura Role", p);
+  r1.attached = targetBear;
+  const r2 = add("Name:Role2\nTypes:Enchantment Aura Role", p);
+  r2.attached = targetBear;
+  g.state();
+  assert.ok(!g.field.includes(r1));
+  assert.ok(g.field.includes(r2));
+});

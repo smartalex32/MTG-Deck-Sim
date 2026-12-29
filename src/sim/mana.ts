@@ -16,6 +16,7 @@ import {
   matchesAbility,
   matchesPlayer,
   type Board,
+  type Context,
 } from "./model.ts";
 
 export function colors(def: Script, p: Seat) {
@@ -258,6 +259,8 @@ export function quote(
   alternative?: Price,
   reserved?: Set<string>,
   forCumulativeUpkeep = false,
+  targets?: (Card | Seat)[],
+  event?: Context["event"],
 ) {
   const price =
     alternative ??
@@ -473,6 +476,15 @@ export function quote(
       !matchesAbility(r.args.ValidSpell, c, ability, modCtx, r.filters.ValidSpell)
     )
       return;
+    if (r.args.ValidTarget) {
+      if (!targets?.length) return;
+      const hit = targets.some((t) =>
+        t instanceof Card
+          ? matches(t, r.filters.ValidTarget, modCtx, b)
+          : matchesPlayer(t, r.args.ValidTarget, modCtx, b),
+      );
+      if (!hit) return;
+    }
     if (condition(b, modCtx, r)) costMods.push({ host, r, me, remembered });
   };
   for (const host of b.field)
@@ -571,10 +583,19 @@ export function quote(
     if (x <= 0) return;
     if (lifeX) totalLife += x;
   } else if (lifeX && !free) {
-    const safeLife = p.life - totalLife;
-    x = safeLife > 5 ? Math.min(4, safeLife - 4) : Math.min(3, safeLife - 1);
-    if (x <= 0) return;
-    totalLife += x;
+    if (ability?.nums.LifeX !== undefined) {
+      x = Math.max(
+        0,
+        amount(b, { host: c, me: p, event }, ability.nums.LifeX, 0),
+      );
+      if (totalLife + x >= p.life) return;
+      totalLife += x;
+    } else {
+      const safeLife = p.life - totalLife;
+      x = safeLife > 5 ? Math.min(4, safeLife - 4) : Math.min(3, safeLife - 1);
+      if (x <= 0) return;
+      totalLife += x;
+    }
   }
   const pay = payment(
     { mana: p.pool, life: p.life - totalLife },
@@ -610,6 +631,8 @@ export function quote(
         ...delve,
         ...exiledPerm,
       ],
+      extra,
+      alternative,
     };
 }
 
