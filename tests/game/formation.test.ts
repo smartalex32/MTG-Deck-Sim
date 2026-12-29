@@ -4,7 +4,7 @@ import { activation, chooseAttacks, resolvedStep } from "../../src/game/bot.ts";
 import { cannotAttack, previewCombat } from "../../src/game/combat.ts";
 import { abilityEffect, landcycling } from "../../src/game/effects.ts";
 import { castCost, manaSources } from "../../src/game/mana.ts";
-import { effectivePT } from "../../src/game/text.ts";
+import { effectivePT, hasKeyword } from "../../src/game/text.ts";
 import { viewFor } from "../../src/game/view.ts";
 import { C, card, lands, must, put, refused, table } from "./helpers.ts";
 
@@ -15,8 +15,9 @@ test("defender permission and toughness damage apply on both sides of combat wit
   assert.ok(cannotAttack(state, wall));
   const source = put(state, 0, card({ name: "Formation", type: "Enchantment", text: "Each creature you control assigns combat damage equal to its toughness rather than its power.\nCreatures you control can attack as though they didn't have defender." }));
   assert.equal(cannotAttack(state, wall), null);
+  assert.ok(!hasKeyword(state, put(state, 0, C.elf), "defender"));
   assert.equal(effectivePT(state, wall)?.power, 0);
-  assert.deepEqual(chooseAttacks(viewFor(state, 0), 0, "normal").map((a) => a.card), [wall.id]);
+  assert.ok(chooseAttacks(viewFor(state, 0), 0, "normal").some((a) => a.card === wall.id));
   const block = () => previewCombat(state, { attacks: [{ card: foe.id, target: { kind: "seat", seat: 0 } }], blocks: [{ blocker: wall.id, attacker: foe.id }] });
   assert.deepEqual(block().deaths, [foe.id]);
   put(state, 1, C.pacifism, "battlefield", { attachedTo: wall.id });

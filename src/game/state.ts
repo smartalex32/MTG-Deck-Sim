@@ -61,7 +61,15 @@ export function cloneState(state: GameState): GameState {
 
 /** Remembers what happened, for the abilities that watch for it. Nothing counts before the game starts. */
 export function raise(state: GameState, event: GameEvent): void {
-  if (state.status === "playing") (state.events ??= []).push(event);
+  if (state.status !== "playing") return;
+  (state.events ??= []).push(event);
+  // Only public characteristics at the time of the event survive a zone change.
+  let mark: string | undefined;
+  if (event.kind === "enters" && event.card && isType(state, event.card, "creature")) {
+    mark = `entered:${event.seat}:${event.card.id}:${[...infoOf(state, event.card).types].join(":")}`;
+  } else if (event.kind === "dies") mark = "creatureDied";
+  else if (event.kind === "leaves") mark = `left:${event.seat}`;
+  if (mark && !state.handled?.includes(mark)) state.handled = [...(state.handled ?? []), mark];
 }
 
 const LOG_LIMIT = 1000;

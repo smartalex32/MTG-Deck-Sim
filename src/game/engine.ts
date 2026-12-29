@@ -898,7 +898,7 @@ function react(state: GameState, aimed?: Aimed): void {
     const gone = events.flatMap(({ kind, card }) => (kind === "leaves" && card ? [card] : []));
     for (const event of events) for (const reminder of eventTriggers(state, event, gone)) {
       const { cardId, text, player, amount, subject, effect, times = 1 } = reminder;
-      const own = /\bthat card\b/.test(effect);
+      const own = /\bthat card\b/.test(effect) || /life equal to (?:its|that creature's)/i.test(text);
       const same = due.find(({ reminder: other }) => other.cardId === cardId && other.text === text && other.player === player && other.amount === amount && (!own || other.subject === subject));
       if (same) {
         if (!(event.kind === "leavesGrave" && /one or more cards leave/i.test(text))) same.times += times;
@@ -1529,7 +1529,13 @@ const HANDLERS: Handlers = {
     if (card.isCommander && card.zone === "command") card.commanderCasts++;
     const onStack = moveCard(state, card, "stack", { controller: who, face, faceDown: action.faceDown })!;
     const marks = castMarks(state, onStack).filter((mark) => !state.handled?.includes(mark));
-    if (marks.length) state.handled = [...(state.handled ?? []), ...marks];
+    // A spell counts even when countered. Record the value of the cast face,
+    // including each X, without retaining any hidden characteristics.
+    const types = infoOf(state, onStack).types;
+    const category = types.has("instant") || types.has("sorcery") ? "instantOrSorcery" : "other";
+    const value = action.faceDown ? 0 : state.defs[card.defId].faces.length > 1 ? "unknown"
+      : state.defs[card.defId].cmc + (action.x ?? 0) * (printed.manaCost.match(/\{X\}/g)?.length ?? 0);
+    state.handled = [...(state.handled ?? []), ...marks, `spellValue:${who}:${category}:${value}`];
     if (flashback) onStack.note = "Flashback";
     state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: power == null ? action.x ?? 0 : Math.max(0, power), from, ...(action.kicked && { kicked: true }), ...(action.bargain && { bargained: true }) });
     raise(state, { kind: "cast", seat: who, card: onStack, amount: 1, times: 1 });
@@ -2128,6 +2134,8 @@ const HANDLERS: Handlers = {
       }
     }
     for (const { card, target } of found) {
+      const mark = `attacked:${card.controller}`;
+      if (!state.handled?.includes(mark)) state.handled = [...(state.handled ?? []), mark];
       card.attacking = target;
       if (target.kind === "seat" && automatic(state, card.controller)) {
         const what = attackingFromHand(state, card);

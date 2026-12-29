@@ -154,6 +154,10 @@ export function countPhrase(table: Table, seat: Seat, phrase: string, self?: Car
     const counters = cardAt(table, self)?.counters;
     return !counters ? null : onSource[1] ? counters[counterName(onSource[1])] ?? 0 : Object.values(counters).reduce((a, b) => a + b, 0);
   }
+  if (/^(?:instant and sorcery )?spells? you've cast this turn$/.test(phrase)) {
+    const prefix = phrase.startsWith("instant") ? `spellValue:${seat}:instantOrSorcery:` : `spellValue:${seat}:`;
+    return table.handled?.filter((key) => key.startsWith(prefix)).length ?? 0;
+  }
   if (phrase === "attacking creature") return battlefield(table).filter((c) => !c.phasedOut && c.attacking && isType(table, c, "creature")).length;
   if (phrase === "your life total") return table.players[seat].life;
   if (phrase === "experience counter you have" || phrase === "experience counters you have") return table.players[seat].counters.Experience ?? 0;
@@ -229,6 +233,7 @@ interface Boost {
   readonly blank: boolean;
   readonly ignoresDefender: boolean;
   readonly toughnessDamage: boolean;
+  readonly lifeAboveStart?: number;
 }
 
 interface FaceInfo {
@@ -409,9 +414,11 @@ function readAttached(lines: readonly string[]): Boost | null {
 
 function readStatics(lines: readonly string[]): (Boost & { filter: CardFilter })[] {
   return lines.flatMap((line) => {
+    const life = line.match(/^as long as you have at least (\d+) life more than your starting life total, (creatures you control) (get [+-]\d+\/[+-]\d+)\.$/);
+    if (life) return [{ ...readBoost(life[3]), filter: parseFilter(life[2])!, lifeAboveStart: Number(life[1]) }];
     if (/until end of turn|as long as|\bif\b/.test(line)) return [];
     if (/^(?:each creature(?: you control)? assigns combat damage equal to its toughness rather than its power|creatures you control can attack as though they didn't have defender)\.$/.test(line)) {
-      return [{ ...readBoost(line), filter: parseFilter(line.includes("you control") ? "creature you control" : "creature")! }];
+      return [{ ...readBoost(line), keywords: [], filter: parseFilter(line.includes("you control") ? "creature you control" : "creature")! }];
     }
     const counted = line.match(/^((?:each |other )?creatures? you control with (?:a )?(?:\+1\/\+1 )?counters? on (?:it|them)) (?:gets?|have|has|can't be blocked)/);
     if (counted) return [{ ...readBoost(line.slice(counted[1].length)), filter: parseFilter(counted[1])! }];
@@ -595,7 +602,10 @@ function boostsOn(table: Table, card: TableCard): { boost: Boost; times: number 
     const info = infoOf(table, source);
     const add = (boost: Boost) => out.push({ boost, times: boost.per === "+1/+1 counter on it" ? card.counters["+1/+1"] ?? 0 : boost.per === "of its colors" ? colorsOf(table, card).length : boost.per ? countPhrase(table, source.controller, boost.per, source.id) ?? 0 : 1 });
     if (info.attached && source.attachedTo === card.id) add(info.attached);
-    for (const boost of info.statics) if (matchesFilter(table, source.controller, card, boost.filter, source.id, true)) add(boost);
+    for (const boost of info.statics) {
+      if (boost.lifeAboveStart !== undefined && table.players[source.controller].life < table.rules.life + boost.lifeAboveStart) continue;
+      if (matchesFilter(table, source.controller, card, boost.filter, source.id, true)) add(boost);
+    }
   }
   return out;
 }
@@ -741,6 +751,7 @@ export function trackedTrigger({ moment, event, effect }: Trigger): boolean {
   if (moment === "cast" && /^you cast a (?:creature )?spell of the chosen type$/.test(event)) return !effect.includes("this ability triggers");
   if (/\b(?:only once|first time|second time|except|during|unless|chosen|one or more|each turn|would|if)\b/.test(event) && moment !== "leavesGrave") return false;
   // A pronoun may mean the entering creature rather than the permanent watching it.
+  if (moment === "enters" && /^you gain life equal to its (?:power|toughness)\.$/.test(effect)) return /^(?:another|an?) creature you control enters$/.test(event);
   if (/\b(?:on it|it gets|it gains|it deals|its power|its toughness)\b/.test(effect) || effect.includes("this ability triggers")) return false;
   switch (moment) {
     case "cast": return event === "you cast ~" || /^(?:you|a player|an opponent) casts? an? (?:[a-z-]+ )*spell(?: with (?:mana value|power) \d+ or (?:greater|less))?(?: from (?:anywhere other than )?(?:your |a |the )?(?:hand|exile|graveyard|command zone|library))?$/.test(event);
@@ -926,7 +937,7 @@ export function eventTriggers(table: Table, event: GameEvent, gone: readonly Tab
         if (event.kind === "leavesGrave") {
           if (card.controller !== event.seat || (trigger.event.endsWith("during your turn") && !activeSeats(table).includes(card.controller))) continue;
         } else if (!happens(table, card, trigger, event.card, spell)) continue;
-        const effect = settle(table, trigger.effect, { seat: card.controller, cardId: card.id, player: event.seat, triggered: true });
+        const effect = settle(table, trigger.effect, { seat: card.controller, cardId: card.id, player: event.seat, subject: event.card?.id, triggered: true });
         if (effect !== null) out.push({ cardId: card.id, controller: card.controller, text: trigger.text, effect, player: event.seat,
           ...(event.card && { subject: event.card.id }), ...(gone.includes(card) && { departed: card }) });
         continue;
@@ -999,6 +1010,7 @@ export function interferes(table: Table, card: TableCard): boolean {
 
 export interface SettleContext {
   readonly seat: Seat;
+  readonly subject?: CardId;
   readonly cardId?: CardId | null;
   readonly player?: Seat;
   readonly amount?: number;
@@ -1090,6 +1102,15 @@ export function measure(table: Table, phrase: string, before: string, ctx: Settl
     // A token is worth nothing unless it copies a card; X counts on the stack.
     return card && (card.faceDown || def) ? (def?.cmc ?? 0) + (item?.x ?? 0) * (def?.faces[card.face]?.manaCost.match(/\{X\}/g)?.length ?? 0) : null;
   }
+  if (phrase === "the greatest mana value among instant and sorcery spells you've cast this turn") {
+    const prefix = `spellValue:${ctx.seat}:instantOrSorcery:`;
+    const values = table.handled?.filter((key) => key.startsWith(prefix)).map((key) => Number(key.slice(prefix.length)));
+    return values?.length && values.every(Number.isFinite) ? Math.max(...values) : null;
+  }
+  if (ctx.subject && !ctx.targets?.length && /^(?:that creature's|its) (?:power|toughness)$/.test(phrase)) {
+    const subject = cardAt(table, ctx.subject);
+    return subject?.zone === "battlefield" && !subject.phasedOut ? effectivePT(table, subject)?.[phrase.endsWith("power") ? "power" : "toughness"] ?? null : null;
+  }
   if (phrase === "its power" || phrase === "its toughness") {
     const [target] = ctx.targets ?? [];
     const card = target?.kind === "card" ? cardAt(table, target.id) : undefined;
@@ -1111,7 +1132,7 @@ export function measure(table: Table, phrase: string, before: string, ctx: Settl
 }
 
 /** Null when the table cannot tell. */
-function conditionHolds(table: Table, condition: string, { seat, cardId, x }: SettleContext): boolean | null {
+function conditionHolds(table: Table, condition: string, { seat, cardId, x, triggered }: SettleContext): boolean | null {
   const card = cardAt(table, cardId);
   let m: RegExpMatchArray | null;
   if (/^(?:~|it|he|she) was kicked$/.test(condition)) {
@@ -1122,6 +1143,24 @@ function conditionHolds(table: Table, condition: string, { seat, cardId, x }: Se
     const n = readNumber(m[1]);
     if (x === undefined || !Number.isFinite(n) || m[1] === "x") return null;
     return !m[2] ? x === n : m[2] === "more" || m[2] === "greater" ? x >= n : x <= n;
+  }
+  if (condition === "you've cast an instant or sorcery spell this turn") return ["instant", "sorcery"].some((type) => table.handled?.includes(`cast:${seat}:${type}`));
+  if (condition === "you attacked this turn") return !!table.handled?.includes(`attacked:${seat}`);
+  if (triggered && condition === "a creature died this turn") return !!table.handled?.includes("creatureDied");
+  if (condition === "a permanent left the battlefield under your control this turn") return !!table.handled?.includes(`left:${seat}`);
+  if ((m = condition.match(/^(another|an?) ([a-z-]+) entered (?:the battlefield )?under your control this turn$/))) {
+    const prefix = `entered:${seat}:`;
+    return !!table.handled?.some((key) => key.startsWith(prefix) && (m![1] !== "another" || !key.startsWith(prefix + cardId + ":")) && key.split(":").slice(3).includes(m![2]));
+  }
+  if (condition === "you control three or more creatures with different powers") {
+    const powers = table.players[seat].battlefield.map((id) => table.cards[id]).filter((c) => !c.phasedOut && isType(table, c, "creature")).map((c) => effectivePT(table, c)?.power);
+    if (new Set(powers.filter((n) => n != null)).size >= 3) return true;
+    return powers.every((n) => n != null) ? false : null;
+  }
+  if ((m = condition.match(/^you control (\w+) or more ([a-z-]+)$/))) {
+    const n = readNumber(m[1]);
+    const count = countPhrase(table, seat, m[2] + " you control");
+    return !Number.isFinite(n) || m[1] === "x" || count === null ? null : count >= n;
   }
   if ((m = condition.match(/^you control (another creature with a (?:\+1\/\+1 )?counter on it)$/))) {
     const filter = parseFilter(m[1])!;

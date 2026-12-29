@@ -416,7 +416,7 @@ export function aim(view: GameView, seat: Seat, effect: Effect, source: Source):
   const allowed = (card: TableCard) => !origin || !protectedFrom(view, card, origin);
   const chosen = (what: CardFilter) => source.targets.flatMap((t) => (t.kind === "card" ? cardAt(view, t.id) ?? [] : [])).find((c) => c.zone === "battlefield" && targetable(view, seat, c) && allowed(c) && matchesFilter(view, seat, c, what));
   const one = (what: CardFilter, side: "own" | "foe", worth: (card: TableCard) => number, accept: (card: TableCard) => boolean = () => true) => {
-    const card = source.targets.length ? chosen(what) : candidates(view, seat, what, side).find((c) => c.id !== source.cardId && allowed(c) && accept(c));
+    const card = source.targets.length ? chosen(what) : candidates(view, seat, what, side).find((c) => (c.id !== source.cardId || (!what.other && side === "own" && effect.kind === "counters")) && allowed(c) && accept(c));
     return card ? { worth: worth(card), target: { kind: "card", id: card.id } as const } : null;
   };
   const every = (what: CardFilter, worth: (card: TableCard) => number) => {
@@ -566,6 +566,14 @@ function appraise(view: GameView, seat: Seat, mode: Mode, source: Source): { wor
 /** Fills in "where X is the number of Goblins you control" as it stands now. */
 function parseCounted(view: GameView, seat: Seat, text: string, source: Source, x: number): ParsedText {
   const now = settle(view, text, { ...source, seat, x }) ?? "";
+  // The condition after "then" sees the counter or tokens already in play.
+  // This plan is rebuilt after each action. The human table keeps the
+  // sequence manual instead of precomputing a draw from the old board.
+  const follow = now.match(/^((?:put (?:a|one) \+1\/\+1 counter on (?:up to one )?target creature you control|create [^.]+ creature tokens?(?: with [a-z ,]+)?)\.) then (if you control (?:three or more creatures with different powers|\w+ or more [a-z-]+), draw a card\.)$/);
+  if (follow) {
+    const draw = settle(view, follow[2], { seat, triggered: true });
+    if (draw === null || draw === "draw a card.") return parseEffects(follow[1] + (draw ? " " + draw : ""), x);
+  }
   return parseEffects(now, x);
 }
 
