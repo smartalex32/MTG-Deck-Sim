@@ -301,7 +301,11 @@ export function quote(
             : (!price.tap || x !== c) &&
               matches(x, price.tapOthers?.filter, ctx)),
       )
-      .sort((x, y) => Number(y.sick) - Number(x.sick) || x.power - y.power);
+      .sort(
+        (x, y) =>
+          Number(y.sick) - Number(x.sick) ||
+          (ability?.args.StationPower ? y.power - x.power : x.power - y.power),
+      );
     let left = price.crew ?? price.tapOthers!.count;
     for (const candidate of candidates) {
       if (left <= 0) break;

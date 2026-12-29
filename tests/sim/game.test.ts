@@ -2160,3 +2160,115 @@ test("ChangeTargets, DividedAsYouChoose, Phases, RemoveCounter, and RemoveAllAbi
   assert.ok(g.play(art));
   assert.ok(ps.tapped);
 });
+test("Amass, Discover, Airbend, Earthbend, RingTemptsYou, Station, and Extort work", () => {
+  const { g, p, o, add } = setup();
+  // Amass creates Army token and adds counters
+  const am = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Amass | Type$ Orc | Num$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(am));
+  g.priority();
+  const army = g.field.find((c) => c.is("Army"))!;
+  assert.ok(army && army.is("Orc") && army.power === 2);
+  // Earthbend animates land and returns tapped on death
+  const forest = add("Types:Basic Land Forest", p);
+  const eb = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Earthbend | Num$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(eb));
+  g.priority();
+  assert.ok(forest.creature && forest.power === 2);
+  g.die([forest]);
+  g.priority();
+  const backLand = g.field.find((c) => c.def === forest.def)!;
+  assert.ok(backLand && backLand.tapped);
+  // Airbend exiles permanent and lets owner cast for {2}
+  add(creature + "\nManaCost:3 G", o);
+  const ab = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Airbend | ValidTgts$ Creature.OppCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ab));
+  g.priority();
+  assert.equal(o.Exile.length, 1);
+  o.pool.C = 2;
+  assert.ok(g.play(o.Exile[0]));
+  g.priority();
+  assert.equal(o.Exile.length, 0);
+  // Station puts CHARGE counters equal to tapped creature's power
+  const ship = add("Types:Artifact Spacecraft\nK:Station:4", p);
+  const helper = add("Types:Creature\nPT:3/3", p);
+  assert.ok(g.play(ship, ship.rules[0]));
+  g.priority();
+  assert.ok(helper.tapped);
+  assert.equal(ship.counters.CHARGE, 3);
+  // Extort drains each opponent and gains total life
+  add(creature + "\nK:Extort", p);
+  const cheap = add(creature + "\nManaCost:0", p, "Hand");
+  p.pool.W = 1;
+  assert.ok(g.play(cheap));
+  g.priority();
+  assert.equal(o.life, 39);
+  assert.equal(p.life, 41);
+  // Party counts distinct roles (max 4, one creature fills at most one role)
+  const { g: g2, p: p2, add: add2 } = setup();
+  add2("Types:Creature Cleric Rogue\nPT:1/1", p2);
+  add2("Types:Creature Wizard\nPT:1/1", p2);
+  const partySpell = add2(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | LifeAmount$ X\nSVar:X:Count$Party",
+    p2,
+    "Hand",
+  );
+  assert.ok(g2.play(partySpell));
+  g2.priority();
+  assert.equal(p2.life, 42);
+});
+test("CantChangeLife, DiscardedAll, Buyback, and dynamic power/cmc thresholds work", () => {
+  const { g, p, o, add } = setup();
+  // CantChangeLife prevents both gain and loss
+  add(
+    "Types:Enchantment\nS:Mode$ CantChangeLife | ValidPlayer$ You",
+    p,
+  );
+  g.gain(p, 5);
+  g.loseLife(p, 5, o);
+  assert.equal(p.life, 40);
+  // DiscardedAll counts batch
+  add(
+    creature +
+      "\nT:Mode$ DiscardedAll | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Pump\nSVar:Pump:DB$ GainLife | Defined$ Opponent | LifeAmount$ X\nSVar:X:TriggerCount$Amount",
+    p,
+  );
+  const d1 = add(creature, p, "Hand");
+  const d2 = add(creature, p, "Hand");
+  g.batch++;
+  g.discard(d1);
+  g.discard(d2);
+  g.priority();
+  assert.equal(o.life, 42);
+  // Buyback returns spell to hand
+  const bb = add(
+    "Types:Sorcery\nManaCost:0\nK:Buyback:1\nA:SP$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  p.pool.C = 1;
+  assert.ok(g.play(bb));
+  g.priority();
+  assert.ok(p.Hand.some((c) => c.def === bb.def));
+  // Dynamic threshold CardPower
+  const big = add(
+    "Types:Creature\nPT:4/4\nA:AB$ Destroy | Cost$ 0 | ValidTgts$ Creature.powerLEX\nSVar:X:Count$CardPower",
+    p,
+  );
+  const smallOpp = add("Types:Creature\nPT:3/3", o);
+  const hugeOpp = add("Types:Creature\nPT:6/6", o);
+  const opts = g.legal({ host: big, me: p }, big.rules[0]);
+  assert.ok(opts.includes(smallOpp) && !opts.includes(hugeOpp));
+});

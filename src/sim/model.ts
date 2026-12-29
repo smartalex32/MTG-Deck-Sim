@@ -50,6 +50,9 @@ export class Seat {
   combatsThisTurn = 0;
   experience = 0;
   blessing = false;
+  enduringStory = false;
+  ringLevel = 0;
+  ringBearer?: Card;
   transitions: Event[] = [];
   lastTurnCasts = 0;
   commandCasts = 0;
@@ -90,8 +93,10 @@ export class Card {
   kicked = 0;
   evoked = false;
   offspring = false;
+  buyback = false;
   warped = false;
   warpTurn?: number;
+  earthbentBy?: Seat;
   echoPending = false;
   discardedThisTurn = false;
   turnedUp = false;
@@ -139,6 +144,7 @@ export class Card {
   }
   protectsFrom(c: Card): boolean {
     if (this.has("Protection from everything")) return true;
+    if (this.has("Protection from each color") && (c.colors & 31)) return true;
     if (
       this.def.protection?.some((f) =>
         matches(c, f, { host: this, me: this.ctrl }),
@@ -255,6 +261,7 @@ export interface Context {
   kicked?: number;
   rememberedPlayer?: Seat;
   sacrificed?: Card;
+  tappedHelper?: Card;
   replaced?: Card;
   replaceAmount?: number;
   host: Card;
@@ -311,6 +318,95 @@ export function compare(n: number, [op, v]: [string, number] = ["GE", 1]) {
       return n === v;
   }
 }
+function evalLocalAmount(a: Amount, ctx: Context): number {
+  if (typeof a === "number") return a;
+  const { host, me, event, target } = ctx;
+  const ref =
+    a.arg === "Sacrificed"
+      ? (ctx.sacrificed ?? host)
+      : a.arg === "ParentTargeted" && ctx.parent?.[0] instanceof Card
+        ? ctx.parent[0]
+        : ["Remembered", "RememberedLKI"].includes(a.arg)
+          ? (ctx.remembered?.[0] ?? host)
+          : a.arg === "Targeted" && target instanceof Card
+            ? target
+            : [
+                  "TriggeredCard",
+                  "TriggeredCardLKICopy",
+                  "TriggeredAttackerLKICopy",
+                  "TriggeredSpellAbility",
+                ].includes(a.arg)
+              ? (event?.card ?? host)
+              : host;
+  let n = 0;
+  switch (a.kind) {
+    case "negate":
+      return -evalLocalAmount(a.by ?? 0, ctx);
+    case "xPaid":
+      n = ctx.x ?? host.x;
+      break;
+    case "YourCountersExperience":
+      n = me.experience;
+      break;
+    case "CardManaCost":
+    case "CardManaCostLKI":
+      n = ref.def.mv;
+      break;
+    case "CardPower":
+      n = ref.power;
+      break;
+    case "CardToughness":
+      n = ref.toughness;
+      break;
+    case "CardCounters":
+      n =
+        a.arg === "ALL"
+          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
+          : (host.counters[a.arg] ?? 0);
+      break;
+    case "YourLifeTotal":
+      n = me.life;
+      break;
+    case "LifeYouGainedThisTurn":
+      n = me.gained;
+      break;
+    case "CardsInHand":
+      n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
+        .Hand.length;
+      break;
+    case "AttackersDeclared":
+      n = me.attackersDeclared;
+      break;
+    case "DamageAmount":
+    case "LifeAmount":
+      n = event?.amount ?? 0;
+      break;
+    case "Amount":
+      n =
+        a.arg === "TriggerCount"
+          ? (event?.changed?.length ?? event?.amount ?? 0)
+          : (ctx.remembered?.length ?? 0);
+      break;
+    case "variable":
+      n = ctx.vars?.[a.arg] ?? 0;
+      break;
+  }
+  const y = a.by === undefined ? 0 : evalLocalAmount(a.by, ctx);
+  switch (a.op) {
+    case "Plus":
+      return n + y;
+    case "Minus":
+      return n - y;
+    case "Times":
+      return n * y;
+    case "DivideDown":
+      return y ? Math.floor(n / y) : 0;
+    case "DivideUp":
+      return y ? Math.ceil(n / y) : 0;
+    default:
+      return n;
+  }
+}
 export function matches(
   c: Card | Seat,
   f: Filter | undefined,
@@ -336,8 +432,26 @@ export function matches(
         case "RememberedPlayerCtrl":
           ok = c.ctrl === ctx.rememberedPlayer;
           break;
+        case "wasCast":
+          ok = !!c.castFrom;
+          break;
         case "wasCastByYou":
           ok = !!c.castFrom && c.ctrl === me;
+          break;
+        case "wasCastFromHand":
+          ok = c.castFrom === "Hand";
+          break;
+        case "wasCastFromYourHand":
+          ok = c.castFrom === "Hand" && c.owner === me;
+          break;
+        case "wasCastFromGraveyard":
+          ok = c.castFrom === "Graveyard";
+          break;
+        case "wasCastFromCommand":
+          ok = c.castFrom === "Command";
+          break;
+        case "wasCastFromLibrary":
+          ok = c.castFrom === "Library";
           break;
         case "hasABasicLandType":
           ok = ["Plains", "Island", "Swamp", "Mountain", "Forest"].some((k) =>
@@ -536,11 +650,7 @@ export function matches(
               op,
               threshold === undefined
                 ? value!
-                : typeof threshold === "number"
-                  ? threshold
-                  : threshold.kind === "YourCountersExperience"
-                    ? me.experience
-                    : (ctx.x ?? host.x),
+                : evalLocalAmount(threshold, ctx),
             ]);
           break;
         case "White":
@@ -579,15 +689,18 @@ export function amount(
   const ref =
     a.arg === "Sacrificed"
       ? (ctx.sacrificed ?? host)
-      : ["Remembered", "RememberedLKI"].includes(a.arg)
-        ? (ctx.remembered?.[0] ?? host)
-        : a.arg === "Targeted" && target instanceof Card
-          ? target
-          : a.arg === "TriggeredCard" ||
-              a.arg === "TriggeredCardLKICopy" ||
-              a.arg === "TriggeredAttackerLKICopy"
-            ? (event?.card ?? host)
-            : host;
+      : a.arg === "ParentTargeted" && ctx.parent?.[0] instanceof Card
+        ? ctx.parent[0]
+        : ["Remembered", "RememberedLKI"].includes(a.arg)
+          ? (ctx.remembered?.[0] ?? host)
+          : a.arg === "Targeted" && target instanceof Card
+            ? target
+            : a.arg === "TriggeredCard" ||
+                a.arg === "TriggeredCardLKICopy" ||
+                a.arg === "TriggeredAttackerLKICopy" ||
+                a.arg === "TriggeredSpellAbility"
+              ? (event?.card ?? host)
+              : host;
   let n = 0;
   switch (a.kind) {
     case "Compare":
@@ -610,6 +723,47 @@ export function amount(
       return (ctx.kicked ?? host.kicked)
         ? amount(b, ctx, a.by)
         : (a.otherwise ?? 0);
+    case "wasCastFromYourHandByYou":
+      return host.castFrom === "Hand" && host.ctrl === me
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
+    case "Morbid":
+      return b.players.some((p) =>
+        p.transitions.some(
+          (e) =>
+            e.origin === "Battlefield" &&
+            e.destination === "Graveyard" &&
+            e.card?.creature,
+        ),
+      )
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
+    case "Party": {
+      const roles = ["Cleric", "Rogue", "Warrior", "Wizard"];
+      const masks = b.field
+        .filter((c) => c.ctrl === me && c.creature)
+        .map((c) =>
+          roles.reduce((m, role, i) => m | (c.is(role) ? 1 << i : 0), 0),
+        )
+        .filter((m) => m > 0);
+      let best = 0;
+      const used = new Set<number>();
+      const search = (roleIdx: number, count: number) => {
+        if (count > best) best = count;
+        if (best === 4 || roleIdx === 4 || count + (4 - roleIdx) <= best)
+          return;
+        for (let i = 0; i < masks.length; i++)
+          if (!used.has(i) && masks[i] & (1 << roleIdx)) {
+            used.add(i);
+            search(roleIdx + 1, count + 1);
+            used.delete(i);
+          }
+        search(roleIdx + 1, count);
+      };
+      search(0, 0);
+      n = best;
+      break;
+    }
     case "IfCastInOwnMainPhase":
       return host.mainCast ||
         (host.zone !== "Stack" &&
@@ -690,6 +844,7 @@ export function amount(
       break;
     }
     case "CardManaCost":
+    case "CardManaCostLKI":
       n = ref.def.mv;
       break;
     case "TotalCommanderCastFromCommandZone":
@@ -735,7 +890,9 @@ export function amount(
           ? (event?.changed?.length ?? event?.amount ?? 0)
           : a.arg === "PlayerCountOpponents"
             ? b.players.filter((p) => p !== me && !p.lost).length
-            : (ctx.remembered?.length ?? 0);
+            : a.arg === "PlayerCountPlayers"
+              ? b.players.filter((p) => !p.lost).length
+              : (ctx.remembered?.length ?? 0);
       break;
     case "DamageAmount":
     case "LifeAmount":
@@ -814,6 +971,8 @@ function checkFlagCondition(b: Board, p: Seat, key: string): boolean {
       return b.monarch === p;
     case "Bloodthirst":
       return b.players.some((o) => o !== p && !o.lost && o.damagedThisTurn);
+    case "EnduringStory":
+      return p.enduringStory;
     default:
       return true;
   }
@@ -836,6 +995,7 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     "Monarch",
     "Blessing",
     "Bloodthirst",
+    "EnduringStory",
   ]) {
     if (
       r.args[condKey] &&
@@ -861,16 +1021,36 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     !compare(amount(b, ctx, n.ConditionCheckSVar), c.ConditionSVarCompare)
   )
     return false;
-  if (
-    f.IsPresent &&
-    !compare(
-      presentCards(b, r.args.PresentZone).filter((x) =>
-        matches(x, f.IsPresent, ctx),
-      ).length,
-      c.PresentCompare,
+  if (f.IsPresent) {
+    const scope =
+      r.args.PresentDefined === "Remembered"
+        ? (ctx.remembered ?? [])
+        : r.args.PresentDefined === "Targeted"
+          ? ctx.target
+            ? [ctx.target]
+            : []
+          : r.args.PresentDefined === "Self"
+            ? [ctx.host]
+            : r.args.PresentDefined === "TriggeredCard" ||
+                r.args.PresentDefined === "TriggeredCardLKICopy"
+              ? ctx.event?.card
+                ? [ctx.event.card]
+                : []
+              : ["Enchanted", "Equipped", "Attached"].includes(
+                    r.args.PresentDefined ?? "",
+                  )
+                ? ctx.host.attached
+                  ? [ctx.host.attached]
+                  : []
+                : presentCards(b, r.args.PresentZone);
+    if (
+      !compare(
+        scope.filter((x) => matches(x, f.IsPresent, ctx)).length,
+        c.PresentCompare,
+      )
     )
-  )
-    return false;
+      return false;
+  }
   if (
     f.ConditionPresent &&
     !compare(
@@ -1363,6 +1543,16 @@ export function layers(b: Board) {
         c.cantAttack = true;
       if (r.op === "CombatDamageToughness") c.damageToughness = true;
       if (r.op === "CanAttackDefender") c.ignoreDefender = true;
+    }
+  }
+  for (const p of b.players) {
+    const rb = p.ringBearer;
+    if (rb && b.field.includes(rb) && rb.ctrl === p) {
+      if (!rb.is("Legendary")) rb.types = rb.types.concat("Legendary");
+      rb.blockedBy.push({
+        filter: [[{ key: "power", not: false, op: "GT", value: rb.power }]],
+        ctx: { host: rb, me: p },
+      });
     }
   }
 }
