@@ -38,6 +38,12 @@ export class Seat {
   damage = new Map<Script, number>();
   lost = false;
   gained = 0;
+  lifeLostThisTurn = 0;
+  lifeGainedCount = 0;
+  lifeLostCount = 0;
+  tokensCreatedThisTurn = 0;
+  damagedThisTurn = false;
+  combatsThisTurn = 0;
   experience = 0;
   blessing = false;
   transitions: Event[] = [];
@@ -226,6 +232,9 @@ export interface Event {
   phase?: string;
   highest?: number;
   after?: Card;
+  firstTime?: boolean;
+  skipStaticMana?: boolean;
+  produced?: number;
 }
 export interface Context {
   countered?: Map<Rule, import("./game.ts").Item>;
@@ -233,6 +242,8 @@ export interface Context {
   kicked?: number;
   rememberedPlayer?: Seat;
   sacrificed?: Card;
+  replaced?: Card;
+  replaceAmount?: number;
   host: Card;
   me: Seat;
   event?: Event;
@@ -266,6 +277,7 @@ export interface Continuous {
 }
 export interface Board {
   effects?: Continuous[];
+  monarch?: Seat;
   players: Seat[];
   field: Card[];
   active: Seat;
@@ -716,6 +728,9 @@ export function amount(
     case "LifeAmount":
       n = event?.amount ?? 0;
       break;
+    case "ReplaceCount":
+      n = ctx.replaceAmount ?? 0;
+      break;
     case "variable":
       n = ctx.vars?.[a.arg] ?? 0;
   }
@@ -746,6 +761,50 @@ function presentCards(b: Board, zone?: string) {
       return b.field;
   }
 }
+function checkFlagCondition(b: Board, p: Seat, key: string): boolean {
+  switch (key) {
+    case "Blessing":
+      return p.blessing;
+    case "PlayerTurn":
+      return p === b.active;
+    case "NotPlayerTurn":
+      return p !== b.active;
+    case "Threshold":
+      return p.Graveyard.length >= 7;
+    case "Hellbent":
+      return p.Hand.length === 0;
+    case "Metalcraft":
+      return b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length >= 3;
+    case "Delirium":
+      return (
+        [
+          "Artifact",
+          "Battle",
+          "Creature",
+          "Enchantment",
+          "Instant",
+          "Kindred",
+          "Land",
+          "Planeswalker",
+          "Sorcery",
+        ].filter((k) => p.Graveyard.some((c) => c.is(k))).length >= 4
+      );
+    case "Revolt":
+      return b.players.some((pl) =>
+        pl.transitions.some(
+          (e) => e.origin === "Battlefield" && e.player === p,
+        ),
+      );
+    case "FatefulHour":
+      return p.life <= 5;
+    case "Monarch":
+      return b.monarch === p;
+    case "Bloodthirst":
+      return b.players.some((o) => o !== p && !o.lost && o.damagedThisTurn);
+    default:
+      return true;
+  }
+}
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
@@ -754,52 +813,30 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     (r.args.PlayerTurn === "True") !== (ctx.me === b.active)
   )
     return false;
+  for (const condKey of [
+    "Revolt",
+    "Hellbent",
+    "Threshold",
+    "Metalcraft",
+    "Delirium",
+    "FatefulHour",
+    "Monarch",
+    "Blessing",
+    "Bloodthirst",
+  ]) {
+    if (
+      r.args[condKey] &&
+      (r.args[condKey] === "True") !== checkFlagCondition(b, ctx.me, condKey)
+    )
+      return false;
+  }
   for (const key of [r.args.Condition, r.args.Activation]) {
     if (!key) continue;
-    const p = ctx.me;
-    switch (key) {
-      case "Kicked":
-        if (!ctx.host.kicked) return false;
-        break;
-      case "NotKicked":
-        if (ctx.host.kicked) return false;
-        break;
-      case "Blessing":
-        if (!p.blessing) return false;
-        break;
-      case "PlayerTurn":
-        if (p !== b.active) return false;
-        break;
-      case "NotPlayerTurn":
-        if (p === b.active) return false;
-        break;
-      case "Threshold":
-        if (p.Graveyard.length < 7) return false;
-        break;
-      case "Hellbent":
-        if (p.Hand.length) return false;
-        break;
-      case "Metalcraft":
-        if (b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length < 3)
-          return false;
-        break;
-      case "Delirium":
-        if (
-          [
-            "Artifact",
-            "Battle",
-            "Creature",
-            "Enchantment",
-            "Instant",
-            "Kindred",
-            "Land",
-            "Planeswalker",
-            "Sorcery",
-          ].filter((k) => p.Graveyard.some((c) => c.is(k))).length < 4
-        )
-          return false;
-        break;
-    }
+    if (key === "Kicked") {
+      if (!ctx.host.kicked) return false;
+    } else if (key === "NotKicked") {
+      if (ctx.host.kicked) return false;
+    } else if (!checkFlagCondition(b, ctx.me, key)) return false;
   }
   if (
     n.CheckSVar !== undefined &&
@@ -848,7 +885,9 @@ export function matchesPlayer(
 ): boolean {
   if (!spec || spec === "Player") return true;
   if (spec === "You") return p === ctx.me;
-  if (spec === "Opponent" || spec === "Player.Opponent") return p !== ctx.me;
+  if (spec === "Opponent" || spec === "Player.Opponent" || spec === "Player.Other")
+    return p !== ctx.me;
+  if (spec === "Opponent.Active") return p !== ctx.me && p === b.active;
   if (spec === "Player.IsRemembered") return p === ctx.rememberedPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
   if (spec === "Player.NonActive") return p !== b.active;

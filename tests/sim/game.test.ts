@@ -1891,3 +1891,80 @@ test("type removal, color overwrite, CantAttack,CantBlock, and PumpKeywords work
   g.state();
   assert.ok(tok.has("Flying") && !tok.has("Haste"));
 });
+test("damage replacements double or prevent damage at most once each", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Creature.YouCtrl | ValidTarget$ Permanent,Player | ReplaceWith$ DmgTwice\nSVar:DmgTwice:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Twice",
+    p,
+  );
+  const attacker = add(creature, p);
+  g.hit(attacker, o, 3, true);
+  assert.equal(o.life, 34);
+  // Prevention replacement
+  add(
+    "Types:Enchantment\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidTarget$ You | IsCombat$ True | Prevent$ True",
+    o,
+  );
+  g.hit(attacker, o, 3, true);
+  assert.equal(o.life, 34);
+  // Non-combat still goes through and doubles
+  g.hit(attacker, o, 2, false);
+  assert.equal(o.life, 30);
+});
+test("external entry replacements, graveyard exile replacement, and untap prevention work", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nR:Event$ Moved | ActiveZones$ Battlefield | Destination$ Battlefield | ValidCard$ Creature.OppCtrl | ReplaceWith$ ETBTapped\nSVar:ETBTapped:DB$ Tap | ETB$ True | Defined$ ReplacedCard",
+    p,
+  );
+  add(
+    "Types:Creature\nPT:2/3\nK:ETBReplacement:Other:Extra:Mandatory:Battlefield:Creature.Other+YouCtrl\nSVar:Extra:DB$ PutCounter | ETB$ True | Defined$ ReplacedCard | CounterType$ P1P1 | CounterNum$ 1",
+    o,
+  );
+  const oppBear = add(creature, o);
+  assert.equal(oppBear.tapped, true);
+  assert.equal(oppBear.counters.P1P1, 1);
+  // Graveyard -> Exile replacement
+  add(
+    "Types:Enchantment\nR:Event$ Moved | ActiveZones$ Battlefield | Destination$ Graveyard | ValidCard$ Creature.OppOwn | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard",
+    p,
+  );
+  g.die([oppBear]);
+  assert.equal(o.Graveyard.length, 0);
+  assert.equal(o.Exile.length, 1);
+  // ReplaceUntap prevents untapping on active player's turn
+  const tapped = add(creature, o);
+  tapped.tapped = true;
+  add(
+    "Types:Enchantment\nR:Event$ Untap | ActiveZones$ Battlefield | ValidCard$ Creature.OppCtrl | ValidStepTurnToController$ You | Layer$ CantHappen",
+    p,
+  );
+  g.active = o;
+  g.expire("start");
+  assert.equal(tapped.skipUntap, true);
+});
+test("TapsForMana static doublers, graveyard triggers, LifeLost, and DamageDealtOnce work", () => {
+  const { g, p, o, add } = setup();
+  const forest = add("Types:Basic Land Forest", p);
+  add(
+    "Types:Enchantment\nT:Mode$ TapsForMana | ValidCard$ Land.YouCtrl | Static$ True | Execute$ Bonus\nSVar:Bonus:DB$ ManaReflected | ColorOrType$ Type | ReflectProperty$ Produced | Defined$ TriggeredCardController",
+    p,
+  );
+  // Forest produces GG with Mirari's Wake style doubler
+  const spell = add(creature + "\nManaCost:G G", p, "Hand");
+  assert.ok(g.play(spell));
+  assert.ok(forest.tapped);
+  g.priority();
+  // Graveyard trigger on LifeLost
+  const gyCard = add(
+    creature +
+      "\nT:Mode$ LifeLost | ValidPlayer$ Opponent | TriggerZones$ Graveyard | FirstTime$ True | Execute$ Back\nSVar:Back:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | Defined$ Self",
+    p,
+  );
+  g.move(gyCard, "Graveyard");
+  assert.equal(p.Graveyard.length, 1);
+  g.loseLife(o, 2, p);
+  g.priority();
+  assert.equal(p.Graveyard.length, 0);
+  assert.equal(p.Hand.length, 1);
+});

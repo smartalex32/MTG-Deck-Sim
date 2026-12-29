@@ -149,6 +149,64 @@ export function sources(
           filter: r.price.mana.generic === 1,
         });
     }
+    // Static TapsForMana triggers (Wild Growth, Mirari's Wake, Fertile Ground, etc.)
+    // add bonus mana when this permanent is tapped for mana.
+    if (options.length) {
+      const bonusUnits: number[] = [];
+      let reflectCount = 0;
+      const checkBonus = (
+        host: Card,
+        tr: Rule,
+        me: Seat,
+        remembered?: Card[],
+      ) => {
+        if (
+          tr.kind !== "on" ||
+          tr.op !== "TapsForMana" ||
+          tr.args.Static !== "True" ||
+          tr.blocked ||
+          tr.level > host.level ||
+          !tr.run
+        )
+          return;
+        const tctx = { host, me, remembered };
+        if (
+          !matchesPlayer(p, tr.args.Activator, tctx, b) ||
+          (tr.filters.ValidCard && !matches(c, tr.filters.ValidCard, tctx)) ||
+          !condition(b, tctx, tr)
+        )
+          return;
+        const eff = tr.run;
+        if (eff.op === "Mana") {
+          const cnt = Math.min(16, amount(b, tctx, eff.nums.Amount, 1));
+          if (cnt <= 0) return;
+          const u = eff.produce.map((n) =>
+            n === 64 ? p.deck.identity : n === 128 ? host.chosenColor : n,
+          );
+          if (u.length && u.every((n) => n > 0))
+            for (let i = 0; i < cnt; i++) bonusUnits.push(...u);
+        } else if (
+          eff.op === "ManaReflected" &&
+          eff.args.ReflectProperty === "Produced"
+        ) {
+          reflectCount += Math.max(0, amount(b, tctx, eff.nums.Amount, 1));
+        }
+      };
+      for (const host of b.field)
+        for (const tr of host.rules) checkBonus(host, tr, host.ctrl);
+      for (const e of b.effects ?? [])
+        checkBonus(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+      if (bonusUnits.length || reflectCount > 0)
+        for (let idx = 0; idx < options.length; idx++) {
+          const opt = options[idx];
+          if (opt.sacrifice && !c.ready) continue;
+          const extra: number[] = [...bonusUnits];
+          for (let i = 0; i < reflectCount && opt.units.length; i++)
+            extra.push(opt.units[0]);
+          if (extra.length)
+            options[idx] = { ...opt, units: opt.units.concat(extra) };
+        }
+    }
     // A colorless creature can pay generic, never a colorless pip.
     if (improvise)
       options.push({ units: [64], life: 0, sacrifice: false, filter: false });
