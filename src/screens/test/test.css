@@ -86,6 +86,22 @@
 .ts-games thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); }
 .ts-results > .seg { justify-self: start; }
 
+/* Why it loses */
+.ts-insights { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); align-items: start; gap: 24px 48px; margin-top: 12px; }
+.ts-reasons { display: grid; gap: 12px; overflow-wrap: anywhere; }
+.ts-reasons header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.ts-reasons select { flex: 1 1 180px; min-width: 0; max-width: 340px; }
+.ts-reasons li { display: grid; grid-template-columns: minmax(0, 1fr) 32%; gap: 12px; align-items: center; min-height: 38px; padding-block: 4px; }
+.ts-reasons li .muted { white-space: nowrap; }
+.ts-reasons h3, .ts-reasons div > p { margin-bottom: 4px; }
+.ts-insights .ts-table :is(th, td) { min-width: 0; padding-inline: 6px; }
+.ts-insights .ts-table th:first-child { padding-left: 0; }
+.ts-insights .ts-table thead th:not(:first-child) { width: 22%; }
+@media (max-width: 960px) {
+  .ts-insights { grid-template-columns: minmax(0, 1fr); }
+  .ts-reasons li { grid-template-columns: minmax(0, 1fr) 30%; font-size: var(--fs-sm); }
+}
+
 /* Consistency */
 .ts-solo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
 .ts-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -121,6 +137,7 @@
   .ts-result-head .field { flex: 1; }
 }
 @media (max-width: 720px) {
+  .ts-reasons li .muted { display: block; }
   .ts-result-head .ts-hero:has(~ .field) { flex: 1; }
   .ts-head { gap: 12px; }
   .ts-cover { width: 88px; }

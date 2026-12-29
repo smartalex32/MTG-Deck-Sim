@@ -7,6 +7,7 @@ import { useStarting } from "../play/Starting.tsx";
 import { startLocal } from "../play/setup.ts";
 import { findDeck, kindOf, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt } from "../shared/DeckPicker.tsx";
+import { Insights } from "./Insights.tsx";
 import { RateBar } from "./charts.tsx";
 import { matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
 
@@ -51,6 +52,7 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
         {run.matches.map((match) => <MatchRow key={matchKey(match)} deck={deck} run={run} match={match} even={even} busy={live !== null} earlier={rate(against?.matches.find((other) => matchKey(other) === matchKey(match))?.result)} />)}
       </ul>
       <p className="ts-key small muted"><span className="ts-key-range" />Likely range<span className="ts-key-even" />Even, {percent(even)}{against && <><span className="ts-key-earlier" />{dateTime(against.at)}</>}</p>
+      <Insights key={run.id} run={run} deck={deck} />
       <Details run={run} deck={deck} />
     </section>
   );

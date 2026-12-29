@@ -166,6 +166,9 @@ test("the worker reports progress, finishes, and can be cancelled", async () => 
   await until("done");
   const done = posted.find((m) => m.type === "done");
   assert.ok(done?.type === "done" && done.job === 1 && done.match?.games === 5 && !done.cancelled);
+  const outcomes = structuredClone(done.match.decks[0].outcomes!);
+  assert.equal(outcomes.won.games, done.match.decks[0].wins);
+  assert.equal(outcomes.lost.games, 5 - outcomes.won.games - done.match.draws - done.match.unfinished);
   posted.length = 0;
   scope.onmessage!({ data: { type: "goldfish", job: 2, deck: COMMANDER_DECKS[0], runs: 100_000, seed: 1 } });
   await until("progress");

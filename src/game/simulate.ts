@@ -1,12 +1,12 @@
 // Bot games without a table: whole matches between decks, and solo draws of one deck.
 import type { GameDeckCopy } from "../deck/types.ts";
 import { isKeepable, playBotStep } from "./bot.ts";
-import { applyInPlace, createGame } from "./engine.ts";
-import { castableFaces, castCost, costSize, manaCapacity, manaSources, solve } from "./mana.ts";
+import { activationCost, applyInPlace, createGame } from "./engine.ts";
+import { castableFaces, castCost, costSize, instantSpeed, manaCapacity, manaSources, parseCost, payment, solve } from "./mana.ts";
 import { activeSeats, groupOf } from "./presets.ts";
-import { landRules } from "./table.ts";
-import { isType } from "./text.ts";
-import type { GameState, PresetId, Seat } from "./types.ts";
+import { faceOf, landRules } from "./table.ts";
+import { faceInfo, isType } from "./text.ts";
+import type { CardId, GameState, PresetId, Seat } from "./types.ts";
 
 /* ---------- one game ---------- */
 
@@ -26,12 +26,28 @@ export interface SeatStats {
   /** Life other players lost to this player. */
   readonly damageDealt: number;
   readonly cardsCast: number;
-  /** Two or more turns ended with a card in hand that only missed the right color. */
+  /** Two or more first main phases began with a card in hand that only missed the right color. */
   readonly colorScrew: boolean;
   /** Fewer than 3 lands at the end of turn 4. */
   readonly manaScrew: boolean;
   /** From turn 6 on, more than 60% of the cards seen were lands. */
   readonly flood: boolean;
+  readonly missedLandDrops: number;
+  /** End of each completed own turn, starting with turn one. */
+  readonly handSizes: readonly number[];
+  readonly emptyTurn: number | null;
+  readonly castsByTurn3: number | null;
+  readonly idleTurns: number;
+  /** Untapped capacity / (capacity left + spell and ability costs) on own turns 3–8. */
+  readonly unspentMana: number | null;
+  /** Cumulative damage through that turn or the end of the game, whichever came first. */
+  readonly damageByTurn5: number;
+  readonly damageByTurn8: number;
+  /** Card-turns with mana to pay, separating likely deliberate holds. */
+  readonly payable: Readonly<Record<string, number>>;
+  readonly held: Readonly<Record<string, number>>;
+  readonly stuckCards: readonly string[];
+  readonly problems: readonly Problem[];
 }
 
 export interface GameResult {
@@ -66,7 +82,24 @@ const MAX_STEPS = 30_000;
 export function playGame(decks: readonly GameDeckCopy[], { preset = defaultPreset(decks), seed, maxTurns = 60 * decks.length }: GameOptions): GameResult {
   const state = botGame(decks, preset, seed);
   const rng = randomFrom(seed);
-  const stats = decks.map(() => ({ turns: 0, landsByTurn4: null as number | null, commanderTurn: null as number | null, damageDealt: 0, cardsCast: 0, offColor: 0, flood: false }));
+  const stats = decks.map(newStats);
+  const bots = { seats: decks.map((_, seat) => seat) };
+  const life = decks.map(() => 0);
+  const teams = decks.map((_, seat) => groupOf(state, seat));
+  const perform: typeof applyInPlace = (table, seat, action) => {
+    // Sample before cleanup resets lands and untaps the next player. End-step draws have resolved.
+    if (action.type === "endTurn") for (const active of activeSeats(table)) endTurn(table, active, stats[active]);
+    const own = stats[seat];
+    if ((action.type !== "cast" && action.type !== "activate") || action.free ||
+        own.turns < 3 || own.turns > 8 || !teams[seat].includes(table.active)) return applyInPlace(table, seat, action);
+    // Read costs before a cast changes zones, discounts and commander tax.
+    const card = table.cards[action.card];
+    const cost = action.type === "cast" ? castCost(table, card, action.face, action.x, action.kicked)
+      : parseCost(activationCost(action.text, table.defs[card.defId].name, action.x ?? 0).mana, action.x);
+    const result = applyInPlace(table, seat, action);
+    if (result.ok && cost) own.spent += costSize(cost);
+    return result;
+  };
   let refused = 0;
   let stuck = false;
   let started = 0;
@@ -77,8 +110,9 @@ export function playGame(decks: readonly GameDeckCopy[], { preset = defaultPrese
     if (state.phase === "main1" && started !== turn) {
       started = turn;
       for (const seat of activeSeats(state)) {
-        stats[seat].turns++;
-        if (handNow(state, seat).offColor) stats[seat].offColor++;
+        const own = stats[seat];
+        own.turns++;
+        if (own.offColor < 2 && state.players[seat].hand.length && handNow(state, seat, true).offColor) own.offColor++;
       }
     }
     if (state.phase === "end" && ended !== turn) {
@@ -88,30 +122,116 @@ export function playGame(decks: readonly GameDeckCopy[], { preset = defaultPrese
         if (stats[seat].turns >= 6) stats[seat].flood ||= floods(state, seat);
       }
     }
-    const life = state.players.map((p) => p.life);
-    const done = steps < MAX_STEPS ? playBotStep(state, applyInPlace, rng) : null;
+    for (const p of state.players) {
+      life[p.seat] = p.life;
+      // Drawing back up breaks the streak even if both cards get played this turn.
+      if (p.hand.length > 1 && teams[p.seat].includes(state.active)) stats[p.seat].refilled = true;
+    }
+    const done = steps < MAX_STEPS ? playBotStep(state, perform, rng, bots) : null;
     if (!done) { stuck = true; break; }
     refused += done.refused;
     const { seat, action } = done;
     if (action.type === "cast") {
       stats[seat].cardsCast++;
+      stats[seat].lastCast = turn;
       const spell = state.stack[state.stack.length - 1]?.cardId;
       if (spell && state.cards[spell]?.isCommander) stats[seat].commanderTurn ??= stats[seat].turns;
     }
     // Teammates share one total, so only the first of a team counts.
-    const team = groupOf(state, seat);
-    for (const p of state.players) if (!team.includes(p.seat) && p.life < life[p.seat] && groupOf(state, p.seat).every((s) => s >= p.seat)) stats[seat].damageDealt += life[p.seat] - p.life;
+    for (const p of state.players) if (p.life < life[p.seat] && !teams[seat].includes(p.seat) && teams[p.seat].every((s) => s >= p.seat)) stats[seat].damageDealt += life[p.seat] - p.life;
   }
 
   const winners = state.outcome?.kind === "win" ? state.outcome.seats : [];
   return {
     winners, turns: Math.min(state.turn, maxTurns), refused,
     reason: state.outcome?.kind ?? (stuck ? "stuck" : "turn limit"),
-    perSeat: stats.map((own, seat) => ({
-      mulligans: state.players[seat].mulligans, landsByTurn4: own.landsByTurn4, commanderTurn: own.commanderTurn, damageDealt: own.damageDealt, cardsCast: own.cardsCast,
-      colorScrew: own.offColor >= 2, manaScrew: own.landsByTurn4 !== null && own.landsByTurn4 < 3, flood: own.flood,
-    })),
+    perSeat: stats.map((own, seat) => {
+      const issues = problems(own, preset !== "duel");
+      return {
+        mulligans: state.players[seat].mulligans, landsByTurn4: own.landsByTurn4, commanderTurn: own.commanderTurn, damageDealt: own.damageDealt, cardsCast: own.cardsCast,
+        colorScrew: issues.includes("color"), manaScrew: issues.includes("short"), flood: own.flood,
+        missedLandDrops: own.missedLandDrops, handSizes: own.handSizes, emptyTurn: own.emptyTurn, castsByTurn3: own.castsByTurn3, idleTurns: own.idleTurns,
+        unspentMana: own.available ? own.unspent / own.available : null,
+        damageByTurn5: own.damageByTurn5 ?? own.damageDealt, damageByTurn8: own.damageByTurn8 ?? own.damageDealt,
+        payable: own.payable, held: own.held, stuckCards: [...own.stuckCards], problems: issues,
+      };
+    }),
   };
+}
+
+function newStats() {
+  return {
+    turns: 0, landsByTurn4: null as number | null, commanderTurn: null as number | null, damageDealt: 0, cardsCast: 0, offColor: 0, flood: false,
+    missedLandDrops: 0, handSizes: [] as number[], emptyTurn: null as number | null, refilled: false, lastCast: 0, castsByTurn3: null as number | null, idleTurns: 0,
+    spent: 0, available: 0, unspent: 0, damageByTurn5: null as number | null, damageByTurn8: null as number | null,
+    payable: Object.create(null) as Record<string, number>, held: Object.create(null) as Record<string, number>,
+    previous: [] as CardId[], stuckCards: new Set<string>(),
+  };
+}
+type Stats = ReturnType<typeof newStats>;
+
+function endTurn(state: GameState, seat: Seat, own: Stats) {
+  const player = state.players[seat];
+  const turn = own.turns;
+  if (!player.landsPlayed && turn <= 5) own.missedLandDrops++;
+  if (!player.landsPlayed && turn >= 4 && own.lastCast !== state.turn) own.idleTurns++;
+  if (turn === 3) own.castsByTurn3 = own.cardsCast;
+  if (turn === 5) own.damageByTurn5 = own.damageDealt;
+  if (turn === 8) own.damageByTurn8 = own.damageDealt;
+  if (!own.refilled && own.handSizes.at(-1) === 0) own.emptyTurn ??= turn - 1;
+  own.refilled = false;
+  own.handSizes.push(player.hand.length);
+
+  const measureMana = turn >= 3 && turn <= 8;
+  if (!measureMana && !player.hand.length) { own.previous = []; return; }
+  const sources = manaSources(state, seat);
+  if (measureMana) {
+    const left = manaCapacity(player.mana, sources);
+    own.unspent += left;
+    own.available += left + own.spent;
+    own.spent = 0;
+  }
+  const unused: CardId[] = [];
+  for (const id of player.hand) {
+    const card = state.cards[id];
+    const def = state.defs[card.defId];
+    for (const face of castableFaces(state, card)) {
+      // The bot needs X >= 1 to make a play.
+      const printed = def.faces[face];
+      const cost = castCost(state, card, face, printed.manaCost.includes("{X}") ? 1 : 0);
+      if (!cost || !payment(player, cost, sources)) continue;
+      const held = instantSpeed(state, card, face) || (faceInfo(printed, def).types.has("legendary")
+        && player.battlefield.some((other) => faceOf(state, state.cards[other]).name === printed.name));
+      const counts = held ? own.held : own.payable;
+      counts[def.name] = (counts[def.name] ?? 0) + 1;
+      if (!held) {
+        unused.push(id);
+        if (own.previous.includes(id)) own.stuckCards.add(def.name);
+      }
+      break;
+    }
+  }
+  own.previous = unused;
+}
+
+export type Problem = "short" | "flood" | "color" | "empty" | "slow" | "stuck";
+
+/**
+ * Overlapping signs, not causes. Reuse the table's land and color checks (under three lands
+ * on turn four, >60% lands among 12+ cards seen from turn six, wrong colors twice).
+ * An empty hand must stay at 0–1 cards throughout the next own turn. By turn three a 60-card
+ * deck wants two spells, Commander one. The same payable card must sit through consecutive
+ * turn ends to count as stuck. Ignore instants, flash and legends already in play.
+ */
+function problems(own: Stats, commander: boolean): Problem[] {
+  const found: Problem[] = [];
+  if (own.landsByTurn4 !== null && own.landsByTurn4 < 3) found.push("short");
+  if (own.flood) found.push("flood");
+  if (own.offColor >= 2) found.push("color");
+  if (own.emptyTurn !== null) found.push("empty");
+  if (own.castsByTurn3 !== null && own.castsByTurn3 < (commander ? 1 : 2)) found.push("slow");
+  if (own.stuckCards.size) found.push("stuck");
+  return found;
 }
 
 const landsOf = (state: GameState, seat: Seat): number => state.players[seat].battlefield.filter((id) => isType(state, state.cards[id], "land")).length;
@@ -123,7 +243,7 @@ function floods(state: GameState, seat: Seat): boolean {
 }
 
 /** Spells in hand, how many can be paid right now, and whether colors are what is missing. */
-function handNow(state: GameState, seat: Seat): { spells: number; castable: number; offColor: boolean } {
+function handNow(state: GameState, seat: Seat, colorOnly = false): { spells: number; castable: number; offColor: boolean } {
   const player = state.players[seat];
   const sources = manaSources(state, seat);
   const capacity = manaCapacity(player.mana, sources);
@@ -134,9 +254,14 @@ function handNow(state: GameState, seat: Seat): { spells: number; castable: numb
     const card = state.cards[id];
     const costs = castableFaces(state, card).flatMap((face) => castCost(state, card, face) ?? []);
     if (costs.length === 0) continue;
+    const enough = costs.some((cost) => costSize(cost) <= capacity);
+    if (colorOnly && !enough) continue;
     spells++;
     if (costs.some((cost) => solve(cost, player.mana, sources))) castable++;
-    else if (costs.some((cost) => costSize(cost) <= capacity)) offColor = true;
+    else if (enough) {
+      offColor = true;
+      if (colorOnly) break;
+    }
   }
   return { spells, castable, offColor };
 }
@@ -154,7 +279,50 @@ export function wilson(wins: number, games: number): [low: number, high: number]
   return [Math.max(0, (middle - spread) / width), Math.min(1, (middle + spread) / width)];
 }
 
+/** Keep denominators with sums: a stopped match or a game ending before turn five
+ * must not contribute a zero when we combine several opponents. */
+const sample = () => ({ sum: 0, count: 0 });
+export function outcomeTotals() {
+  return {
+    games: 0,
+    /** Games that showed none of the problems. */
+    clear: 0,
+    problems: { short: 0, flood: 0, color: 0, empty: 0, slow: 0, stuck: 0 },
+    stuckCards: Object.create(null) as Record<string, number>,
+    metrics: {
+      missedLandDrops: sample(), castsByTurn3: sample(), handByTurn5: sample(), handByTurn8: sample(), emptyTurn: sample(),
+      unspentMana: sample(), idleTurns: sample(), damageByTurn5: sample(), damageByTurn8: sample(),
+    },
+  };
+}
+
+export type OutcomeTotals = ReturnType<typeof outcomeTotals>;
+export type Metric = keyof OutcomeTotals["metrics"];
+
+function addGame(totals: OutcomeTotals, own: SeatStats) {
+  totals.games++;
+  if (!own.problems.length) totals.clear++;
+  for (const problem of own.problems) totals.problems[problem]++;
+  for (const name of own.stuckCards) totals.stuckCards[name] = (totals.stuckCards[name] ?? 0) + 1;
+  const add = (key: Metric, value: number | null | undefined) => {
+    if (value == null) return;
+    totals.metrics[key].sum += value;
+    totals.metrics[key].count++;
+  };
+  add("missedLandDrops", own.missedLandDrops);
+  add("castsByTurn3", own.castsByTurn3);
+  add("handByTurn5", own.handSizes[4]);
+  add("handByTurn8", own.handSizes[7]);
+  add("emptyTurn", own.emptyTurn);
+  add("unspentMana", own.unspentMana);
+  add("idleTurns", own.handSizes.length >= 4 ? own.idleTurns : null);
+  add("damageByTurn5", own.damageByTurn5);
+  add("damageByTurn8", own.damageByTurn8);
+}
+
 export interface DeckSummary {
+  /** Absent on results saved before the win/loss breakdown. */
+  readonly outcomes?: { won: OutcomeTotals; lost: OutcomeTotals };
   readonly wins: number;
   readonly interval: [low: number, high: number];
   readonly averages: {
@@ -191,11 +359,15 @@ export function aggregate(results: readonly GameResult[], deckCount: number): Ma
     unfinished: results.filter((r) => r.reason === "turn limit" || r.reason === "stuck").length,
     averageTurns: mean(results.map((r) => r.turns)),
     decks: Array.from({ length: deckCount }, (_, deck) => {
-      const wins = results.filter((r) => r.winners.includes(deck)).length;
+      const outcomes = { won: outcomeTotals(), lost: outcomeTotals() };
+      for (const game of results) {
+        if (game.reason === "win") addGame(game.winners.includes(deck) ? outcomes.won : outcomes.lost, game.perSeat[deck]);
+      }
+      const wins = outcomes.won.games;
       const own = results.map((r) => r.perSeat[deck]);
       const share = (test: (stats: SeatStats) => boolean) => mean(own.map((stats) => (test(stats) ? 1 : 0)));
       return {
-        wins, interval: wilson(wins, results.length),
+        outcomes, wins, interval: wilson(wins, results.length),
         averages: {
           mulligans: mean(own.map((s) => s.mulligans)), landsByTurn4: meanOf(own.map((s) => s.landsByTurn4)), commanderTurn: meanOf(own.map((s) => s.commanderTurn)),
           damageDealt: mean(own.map((s) => s.damageDealt)),
