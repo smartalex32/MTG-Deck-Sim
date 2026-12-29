@@ -22,6 +22,7 @@ export interface Stats {
 export class Seat {
   id: number;
   deck: Deck;
+  shield = 0;
   life: number;
   pool = emptyPool();
   Library: Card[] = [];
@@ -38,6 +39,9 @@ export class Seat {
   get available() {
     return this.Hand.concat(
       this.Exile.filter((c) => c.playUntil >= this.stats.t),
+      this.Graveyard.filter(
+        (c) => !!c.def.flashback || c.playUntil >= this.stats.t,
+      ),
     );
   }
   rooms = 0;
@@ -61,6 +65,16 @@ export class Card {
   casts = 0;
   playUntil = -1;
   front?: Script;
+  rules: Rule[];
+  regenerate = 0;
+  cantBlock = false;
+  cantAttack = false;
+  blockedBy: { filter?: Filter; ctx: Context }[] = [];
+  flashback = false;
+  adventure = false;
+  shield = 0;
+  permission?: Expiry;
+
   castFrom?: Zone;
   finality = false;
   setBy?: Rule;
@@ -98,10 +112,19 @@ export class Card {
   toughness: number;
   types: string[];
   keys: string[];
-  buffs: { power: number; toughness: number; keys: string[] }[] = [];
+  buffs: {
+    power: number;
+    toughness: number;
+    keys: string[];
+    types?: string[];
+    setPower?: number;
+    setToughness?: number;
+    expires?: Expiry;
+  }[] = [];
   constructor(id: number, def: Script, owner: Seat, zone: Zone) {
     this.id = String(id);
     this.def = def;
+    this.rules = def.rules;
     this.owner = this.ctrl = this.base = owner;
     this.zone = zone;
     if (def.loyalty) this.counters.LOYALTY = def.loyalty;
@@ -140,12 +163,31 @@ export interface Context {
   me: Seat;
   event?: Event;
   target?: Card | Seat;
+  targets?: (Card | Seat)[];
+  modes?: { rule: Rule; ctx: Context }[];
+  announced?: Map<Rule, (Seat | Card)[]>;
   remembered?: Card[];
   vars?: Record<string, number>;
   x?: number;
   affected?: Card;
 }
+export interface Expiry {
+  duration?: string;
+  host: Card;
+  me: Seat;
+  turn: number;
+}
+export interface Continuous {
+  forget?: string;
+  exileOnMove?: boolean;
+  host: Card;
+  r: Rule;
+  me?: Seat;
+  remembered?: Card[];
+  expires?: Expiry;
+}
 export interface Board {
+  effects?: Continuous[];
   players: Seat[];
   field: Card[];
   active: Seat;
@@ -185,6 +227,12 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "Historic":
+          ok = c.is("Artifact") || c.is("Legendary") || c.is("Saga");
+          break;
+        case "AdventureCard":
+          ok = c.def.mode === "Adventure";
+          break;
         case "Any":
           ok = c.creature || c.is("Planeswalker") || c.is("Battle");
           break;
@@ -274,6 +322,9 @@ export function matches(
         case "untapped":
           ok = !c.tapped;
           break;
+        case "withoutFlying":
+          ok = !c.has("Flying");
+          break;
         case "withFlying":
           ok = c.has("Flying");
           break;
@@ -317,6 +368,7 @@ export function amount(
   if (a === undefined) return fallback;
   if (typeof a === "number") return a;
   const { host, me, event, target } = ctx;
+  if (a.arg === "Targeted" && !target) return 0;
   const ref =
     a.arg === "Targeted" && target instanceof Card
       ? target
@@ -327,6 +379,8 @@ export function amount(
         : host;
   let n = 0;
   switch (a.kind) {
+    case "negate":
+      return -amount(b, ctx, a.by);
     case "CardNumColors":
       for (let mask = ref.def.colors; mask; mask &= mask - 1) n++;
       break;
@@ -381,7 +435,10 @@ export function amount(
       n = ref.toughness;
       break;
     case "CardCounters":
-      n = host.counters[a.arg] ?? 0;
+      n =
+        a.arg === "ALL"
+          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
+          : (host.counters[a.arg] ?? 0);
       break;
     case "YourLifeTotal":
       n = me.life;
@@ -430,6 +487,44 @@ export function amount(
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
+  for (const key of [r.args.Condition, r.args.Activation]) {
+    if (!key) continue;
+    const p = ctx.me;
+    switch (key) {
+      case "PlayerTurn":
+        if (p !== b.active) return false;
+        break;
+      case "NotPlayerTurn":
+        if (p === b.active) return false;
+        break;
+      case "Threshold":
+        if (p.Graveyard.length < 7) return false;
+        break;
+      case "Hellbent":
+        if (p.Hand.length) return false;
+        break;
+      case "Metalcraft":
+        if (b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length < 3)
+          return false;
+        break;
+      case "Delirium":
+        if (
+          [
+            "Artifact",
+            "Battle",
+            "Creature",
+            "Enchantment",
+            "Instant",
+            "Kindred",
+            "Land",
+            "Planeswalker",
+            "Sorcery",
+          ].filter((k) => p.Graveyard.some((c) => c.is(k))).length < 4
+        )
+          return false;
+        break;
+    }
+  }
   if (
     n.CheckSVar !== undefined &&
     !compare(amount(b, ctx, n.CheckSVar), c.SVarCompare)
@@ -469,9 +564,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
 }
 // Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
 export function layers(b: Board) {
-  const effects: { host: Card; r: Rule }[] = [];
+  const effects: Continuous[] = [];
   for (const c of b.field) {
     c.ctrl = c.base;
+    c.cantAttack = c.cantBlock = false;
+    c.blockedBy.length = 0;
+    c.rules = c.def.rules;
     c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
     c.types = c.def.types;
@@ -480,26 +578,23 @@ export function layers(b: Board) {
     for (const r of c.def.rules)
       if (
         r.kind === "static" &&
-        ["Continuous", "CombatDamageToughness", "CanAttackDefender"].includes(
-          r.op,
-        ) &&
+        [
+          "Continuous",
+          "CombatDamageToughness",
+          "CanAttackDefender",
+          "CantBlock",
+          "CantAttack",
+          "CantBlockBy",
+        ].includes(r.op) &&
         r.level <= c.level &&
         !r.blocked
       )
         effects.push({ host: c, r });
   }
-  for (const { host, r } of effects)
-    if (r.op !== "Continuous") {
-      const ctx = { host, me: host.ctrl };
-      if (condition(b, ctx, r))
-        for (const c of b.field)
-          if (matches(c, r.filters.ValidCard, ctx)) {
-            if (r.op === "CombatDamageToughness") c.damageToughness = true;
-            if (r.op === "CanAttackDefender") c.ignoreDefender = true;
-          }
-    }
+  if (b.effects) effects.push(...b.effects);
   for (let layer = 0; layer < 5; layer++) {
-    for (const { host, r } of effects) {
+    for (const { host, r, me, remembered } of effects) {
+      if (r.op !== "Continuous") continue;
       const { lists: l, nums: n, filters: f, args: a } = r;
       if (
         !(layer === 0
@@ -507,18 +602,18 @@ export function layers(b: Board) {
           : layer === 1
             ? l.AddType || l.RemoveType
             : layer === 2
-              ? l.AddKeyword || l.RemoveKeyword
+              ? l.AddKeyword || l.RemoveKeyword || r.grants
               : layer === 3
                 ? a.SetPower || a.SetToughness
                 : a.AddPower || a.AddToughness)
       )
         continue;
-      const ctx = { host, me: host.ctrl };
+      const ctx = { host, me: me ?? host.ctrl, remembered };
       if (!condition(b, ctx, r)) continue;
       for (const c of b.field) {
         if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
         const local = { ...ctx, affected: c };
-        if (layer === 0) c.ctrl = host.ctrl;
+        if (layer === 0) c.ctrl = ctx.me;
         if (layer === 1)
           c.types = [
             ...c.types.filter((k) => !l.RemoveType?.includes(k)),
@@ -526,18 +621,7 @@ export function layers(b: Board) {
               t === "ChosenType" ? host.chosen : t,
             ),
           ];
-        if (layer === 3)
-          for (const c of b.field)
-            if (c.setBy) {
-              const ctx = { host: c, me: c.ctrl };
-              c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
-              c.toughness = amount(
-                b,
-                ctx,
-                c.setBy.nums.SetToughness,
-                c.toughness,
-              );
-            }
+        if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
         if (layer === 2)
           c.keys = [
             ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
@@ -560,6 +644,16 @@ export function layers(b: Board) {
           c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
           c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
         }
+    if (layer === 1)
+      for (const c of b.field)
+        for (const buff of c.buffs)
+          if (buff.types) c.types = c.types.concat(buff.types);
+    if (layer === 3)
+      for (const c of b.field)
+        for (const buff of c.buffs) {
+          c.power = buff.setPower ?? c.power;
+          c.toughness = buff.setToughness ?? c.toughness;
+        }
     if (layer === 2)
       for (const c of b.field)
         for (const v of c.buffs)
@@ -572,6 +666,21 @@ export function layers(b: Board) {
     for (const v of c.buffs) {
       c.power += v.power;
       c.toughness += v.toughness;
+    }
+  }
+  for (const { host, r, me, remembered } of effects) {
+    if (r.op === "Continuous") continue;
+    const ctx = { host, me: me ?? host.ctrl, remembered };
+    if (!condition(b, ctx, r)) continue;
+    for (const c of b.field) {
+      if (!matches(c, r.filters.ValidAttacker ?? r.filters.ValidCard, ctx))
+        continue;
+      if (r.op === "CantBlockBy")
+        c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
+      if (r.op === "CantBlock") c.cantBlock = true;
+      if (r.op === "CantAttack") c.cantAttack = true;
+      if (r.op === "CombatDamageToughness") c.damageToughness = true;
+      if (r.op === "CanAttackDefender") c.ignoreDefender = true;
     }
   }
 }

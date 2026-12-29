@@ -74,7 +74,7 @@ const removal = (r: Rule) =>
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
   (r.op === "Pump" && Number(r.nums.NumDef) < 0);
-const spell = (c: Card) => c.def.rules.find((r) => r.args.SP);
+const spell = (c: Card) => c.rules.find((r) => r.args.SP);
 export function target(
   g: Game,
   options: (Card | Seat)[],
@@ -111,7 +111,7 @@ export function land(g: Game, p: Seat) {
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
     const mask = colors(c.def, p);
-    const slow = c.def.rules.some(
+    const slow = c.rules.some(
       (r) => r.kind === "replace" && r.run?.op === "Tap",
     );
     const onCurve = spells.some(
@@ -178,7 +178,7 @@ function worth(
   if (r && removal(r)) return g.field.some((x) => x.ctrl === p && canAttack(x));
   return (
     c.has("Haste") ||
-    c.def.rules.some(
+    c.rules.some(
       (x) =>
         x.op === "Mana" ||
         x.op === "Attacks" ||
@@ -198,7 +198,7 @@ export function main(g: Game, p: Seat, before: boolean) {
     const score = (c: Card) =>
       c.def.mv +
       (c.commander ? 1 : 0) +
-      (c.def.rules.some((r) => r.op === "Mana") ? 2 : 0) +
+      (c.rules.some((r) => r.op === "Mana") ? 2 : 0) +
       (c.creature ? 1 : 0);
     options.sort((a, b) => score(b) - score(a));
     if (options.some((c) => g.play(c))) {
@@ -208,7 +208,7 @@ export function main(g: Game, p: Seat, before: boolean) {
     let used = false;
     for (const c of g.field) {
       if (c.ctrl !== p) continue;
-      for (const r of c.def.rules) {
+      for (const r of c.rules) {
         if (
           !r.args.AB ||
           r.blocked ||
@@ -297,7 +297,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
   );
   // Reserve the mana creatures needed for the most expensive postcombat play.
   const reserved = new Set<string>();
-  if (attackers.some((c) => c.def.rules.some((r) => r.op === "Mana"))) {
+  if (attackers.some((c) => c.rules.some((r) => r.op === "Mana"))) {
     for (const c of [...p.available, ...p.Command].sort(
       (a, b) => b.def.mv - a.def.mv,
     )) {
@@ -313,9 +313,9 @@ export function attack(g: Game, p: Seat, o: Seat) {
   const race = force >= o.life && attackers.length > defenders.length;
   return attackers.filter((c) => {
     if (!race && reserved.has(c.id) && !c.has("Vigilance")) return false;
-    const trigger = c.def.rules.some((r) => r.op === "Attacks");
+    const trigger = c.rules.some((r) => r.op === "Attacks");
     if (c.strength <= 0 && !trigger) return false;
-    const blocks = defenders.filter((b) => canBlock(b, c));
+    const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2) || race)
       return true;
     if (crackback >= p.life && !c.has("Vigilance")) return false;
@@ -340,7 +340,7 @@ export function block(g: Game, defender: Seat) {
   );
   const blocked = new Set<Card>();
   for (const a of attackers) {
-    const candidates = available.filter((b) => canBlock(b, a));
+    const candidates = available.filter((b) => canBlock(b, a, g.field));
     if (candidates.length < (a.has("Menace") ? 2 : 1)) continue;
     const safe =
       candidates.find((b) => !kills(a, b) && kills(b, a)) ??

@@ -5,7 +5,7 @@ import {
   type ManaSource,
   type ManaOption,
 } from "../game/mana.ts";
-import type { Rule, Script } from "./compile.ts";
+import type { Price, Rule, Script } from "./compile.ts";
 import { Card, Seat, amount, condition, matches, type Board } from "./model.ts";
 
 export function colors(def: Script, p: Seat) {
@@ -19,9 +19,17 @@ export function colors(def: Script, p: Seat) {
 export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
   const out: ManaSource[] = [];
   for (const c of b.field) {
-    if (c.ctrl !== p || !c.ready || c === exclude) continue;
+    if (c.ctrl !== p || c === exclude) continue;
+    const convoke = spell?.has("Convoke") && c.creature && !c.tapped;
+    if (
+      !c.ready &&
+      !convoke &&
+      !c.rules.some((r) => r.op === "Mana" && r.price.sac && !r.price.tap)
+    )
+      continue;
     const options: ManaOption[] = [];
     if (
+      c.ready &&
       c.types.includes("Plains") &&
       c.types.includes("Forest") &&
       c.types.includes("Island") &&
@@ -29,7 +37,7 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
       c.types.includes("Swamp")
     )
       options.push({ units: [31], life: 0, sacrifice: false, filter: false });
-    else if (c.def.basicMana)
+    else if (c.ready && c.def.basicMana)
       options.push({
         units: [c.def.basicMana],
         life: 0,
@@ -37,10 +45,12 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         filter: false,
       });
     const ctx = { host: c, me: p };
-    for (const r of c.def.rules) {
+    for (const r of c.rules) {
       if (
         (r.op !== "Mana" && r.op !== "ManaReflected") ||
         !r.args.AB ||
+        r.price.isLoyalty ||
+        (r.price.tap && !c.ready) ||
         r.price.invalid ||
         !condition(b, ctx, r)
       )
@@ -74,6 +84,14 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         filter: r.price.mana.generic === 1,
       });
     }
+    // A colorless creature can pay generic, never a colorless pip.
+    if (convoke)
+      options.push({
+        units: [c.def.colors || 64],
+        life: 0,
+        sacrifice: false,
+        filter: false,
+      });
     if (options.length)
       out.push({
         card: c.id,
@@ -86,40 +104,78 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
   }
   return out.sort((a, b) => a.weight - b.weight);
 }
-export function quote(b: Board, p: Seat, c: Card, ability?: Rule) {
+export function quote(
+  b: Board,
+  p: Seat,
+  c: Card,
+  ability?: Rule,
+  extra?: Price,
+  free = false,
+) {
   const price =
     ability?.price ??
+    (c.zone === "Graveyard" ? c.def.flashback : undefined) ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??
     c.def.cost;
   if (
-    price.noCost ||
+    (price.noCost && !free) ||
+    extra?.invalid ||
     price.invalid ||
     price.life >= p.life ||
     (price.tap && !c.ready)
   )
     return;
   if (
-    price.loyalty &&
+    (price.isLoyalty || ability?.args.Planeswalker) &&
     ((c.counters.LOYALTY ?? 0) + price.loyalty < 0 ||
-      [...c.used].some((v) => v.price.loyalty))
+      [...c.used].some((v) => v.price.isLoyalty || v.args.Planeswalker))
   )
     return;
+  if (
+    price.counter &&
+    (c.counters[price.counter.name] ?? 0) + price.counter.delta < 0
+  )
+    return;
+  const ctx = { host: c, me: p };
+  const helpers: Card[] = [];
+  if (price.crew || price.tapOthers) {
+    const candidates = b.field
+      .filter(
+        (x) =>
+          x.ctrl === p &&
+          !x.tapped &&
+          (price.crew
+            ? x !== c && x.creature && x.power > 0
+            : (!price.tap || x !== c) &&
+              matches(x, price.tapOthers?.filter, ctx)),
+      )
+      .sort((x, y) => Number(y.sick) - Number(x.sick) || x.power - y.power);
+    let left = price.crew ?? price.tapOthers!.count;
+    for (const candidate of candidates) {
+      if (left <= 0) break;
+      helpers.push(candidate);
+      left -= price.crew ? candidate.power : 1;
+    }
+    if (left > 0) return;
+  }
   const victims = price.sacrifice
     ? b.field
         .filter(
           (x) =>
             x.ctrl === p &&
-            x !== c &&
+            (!price.sac || x !== c) &&
             matches(x, price.sacrifice!.filter, { host: c, me: p }),
         )
-        .sort((a, b) => a.def.mv - b.def.mv)
+        .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
         .slice(0, price.sacrifice.count)
     : [];
   if (price.sacrifice && victims.length !== price.sacrifice.count) return;
   const discard = price.discard
-    ? p.Hand.filter((x) => x !== c).sort((a, b) => b.def.mv - a.def.mv)[0]
-    : undefined;
-  if (price.discard && !discard) return;
+    ? p.Hand.filter((x) => x !== c && matches(x, price.discard!.filter, ctx))
+        .sort((a, b) => b.def.mv - a.def.mv)
+        .slice(0, price.discard.count)
+    : [];
+  if (price.discard && discard.length !== price.discard.count) return;
   let pool = sources(
     b,
     p,
@@ -135,8 +191,19 @@ export function quote(b: Board, p: Seat, c: Card, ability?: Rule) {
         options: source.options.filter((o) => !o.sacrifice),
       };
     }
-  pool = pool.filter((s) => s.options.length);
-  let generic = price.mana.generic + (c.zone === "Command" ? 2 * c.casts : 0);
+  pool = pool.filter(
+    (s) => s.options.length && !helpers.some((c) => c.id === s.card),
+  );
+  const pips = [...(free ? [] : price.mana.pips), ...(extra?.mana.pips ?? [])];
+  let generic =
+    (free ? 0 : price.mana.generic) +
+    (extra?.mana.generic ?? 0) +
+    (c.zone === "Command" ? 2 * c.casts : 0);
+  if (!ability)
+    for (const f of c.def.affinity ?? [])
+      generic -= b.field.filter(
+        (x) => x.ctrl === p && matches(x, f, ctx),
+      ).length;
   if (!ability)
     for (const host of [...b.field, c]) {
       if (host.ctrl !== p) continue;
@@ -153,14 +220,23 @@ export function quote(b: Board, p: Seat, c: Card, ability?: Rule) {
       }
     }
   generic = Math.max(0, generic);
-  const available =
-    manaCapacity(p.pool, pool) - generic - price.mana.pips.length;
-  const x = price.x ? Math.floor(available / price.x) : 0;
-  if (price.x && x <= 0) return;
+  const available = manaCapacity(p.pool, pool) - generic - pips.length;
+  const x = price.x && !free ? Math.floor(available / price.x) : 0;
+  if (price.x && !free && x <= 0) return;
   const pay = payment(
     { mana: p.pool, life: p.life - price.life },
-    { generic: generic + price.x * x, pips: price.mana.pips },
+    { generic: generic + price.x * x, pips },
     pool,
   );
-  if (pay) return { pay, price, x, victims, discard };
+  if (pay) return { pay, price, x, victims, discard, helpers };
+}
+
+export function sacrificeCost(x: Card, host: Card) {
+  return (
+    (x.commander ? 20 : 0) +
+    (x === host ? 1 : 0) +
+    x.def.mv +
+    (x.creature ? Math.max(0, x.power) + x.toughness : 0) +
+    (x.is("Land") ? 3 : 0)
+  );
 }

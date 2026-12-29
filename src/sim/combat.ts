@@ -3,16 +3,29 @@ import type { Game } from "./game.ts";
 import { matches, type Card, type Seat } from "./model.ts";
 
 export function canAttack(c: Card) {
-  return c.creature && c.ready && (!c.has("Defender") || c.ignoreDefender);
-}
-export function canBlock(c: Card, a: Card) {
   return (
     c.creature &&
-    !a.def.rules.some(
-      (r) =>
-        r.op === "CantBlockBy" &&
-        !r.blocked &&
-        matches(c, r.filters.ValidBlocker, { host: a, me: a.ctrl }),
+    !c.cantAttack &&
+    c.ready &&
+    (!c.has("Defender") || c.ignoreDefender)
+  );
+}
+export function canBlock(c: Card, a: Card, field: Card[] = []) {
+  return (
+    c.creature &&
+    !c.cantBlock &&
+    !a.blockedBy.some(({ filter, ctx }) => matches(c, filter, ctx)) &&
+    (!a.has("Fear") || c.is("Artifact") || !!(c.def.colors & 4)) &&
+    (!a.has("Intimidate") ||
+      c.is("Artifact") ||
+      !!(c.def.colors & a.def.colors)) &&
+    !a.def.landwalk?.some((f) =>
+      field.some(
+        (x) =>
+          x.ctrl === c.ctrl &&
+          x.is("Land") &&
+          matches(x, f, { host: a, me: a.ctrl }),
+      ),
     ) &&
     !c.tapped &&
     !c.blocking &&
@@ -75,13 +88,25 @@ export function damage(g: Game, blocked: Set<Card>) {
       if (deals(a) && (!blocked.has(a) || a.has("Trample")))
         hits.push([a, a.attacking, power]);
     }
+    g.damageBatch = new Map();
     for (const [source, target, n] of hits) g.hit(source, target, n, true);
+    for (const [victim, map] of g.damageBatch)
+      for (const [card, amount] of map)
+        g.emit("DamageDoneOnce", {
+          card,
+          player: card.ctrl,
+          victim,
+          amount,
+          combat: true,
+        });
+    g.damageBatch = undefined;
     g.priority();
   }
 }
 export function endCombat(g: Game) {
   g.emit("Phase", { phase: "EndCombat", player: g.active });
   g.priority();
+  g.expire("combat");
   g.die(
     g.field.filter((c) => c.expires === "ExileCombat"),
     "Exile",

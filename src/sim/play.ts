@@ -30,6 +30,7 @@ export function play(
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
   const phase = (phase: string) => {
+    g.phase = phase;
     for (const p of g.players) p.pool = emptyPool();
     g.emit("Phase", { player: g.active, phase });
     g.priority();
@@ -41,6 +42,7 @@ export function play(
       if (++g.turn > 120) throw new Limit("turns");
       const p = g.active;
       p.stats.t++;
+      g.expire("start");
       trace?.(
         "turn " +
           g.turn +
@@ -66,22 +68,37 @@ export function play(
       if (g.turn > 1 || decks.length > 2) g.draw(p);
       phase("Draw");
       if (living().length < 2) break;
+      for (const c of g.field) if (c.ctrl === p && c.def.chapters) g.lore(c);
       phase("Main1");
-      let drops = 1;
-      for (const host of g.field)
-        for (const r of host.def.rules)
-          if (
-            r.args.AdjustLandPlays &&
-            (host.ctrl === p || r.args.Affected === "Player") &&
-            condition(g, { host, me: p }, r)
-          )
-            drops += amount(g, { host, me: p }, r.nums.AdjustLandPlays);
-      for (let i = 0; i < drops; i++) {
-        const drop = land(g, p);
-        if (!drop) break;
-        g.playLand(drop);
-      }
-      main(g, p, true);
+      let played = 0;
+      const develop = (before: boolean) => {
+        for (;;) {
+          g.budget();
+          let drops = 1;
+          for (const host of g.field)
+            for (const r of host.rules)
+              if (
+                r.args.AdjustLandPlays &&
+                (host.ctrl === p || r.args.Affected === "Player") &&
+                condition(g, { host, me: host.ctrl }, r)
+              )
+                drops += amount(
+                  g,
+                  { host, me: host.ctrl },
+                  r.nums.AdjustLandPlays,
+                );
+          const drop = played < drops ? land(g, p) : undefined;
+          if (drop) {
+            g.playLand(drop);
+            played++;
+            continue;
+          }
+          const start = g.actions;
+          main(g, p, before);
+          if (g.actions <= start + 1 || p.lost || !g.opponents(p).length) break;
+        }
+      };
+      develop(true);
       do {
         phase("BeginCombat");
         const o = g.opponents(p).sort((a, b) => a.life - b.life)[0];
@@ -95,6 +112,12 @@ export function play(
           for (const c of g.field)
             if (c.blocking)
               g.emit("Blocks", { card: c, player: c.ctrl, victim: c.blocking });
+          for (const c of blocked)
+            g.emit("AttackerBlocked", {
+              card: c,
+              player: c.ctrl,
+              victim: g.field.find((b) => b.blocking === c),
+            });
           g.priority();
           trace?.(
             "attack " +
@@ -118,7 +141,7 @@ export function play(
         if (living().length < 2) break;
         phase("Main2");
         if (send.length) afterAttack(g, p);
-        main(g, p, false);
+        develop(false);
       } while (g.extra-- > 0);
       g.extra = 0;
       if (living().length < 2) break;
@@ -143,10 +166,10 @@ export function play(
         }
       }
       p.stats.hand.push(p.Hand.length);
+      g.expire("cleanup");
       for (const c of g.field) {
         c.damage = 0;
         c.deadly = false;
-        c.buffs = [];
       }
       g.priority();
       if (living().length > 1)
