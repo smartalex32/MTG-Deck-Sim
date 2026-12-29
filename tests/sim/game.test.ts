@@ -1048,3 +1048,20 @@ test("Forge filters voluntary actions, not free casts, lands or early counters",
   main(g, p, false);
   assert.ok(!p.Hand.includes(hidden));
 });
+
+test("commanders take a linked blink and keep tax across the round trip", () => {
+  const { g, p, add } = setup();
+  const c = add(creature);
+  c.commander = true;
+  c.casts = 1;
+  const host = add(
+    "Types:Artifact\nA:AB$ ChangeZone | Cost$ 0 | Origin$ Battlefield | Destination$ Exile | ValidTgts$ Creature | RememberChanged$ True | SubAbility$ Back\nSVar:Back:DB$ ChangeZone | Origin$ Exile | Destination$ Battlefield | Defined$ Remembered",
+  );
+  assert.ok(g.play(host, host.rules[0]));
+  g.priority();
+  const again = g.field.find((x) => x.commander)!;
+  assert.notEqual(c, again);
+  assert.equal(again.physical, c.physical);
+  g.die([again]);
+  assert.equal(p.Command[0].casts, 1);
+});

@@ -183,3 +183,17 @@ test("mode selection prefers removing an opposing threat over a bonus life point
   assert.equal(p.life, 20);
   assert.ok(!g.field.includes(threat));
 });
+
+test("healthy seats decline even trades while danger justifies a block", () => {
+  const g = new Game([deck, deck], new Map(), 1);
+  const [p, o] = g.players;
+  const a = g.card(scout, p, "Battlefield"),
+    b = g.card(scout, o, "Battlefield");
+  g.enter(a);
+  g.enter(b);
+  assert.deepEqual(attack(g, p, o), []);
+  a.attacking = o;
+  assert.equal(block(g, o).size, 0);
+  o.life = 2;
+  assert.ok(block(g, o).has(a));
+});

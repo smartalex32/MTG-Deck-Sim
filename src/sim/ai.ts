@@ -256,24 +256,29 @@ function worth(
     r?.next?.op === "AddPhase"
   )
     return false;
+  // ComputerUtil.castPermanentInMain1 considers the spell's own hint.
+  // An unrelated card in command does not accelerate every spell in hand.
   if (
     !before ||
-    c.def.main1 ||
-    p.Command.some((x) => x.def.main1) ||
-    g.field.some((x) => x.ctrl === p && x.def.main1)
+    !c.def.mv ||
+    c.has("Haste") ||
+    c.has("Exalted") ||
+    c.def.main1 === "ALWAYS"
   )
     return true;
-  if (r && removal(r)) return g.field.some((x) => x.ctrl === p && canAttack(x));
+  const mine = g.field.filter((x) => x.ctrl === p && x.creature);
+  if (c.def.main1 === "OPPONENTCREATURES")
+    return g.field.some((x) => x.ctrl !== p && x.creature);
+  if (c.def.main1 && mine.length) return true;
+  if (r && removal(r)) return mine.some(canAttack);
+  if (c.is("Equipment"))
+    return (
+      mine.length > 0 &&
+      !g.field.some((x) => x.ctrl === p && x.is("Equipment") && !x.attached)
+    );
   return (
-    c.has("Haste") ||
-    c.rules.some(
-      (x) =>
-        x.op === "Mana" ||
-        x.op === "Attacks" ||
-        x.op === "Continuous" ||
-        x.op === "Attach",
-    ) ||
-    (r?.op === "ChangeZone" && r.args.Origin === "Library")
+    (r?.op === "ChangeZone" && r.args.Origin === "Library") ||
+    (!c.creature && mine.some((x) => x.has("Prowess")))
   );
 }
 export function main(g: Game, p: Seat, before: boolean) {
@@ -285,8 +290,11 @@ export function main(g: Game, p: Seat, before: boolean) {
     );
     const score = (c: Card) =>
       c.def.mv +
-      (c.commander ? 1 : 0) +
-      (c.rules.some((r) => r.op === "Mana") ? 2 : 0) +
+      c.def.priority +
+      (c.def.mv === 0 || (c.permission && c.zone === "Graveyard") ? 50 : 0) -
+      (c.is("Equipment") && !g.field.some((x) => x.ctrl === p && x.creature)
+        ? 9
+        : 0) +
       (c.creature ? 1 : 0);
     options.sort((a, b) => score(b) - score(a));
     // An Adventure can provide value before committing the permanent.
@@ -501,6 +509,36 @@ const kills = (a: Card, b: Card) =>
     b.strength >= lethal(b, a) &&
     !a.has("Indestructible")
   );
+// CreatureEvaluator's scale is important here. AiBlockController measures
+// the minimum profitable trade against twice the defender's remaining life.
+function combatValue(c: Card) {
+  const p = Math.max(0, c.strength),
+    t = c.toughness;
+  return (
+    (c.token ? 80 : 100) +
+    p * 15 +
+    t * 10 +
+    c.def.mv * 5 +
+    (c.has("Flying") ? p * 10 : c.has("Reach") ? 5 : 0) +
+    (c.has("Menace") ? p * 4 : 0) +
+    (c.has("Fear") || c.has("Intimidate") ? p * 6 : 0) +
+    (c.has("Indestructible") ? 70 : 0) +
+    (c.has("Hexproof")
+      ? 35
+      : c.has("Shroud")
+        ? 30
+        : c.def.wards?.length
+          ? 10
+          : 0) +
+    (p
+      ? (c.has("Double Strike") ? 10 + p * 15 : first(c) ? 10 + p * 5 : 0) +
+        (c.has("Deathtouch") ? 25 : 0) +
+        (c.has("Lifelink") ? p * 10 : 0) +
+        (c.has("Trample") ? (p - 1) * 5 : 0) +
+        (c.has("Vigilance") ? (p + t) * 5 : 0)
+      : 0)
+  );
+}
 export function attack(g: Game, p: Seat, o: Seat) {
   const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
   const defenders = g.field.filter(
@@ -551,6 +589,44 @@ export function attack(g: Game, p: Seat, o: Seat) {
     )
     .sort((x, y) => power(y) - power(x));
   let exposure = threats.reduce((sum, x) => sum + power(x), 0);
+  // AiAttackController compares next-turn damage on both sides before
+  // deciding whether a race can justify trading down or losing an attacker.
+  const army = g.field.filter(
+    (x) =>
+      x.ctrl === p &&
+      x.creature &&
+      !x.cantAttack &&
+      (!x.has("Defender") || x.ignoreDefender) &&
+      power(x) > 0,
+  );
+  const potential = army.reduce((sum, c) => sum + power(c), 0);
+  const turnsToWin = potential ? o.life / potential : Infinity;
+  const lead = (exposure ? p.life / exposure : Infinity) - turnsToWin;
+  const opposition = threats.filter((x) => power(x) > 0).length;
+  const race =
+    lead >= 1 &&
+    attackers.length > 1 &&
+    (turnsToWin < 2 || army.length > opposition);
+  let allOut = false;
+  if (lead > 0 && attackers.length > opposition) {
+    const surplus = attackers
+      .map(power)
+      .sort((a, b) => a - b)
+      .slice(0, attackers.length - opposition);
+    const attrition = defenders.filter((b) =>
+      attackers.some((a) => canBlock(b, a, g.field)),
+    ).length;
+    let life = o.life;
+    while (surplus.length) {
+      const dealt = surplus.reduce((s, v) => s + v, 0);
+      if ((!attrition && dealt) || (life -= dealt) <= 0) {
+        allOut = true;
+        break;
+      }
+      if (!attrition) break;
+      surplus.length = Math.max(0, surplus.length - attrition);
+    }
+  }
   const guards = g.field
     .filter((c) => c.ctrl === p && c.creature && !c.tapped && !c.cantBlock)
     .sort(
@@ -576,6 +652,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
       : power(threat);
   }
   const send = attackers.filter((c) => {
+    if (allOut) return true;
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger =
       c.attackHint || c.rules.some((r) => r.op === "Attacks" && !r.blocked);
@@ -583,7 +660,23 @@ export function attack(g: Game, p: Seat, o: Seat) {
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
     if (
-      blocks.some((b) => kills(b, c) && (!kills(c, b) || value(c) > value(b)))
+      blocks.some(
+        (b) =>
+          kills(b, c) &&
+          (!kills(c, b) || (!race && combatValue(c) >= combatValue(b))),
+      )
+    )
+      return false;
+    // With one attacker or a losing race Forge also anticipates a group block.
+    const gang = blocks.filter(
+      (b) => !c.protectsFrom(b) && !(first(c) && !first(b) && kills(c, b)),
+    );
+    if (
+      !race &&
+      !c.has("Indestructible") &&
+      gang.length > 1 &&
+      (attackers.length === 1 || lead < 0) &&
+      gang.reduce((sum, b) => sum + power(b), 0) >= lethal(gang[0], c)
     )
       return false;
     if (trigger || c.has("Trample") || blocks.every((b) => kills(c, b)))
@@ -623,7 +716,21 @@ export function block(g: Game, defender: Seat) {
     const safe =
       candidates.find((b) => !kills(a, b) && kills(b, a)) ??
       candidates.find((b) => !kills(a, b));
-    const trade = candidates.find((b) => kills(b, a) && value(b) <= value(a));
+    const margin = 2 * defender.life - 5;
+    const threat =
+      combatValue(a) +
+      (a.rules.some(
+        (r) =>
+          r.op === "DamageDone" &&
+          r.args.CombatDamage !== "False" &&
+          matches(a, r.filters.ValidSource, { me: a.ctrl, host: a }) &&
+          matches(defender, r.filters.ValidTarget, { me: a.ctrl, host: a }),
+      )
+        ? 50
+        : 0);
+    const trade = candidates.find(
+      (b) => kills(b, a) && combatValue(b) + margin < threat,
+    );
     const danger =
       (a.walker
         ? power(a) >= a.walker.counters.LOYALTY
@@ -640,7 +747,11 @@ export function block(g: Game, defender: Seat) {
       candidates.length > 1
     ) {
       const gang = candidates
-        .filter((b) => b.strength > 0)
+        .filter(
+          (b) =>
+            b.strength > 0 &&
+            (danger || !kills(a, b) || combatValue(b) + margin < threat),
+        )
         .sort((x, y) => y.strength - x.strength);
       // Forge considers double and triple blocks, charging only for
       // blockers the attacker can actually kill with its remaining damage.

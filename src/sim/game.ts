@@ -428,6 +428,7 @@ export class Game {
     observers?: Card[],
     attach?: Card,
     asLand = false,
+    blink = false,
   ) {
     if (c.unearth && c.zone === "Battlefield") to = "Exile";
     if (c.flashback && c.zone === "Stack") to = "Exile";
@@ -473,7 +474,7 @@ export class Game {
       after.attached = attach;
       this.enter(after, from);
     } else if (to !== "Stack" && !c.token) {
-      if (c.commander && to !== "Hand" && to !== "Library")
+      if (c.commander && to !== "Hand" && to !== "Library" && !blink)
         after.zone = "Command";
       who[
         after.zone as "Command" | "Hand" | "Library" | "Graveyard" | "Exile"
@@ -1502,11 +1503,21 @@ export class Game {
             !l.Origin.includes("Any")
           )
             continue;
+          const follow = r.next?.op === "DelayedTrigger" ? r.next.run : r.next;
+          const blink =
+            dest === "Exile" &&
+            follow?.op === "ChangeZone" &&
+            follow.args.Origin === "Exile" &&
+            follow.args.Destination === "Battlefield";
           const next = this.move(
             c,
             dest,
             a.GainControl === "True" ? me : c.owner,
             a.Tapped === "True",
+            undefined,
+            undefined,
+            false,
+            blink,
           );
           if (next) {
             if (

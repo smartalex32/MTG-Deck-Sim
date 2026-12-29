@@ -102,7 +102,8 @@ export interface Script {
   cost: Price;
   mv: number;
   loyalty: number;
-  main1: boolean;
+  main1?: string;
+  priority: number;
   basicMana: number;
   needsLand: boolean;
   rules: Rule[];
@@ -1323,7 +1324,8 @@ export function compile(text: string): Script {
     cost,
     mv: costSize(cost.mana),
     loyalty: Number(data.Loyalty) || 0,
-    main1: vars.PlayMain1 === "TRUE",
+    main1: vars.PlayMain1,
+    priority: Number(vars.AIPriorityModifier) || 0,
     basicMana: types.reduce((n, t) => n | (basics[t] ?? 0), 0),
     needsLand: !!vars.NeedsToPlay,
     rules,
