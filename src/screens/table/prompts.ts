@@ -1,6 +1,6 @@
 // What the cards ask for: effects of what just resolved, and triggers worth remembering.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { abilityEffect, ANY_CARD, ANY_SEAT, certainActions, effectLabel, effectsNow, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
+import { abilityEffect, ANY_CARD, ANY_SEAT, answerActions, effectLabel, effectsNow, effectText, parseEffects, suggestedActions, WHOLE_HAND, type Suggestion } from "../../game/effects.ts";
 import { choicesFor } from "../../game/choices.ts";
 import { finishedSagas } from "../../game/engine.ts";
 import { livingOpponents } from "../../game/presets.ts";
@@ -76,6 +76,7 @@ function newReminders(before: GameView, now: GameView, me: number): Found[] {
   const found: Found[] = [];
   const add = (moment: Moment, subject?: CardId) => {
     for (const reminder of triggers(now, moment, subject)) {
+      if (reminder.tracked && (now.rules.autoSteps || now.waiting?.some((item) => item.cardId === reminder.cardId && item.text === reminder.text))) continue;
       // Asked separately, or only for a card that was cast.
       if (moment === "enters" && reminder.cardId === subject && (now.waiting?.some((item) => item.kind === "choose" && item.cardId === subject) || reminder.effect.includes("if you cast it"))) continue;
       if (moment === "chapter" && now.rules.autoSteps && /this saga gains/i.test(reminder.text)) continue;
@@ -117,6 +118,8 @@ function choicePrompt(table: TableApi, item: Waiting, base: Omit<Prompt, "text" 
   const no = () => answer({ skip: true });
   const some = (chip: { label: string; run: () => void }) => (options.length ? [chip] : []);
   switch (how) {
+    case "returnLand": return { ...base, text: "Return a land you control to its owner's hand.", chips: some({ label: "Return a land", run: pick("Return", options, 1) }) };
+    case "creatureType": return { ...base, text: "Choose a creature type.", chips: [{ label: "Choose type", run: () => set({ dialog: { kind: "text", title: `Choose a creature type for ${name}`, value: "", placeholder: "Elf", label: "Choose", run: (creatureType) => answer({ creatureType }) } }) }] };
     case "payLife": return { ...base, text: "It enters tapped unless you pay.", chips: [{ label: `Pay ${count} life`, run: () => answer() }, { label: "Enter tapped", run: no }] };
     case "discardFor": return { ...base, text: `Discard ${what} to keep it. Otherwise it goes to your graveyard.`, chips: [...some({ label: `Discard ${what}`, run: pick("Discard", options, 1) }), { label: "Let it go", run: no }] };
     case "sacrificeFor": return { ...base, text: `Sacrifice ${what} to keep it. Otherwise it goes to your graveyard.`, chips: [...some({ label: `Sacrifice ${what}`, run: pick("Sacrifice", options, 1) }), { label: "Let it go", run: no }] };
@@ -125,7 +128,7 @@ function choicePrompt(table: TableApi, item: Waiting, base: Omit<Prompt, "text" 
     case "offer": return { ...base, text: `Sacrifice a permanent? Each opponent gives up one of the same kind, or loses ${amount} life and you draw a card.`, chips: [...some({ label: "Sacrifice a permanent", run: pick("Sacrifice", options, 1) }), { label: "Not this turn", run: no }] };
     case "match": return { ...base, text: `Sacrifice ${/^[aeiou]/.test(what) ? "an" : "a"} ${what}, or lose ${amount} life and ${player === undefined ? "they draw" : `${view.players[player].name} draws`} a card.`, chips: [...some({ label: "Sacrifice a permanent", run: pick("Sacrifice", options, 1) }), { label: `Lose ${amount} life`, run: no }] };
     case "revive": return { ...base, text: `Return creatures with mana value ${amount} or less, each with a different mana value.`, chips: some({ label: "Choose creatures", run: () => set({ dialog: { kind: "pick", title: "Return creatures with different mana values", cards: options, count: options.length, min: 1, label: "Return them", run: (ids) => answer({ targets: ids.map((id) => ({ kind: "card", id })) }) } }) }) };
-    case "regrow": return { ...base, text: `Return ${what} to your hand.`, chips: some({ label: "Return a card", run: pick("Return", options, 1) }) };
+    case "regrow": return { ...base, text: `Return ${what} to ${item.to === "tapped" ? "the battlefield tapped" : item.to === "battlefield" ? "the battlefield" : "your hand"}.`, chips: some({ label: "Return a card", run: pick("Return", options, 1) }) };
     case "free": return { ...base, text: "Choose an exiled card to play this turn without paying.", chips: some({ label: "Choose a card", run: pick("Choose", options, 1) }) };
     case "castFound": {
       const card = item.subject ? view.cards[item.subject] : undefined;
@@ -136,7 +139,7 @@ function choicePrompt(table: TableApi, item: Waiting, base: Omit<Prompt, "text" 
       const spell = view.stack.find((each) => each.id === item.subject);
       const card = spell?.cardId ? view.cards[spell.cardId] : undefined;
       const def = card && defOf(view, card);
-      const plan = spell && def ? castTargets(view, spell.controller, def, card.face) : null;
+      const plan = spell && def ? castTargets(view, spell.controller, def, card.face, spell.kicked) : null;
       const now = JSON.stringify(spell?.targets[0]);
       return {
         ...base, text: `Choose the new target of ${def?.faces[card!.face].name ?? "that spell"}.`,
@@ -145,7 +148,7 @@ function choicePrompt(table: TableApi, item: Waiting, base: Omit<Prompt, "text" 
     }
     case "seek": {
       const other = player !== undefined && player !== item.seat ? view.players[player] : null;
-      const then = item.to === "top" ? "Find a card. It goes on top of your library." : item.to === "exile" ? "What you find is exiled, and you may play it." : "Find a card. It is exiled face down first.";
+      const then = item.to === "graveyard" ? "Put what you find into your graveyard." : item.to === "tapped" ? "Put what you find onto the battlefield tapped." : item.to === "battlefield" ? "Put what you find onto the battlefield." : item.to === "top" ? "Find a card. It goes on top of your library." : item.to === "exile" ? "What you find is exiled, and you may play it." : "Find a card. It is exiled face down first.";
       return { ...base, text: then, chips: [{ label: other ? `Search ${other.name}'s library` : "Search your library", run: () => void act({ type: "search", open: true, of: player ?? item.seat }) }] };
     }
     default: return { ...base, text: item.text, chips: [] };
@@ -184,7 +187,7 @@ function waitingPrompt(table: TableApi, item: Waiting): Prompt {
   const context = { seat, table: view, cardId: item.cardId, face: item.face, text: item.text, player: item.player, amount: item.amount, subject: item.subject };
   const { modes } = effectsNow(def, "resolve", context);
   const subject = item.subject && view.cards[item.subject]?.zone === "graveyard" ? publicName(view, view.cards[item.subject]) : null;
-  const does = (targets: readonly TargetRef[], mode?: number) => certainActions(view, { seat, kind: "ability", cardId: item.cardId, defId: item.defId, face: item.face, text: item.text, targets, x: 0, done: 0, player: item.player, amount: item.amount }, { subject: item.subject, agreed: true, ...(mode !== undefined && { modes: [mode] }) }) !== null;
+  const does = (targets: readonly TargetRef[], mode?: number) => answerActions(view, item, targets, mode === undefined ? undefined : [mode]) !== null;
   const chips: { label: string; run: () => void }[] = [];
   const aimsAtFoe = /\btarget opponent\b/i.test(item.text);
   modes.forEach(({ effects }, index) => {
@@ -254,11 +257,11 @@ export function usePrompts(table: TableApi) {
       const permanent = resolved.kind === "land" || (resolved.kind === "spell" && resolved.cardId !== null && view.cards[resolved.cardId]?.zone === "battlefield");
       const moment = permanent ? "enters" as const : "resolve" as const;
       const text = resolved.text || undefined;
-      const context = { seat: me, table: view, targets: resolved.targets, x: resolved.x, cardId: resolved.cardId, face: resolved.face, text, player: resolved.player, amount: resolved.amount };
+      const context = { seat: me, table: view, targets: resolved.targets, x: resolved.x, kicked: resolved.kicked, cardId: resolved.cardId, face: resolved.face, text, player: resolved.player, amount: resolved.amount };
       const name = def?.faces[resolved.face]?.name ?? "";
       const suggestions = def ? suggestedActions(def, moment, context).filter((suggestion) => suggestion.actions.length > 0 || suggestion.label.startsWith("Discard")) : [];
       const chips = suggestions.map((suggestion, i) => ({ suggestion, key: `${batch}:${i}` })).filter(({ key }) => !used.has(key));
-      choose = def !== undefined && parseEffects(text ? abilityEffect(text, def) : effectText(def, resolved.face, moment)).modes.length > 1;
+      choose = def !== undefined && parseEffects(text ? abilityEffect(text, def) : effectText(def, resolved.face, moment, resolved.kicked)).modes.length > 1;
       // With one target already chosen, the button can name it.
       const [first] = resolved.targets;
       const victim = resolved.targets.length !== 1 ? null : first.kind === "seat" ? view.players[first.seat].name : first.kind === "card" && view.cards[first.id] ? publicName(view, view.cards[first.id]) : null;

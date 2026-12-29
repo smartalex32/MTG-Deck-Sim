@@ -2,13 +2,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
-import type { Action, Seat } from "../../src/game/types.ts";
+import type { Action, GameState, Seat } from "../../src/game/types.ts";
 import type { RoomClient } from "../../src/net/handle.ts";
 import { sha256 } from "../../src/net/hash.ts";
 import { createHost, resumeGame } from "../../src/net/host.ts";
 import { parseInvite } from "../../src/net/protocol.ts";
 import { importGame, listSavedGames } from "../../src/net/saves.ts";
 import type { SavedGame } from "../../src/net/saves.ts";
+import { card, must, put } from "../game/helpers.ts";
 import { deck, expectOk, sitDown, sleep, table, until } from "./helpers.ts";
 
 let t: ReturnType<typeof table>;
@@ -169,6 +170,25 @@ test("saves from before secrets were hashed still open for their players", async
   const again = t.track(await resumeGame(id, { transport: t.transport(), store: t.store }));
   assert.equal(again.seat, 0);
   assert.equal((await t.join(again.lobby!.code, "Bob", { recoverySecret: secret })).seat, 1);
+});
+
+test("a saved game retains the chosen type, a pending choice and a kicked spell", async () => {
+  const { host } = await playing();
+  const file = JSON.parse(host.host!.exportSave()) as SavedGame;
+  const state = JSON.parse(file.session!) as GameState;
+  const banner = card({ name: "Patchwork Banner", type: "Artifact", text: "As this artifact enters, choose a creature type.\nCreatures you control of the chosen type get +1/+1." });
+  const first = put(state, 0, banner, "hand");
+  must(state, 0, { type: "move", cards: [first.id], to: "battlefield" });
+  must(state, 0, { type: "answerTrigger", id: state.waiting![0].id, creatureType: "Elf" });
+  must(state, 0, { type: "move", cards: [put(state, 0, banner, "hand").id], to: "battlefield" });
+  const burst = put(state, 0, card({ name: "Burst Lightning", type: "Instant", cost: "{R}", text: "Kicker {4}\nBurst Lightning deals 2 damage to any target. If this spell was kicked, it deals 4 damage instead." }), "hand");
+  must(state, 0, { type: "mana", color: "R", delta: 5 });
+  must(state, 0, { type: "cast", card: burst.id, kicked: true, targets: [{ kind: "seat", seat: 1 }] });
+  const id = await importGame(JSON.stringify({ ...file, session: JSON.stringify(state) }), t.store);
+  const restored = JSON.parse((await t.store.load(id))!.session!) as GameState;
+  assert.equal(restored.cards[first.id].chosenType, "elf");
+  assert.equal(restored.waiting?.[0].how, "creatureType");
+  assert.equal(restored.stack[0].kicked, true);
 });
 
 test("importing an older save keeps the newer one", async () => {

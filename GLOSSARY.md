@@ -75,7 +75,7 @@ The owner's five-player variant in which each player's two non-neighbor opponent
 _Avoid_: Kill credit, which is not required for an opponent's elimination to count.
 
 **Manual resolution**:
-Players determine and apply game effects through tabletop controls rather than relying on an automatic rules engine.
+Players use the tabletop controls to carry out effects that the table cannot settle or that they choose to handle themselves.
 
 **Saved game**:
 A retained game state that the group can return to and resume later.

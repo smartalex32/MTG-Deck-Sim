@@ -9,7 +9,7 @@ function participant(state: GameState, seat: Seat | null): Seat | null {
   return seat !== null && state.players[seat] && !state.players[seat].eliminated ? seat : null;
 }
 
-export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }: { canUndo?: boolean } = {}): GameView {
+export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, thisTurn = false }: { canUndo?: boolean; thisTurn?: boolean } = {}): GameView {
   const me = participant(state, seat);
   const partners = me === null ? [] : teammatesOf(state, me).filter((other) => !state.players[other].eliminated);
   const searched = me !== null && state.searching === me ? state.searchOf ?? me : null;
@@ -27,7 +27,7 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
   };
 
   const players = state.players.map((player): PlayerView => {
-    const { library, hand, ...open } = player;
+    const { library, hand } = player;
     const seesHand = player.seat === me || partners.includes(player.seat);
     const visibleHand = seesHand ? hand : hand.filter((id) => shownTo(state.cards[id], me));
     for (const id of visibleHand) list(state.cards[id], true);
@@ -42,14 +42,18 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
     let ownLibrary: CardId[] | null = null;
     if (player.seat === searched) {
       // Alphabetical, also in `cards` and `defs`: looking through a library must not teach its order.
-      ownLibrary = [...library].sort((a, b) => sortKey(state, a).localeCompare(sortKey(state, b)));
+      ownLibrary = library.map((id) => ({ id, key: sortKey(state, id) })).sort((a, b) => a.key.localeCompare(b.key)).map(({ id }) => id);
       for (const id of ownLibrary) list(state.cards[id], true);
     } else {
-      const seen = library.filter((id) => shownTo(state.cards[id], me));
+      const seen: CardId[] = [];
+      for (const id of library) {
+        const card = state.cards[id];
+        if (card.revealedTo.length && shownTo(card, me)) seen.push(id);
+      }
       if (player.seat === me && seen.length > 0) ownLibrary = [...seen];
       for (const id of seen.sort()) list(state.cards[id], true);
     }
-    return { ...open, libraryCount: library.length, handCount: hand.length, hand: visibleHand, library: ownLibrary };
+    return { ...player, libraryCount: library.length, handCount: hand.length, hand: visibleHand, library: ownLibrary };
   });
   for (const item of state.stack) {
     const card = item.kind === "spell" && item.cardId ? state.cards[item.cardId] : undefined;
@@ -59,12 +63,20 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false }
   for (const item of state.waiting ?? []) defs[item.defId] = state.defs[item.defId];
   if (state.resolved) defs[state.resolved.defId] = state.defs[state.resolved.defId];
 
+  // Bots only consult this turn's actions. Older entries can include
+  // private information too, so filter the same way for either view.
+  let start = 0;
+  if (thisTurn) {
+    start = state.log.length;
+    while (start && state.log[start - 1].turn === state.turn) start--;
+  }
+  const log = (start ? state.log.slice(start) : state.log).map((entry) => filterEntry(entry, me));
   return {
     schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn, round: state.round, first: state.first,
     active: state.active, phase: state.phase, combatStep: state.combatStep, blocksDone: state.blocksDone, defs, stack: state.stack, outcome: state.outcome, decided: state.decided,
     searching: state.searching, searchOf: state.searchOf, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
     waiting: state.waiting, handled: state.handled, delayed: state.delayed, permits: state.permits, fromGrave: state.fromGrave,
-    viewer: seat, players, cards, log: state.log.map((entry) => filterEntry(entry, me)), canUndo,
+    viewer: seat, players, cards, log, canUndo,
     requests: seat === null ? [] : state.requests.filter((r) => r.from === seat || r.to === seat || state.players[r.to].delegate === seat || (seat === state.organizer && !state.players[r.to].connected)),
   };
 }

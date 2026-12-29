@@ -1,10 +1,11 @@
 // Mana: what a permanent can make, what a spell costs, and which sources to tap.
 import type { CardFace, ManaKind } from "../cards/types.ts";
 import { activeSeats } from "./presets.ts";
+import { kicker } from "./effects.ts";
 import { counterName } from "./counter-names.ts";
-import { cardAt, defOf, faceOf, permitFor } from "./table.ts";
+import { cardAt, defOf, faceOf, landRules, permitFor } from "./table.ts";
 import type { Table, TableCard, TablePlayer } from "./table.ts";
-import { addedLandTypes, countPhrase, faceInfo, infoOf, isSick, isType, matchesFilter, parseFilter, readNumber } from "./text.ts";
+import { addedLandTypes, countPhrase, measure, faceInfo, infoOf, isSick, isType, matchesFilter, parseFilter, readNumber } from "./text.ts";
 import type { CardId, ManaPool, Seat } from "./types.ts";
 
 export const MANA_KINDS: readonly ManaKind[] = ["W", "U", "B", "R", "G", "C"];
@@ -229,7 +230,10 @@ export interface Cost {
   readonly pips: readonly Pip[];
 }
 
+const costCache = new Map<string, Cost>();
 export function parseCost(text: string, x = 0): Cost {
+  const saved = x === 0 && costCache.get(text);
+  if (saved) return saved;
   let generic = 0;
   const pips: Pip[] = [];
   for (const [, symbol] of text.toUpperCase().matchAll(/\{([^}]+)\}/g)) {
@@ -242,7 +246,12 @@ export function parseCost(text: string, x = 0): Cost {
       if (mask) pips.push({ mask, ...(/^\d+$/.test(parts[0]) && { generic: Number(parts[0]) }), ...(parts.includes("P") && { life: 2 }) });
     }
   }
-  return { generic, pips };
+  const cost = { generic, pips };
+  if (x === 0) {
+    if (costCache.size > 2000) costCache.clear();
+    costCache.set(text, cost);
+  }
+  return cost;
 }
 
 export const costSize = (cost: Cost): number => cost.generic + cost.pips.length;
@@ -257,24 +266,72 @@ export function costText(table: Table, card: TableCard, face: number): string | 
 }
 
 /** Full cost to cast a card from where it is, commander tax included. */
-export function castCost(table: Table, card: TableCard, face = 0, x = 0): Cost | null {
+export function castCost(table: Table, card: TableCard, face = 0, x = 0, kicked = false): Cost | null {
   const text = costText(table, card, face);
   const permit = card.zone === "exile" ? table.permits?.find((each) => each.card === card.id) : undefined;
-  if (permit?.free) return { generic: 0, pips: [] };
-  if (text === null) return null;
-  const printed = plusGeneric(parseCost(text, x), commanderTax(card));
+  if (text === null && !permit?.free) return null;
+  const extra = kicked ? kicker(defOf(table, card)!.faces[face])?.cost : "";
+  if (extra === undefined) return null;
+  const printed = plusGeneric(parseCost((permit?.free ? "" : text) + extra, x), commanderTax(card));
   const cost = permit?.anyMana ? { generic: printed.generic, pips: printed.pips.map((pip) => ({ ...pip, mask: 63 })) } : printed;
   return { ...cost, generic: Math.max(0, cost.generic - discount(table, card, face, permit?.seat ?? card.controller)) };
 }
 
-/** Generic mana saved by cards like Jet Medallion. */
+/** Only generic mana can be saved. Keep the multiplier unevaluated until payment. */
+export function readDiscount(line: string) {
+  const chosen = line.match(/^creature spells( you cast)? of the chosen type cost \{(\d+)\} less to cast\.$/);
+  if (chosen) return { filter: parseFilter("creature of the chosen type")!, amount: Number(chosen[2]), global: !chosen[1] };
+  const self = line.match(/^~ costs \{(\d+)\} less to cast for each (.+)\.$/);
+  const affinity = line.match(/^affinity for ([a-z-]+)$/);
+  const power = line.match(/^~ costs \{x\} less to cast, where x is the (greatest power among|total power of) creatures you control\.$/);
+  if (power) return { power: power[1], amount: 1 };
+  const first = line.match(/^the first (?:(creature|artifact|instant|sorcery|enchantment|noncreature) )?spell you cast each turn costs \{(\d+)\} less to cast\.$/);
+  const spells = line.match(/^((?:[a-z-]+ )*)spells you cast( with (?:power|mana value) \d+ or (?:less|greater))? cost \{(\d+)\} less to cast(?: for each (.+))?\.$/);
+  if (!self && !affinity && !first && !spells) return null;
+  const per = affinity ? affinity[1] + " you control" : self?.[2] ?? spells?.[4];
+  if (per && !/^(?:[a-z-]+ ){1,3}(?:you control|on the battlefield|in your graveyard)$|^(?:[+-]\d\/[+-]\d|[a-z]+) counter on ~$/.test(per)) return null;
+  const filter = first ? parseFilter(first[1] ?? "spell") : spells ? parseFilter(spells[1] + "spell" + (spells[2] ?? "")) : null;
+  if ((spells || first) && !filter) return null;
+  return { filter, first: first ? first[1] ?? "spell" : null, amount: Number(self?.[1] ?? spells?.[3] ?? first?.[2] ?? 1), per };
+}
+
+const discounts = new WeakMap<CardFace, NonNullable<ReturnType<typeof readDiscount>>[]>();
+export function reductions(face: CardFace) {
+  let saved = discounts.get(face);
+  if (!saved) discounts.set(face, (saved = faceInfo(face).lines.flatMap((line) => readDiscount(line) ?? [])));
+  return saved;
+}
+
+/** Record only public spell types, even when the spell leaves the stack or is countered. */
+export function castMarks(table: Table, card: TableCard): string[] {
+  const types = infoOf(table, card).types;
+  const marks = ["spell", types.has("creature") ? "creature" : "noncreature", ...["artifact", "instant", "sorcery", "enchantment"].filter((type) => types.has(type))];
+  return marks.map((type) => `cast:${card.controller}:${type}`);
+}
+
 function discount(table: Table, card: TableCard, face: number, seat: Seat): number {
   let less = 0;
-  for (const id of table.players[seat].battlefield) {
+  const spell = card.face === face ? card : { ...card, face };
+  const apply = (source: TableCard, own: boolean) => {
+    for (const rule of reductions(faceOf(table, source))) {
+      if (source.controller !== seat && !own && !rule.global) continue;
+      if (rule.power) {
+        if (!own) continue;
+        less += Math.max(0, measure(table, `the ${rule.power} creatures you control`, "", { seat }) ?? 0);
+        continue;
+      }
+      if (own !== !rule.filter || (rule.filter && !matchesFilter(table, seat, spell, rule.filter, source.id, true))) continue;
+      if (rule.first && table.handled?.includes(`cast:${seat}:${rule.first}`)) continue;
+      const counter = rule.per?.match(/^(.+) counter on ~$/);
+      const times = counter ? source.counters[counterName(counter[1])] ?? 0 : rule.per ? countPhrase(table, seat, rule.per, source.id) ?? 0 : 1;
+      less += rule.amount * times;
+    }
+  };
+  apply(spell, true);
+  for (const player of table.players) for (const id of player.battlefield) {
     const source = table.cards[id];
-    const m = source.faceDown || source.phasedOut ? null : infoOf(table, source).text.match(/(?:^|\n)((?:[a-z-]+ )*)spells you cast cost \{(\d+)\} less to cast\.?(?=\n|$)/);
-    const filter = m && parseFilter(m[1].trim() || "spell");
-    if (filter && matchesFilter(table, seat, { ...card, face }, filter, undefined, true)) less += Number(m![2]);
+    if (player.seat !== seat && !source.chosenType) continue;
+    if (!source.faceDown && !source.phasedOut) apply(source, false);
   }
   return less;
 }
@@ -442,7 +499,7 @@ export function isPlayable(table: Table, seat: Seat, cardId: CardId): boolean {
   const adventure = card.zone === "exile" && card.note === ADVENTURE_NOTE;
   if (card.zone !== "hand" && card.zone !== "command" && !flashback && !adventure && !permit) return false;
   const mainPhase = activeSeats(table).includes(seat) && (table.phase === "main1" || table.phase === "main2") && table.stack.length === 0;
-  if ((card.zone === "hand" || permit) && mainPhase && player.landsPlayed < 1 && def.faces.some((face) => faceInfo(face, def).types.has("land"))) return true;
+  if ((card.zone === "hand" || permit) && mainPhase && player.landsPlayed < landRules(table, seat).drops && def.faces.some((face) => faceInfo(face, def).types.has("land"))) return true;
   let sources: ManaSource[] | null = null;
   for (const face of adventure ? [0] : castableFaces(table, card)) {
     if (!mainPhase && !instantSpeed(table, card, face)) continue;

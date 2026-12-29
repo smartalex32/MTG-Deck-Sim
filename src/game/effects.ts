@@ -1,13 +1,13 @@
 // Turns common rules text into structured effects, then into ordinary table actions.
 // Quick chips and bots share it. Text it does not know ends up in `unknown`.
-import type { Color, ManaKind } from "../cards/types.ts";
+import type { CardFace, Color, ManaKind } from "../cards/types.ts";
 import { plural } from "../format.ts";
 import { groupOf, livingOpponents } from "./presets.ts";
 import { battlefield, cardAt, isProtected } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
 import { CHAPTER, faceInfo, hasKeyword, infoOf, interferes, matchesFilter, normalize, parseFilter, protectionsOf, readNumber, selfNames, settle } from "./text.ts";
 import type { CardFilter, Moment } from "./text.ts";
-import type { Action, CardDef, CardId, ResolvedItem, Seat, TargetRef } from "./types.ts";
+import type { Action, CardDef, CardId, ResolvedItem, Seat, TargetRef, Waiting } from "./types.ts";
 
 /** "that": the player the text spoke of before, see EffectContext.player. "controller": of the targeted card. */
 export type Who = "controller" | "you" | "target" | "targetOpponent" | "each" | "opponents" | "that";
@@ -20,10 +20,11 @@ export type Effect =
   | { readonly kind: "destroy" | "exile" | "bounce" | "tap" | "untap" | "steal"; readonly what: CardFilter; readonly all: boolean }
   | { readonly kind: "return"; readonly what: CardFilter; readonly to: "hand" | "battlefield"; readonly tapped: boolean }
   | { readonly kind: "counters"; readonly n: number; readonly name: string; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
-  | { readonly kind: "pump"; readonly power: number; readonly toughness: number; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
-  | { readonly kind: "token"; readonly n: number; readonly tapped: boolean; readonly token: TokenSpec }
+  | { readonly kind: "pump"; readonly keywords?: readonly string[]; readonly power: number; readonly toughness: number; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
+  | { readonly kind: "token"; readonly who?: "controller"; readonly n: number; readonly tapped: boolean; readonly token: TokenSpec }
   /** `rest`: where any card after the first goes, for Cultivate. */
-  | { readonly kind: "search"; readonly n: number; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library"; readonly tapped: boolean; readonly rest: "hand" | null }
+  | { readonly kind: "search"; readonly n: number; readonly phrase?: string; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library" | "graveyard"; readonly tapped: boolean; readonly rest: "hand" | null }
+  | { readonly kind: "select"; readonly n: number; readonly take: number; readonly rest: "bottom" | "graveyard" }
   | { readonly kind: "scry" | "surveil"; readonly n: number }
   /** "transform": leaves and comes back with its other side up, as the last chapter of some Sagas does. */
   | { readonly kind: "shuffle" | "proliferate" | "transform" }
@@ -81,18 +82,19 @@ const COUNTED = new RegExp(`^${SUBJECT}(draw|mill|discard)s? ${N} (?:additional 
 const DISCARD_HAND = new RegExp(`^${SUBJECT}discards? (?:your|their) hands?$`);
 const LIFE = new RegExp(`^${SUBJECT}(gain|lose)s? ${N} life$`);
 const DAMAGE = new RegExp(`^(?:~ |it )?deals ${N} damage to (.+)$`);
-const TOKEN = new RegExp(`^(?:you )?create ${N} (tapped )?(.+?) tokens?(?: (?:with|that) (.*))?$`);
+const TOKEN = new RegExp(`^(?:(its controller) creates|(?:you )?create) ${N} (tapped )?(.+?) tokens?(?: (?:with|that) (.*))?$`);
 const SEARCH = new RegExp(`^search your library for (?:up to )?${N} (.*?)cards?(?: with (mana value \\d+ or less))?(?:, |,? and |$)(.*)$`);
 const COUNTERS = new RegExp(`^put ${N} ([+-]\\d/[+-]\\d|[a-z ]+?) counters? on (.+)$`);
-const PUMP = /^(.+?) gets? ([+-](?:\d+|x))\/([+-](?:\d+|x))(?: and gains? [^.]+)? until end of turn$/;
 const REANIMATE = /^(?:return|put) (?:up to one )?target (.*?)cards? from (?:your|a) graveyard (?:in|on)?to (?:your (hand)|the battlefield)( tapped)?(?: under your control)?$/;
 const REDRAW = new RegExp(`^(${PEOPLE}) (?:discards? (?:all the cards in )?(?:their|your) hands?|puts? the cards in (?:their|your) hand on the (bottom) of (?:their|your) library in any order), then draws? that many cards(?: minus (one|two|three))?$`);
 const PUNISH = new RegExp(`^(${PEOPLE}) loses ${N} life unless (?:that player|they) sacrifices? a nonland permanent of their choice or discards? a card$`);
 const SACRIFICE = new RegExp(`^(${PEOPLE}) sacrifices? ${N} (.+?)(?: of their choice)?$`);
 const COLOR: Readonly<Record<string, Color>> = { white: "W", blue: "U", black: "B", red: "R", green: "G" };
 const GRANTED = "(?:flying|first strike|double strike|deathtouch|lifelink|haste|hexproof|indestructible|menace|reach|trample|vigilance)";
+const GRANTS = `(${GRANTED}(?:(?:, |,? and )${GRANTED})*)`;
+const PUMP = new RegExp(`^(.+?) (?:gains? ${GRANTS} and )?gets? ([+-](?:\\d+|x))/([+-](?:\\d+|x))(?: and gains? ${GRANTS})? until end of turn$`);
 const GRANT = new RegExp(`^(creatures you control|target creature(?: you control)?|~) gains? (${GRANTED}(?:(?:, |,? and )${GRANTED})*) until end of turn$`);
-const GRANT_SENTENCE = new RegExp(`(?:^|\\. |\\n)${GRANT.source.slice(1, -1)}`, "g");
+
 const BLANK = /^until end of turn, creatures (target player|target opponent|each opponent) controls? lose all abilities and have base power and toughness (\d+)\/(\d+)$/;
 /** Harmless riders that need no action at the table. */
 const RIDER = /^(?:it|they|that creature|those creatures) can't be regenerated$|^activate |^spend this mana only|^this (?:ability|spell) /;
@@ -153,7 +155,8 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
     return target && { ...base, on: target.all ? "all" : "target", what: target.what };
   }
   if ((m = clause.match(PUMP))) {
-    const base = { kind: "pump" as const, power: signed(m[2], x), toughness: signed(m[3], x) };
+    const grants = m[2] ?? m[5];
+    const base = { kind: "pump" as const, power: signed(m[3], x), toughness: signed(m[4], x), ...(grants && { keywords: grants.split(/, and |, | and /) }) };
     if (m[1] === "~" || m[1] === "it") return { ...base, on: "self", what: null };
     const target = readTarget(m[1]);
     if (target) return { ...base, on: target.all ? "all" : "target", what: target.what };
@@ -165,8 +168,8 @@ function readClause(clause: string, x: number, lastWho: Who): Effect | "rider" |
     return { kind: "grant", keywords: m[2].split(/, and |, | and /), on, what: on === "self" ? null : parseFilter(m[1]) };
   }
   if ((m = clause.match(TOKEN))) {
-    const token = readToken(m[3], m[4] ?? "", x);
-    return token && { kind: "token", n: readNumber(m[1], x), tapped: Boolean(m[2]), token };
+    const token = readToken(m[4], m[5] ?? "", x);
+    return token && { kind: "token", ...(m[1] && { who: "controller" as const }), n: readNumber(m[2], x), tapped: Boolean(m[3]), token };
   }
   if ((m = clause.match(/^(scry|surveil) (\d+|x)$/))) return { kind: m[1] as "scry", n: readNumber(m[2], x) };
   if (/^shuffle(?: your library)?$/.test(clause)) return { kind: "shuffle" };
@@ -200,13 +203,17 @@ function readWhole(sentence: string, x: number, repeat: number, effects: readonl
 
 function readSearch(sentence: string, x: number): Effect | null {
   const m = sentence.replace(/ with mana cost \{0\} or \{(\d)\}/, " with mana value $1 or less").match(SEARCH);
-  const what = m && parseFilter(`${m[2] || "card"}${m[3] ? ` with ${m[3]}` : ""}`);
-  if (!m || !what) return null;
+  if (!m) return null;
+  const phrase = m[2] + "card" + (m[3] ? " with " + m[3] : "");
+  const what = parseFilter(phrase);
+  if (!what) return null;
   const rest = m[4];
+  if (/^put (?:it|them|that card|those cards) into your graveyard, then shuffle$/.test(rest)) return { kind: "search", n: readNumber(m[1], x), what, phrase, to: "graveyard", tapped: false, rest: null };
   const place = rest.match(/put (?:it|them|that card|those cards|one)(?: onto the (battlefield)( tapped)?| into your (hand))/);
   if (!place && !/on top/.test(rest)) return null;
   return {
     kind: "search", n: readNumber(m[1], x), what, to: !place ? "library" : place[1] ? "battlefield" : "hand",
+    ...(/^put (?:it|them|that card|those cards) onto the battlefield(?: tapped)?, then shuffle$/.test(rest) && { phrase }),
     tapped: Boolean(place?.[2]), rest: /the other into your hand/.test(rest) ? "hand" : null,
   };
 }
@@ -240,17 +247,20 @@ function readToken(description: string, abilities: string, x: number): TokenSpec
 const CONDITION = /^(?:if|when|whenever|for each|at the beginning|otherwise|unless|until)\b|\bif\b/;
 const SOMEBODY = /^(?:its|their|that|the|those|an?) (?:[a-z']+ )*?(?:controllers?|owners?|players?|opponents?)\b/;
 
+const SELECT = new RegExp(`^look at the top ${N} cards of your library\\. put ${N} of (?:them|those cards) into your hand and the rest (on the bottom of your library in any order|into your graveyard)\\.$`);
+
 function readMode(text: string, x: number): Mode {
   const effects: Effect[] = [];
   const conditional: Effect[] = [];
   const unknown: string[] = [];
+  const select = text.match(SELECT);
+  if (select) return { effects: [{ kind: "select", n: readNumber(select[1], x), take: readNumber(select[2], x), rest: select[3].startsWith("on") ? "bottom" : "graveyard" }], conditional, unknown };
   let repeat = 1;
   // An ability a token gets inside a quoted ability belongs to that token.
   for (const raw of text.replace(/ ?"[^"]*"/g, "").replace(/ tokens? with '([^'.]+)\.?'/g, " token with $1").split(/\.\s*|\n/)) {
     const trimmed = raw.trim();
     const sentence = trimmed.replace(/^(?:then |you may |(?:if|when) you do, )+/, "")
-      // Abilities gained for the turn are left to the players; the size counts.
-      .replace(/( gets? [+-](?:\d+|x)\/[+-](?:\d+|x)) and gains? (?!control)[^.]+ until end of turn$/, "$1 until end of turn");
+      .replace(/^until end of turn, (.+? gets? [+-](?:\d+|x)\/[+-](?:\d+|x))$/, "$1 until end of turn");
     if (!sentence) continue;
     // "If you do" is only safe when the part before it was understood.
     let sure = !(/^(?:if|when) you do, /.test(trimmed) && unknown.length > 0);
@@ -262,7 +272,8 @@ function readMode(text: string, x: number): Mode {
     if (whole) { (sure ? effects : conditional).push(...whole); continue; }
     const search = readSearch(sentence, x);
     if (search) { (sure ? effects : conditional).push(search); continue; }
-    for (const part of sentence.split(CLAUSE_BREAK)) {
+    if (sentence.includes(", where x is ")) { unknown.push(sentence); continue; }
+    for (const part of PUMP.test(sentence) || GRANT.test(sentence) ? [sentence] : sentence.split(CLAUSE_BREAK)) {
       const clause = part.trim().replace(/^(?:then |you may )+/, "");
       const effect = readClause(clause, x, who ?? "you");
       if (effect === "rider") continue;
@@ -301,9 +312,13 @@ export function parseEffects(text: string, x = 0): ParsedText {
   return parsed;
 }
 
+/** Only plain cycling has a fixed draw. Typecycling searches instead. */
+export const cyclingCost = (line: string): string | null => line.match(/^cycling ((?:\{(?:\d+|[wubrgc])\})+)$/i)?.[1] ?? null;
+
 /** The effect part of an ability: after the cost, or after the trigger condition. */
 export function abilityEffect(text: string, def?: CardDef): string {
-  const plain = normalize(text, def?.faces.flatMap((face) => selfNames(face.name)));
+  const plain = normalize(text, def?.faces.flatMap((face) => selfNames(face.name))).replace(/^[a-z][a-z' ]+ — (?=when|at the)/, "");
+  if (cyclingCost(plain)) return "draw a card.";
   if (CHAPTER.test(plain)) return plain.replace(CHAPTER, "");
   if (/^(?:when|whenever|at the beginning of) /.test(plain)) return plain.slice(plain.search(/, (?!non[a-z]+ )/) + 2);
   const colon = plain.indexOf(": ");
@@ -316,9 +331,49 @@ export const EXTRA_COST = /^as an additional cost to cast ~, (?:pay (x|\d+) life
 /** Another way to pay, used by casting without paying mana. */
 const OTHER_COST = /^(?:if [^,]+, )?you may (?:pay \d+ life rather than pay|cast ~ without paying) (?:~'s|its) mana cost\.$/;
 
+interface Kicker {
+  readonly cost: string;
+  readonly moment: "resolve" | "enters" | "cast";
+  readonly base: string;
+  readonly paid: string;
+}
+const kickers = new WeakMap<CardFace, Kicker | null>();
+
+/** One fixed additional mana payment, with both alternatives understood in full. */
+export function kicker(face: CardFace): Kicker | null {
+  if (!kickers.has(face)) kickers.set(face, readKicker(face));
+  return kickers.get(face)!;
+}
+
+function readKicker(face: CardFace): Kicker | null {
+  const info = faceInfo(face);
+  const cost = info.lines.find((line) => line.startsWith("kicker "))?.match(/^kicker ((?:\{(?:\d+|[wubrgc])\})+)$/)?.[1].toUpperCase();
+  if (!cost || face.manaCost.includes("{X}") || info.lines.filter((line) => line.includes("kicked")).length !== 1) return null;
+  const complete = (text: string) => parseEffects(text).modes.every((mode) => mode.effects.length && !mode.unknown.length && !mode.conditional.length);
+  if (info.types.has("instant") || info.types.has("sorcery")) {
+    const text = info.lines.filter((line) => !line.startsWith("kicker ")).join("\n");
+    const m = text.match(/^([^.]+\.) if ~ was kicked, (.+)\.$/);
+    if (!m || !complete(m[1])) return null;
+    const instead = m[2].match(/^(?:instead (.+)|(.+) instead)$/);
+    let paid = instead ? (instead[1] ?? instead[2]) + "." : m[1] + " " + m[2] + ".";
+    const damage = paid.match(/^it deals (\d+) damage(?: to that creature)?\.$/);
+    if (damage && /^~ deals \d+ damage to /.test(m[1])) paid = m[1].replace(/\d+ damage/, damage[1] + " damage");
+    return complete(paid) ? { cost, moment: "resolve", base: m[1], paid } : null;
+  }
+  const trigger = info.triggers.find((t) => t.effect.includes("kicked"));
+  const paid = trigger?.effect.match(/^if (?:~|it|he|she|they) was kicked, (.+)$/)?.[1];
+  if (!paid || !trigger || !complete(paid)) return null;
+  if (trigger.event === "you cast ~") return { cost, moment: "cast", base: "", paid };
+  if (trigger.event === "~ enters" && info.triggers.filter((t) => t.moment === "enters").length === 1) return { cost, moment: "enters", base: "", paid };
+  return null;
+}
+
 /** What happens at this moment because of this face: its spell text, or its own trigger. */
-export function effectText(def: CardDef, face: number, moment: "resolve" | Moment): string {
-  const info = faceInfo(def.faces[face] ?? def.faces[0], def);
+export function effectText(def: CardDef, face: number, moment: "resolve" | Moment, kicked = false): string {
+  const printed = def.faces[face] ?? def.faces[0];
+  const info = faceInfo(printed, def);
+  const extra = kicker(printed);
+  if (extra?.moment === moment) return kicked ? extra.paid : extra.base;
   if (moment !== "resolve") return info.triggers.filter((t) => t.moment === moment && (/^~/.test(t.event) || /^(?:your|each|the) /.test(t.event) || moment === "combat")).map((t) => t.effect).join("\n");
   if (!info.types.has("instant") && !info.types.has("sorcery")) return "";
   return info.lines.filter((line) => !/^(?:flashback|cycling|kicker|overload|escape|convoke|delve|storm|cascade|rebound|affinity|split second|this spell costs|~ costs)\b/.test(line) && !OTHER_COST.test(line) && !EXTRA_COST.test(line)).join("\n");
@@ -341,6 +396,7 @@ export interface EffectContext {
   /** The card the event was about. */
   readonly subject?: CardId;
   readonly x?: number;
+  readonly kicked?: boolean;
   /** The permanent or spell the text is on. */
   readonly cardId?: CardId | null;
   readonly face?: number;
@@ -375,7 +431,11 @@ function seatsFor(who: Who, ctx: EffectContext): Seat[] {
   if (who === "opponents") return ctx.table ? livingOpponents(ctx.table, ctx.seat) : [ANY_SEAT];
   if (who === "that" && ctx.player !== undefined) return [ctx.player];
   if (who === "controller") {
-    const target = ctx.targets?.find((t) => t.kind === "card");
+    const target = ctx.targets?.find((t) => t.kind !== "seat");
+    if (target?.kind === "stack") {
+      const item = ctx.table?.stack.find((item) => item.id === target.id && item.kind === "spell");
+      return item ? [item.controller] : [];
+    }
     const card = ctx.table && cardAt(ctx.table, target?.id);
     return card ? [card.controller] : [];
   }
@@ -455,13 +515,15 @@ export function effectActions(effect: Effect, ctx: EffectContext, source?: CardD
     case "return": return [{ type: "move", cards: cardsFor(effect.what, false, ctx), to: effect.to, ...(effect.tapped && { tapped: true }) }];
     case "counters": case "pump": {
       const cards = effect.on === "self" ? [ctx.cardId ?? ANY_CARD] : cardsFor(effect.what, effect.on === "all", ctx);
-      return cards.map((card) => (effect.kind === "counters"
+      const actions = cards.map((card): Action => (effect.kind === "counters"
         ? { type: "counters", card, name: effect.name, delta: effect.n }
         : { type: "pump", card, power: effect.power, toughness: effect.toughness }));
+      if (effect.kind === "pump" && effect.keywords && cards.length) actions.push({ type: "grant", cards, keywords: [...effect.keywords] });
+      return actions;
     }
-    case "token": return effect.n > 0 ? [{ type: "createToken", def: tokenDef(effect.token, source), count: effect.n, ...(effect.tapped && { tapped: true }) }] : [];
+    case "token": return effect.n > 0 ? seatsFor(effect.who ?? "you", ctx).map((seat) => ({ type: "createToken", ...(seat !== ctx.seat && { seat }), def: tokenDef(effect.token, source), count: effect.n, ...(effect.tapped && { tapped: true }) })) : [];
     case "search": return [{ type: "search", open: true }];
-    case "scry": case "surveil": return [{ type: "lookTop", count: effect.n }];
+    case "select": case "scry": case "surveil": return [{ type: "lookTop", count: effect.n }];
     case "shuffle": return [{ type: "shuffle" }];
     case "mana": return effect.mana.map((color) => ({ type: "mana", color, delta: 1 }));
     case "counterSpell": return [{ type: "counterItem", item: ctx.targets?.find((t) => t.kind === "stack")?.id ?? ANY_CARD }];
@@ -507,9 +569,10 @@ export function effectLabel(effect: Effect): string {
     case "steal": return "Take control";
     case "return": return `Return from graveyard to ${effect.to}`;
     case "counters": return `Add ${plural(effect.n, `${effect.name} counter`)}`;
-    case "pump": return `${effect.power < 0 ? "" : "+"}${effect.power}/${effect.toughness < 0 ? "" : "+"}${effect.toughness} until end of turn`;
-    case "token": return `Create ${plural(effect.n, `${effect.token.name} token`)}`;
+    case "pump": return `${effect.power < 0 ? "" : "+"}${effect.power}/${effect.toughness < 0 ? "" : "+"}${effect.toughness}${effect.keywords ? " and " + effect.keywords.join(" and ") : ""} until end of turn`;
+    case "token": return `${effect.who ? "Its controller creates" : "Create"} ${plural(effect.n, `${effect.token.name} token`)}`;
     case "search": return "Search library";
+    case "select": return `Look at ${effect.n}, take ${effect.take}, rest to ${effect.rest}`;
     case "scry": case "surveil": return `${capital(effect.kind)} ${effect.n}`;
     case "shuffle": return "Shuffle";
     case "proliferate": return "Proliferate";
@@ -541,7 +604,7 @@ const TRIGGERED = /^(?:when|whenever|at the beginning of)\b/i;
 
 /** What the card says to do now, numbers filled in where the table knows them. */
 function textNow(def: CardDef, moment: "resolve" | Moment, ctx: EffectContext): string {
-  const text = ctx.text ? abilityEffect(ctx.text, def) : effectText(def, ctx.face ?? 0, moment);
+  const text = ctx.text ? abilityEffect(ctx.text, def) : effectText(def, ctx.face ?? 0, moment, ctx.kicked);
   return ctx.table ? settle(ctx.table, text, { ...ctx, triggered: ctx.text ? TRIGGERED.test(ctx.text) : moment !== "resolve" }) ?? "" : text;
 }
 
@@ -576,7 +639,12 @@ export function suggestedActions(def: CardDef, moment: "resolve" | Moment, ctx: 
 /** Something else to do or decide around the spell. */
 const EXTRA = /^(?:kicker|multikicker|overload|buyback|storm|cascade|rebound|replicate|entwine|escalate|spree|bargain|splice|casualty|conspire|demonstrate|gravestorm)\b/;
 /** Text that leaves something to a player, or that the reader leaves out. */
-const LEFT_OPEN = /\byou may\b|\bup to (?!one\b)|"|^this ability |\bthis ability triggers| gains? (?!control)[^.]+ until end of turn/m;
+const LEFT_OPEN = /\byou may\b|\bup to (?!one\b)|"|^this ability |\bthis ability triggers/m;
+
+/** Same check for the table, the buttons it offers, and a bot answering one. */
+export function answerActions(table: Table, item: Waiting, targets: readonly TargetRef[], modes?: readonly number[]): Action[] | null {
+  return certainActions(table, { ...item, kind: "ability", targets, x: 0, done: 0 }, { subject: item.subject, modes, agreed: true });
+}
 
 interface Chosen {
   readonly subject?: CardId;
@@ -594,14 +662,14 @@ export function certainActions(table: Table, item: ResolvedItem, { subject, mode
   const def = table.defs[item.defId];
   const source = cardAt(table, item.cardId);
   const spell = !item.text && !(source?.zone === "battlefield");
-  const context: EffectContext = { seat: item.seat, table, targets: item.targets, cardId: item.cardId, x: item.x, face: item.face, player: item.player, amount: item.amount, subject };
+  const context: EffectContext = { seat: item.seat, table, targets: item.targets, cardId: item.cardId, x: item.x, kicked: item.kicked, face: item.face, player: item.player, amount: item.amount, subject };
   const moment = spell ? "resolve" : "enters";
   const text = textNow(def, moment, { ...context, text: item.text || undefined });
-  const counted = text !== (item.text ? abilityEffect(item.text, def) : effectText(def, item.face, moment));
+  const counted = text !== (item.text ? abilityEffect(item.text, def) : effectText(def, item.face, moment, item.kicked));
   if (!text) return counted ? [] : null;
-  const plain = text.replace(GRANT_SENTENCE, "");
+  const plain = text;
   if (LEFT_OPEN.test(agreed || harmless(text, item) ? plain.replace(/\byou may\b/g, "") : plain)) return null;
-  if (spell && faceInfo(def.faces[item.face], def).lines.some((line) => EXTRA.test(line))) return null;
+  if (spell && faceInfo(def.faces[item.face], def).lines.some((line) => EXTRA.test(line) && !(line.startsWith("kicker ") && kicker(def.faces[item.face])))) return null;
   const parsed = parseEffects(text, item.x);
   const modes = picked ? parsed.modes.filter((_, i) => picked.includes(i)) : parsed.modes;
   if (modes.length === 0 || (modes.length > 1 && !picked)) return null;
@@ -654,12 +722,12 @@ function certain(effect: Effect, ctx: EffectContext, text: string, source: Table
     const grave = effect.kind === "return";
     if (chosen.zone !== (grave ? "graveyard" : "battlefield") || chosen.phasedOut || !matchesFilter(table, seat, chosen, effect.what, ctx.cardId ?? undefined, grave)) return false;
     if (grave && chosen.owner !== seat && text.includes("your graveyard")) return false;
-    if (!grave && !groupOf(table, seat).includes(chosen.controller) && (hasKeyword(table, chosen, "hexproof") || hasKeyword(table, chosen, "shroud"))) return false;
+    if (!grave && (hasKeyword(table, chosen, "shroud") || protectionsOf(table, chosen).length || (!groupOf(table, seat).includes(chosen.controller) && hasKeyword(table, chosen, "hexproof")))) return false;
   }
   const hit = ({ what, all }: { what: CardFilter | null; all: boolean }) => cardsFor(what, all, ctx).filter((id) => id !== ANY_CARD);
   switch (effect.kind) {
     case "discard": return effect.who !== "you";
-    case "search": case "scry": case "surveil": case "proliferate": return false;
+    case "search": case "select": case "scry": case "surveil": case "proliferate": return false;
     case "destroy": return hit(effect).every((id) => !table.cards[id].counters.Shield && (effect.all || !hasKeyword(table, table.cards[id], "indestructible")));
     case "damage":
       return !(source && (effect.what && !(effect.who && target?.kind === "seat") ? ["deathtouch", "lifelink", "infect", "wither"] : ["infect"]).some((keyword) => hasKeyword(table, source, keyword)))

@@ -247,7 +247,7 @@ test("anything a player has to judge stays with the player", () => {
     "Some Spell deals 3 damage to any target.", // no target was chosen
   ]) manual(spell(text));
   const bear = (state: GameState) => [at(put(state, 1, C.bear).id)];
-  manual(spell("Target creature gets +2/+2 and gains trample until end of turn."), bear);
+  manual(spell("Target creature gets +2/+2 and gains your choice of flying or trample until end of turn."), bear);
   manual(spell("Tap target creature. It gets +1/+1 until end of turn."), bear);
   manual(spell("Destroy target artifact and target creature."), (state) => [...bear(state), at(put(state, 1, C.solRing).id)]);
   manual(C.doomBlade, (state) => [at(put(state, 1, C.rats).id)]); // black: not a legal target

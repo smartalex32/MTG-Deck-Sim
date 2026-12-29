@@ -40,7 +40,7 @@ const CHAPTER_GAINS = /^(I|II|III|IV) — This Saga gains "(.+)"$/;
 /** The face with what happened to this permanent: abilities lost or gained, no longer a creature. */
 function changedFace(card: TableCard, face: CardFace): CardFace {
   if (card.zone !== "battlefield") return face;
-  const lore = face.oracleText.includes("This Saga gains") ? card.counters.Lore ?? 0 : 0;
+  const lore = card.counters.Lore && face.oracleText.includes("This Saga gains") ? card.counters.Lore : 0;
   if (!card.blank && !card.uncreature && !lore) return face;
   const key = `${card.blank ?? ""}|${card.uncreature ?? ""}|${lore}`;
   const known = changedFaces.get(face)?.get(key);
@@ -54,16 +54,43 @@ function changedFace(card: TableCard, face: CardFace): CardFace {
   return made;
 }
 
+const landPermissions = new WeakMap<CardFace, { extra: number; graveyard: boolean }>();
+
+/** Ongoing permissions, including multiple extra land drops. */
+export function landRules(table: Table, seat: Seat): { drops: number; graveyard: boolean } {
+  let drops = 1;
+  let graveyard = false;
+  for (const id of table.players[seat].battlefield) {
+    const card = table.cards[id];
+    if (card.faceDown || card.phasedOut) continue;
+    const face = faceOf(table, card);
+    let permission = landPermissions.get(face);
+    if (!permission) {
+      const text = face.oracleText;
+      permission = {
+        extra: /^You may play an additional land on each of your turns\.$/m.test(text) ? 1 : /^You may play two additional lands on each of your turns\.$/m.test(text) ? 2 : 0,
+        graveyard: /^You may play lands from your graveyard\.$/m.test(text),
+      };
+      landPermissions.set(face, permission);
+    }
+    drops += permission.extra;
+    graveyard ||= permission.graveyard;
+  }
+  return { drops, graveyard };
+}
+
+const graveLand = (table: Table, id: CardId) => /\bLand\b/.test(faceOf(table, table.cards[id]).typeLine) && defOf(table, table.cards[id])?.faces.length === 1;
+
 /** The permission this seat has to play a card from exile or its graveyard, if any. */
-export function permitFor(table: Pick<Table, "permits" | "fromGrave">, seat: Seat, card: Pick<TableCard, "id" | "zone" | "owner">): Permit | undefined {
+export function permitFor(table: Table, seat: Seat, card: Pick<TableCard, "id" | "zone" | "owner">): Permit | undefined {
   if (card.zone === "exile") return table.permits?.find((permit) => permit.card === card.id && permit.seat === seat);
-  return card.zone === "graveyard" && card.owner === seat && table.fromGrave?.includes(seat) ? { seat, card: card.id } : undefined;
+  return card.zone === "graveyard" && card.owner === seat && (table.fromGrave?.includes(seat) || (graveLand(table, card.id) && landRules(table, seat).graveyard)) ? { seat, card: card.id } : undefined;
 }
 
 /** Everything this seat may play from exile and its graveyard. */
-export const permitted = (table: Pick<Table, "permits" | "fromGrave" | "players" | "cards">, seat: Seat): CardId[] => [
+export const permitted = (table: Table, seat: Seat): CardId[] => [
   ...(table.permits ?? []).filter((permit) => permit.seat === seat && table.cards[permit.card]?.zone === "exile").map((permit) => permit.card),
-  ...(table.fromGrave?.includes(seat) ? table.players[seat].graveyard : []),
+  ...(table.fromGrave?.includes(seat) ? table.players[seat].graveyard : table.players[seat].graveyard.length && landRules(table, seat).graveyard ? table.players[seat].graveyard.filter((id) => graveLand(table, id)) : []),
 ];
 
 /** Protection from everything, as The One Ring gives; kept as a counter so that people see it and can change it. */

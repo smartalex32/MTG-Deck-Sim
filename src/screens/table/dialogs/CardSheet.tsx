@@ -86,6 +86,7 @@ export function CardSheet({ id, onClose }: { id: CardId; onClose: () => void }) 
               {face.oracleText.split("\n").map((line, i) => <p key={i}><RulesText text={line} /></p>)}
             </div>
           )}
+          {onTable && card.chosenType && <p className="tb-noteline">Chosen type · {card.chosenType}</p>}
           {card.note && <p className="tb-noteline"><StickyNote />{card.note}</p>}
           {onTable && card.controller !== card.owner && <p className="muted small">Owned by {view.players[card.owner].name}</p>}
           {me !== null && (

@@ -28,6 +28,7 @@ export function choicesFor(table: Hands, item: Pick<Waiting, "seat" | "kind" | "
   const filter = parseFilter(what || "card");
   const fits = (id: CardId) => filter !== null && matchesFilter(table, seat, table.cards[id], filter, undefined, true);
   switch (how) {
+    case "returnLand": return sacrificeable(table, seat, "land");
     case "discardFor": case "imprint": return hand.filter(fits);
     case "begin": return hand.filter((id) => id !== cardId);
     case "sacrificeFor": case "offer": case "match": return sacrificeable(table, seat, what).filter((id) => how !== "sacrificeFor" || id !== cardId);
@@ -48,6 +49,8 @@ type Asked = Pick<Waiting, "how" | "what" | "count">;
 /** What a permanent asks for as it enters, and whether it waits tapped for the answer. */
 export function onArrival(table: Table, card: TableCard): (Asked & { readonly tapped: boolean }) | null {
   const { text } = infoOf(table, card);
+  if (/^when ~ enters, return a land you control to its owner's hand\.$/m.test(text)) return { how: "returnLand", tapped: false };
+  if (/^as ~ enters, choose a creature type\.$/m.test(text)) return { how: "creatureType", tapped: false };
   let m = text.match(/(?:^|\n)as ~ enters, you may pay (\d+) life\. if you don't, it enters tapped/);
   if (m) return { how: "payLife", count: Number(m[1]), tapped: true };
   if ((m = text.match(/(?:^|\n)if ~ would enter, (?:you may )?(discard|sacrifice) (an? [a-z ]+?) instead\. if you do, put ~ onto the battlefield/))) return { how: m[1] === "discard" ? "discardFor" : "sacrificeFor", what: m[2], count: 1, tapped: true };
@@ -64,7 +67,7 @@ export const beginsWith = (table: Table, card: TableCard): string | null =>
 export type Special =
   | { readonly how: "retarget" | "eachSeeks" | "fromGrave" | "free" | "castFound" }
   | { readonly how: "revive"; readonly what: string }
-  | { readonly how: "regrow"; readonly what: string; readonly mill: number };
+  | { readonly how: "regrow"; readonly what: string; readonly mill: number; readonly to: "hand" | "battlefield" | "tapped"; readonly all: boolean };
 
 export const FROM_GRAVE = /until end of turn, you may play lands and cast spells from your graveyard\.\nif a card would be put into your graveyard from anywhere this turn, exile that card instead/;
 
@@ -77,12 +80,18 @@ export function specialText(text: string): Special | null {
   if (/^choose an exiled card an opponent owns with a void counter on it\. you may play it this turn without paying its mana cost/.test(text)) return { how: "free" };
   if (/search your library for a card, exile it face down, then shuffle\. if ~ was bargained, you may cast the exiled card without paying its mana cost/.test(text)) return { how: "castFound" };
   if ((m = text.match(/^return from your graveyard to the battlefield any number of target ([a-z ]*cards) that each have a different mana value x or less/))) return { how: "revive", what: m[1] };
-  if ((m = text.match(/^mill (\w+) cards?, then return (an? [a-z ]+ card) from your graveyard to your hand\./))) return { how: "regrow", what: m[2], mill: readNumber(m[1]) };
+  if ((m = text.match(/^mill (\w+) cards?[.,] then (?:you may )?return (an?|all) ([a-z -]+ cards?(?: with mana value \d+ or less)?) from your graveyard to (your hand|the battlefield(?: tapped)?)\.(?: this ability costs \{\d+\} less to activate for each legendary creature you control\.)?$/))) {
+    const mill = readNumber(m[1]);
+    const what = m[3];
+    if (mill > 0 && parseFilter(what) && !/\b(?:target|another|or a|or an)\b/.test(what) && !(m[2] === "all" && text.includes("you may"))) {
+      return { how: "regrow", what, mill, to: m[4] === "your hand" ? "hand" : m[4].endsWith("tapped") ? "tapped" : "battlefield", all: m[2] === "all" };
+    }
+  }
   return null;
 }
 
 export const specialOf = (table: Table, item: Pick<ResolvedItem, "defId" | "face" | "text">): Special | null =>
-  specialText(item.text ? abilityEffect(item.text, table.defs[item.defId]) : effectText(table.defs[item.defId], item.face, "resolve"));
+  specialText(item.text ? abilityEffect(item.text, table.defs[item.defId]) : effectText(table.defs[item.defId], item.face, "resolve") || effectText(table.defs[item.defId], item.face, "enters"));
 
 /* ---------- others ---------- */
 

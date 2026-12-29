@@ -4,18 +4,18 @@
 import type { GameDeckCopy } from "../deck/types.ts";
 import { attackTargets, cannotAttack, cannotBlock, defenderOf, defendingSeats, minBlockers, previewCombat } from "./combat.ts";
 import { counterName } from "./counter-names.ts";
-import { ADVENTURE_NOTE, addUnits, castableFaces, castCost, commanderTax, emptyPool, MANA_KINDS, manaFor, manaSources, parseCost, payment } from "./mana.ts";
+import { ADVENTURE_NOTE, addUnits, castableFaces, castCost, castMarks, commanderTax, emptyPool, MANA_KINDS, manaFor, manaSources, parseCost, payment } from "./mana.ts";
 import type { Cost } from "./mana.ts";
 import { activeSeats, defaultRules, groupOf, livingOpponents, opponentsOf, PRESETS, teammatesOf, teamOf } from "./presets.ts";
 import {
-  addLog, changeController, clearCombat, cloneState, moveCard, nameOf, newCard, notice, raise, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
+  addLog, changeController, clearCombat, cloneState, entered, moveCard, nameOf, newCard, notice, raise, randomId, randomInt, removeCard, seedRng, shuffleLibrary, toCardDef,
 } from "./state.ts";
 import { BARGAIN, beginsWith, castsFree, choicesFor, costOf, FROM_GRAVE, offerIn, onArrival, sacrificeable, searchedBy, sharedTypes, specialOf } from "./choices.ts";
 import { activeHolds, battlefield, faceOf, handSize, isProtected, permitFor, PROTECTION, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
 import type { Reminder } from "./text.ts";
-import { certainActions, effectsNow, EXTRA_COST } from "./effects.ts";
-import { countPhrase, entersTapped, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, parseFilter, readNumber, restrictions, selfNames, skipsDraw, stepKey, triggers } from "./text.ts";
+import { answerActions, certainActions, cyclingCost, effectsNow, EXTRA_COST, kicker, parseEffects } from "./effects.ts";
+import { countPhrase, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, parseFilter, readNumber, restrictions, selfNames, skipsDraw, stepKey, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
 } from "./types.ts";
@@ -294,7 +294,7 @@ function keepSecrets(state: GameState, action: Action): void {
 function splitByOwner(state: GameState, seat: Seat, action: Action): [Seat, Action][] {
   switch (action.type) {
     case "life": case "poison": case "playerCounter": case "commanderDamage": case "redraw": case "setAside": case "exileGraveyard": case "demand": case "blank": return [[action.seat, action]];
-    case "mill": case "draw": return [[action.seat ?? seat, action]];
+    case "createToken": case "mill": case "draw": return [[action.seat ?? seat, action]];
     case "tap": case "move": case "grant": {
       if (action.cards.length === 0) refuse("Choose a card first");
       const groups = new Map<Seat, CardId[]>();
@@ -327,6 +327,7 @@ function summarize(state: GameState, seat: Seat, to: Seat, action: Action): stri
     case "poison": return `${change(action.delta)} poison for ${nameOf(state, to)}`;
     case "playerCounter": return `${change(action.delta)} ${action.name} for ${nameOf(state, to)}`;
     case "commanderDamage": return `${change(action.delta)} commander damage for ${nameOf(state, to)}`;
+    case "createToken": return `${nameOf(state, to)} creates ${plural(action.count, action.def.name + " token")}`;
     case "draw": return `${nameOf(state, to)} draws ${plural(action.count, "card")}`;
     case "redraw": return `${nameOf(state, to)} gives up their hand and draws again`;
     case "setAside": return `${nameOf(state, to)} exiles ${action.from === "hand" ? "their hand" : plural(action.count, "card")} face down for now`;
@@ -729,7 +730,7 @@ interface ActivationCost {
 
 const KEYWORD_COST = /^(equip|fortify|reconfigure|(?:[a-z]+ )?[a-z]*cycling|transmute|level up|unearth|ninjutsu|embalm|eternalize|scavenge|encore|morph|megamorph|disguise)\b[^{:]*((?:\{[^}]+\})+)/i;
 
-function activationCost(text: string, name: string, x: number): ActivationCost {
+export function activationCost(text: string, name: string, x: number): ActivationCost {
   const none = { mana: "", tap: false, leavesTo: null, life: 0, loyalty: null, counters: null, sacrifice: null };
   const keyword = text.match(KEYWORD_COST);
   if (keyword) return { ...none, mana: keyword[2], leavesTo: /cycling$|^transmute/i.test(keyword[1]) ? "graveyard" : /^(?:embalm|eternalize|scavenge|encore)/i.test(keyword[1]) ? "exile" : null };
@@ -836,6 +837,9 @@ function canAttach(state: GameState, card: GameCard, host: GameCard): boolean {
   return true;
 }
 
+export const enchantWhat = (face: CardDef["faces"][number]): string => faceInfo(face).text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] ?? "";
+export const attaches = (text: string): boolean => /^(?:equip|fortify|reconfigure)\b/i.test(text);
+
 /** The permanent an Aura or Equipment should go on: its first target. "lost" when an Aura's target no longer fits. */
 function hostFor(state: GameState, card: GameCard, item: StackItem): GameCard | "lost" | null {
   const target = item.targets[0];
@@ -843,7 +847,7 @@ function hostFor(state: GameState, card: GameCard, item: StackItem): GameCard | 
   const host: GameCard | undefined = state.cards[target.id];
   const there = host?.zone === "battlefield" && host.id !== card.id;
   if (isType(state, card, "equipment")) return there && isType(state, host, "creature") ? host : null;
-  const enchant = faceInfo(faceOf(state, card)).text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] ?? "";
+  const enchant = enchantWhat(faceOf(state, card));
   if (enchant.includes("graveyard")) return null; // its player returns the card and attaches the Aura
   const filter = enchant ? parseFilter(enchant) : null;
   return there && (!filter || matchesFilter(state, item.controller, host, filter)) ? host : "lost";
@@ -864,11 +868,14 @@ function react(state: GameState, aimed?: Aimed): void {
     const due: { reminder: Reminder; times: number }[] = [];
     const events = state.events.splice(0);
     for (const { died, card } of events) if (died) comeBack(state, card!.id);
-    for (const event of events) for (const reminder of eventTriggers(state, event)) {
+    const gone = events.flatMap(({ kind, card }) => (kind === "leaves" && card ? [card] : []));
+    for (const event of events) for (const reminder of eventTriggers(state, event, gone)) {
       const { cardId, text, player, amount, subject, effect, times = 1 } = reminder;
       const own = /\bthat card\b/.test(effect);
       const same = due.find(({ reminder: other }) => other.cardId === cardId && other.text === text && other.player === player && other.amount === amount && (!own || other.subject === subject));
-      if (same) same.times += times;
+      if (same) {
+        if (!(event.kind === "leavesGrave" && /one or more cards leave/i.test(text))) same.times += times;
+      }
       else due.push({ reminder, times });
     }
     for (const { reminder, times } of due) {
@@ -885,14 +892,14 @@ function react(state: GameState, aimed?: Aimed): void {
 /** A target an ability may choose while someone at 0 life has not left yet. */
 const standing = (state: GameState, seat: Seat): Seat[] => livingOpponents(state, seat).filter((other) => state.players[other].life > 0 && !isProtected(state, other));
 
-const itemFor = (state: GameState, { cardId, text, controller, player, amount }: Reminder, targets: readonly TargetRef[]): ResolvedItem => {
-  const { defId, face } = state.cards[cardId];
-  return { seat: controller, kind: "ability", cardId, defId, face, text, targets, x: 0, done: 0, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }) };
+const itemFor = (state: GameState, { cardId, text, controller, player, amount, departed }: Reminder, targets: readonly TargetRef[]): ResolvedItem => {
+  const { defId, face } = departed ?? state.cards[cardId];
+  return { seat: controller, kind: "ability", cardId, defId: defId!, face, text, targets, x: 0, done: 0, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }) };
 };
 
 /** What this ability does when nobody has to choose anything; null when somebody does. */
 function planned(state: GameState, reminder: Reminder, aimed?: Aimed): Action[] | null {
-  if (!state.cards[reminder.cardId]) return null;
+  if (!state.cards[reminder.cardId] && !reminder.departed) return null;
   let targets: readonly TargetRef[] = [];
   if (/\btarget opponent\b/.test(reminder.effect)) {
     const foes = standing(state, reminder.controller);
@@ -917,9 +924,9 @@ function repeated(action: Action, times: number): Action[] {
 }
 
 /** Performs the actions of an ability. False when it could not even ask the player it concerns. */
-function carry(state: GameState, { cardId, text, controller }: Pick<Reminder, "cardId" | "text" | "controller">, actions: readonly Action[], times: number, from?: Source): boolean {
-  const card = state.cards[cardId];
-  const source = from ?? { cardId, defId: card.defId, face: card.face, text };
+function carry(state: GameState, { cardId, text, controller, departed }: Pick<Reminder, "cardId" | "text" | "controller" | "departed">, actions: readonly Action[], times: number, from?: Source): boolean {
+  const card = departed ?? state.cards[cardId];
+  const source = from ?? { cardId, defId: card.defId!, face: card.face, text };
   for (const action of actions.flatMap((each) => repeated(each, times))) {
     const parsed = parseAction(action, state);
     try {
@@ -962,10 +969,18 @@ function dropWaiting(state: GameState, which: (item: Waiting) => boolean): void 
 }
 
 /** Leaves the choice to the ability's player. */
-function wait(state: GameState, { cardId, text, controller, player, amount, subject, effect }: Reminder, times: number): void {
-  const card = state.cards[cardId];
+function wait(state: GameState, { cardId, text, controller, player, amount, subject, effect, unsure, departed }: Reminder, times: number): void {
+  // A token that died can still have something to choose.
+  const card = state.cards[cardId] ?? departed;
   if (!card || (/\bput that card\b/.test(effect) && (!subject || state.cards[subject]?.zone !== "graveyard"))) return;
-  putInLine(state, { seat: controller, kind: "trigger", cardId, defId: card.defId, face: card.face, text, times, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }), ...(subject && { subject }) });
+  if (!unsure && times === 1 && effect.startsWith("search your library") && searchedBy(state, controller) === null) {
+    const [mode] = parseEffects(effect).modes;
+    const [search] = mode.effects;
+    if (!mode.unknown.length && mode.effects.length === 1 && !mode.conditional.length && search.kind === "search" && search.phrase && (search.to === "graveyard" || search.to === "battlefield")) {
+      return seek(state, { cardId: state.cards[cardId] ? cardId : null, text, defId: card.defId!, face: card.face }, controller, { count: search.n, what: search.phrase, to: search.tapped ? "tapped" : search.to });
+    }
+  }
+  putInLine(state, { seat: controller, kind: "trigger", cardId: state.cards[cardId] ? cardId : null, defId: card.defId!, face: card.face, text, times, ...(player !== undefined && { player }), ...(amount !== undefined && { amount }), ...(subject && { subject }) });
 }
 
 /** Puts a permanent into the graveyard as a sacrifice. */
@@ -987,7 +1002,7 @@ function collect(ctx: Context, seat: Seat, what: string, source: Source): void {
 }
 
 /** Numbers that would come out differently halfway through. */
-const ALL_AT_ONCE = /\bfor each\b|\bequal to\b|\bthat (?:much|many)\b|\bhalf\b|\bunless\b|\bface down\b/i;
+const ALL_AT_ONCE = /, where x is |\bits controller\b|\bfor each\b|\bequal to\b|\bthat (?:much|many)\b|\bhalf\b|\bunless\b|\bface down\b/i;
 
 /** Carries out what just resolved when nothing about it is left to its player. Bots do most of theirs step by step. */
 function carryOut(state: GameState): void {
@@ -1015,6 +1030,18 @@ function arrive(state: GameState, card: GameCard | null): boolean {
   if (!asks) return false;
   const { tapped, ...question } = asks;
   if (tapped) card.tapped = true;
+  if (question.how === "returnLand") {
+    const lands = choicesFor(state, { seat: card.controller, cardId: card.id, kind: "choose", how: question.how });
+    if (lands.length === 1) {
+      addLog(state, card.controller, `${publicName(state, card)} returns ${publicName(state, state.cards[lands[0]])} to hand`);
+      moveCard(state, state.cards[lands[0]], "hand");
+    } else if (lands.length) ask(state, card, question);
+    return true;
+  }
+  if (question.how === "creatureType") {
+    ask(state, card, question);
+    return true;
+  }
   if (question.how === "payLife") {
     if (state.players[card.controller].life >= question.count!) ask(state, card, question);
     return true;
@@ -1070,7 +1097,10 @@ function special(ctx: Context): boolean {
     case "revive": question({ how: "revive", what: found.what, amount: item.x }); break;
     case "regrow":
       if (state.players[seat].library.length > 0) millCards(as, seat, found.mill);
-      question({ how: "regrow", what: found.what, count: 1 });
+      if (found.all) {
+        const cards = choicesFor(state, { seat, cardId, kind: "choose", how: "regrow", what: found.what });
+        if (cards.length) HANDLERS.move(as, { type: "move", cards, to: found.to === "hand" ? "hand" : "battlefield", ...(found.to === "tapped" && { tapped: true }) });
+      } else question({ how: "regrow", what: found.what, count: 1, to: found.to });
       break;
     case "castFound": seek(state, as.source, seat, { to: "cast", bargained: item.bargained }); break;
     case "eachSeeks": {
@@ -1190,9 +1220,16 @@ function settleChoice(ctx: Context, item: Waiting, targets: readonly TargetRef[]
       settled();
       if (chosen?.length) move(chosen, "battlefield");
       return;
+    case "returnLand":
+      settled();
+      if (first) move([first], "hand");
+      return;
     case "regrow":
       settled();
-      if (chosen) move([first], "hand");
+      if (first) {
+        if (item.to === "tapped") HANDLERS.move(ctx, { type: "move", cards: [first], to: "battlefield", tapped: true });
+        else move([first], item.to === "battlefield" ? "battlefield" : "hand");
+      }
       return;
     case "free":
       settled();
@@ -1212,6 +1249,16 @@ function settleChoice(ctx: Context, item: Waiting, targets: readonly TargetRef[]
       settled();
       if (state.searching === seat) stopSearching(state);
       if (picked.length === 0) { shuffleLibrary(state, owner); return say(ctx, `${nameOf(state, seat)} finds nothing. ${owner.name} shuffles`); }
+      if (item.to === "battlefield" || item.to === "tapped" || item.to === "graveyard") {
+        for (const card of picked) {
+          const to = item.to === "graveyard" ? "graveyard" : "battlefield";
+          const tapped = to === "battlefield" && (item.to === "tapped" || entersTappedNow(faceOf(state, card), state, seat));
+          const moved = moveCard(state, card, to, { tapped });
+          if (to === "battlefield") arrive(state, moved);
+        }
+        shuffleLibrary(state, owner);
+        return say(ctx, `${owner.name} finds ${listNames(state, picked.map((card) => card.id))} and shuffles`);
+      }
       if (item.to === "top") {
         for (const card of picked) owner.library.splice(owner.library.indexOf(card.id), 1);
         shuffleLibrary(state, owner);
@@ -1264,12 +1311,12 @@ function resolveSpell(ctx: Context, item: StackItem): CardId | null {
     const aura = !faceDown && info.types.has("aura") && !info.types.has("creature");
     const host = !faceDown && (aura || info.types.has("equipment")) ? hostFor(state, card, item) : null;
     const lost = host === "lost";
-    after = moveCard(state, card, lost ? "graveyard" : "battlefield", { controller: item.controller, faceDown, x: item.x, tapped: !faceDown && entersTapped(face) });
+    after = moveCard(state, card, lost ? "graveyard" : "battlefield", { controller: item.controller, faceDown, x: item.x, tapped: !faceDown && entersTappedNow(face, state, item.controller) });
     if (after && host && host !== "lost") after.attachedTo = host.id;
     if (lost) say(ctx, `${face.name} has nothing to enchant and goes to the graveyard`);
   }
   if (faceDown) return after?.id ?? null;
-  state.resolved = { seat: item.controller, kind: "spell", cardId: after?.id ?? null, defId, face: faceIndex, text: "", targets: item.targets, x: item.x ?? 0, done: 0, ...(item.bargained && { bargained: true }) };
+  state.resolved = { seat: item.controller, kind: "spell", cardId: after?.id ?? null, defId, face: faceIndex, text: "", targets: item.targets, x: item.x ?? 0, done: 0, ...(item.kicked && { kicked: true }), ...(item.bargained && { bargained: true }) };
   if (instant || !after) return after?.id ?? null;
   if (automatic(state, item.controller) && /when ~ enters, if you cast it, you gain protection from everything until your next turn/.test(info.text)) {
     addCounters(state.players[item.controller], PROTECTION, 1);
@@ -1347,7 +1394,7 @@ const HANDLERS: Handlers = {
     if (!activeSeats(state).includes(who)) refuse("You can play a land on your own turn. Move it to the battlefield if an effect allows it now");
     const { defId } = card;
     const { [who]: owner } = state.players;
-    const moved = moveCard(state, card, "battlefield", { controller: who, face, tapped: entersTapped(faces[face]) })!;
+    const moved = moveCard(state, card, "battlefield", { controller: who, face, tapped: entersTappedNow(faces[face], state, who) })!;
     owner.landsPlayed++;
     state.resolved = { seat: who, kind: "land", cardId: moved.id, defId, face, text: "", targets: [], x: 0, done: 0 };
     say(ctx, `${actor(ctx, who)} plays ${faces[face].name}${owner.landsPlayed > 1 ? " (extra land)" : ""}`, { cardId: moved.id });
@@ -1370,16 +1417,21 @@ const HANDLERS: Handlers = {
     const name = action.faceDown ? "a face-down card" : printed.name;
     const extra = action.faceDown || !automatic(state, who) ? undefined : faceInfo(printed).lines.map((line) => line.match(EXTRA_COST)).find(Boolean);
     if (extra?.[2] && !action.free) requireVictim(state, who, `a ${extra[2]}`);
+    if (action.kicked && (action.faceDown || action.free || !kicker(printed))) refuse("That kicker cost cannot be paid this way");
     if (action.bargain && (action.faceDown || !/(?:^|\n)bargain\b/.test(faceInfo(printed).text) || !sacrificeable(state, who, BARGAIN).includes(action.bargain))) refuse("That cannot be sacrificed for this");
-    if (!action.free && automatic(state, who)) pay(ctx, who, action.faceDown ? parseCost("{3}") : castCost(state, card, face, action.x), name, { source: action.bargain });
+    if (!action.free && automatic(state, who)) pay(ctx, who, action.faceDown ? parseCost("{3}") : castCost(state, card, face, action.x, action.kicked), name, { source: action.bargain });
     const tax = commanderTax(card);
     const from = card.zone;
     const flashback = card.zone === "graveyard" && !state.fromGrave?.includes(who) && faceInfo(printed).text.includes("flashback");
     if (card.isCommander && card.zone === "command") card.commanderCasts++;
     const onStack = moveCard(state, card, "stack", { controller: who, face, faceDown: action.faceDown })!;
+    const marks = castMarks(state, onStack).filter((mark) => !state.handled?.includes(mark));
+    if (marks.length) state.handled = [...(state.handled ?? []), ...marks];
     if (flashback) onStack.note = "Flashback";
-    state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: action.x ?? 0, from, ...(action.bargain && { bargained: true }) });
+    state.stack.push({ id: randomId(state), kind: "spell", controller: who, cardId: onStack.id, text: name, targets, holds: [], oks: [], x: action.x ?? 0, from, ...(action.kicked && { kicked: true }), ...(action.bargain && { bargained: true }) });
+    raise(state, { kind: "cast", seat: who, card: onStack, amount: 1, times: 1 });
     const extras = [
+      action.kicked ? " with kicker" : "",
       action.x !== undefined && printed.manaCost.includes("{X}") ? ` with X = ${action.x}` : "",
       aimed ? ` targeting ${aimed}` : "", action.free ? " without paying" : tax ? ` (commander tax ${tax})` : "",
     ];
@@ -1399,6 +1451,7 @@ const HANDLERS: Handlers = {
     const card = visibleCard(state, ctx.seat, action.card);
     if (card.zone === "stack" || card.zone === "library") refuse("That card cannot be used from there");
     if (!action.text) refuse("Choose an ability first");
+    if (cyclingCost(action.text) && card.zone !== "hand") refuse("Cycle a card from your hand");
     if (!action.free) requireNoSplitSecond(state);
     const who = mayActFor(state, ctx.seat, card.controller) ? card.controller : ctx.seat;
     const targets = action.targets ?? [];
@@ -1455,7 +1508,7 @@ const HANDLERS: Handlers = {
       const source = cardId ? state.cards[cardId] : undefined;
       const target = item.targets[0];
       const host = target?.kind === "card" ? state.cards[target.id] : undefined;
-      if (/^(?:equip|fortify|reconfigure)\b/i.test(item.text) && source?.zone === "battlefield" && host?.zone === "battlefield" && canAttach(state, source, host)) source.attachedTo = host.id;
+      if (attaches(item.text) && source?.zone === "battlefield" && host?.zone === "battlefield" && canAttach(state, source, host)) source.attachedTo = host.id;
       if (item.defId) state.resolved = { seat: item.controller, kind: "ability", cardId: source ? source.id : null, defId: item.defId, face: item.face ?? 0, text: item.text, targets: item.targets, x: item.x ?? 0, done: 0 };
     }
     const label = item.text.length > 80 ? `${item.text.slice(0, 77)}...` : item.text;
@@ -1536,7 +1589,7 @@ const HANDLERS: Handlers = {
       const index = to !== "library" ? undefined : position === "bottom" ? size : position === "top" ? 0 : Math.min(size, position);
       if (action.sacrifice && to === "graveyard" && card.zone === "battlefield") return sacrifice(state, card);
       const placed = moveCard(state, card, to, {
-        controller: action.controller ?? seat, index, faceDown, face: action.face, tapped: action.tapped ?? (to === "battlefield" && !faceDown && entersTapped(state.defs[card.defId].faces[action.face ?? 0])),
+        controller: action.controller ?? seat, index, faceDown, face: action.face, tapped: action.tapped ?? (to === "battlefield" && !faceDown && entersTappedNow(state.defs[card.defId].faces[action.face ?? 0], state, action.controller ?? seat)),
       });
       if (placed && faceDown && knew && to === "exile") placed.revealedTo = [seat];
       return placed;
@@ -1672,10 +1725,10 @@ const HANDLERS: Handlers = {
     else if (seats.length === 0) say(ctx, `${who} stops revealing ${plural(found.length, "card")}`);
     else say(ctx, `${who} shows ${known} to ${names(state, seats)}`, { visibleTo: [...new Set([seat, ...seats])], publicText: `${who} shows ${plural(found.length, "card")} to ${names(state, seats)}` });
   },
-  createToken(ctx, { def, count, tapped }) {
+  createToken(ctx, { def, count, tapped, seat = ctx.seat }) {
     requireRoom(ctx.state, count);
-    makeTokens(ctx, storeToken(ctx.state, def), 0, count, tapped ?? false);
-    say(ctx, `${nameOf(ctx.state, ctx.seat)} creates ${plural(count, `${def.name} token`)}`);
+    makeTokens({ ...ctx, seat }, storeToken(ctx.state, def), 0, count, tapped ?? false);
+    say(ctx, `${nameOf(ctx.state, seat)} creates ${plural(count, `${def.name} token`)}`);
   },
   copyCard(ctx, { card: id, count }) {
     const { state, seat } = ctx;
@@ -1758,7 +1811,7 @@ const HANDLERS: Handlers = {
     const { cardId = null, defId = "", face = 0, text = "" } = ctx.source ?? state.resolved ?? {};
     putInLine(state, { seat, kind, cardId, defId, face, text, count, times, ...(what && { what }) });
   },
-  answerTrigger(ctx, { id, targets = [], modes, skip }) {
+  answerTrigger(ctx, { id, targets = [], modes, skip, creatureType }) {
     const { state } = ctx;
     const item = state.waiting?.find((other) => other.id === id) ?? refuse("That is already settled");
     const { seat, kind, cardId, defId, face, text, count = 1, times } = item;
@@ -1769,6 +1822,15 @@ const HANDLERS: Handlers = {
       else state.waiting = state.waiting!.filter((other) => other !== item);
       if (state.waiting!.length === 0) delete state.waiting;
     };
+    if (item.how === "creatureType") {
+      const card = cardId && state.cards[cardId];
+      if (skip || !card || card.zone !== "battlefield") return settled(0);
+      const type = creatureType?.trim().toLowerCase();
+      if (!type || !/^[a-z]+(?:[' -][a-z]+)*$/.test(type)) refuse("Name a creature type");
+      card.chosenType = type;
+      settled(0);
+      return say(ctx, `${player.name} chooses ${type} for ${publicName(state, card)}`, { cardId: card.id });
+    }
     if (kind === "choose") {
       if (!skip) checkTargets(state, seat, targets);
       return settleChoice({ ...ctx, seat, source: { cardId, defId, face, text } }, item, skip ? null : targets, () => settled(0));
@@ -1777,8 +1839,7 @@ const HANDLERS: Handlers = {
     const as = { ...ctx, source: { cardId, defId, face, text } };
     if (kind === "trigger") {
       checkTargets(state, ctx.seat, targets);
-      const asked: ResolvedItem = { seat, kind: "ability", cardId, defId, face, text, targets, x: 0, done: 0, player: item.player, amount: item.amount };
-      const actions = certainActions(state, asked, { subject: item.subject, modes, agreed: true });
+      const actions = answerActions(state, item, targets, modes);
       if (!actions) refuse("The table cannot do that one. Carry it out by hand");
       const single = targets.some((target) => target.kind === "card") || /\bany target\b/i.test(text);
       const { length: bullets } = text.match(/^•/gm) ?? [];
@@ -2144,6 +2205,7 @@ function makeTokens(ctx: Context, defId: string, face: number, count: number, ta
     const card = newCard(state, defId, seat, "battlefield", { isToken: true, face, order, tapped });
     for (const [name, amount] of Object.entries(entersWith(faceOf(state, card)))) addCounters(card, name, amount);
     list.push(card.id);
+    entered(state, card);
   }
 }
 
