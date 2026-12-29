@@ -8,6 +8,7 @@ import { quote, sources } from "./mana.ts";
 
 type End = "life" | "commander damage" | "library";
 export interface SimSeatStats extends SeatStats {
+  ownTurns: number;
   eliminatedBy: End | null;
   removed: number;
   lostToRemoval: number;
@@ -20,11 +21,14 @@ export interface SimSeatStats extends SeatStats {
   };
 }
 export interface SimResult extends GameResult {
+  /** Equal-strength reference for comparing a seat's observed win rate. */
+  baselineWinRate: number;
   perSeat: SimSeatStats[];
   limit?: string;
 }
 export class Observations {
   eliminatedBy: End | null = null;
+  atElimination?: SimSeatStats;
   damage = 0;
   removed = 0;
   lostToRemoval = 0;
@@ -110,6 +114,7 @@ export class Observations {
     this.previous = unused;
   }
   finish(g: Game, p: Seat): SimSeatStats {
+    if (this.atElimination) return this.atElimination;
     const issues: Problem[] = [];
     if (this.lands !== null && this.lands < 3) issues.push("short");
     if (this.flood) issues.push("flood");
@@ -129,7 +134,8 @@ export class Observations {
         if (c.is("Land")) board.lands++;
       }
     return {
-      mulligans: 7 - p.stats.keep,
+      ownTurns: p.stats.t,
+      mulligans: p.mulligans,
       landsByTurn4: this.lands,
       commanderTurn: this.commanderTurn,
       damageDealt: this.damage,
@@ -162,7 +168,8 @@ export function summarize(g: Game, status: string): SimResult {
     status === "completed" && living.length === 1 ? [living[0].id] : [];
   return {
     winners,
-    turns: Math.min(120, g.turn),
+    baselineWinRate: 1 / g.players.length,
+    turns: Math.min(g.maxTurns, g.turn),
     reason:
       status === "completed"
         ? winners.length

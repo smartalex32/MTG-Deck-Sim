@@ -53,7 +53,8 @@ export function mulligan(g: Game, p: Seat) {
     }
     p.Library.push(...hand);
     g.shuffle(p.Library);
-    bottom++;
+    p.mulligans++;
+    if (g.players.length === 2 || p.mulligans > 1) bottom++;
   }
 }
 export function value(c: Card) {
@@ -470,21 +471,35 @@ export function main(g: Game, p: Seat, before: boolean) {
   }
 }
 export function response(g: Game, item: Item) {
-  if (
-    item.spell &&
-    (item.host.is("Instant") || item.host.is("Sorcery")) &&
-    !item.host.token
-  ) {
-    for (const c of item.me.Hand)
+  // After a cast the caster retains priority. After resolution or APNAP
+  // trigger placement the active player receives it first.
+  const order =
+    g.players.length > 2
+      ? g.order(
+          item.trigger || (!item.spell && !item.rule?.args.AB)
+            ? g.active
+            : item.me,
+        )
+      : [item.me, ...g.opponents(item.me)];
+  for (const p of order) {
+    if (p === item.me) {
       if (
-        allowed(g, c) &&
-        c.is("Instant") &&
-        spell(c)?.op === "CopySpellAbility" &&
-        g.play(c)
-      )
-        return true;
-  }
-  for (const p of g.opponents(item.me)) {
+        item.spell &&
+        (item.host.is("Instant") || item.host.is("Sorcery")) &&
+        !item.host.token
+      ) {
+        for (const c of item.me.Hand)
+          if (
+            allowed(g, c) &&
+            c.is("Instant") &&
+            spell(c)?.op === "CopySpellAbility" &&
+            g.play(c)
+          )
+            return true;
+      }
+      continue;
+    }
+
     if (
       item.rule?.op === "Destroy" &&
       item.target instanceof Card &&
@@ -801,7 +816,7 @@ export function block(g: Game, defender: Seat) {
         : dangerLife(defender, incoming)) ||
       (!a.walker &&
         a.commander &&
-        (defender.damage.get(a.def) ?? 0) + power(a) >= 21);
+        (defender.damage.get(a.physical) ?? 0) + power(a) >= 21);
     // Consider a gang block when no individual blocker can kill the attacker.
     if (
       !trade &&

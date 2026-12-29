@@ -68,10 +68,10 @@ export function play(
   };
   let status = "completed";
   try {
-    for (const p of g.players) mulligan(g, p);
+    for (const p of decks.length > 2 ? g.order() : g.players) mulligan(g, p);
     g.check?.();
     while (living().length > 1) {
-      if (++g.turn > 120) throw new Limit("turns");
+      if (++g.turn > g.maxTurns) throw new Limit("turns");
       const p = g.active;
       p.stats.t++;
       g.expire("start");
@@ -121,10 +121,10 @@ export function play(
       if (living().length < 2) break;
       for (const c of g.field) if (c.ctrl === p && c.def.chapters) g.lore(c);
       phase("Main1");
-      p.observations.main(g, p);
+      if (!p.lost) p.observations.main(g, p);
       let played = 0;
       const develop = (before: boolean) => {
-        for (;;) {
+        while (!p.lost) {
           g.budget();
           let drops = 1;
           for (const host of g.field)
@@ -186,13 +186,14 @@ export function play(
                 )
                 .join(", "),
           );
-          for (const x of living()) tricks(g, x);
+          for (const x of decks.length > 2 ? g.order() : living())
+            if (!x.lost) tricks(g, x);
           damage(g, blocked);
         }
         endCombat(g);
         if (living().length < 2) break;
         phase("Main2");
-        if (send.length) afterAttack(g, p);
+        if (send.length && !p.lost) afterAttack(g, p);
         develop(false);
       } while (g.extra-- > 0);
       g.extra = 0;
@@ -218,8 +219,10 @@ export function play(
           g.discard(worst);
         }
       }
-      p.observations.end(g, p, played);
-      p.stats.hand.push(p.Hand.length);
+      if (!p.lost) {
+        p.observations.end(g, p, played);
+        p.stats.hand.push(p.Hand.length);
+      }
       g.expire("cleanup");
       for (const c of g.field) {
         c.damage = 0;

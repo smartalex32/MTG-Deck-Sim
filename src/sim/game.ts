@@ -179,8 +179,19 @@ export class Game {
       }
       for (const c of this.field) check(c, "Battlefield");
       for (const item of this.stack) if (item.spell) check(item.host, "Stack");
-      for (const id of original.keys())
-        if (!seen.has(id)) throw Error("lost physical card " + id);
+      for (const [id, { owner }] of original)
+        if (seen.has(id) === (this.players.length > 2 && owner.lost))
+          throw Error(
+            (seen.has(id) ? "retained" : "lost") + " physical card " + id,
+          );
+      if (
+        this.players.length > 2 &&
+        (this.field.some((c) => c.owner.lost || c.ctrl.lost) ||
+          [...this.stack, ...this.pending, ...this.delayed].some(
+            (i) => i.me.lost,
+          ))
+      )
+        throw Error("object retained by eliminated player");
     };
     this.check();
   }
@@ -248,6 +259,15 @@ export class Game {
     if (c.def.missing.length)
       this.misses.set(c.def, (this.misses.get(c.def) ?? 0) + 1);
   }
+  get maxTurns() {
+    return this.players.length * 60;
+  }
+  order(from = this.active) {
+    return this.players
+      .slice(from.id)
+      .concat(this.players.slice(0, from.id))
+      .filter((p) => !p.lost);
+  }
   opponents(p: Seat) {
     return this.players.filter((o) => o !== p && !o.lost);
   }
@@ -274,8 +294,8 @@ export class Game {
       }
       const c = p.Library.pop();
       if (!c) {
-        p.lost = true;
-        p.observations.eliminatedBy = "library";
+        // An empty draw loses at the next state check, after resolution.
+        p.failedDraw = true;
         break;
       }
       c.zone = "Hand";
@@ -287,13 +307,14 @@ export class Game {
     }
   }
   gain(p: Seat, n: number) {
-    if (n > 0) {
+    if (!p.lost && n > 0) {
       p.life += n;
       p.gained += n;
       this.emit("LifeGained", { player: p, amount: n });
     }
   }
   hit(source: Card, target: Seat | Card, n: number, combat = false) {
+    if (target instanceof Seat && target.lost) return;
     if (!Number.isFinite(n)) throw new Limit("invalid amount");
     if (n <= 0 || (target instanceof Card && target.protectsFrom(source)))
       return;
@@ -317,7 +338,10 @@ export class Game {
       target.life -= n;
       if (source.ctrl !== target) source.ctrl.observations.damage += n;
       if (combat && source.commander)
-        target.damage.set(source.def, (target.damage.get(source.def) ?? 0) + n);
+        target.damage.set(
+          source.physical,
+          (target.damage.get(source.physical) ?? 0) + n,
+        );
       if (combat && target !== source.ctrl) {
         source.ctrl.stats.dmg.push(
           this.players.length > 2
@@ -870,6 +894,66 @@ export class Game {
     for (const c of [...cards])
       if (this.field.includes(c)) this.move(c, to, c.owner, false, observers);
   }
+  // CR 800.4a: remove owned objects without a zone change, end control
+  // grants, then exile anything still controlled by the departing seats.
+  private depart() {
+    for (const p of this.players)
+      if (p.lost && !p.observations.atElimination) {
+        p.observations.atElimination = p.observations.finish(this, p);
+        p.Library.length =
+          p.Hand.length =
+          p.Command.length =
+          p.Graveyard.length =
+          p.Exile.length =
+            0;
+      }
+    const removed = this.field.filter((c) => c.owner.lost);
+    this.field = this.field.filter((c) => !c.owner.lost);
+    this.pending = this.pending.filter((i) => !i.me.lost);
+    this.delayed = this.delayed.filter((i) => !i.me.lost);
+    this.stack = this.stack.filter((i) => {
+      if (i.spell && i.host.owner.lost) return false;
+      if (!i.me.lost) return true;
+      if (i.spell && !i.host.token) this.move(i.host, "Exile");
+      return false;
+    });
+    const previous = new Map(this.field.map((c) => [c, c.ctrl]));
+    for (const c of this.field) {
+      if (c.control) c.control = c.control.filter((p) => !p.lost);
+      if (c.goadedBy?.lost) c.goadedBy = undefined;
+    }
+    this.effects = this.effects.filter(
+      (e) => !(e.r.args.GainControl && (e.me ?? e.host.ctrl).lost),
+    );
+    this.expire("state");
+    layers(this);
+    for (const c of this.field) {
+      if (previous.get(c) !== c.ctrl) c.sick = true;
+      if (
+        previous.get(c) !== c.ctrl ||
+        c.attacking?.lost ||
+        c.blocking?.owner.lost
+      ) {
+        c.attacking = c.blocking = c.walker = undefined;
+      }
+    }
+    for (const c of this.field)
+      if (c.blocking && !c.blocking.attacking) c.blocking = undefined;
+    for (const c of removed)
+      for (const held of c.exiled)
+        if (held.owner.Exile.includes(held)) this.move(held, "Battlefield");
+    this.die(
+      this.field.filter((c) => c.ctrl.lost),
+      "Exile",
+    );
+    this.pending = this.pending.filter((i) => !i.me.lost);
+    const successor = this.order()[0];
+    if (this.monarch?.lost) this.monarch = successor;
+    if (this.initiative?.lost) {
+      this.initiative = undefined;
+      if (successor) this.take(successor);
+    }
+  }
   state() {
     for (;;) {
       this.budget();
@@ -892,13 +976,22 @@ export class Game {
       for (const p of this.players)
         if (!p.lost) {
           const commander = [...p.damage.values()].some((v) => v >= 21);
-          if (p.life <= 0 || commander) {
+          if (p.life <= 0 || commander || p.failedDraw) {
             p.lost = true;
-            p.observations.eliminatedBy = commander
-              ? "commander damage"
-              : "life";
+            p.observations.eliminatedBy = p.failedDraw
+              ? "library"
+              : commander
+                ? "commander damage"
+                : "life";
           }
         }
+      if (
+        this.players.length > 2 &&
+        this.players.some((p) => p.lost && !p.observations.atElimination)
+      ) {
+        this.depart();
+        continue;
+      }
       const legends = new Map<Seat, Set<Script>>(),
         dead: Card[] = [];
       for (const c of this.field) {
@@ -1429,6 +1522,7 @@ export class Game {
       const pending = this.pending.splice(0);
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[(this.active.id + i) % this.players.length];
+        if (p.lost) continue;
         for (const item of pending)
           if (item.me === p && this.aim(item)) this.announce(item);
       }
@@ -1713,7 +1807,9 @@ export class Game {
       : f.ValidTgts || a.Defined
         ? this.recipients(ctx, a.Defined)
         : [];
-    const players = targets.filter((x): x is Seat => x instanceof Seat);
+    const players = targets.filter(
+      (x): x is Seat => x instanceof Seat && !x.lost,
+    );
     if (!players.length && !a.Defined && !f.ValidTgts) players.push(me);
     const cards =
       f.ValidCards || f.Valid
@@ -2028,7 +2124,8 @@ export class Game {
                 ...cards,
                 ...(a.ValidPlayers
                   ? this.players.filter(
-                      (p) => a.ValidPlayers !== "Opponent" || p !== me,
+                      (p) =>
+                        !p.lost && (a.ValidPlayers !== "Opponent" || p !== me),
                     )
                   : []),
               ]
@@ -2097,7 +2194,10 @@ export class Game {
       }
       case "GainControl":
         for (const c of cards) {
-          c.base = c.ctrl = me;
+          if (this.players.length > 2) (c.control ??= []).push(me);
+          else c.base = me;
+          c.ctrl = me;
+          c.attacking = c.blocking = c.walker = undefined;
           c.sick = true;
         }
         break;

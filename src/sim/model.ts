@@ -35,7 +35,9 @@ export class Seat {
   Command: Card[] = [];
   Graveyard: Card[] = [];
   Exile: Card[] = [];
-  damage = new Map<Script, number>();
+  damage = new Map<number, number>();
+  failedDraw = false;
+  mulligans = 0;
   lost = false;
   gained = 0;
   experience = 0;
@@ -73,7 +75,9 @@ export class Card {
   physical: number;
   def: Script;
   owner: Seat;
+  // Controller on entry. Gain-control effects are separate (CR 800.4a).
   base: Seat;
+  control?: Seat[];
   ctrl: Seat;
   zone: Zone;
   commander = false;
@@ -821,7 +825,7 @@ export function layers(b: Board) {
   const effects: Continuous[] = [];
   for (const c of b.field) {
     c.goadSource = undefined;
-    c.ctrl = c.base;
+    c.ctrl = c.control?.at(-1) ?? c.base;
     c.attackHint = false;
     c.cantAttack = false;
     c.cantBlock = c.has("Decayed");

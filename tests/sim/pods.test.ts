@@ -1,0 +1,148 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { compile } from "../../src/sim/compile.ts";
+import { Game } from "../../src/sim/game.ts";
+import { summarize } from "../../src/sim/insights.ts";
+import { play } from "../../src/sim/play.ts";
+import { mulligan } from "../../src/sim/ai.ts";
+
+const land = compile("Name:Field\nTypes:Basic Land Plains\nManaCost:no cost");
+const bear = compile("Name:Bear\nTypes:Creature Bear\nPT:2/2\nManaCost:1 G");
+const deck = {
+  name: "Pod",
+  main: [],
+  commanders: [],
+  commander: true,
+  identity: 17,
+};
+function pod() {
+  const g = new Game(Array(4).fill(deck), new Map(), 0);
+  const [a, b, c, d] = g.players;
+  const add = (p = a, def = bear) => {
+    const card = g.card(def, p, "Battlefield");
+    g.enter(card);
+    card.sick = false;
+    return card;
+  };
+  return { g, a, b, c, d, add };
+}
+function effect(text: string) {
+  const r = compile("Name:Action\nTypes:Sorcery\nManaCost:0\nA:SP$ " + text)
+    .rules[0];
+  assert.ok(!r.blocked, text);
+  return r;
+}
+test("London gives one free redraw in pods and counts actual mulligans", () => {
+  const { g, a } = pod();
+  a.deck = { ...deck, main: [...Array(8).fill(land), ...Array(12).fill(bear)] };
+  a.Library = a.deck.main.map((d) => g.card(d, a, "Library"));
+  g.shuffle = (cards) => {
+    cards.reverse();
+    cards.push(...cards.splice(0, 3));
+  };
+  mulligan(g, a);
+  assert.equal(a.stats.keep, 7);
+  assert.equal(summarize(g, "completed").perSeat[0].mulligans, 1);
+});
+test("first player draws, own turns stop on exit and remaining seats skip departures", () => {
+  const decks = [7, 8, 9, 10].map((n) => ({
+    ...deck,
+    main: Array(n).fill(land),
+  }));
+  const { result, record } = play(decks, new Map(), 0, undefined, true);
+  assert.equal(result.baselineWinRate, 0.25);
+  assert.deepEqual(result.winners, [3]);
+  assert.deepEqual(
+    result.perSeat.map((x) => x.ownTurns),
+    [1, 2, 3, 2],
+  );
+  assert.deepEqual(
+    record.s.map((s) => s.hand.length),
+    [0, 1, 2, 2],
+  );
+  assert.deepEqual(
+    result.perSeat.map((x) => x.board.lands),
+    [0, 1, 2, 2],
+  );
+  assert.equal(result.turns, 8);
+});
+test("departures end gain-control effects, exile foreign entries and clear owned objects and abilities", () => {
+  const { g, a, b, c, d, add } = pod();
+  const stolen = add(a),
+    owned = add(b),
+    host = add(c);
+  const steal = effect("GainControl | ValidTgts$ Creature");
+  for (const [target, me] of [
+    [stolen, c],
+    [stolen, b],
+    [owned, d],
+  ] as const)
+    g.effect({ host, me, target }, steal);
+  const foreign = add(d);
+  foreign.base = foreign.ctrl = b;
+  const ability = { me: b, host, rule: effect("GainLife | LifeAmount$ 5") };
+  g.pending.push(ability);
+  g.delayed.push(ability);
+  g.stack.push(ability, { me: d, host: owned, spell: true });
+  g.monarch = g.initiative = b;
+  b.life = 0;
+  g.priority();
+  assert.equal(stolen.ctrl, c);
+  assert.deepEqual(g.field, [stolen, host]);
+  assert.equal(d.Exile[0].physical, foreign.physical);
+  assert.equal(g.stack.length + g.delayed.length + g.pending.length, 0);
+  assert.equal(g.monarch, a);
+  assert.equal(g.initiative, a);
+  assert.equal(a.rooms, 1);
+  c.life = 0;
+  g.priority();
+  assert.equal(stolen.ctrl, a);
+  assert.ok(stolen.sick);
+});
+test("commander damage uses physical identity across changes of controller and separate victims", () => {
+  const { g, a, b, c, d, add } = pod();
+  const first = add(a),
+    second = add(b);
+  first.commander = second.commander = true;
+  g.hit(first, c, 11, true);
+  g.hit(second, c, 10, true);
+  g.hit(first, d, 10, true);
+  g.state();
+  assert.ok(!c.lost && !d.lost);
+  first.ctrl = b;
+  g.hit(first, c, 10, true);
+  g.state();
+  assert.equal(c.observations.eliminatedBy, "commander damage");
+  assert.ok(!d.lost);
+});
+test("state checks remove simultaneous losers together and allow a draw", () => {
+  const { g, a, b, c, d, add } = pod();
+  g.monarch = g.initiative = a;
+  a.life = b.life = 0;
+  g.priority();
+  assert.equal(g.monarch, c);
+  assert.equal(g.initiative, c);
+  g.draw(c);
+  g.hit(add(d), d, 40);
+  g.priority();
+  assert.equal(summarize(g, "completed").reason, "draw");
+  assert.equal(c.observations.eliminatedBy, "library");
+});
+test("APNAP places triggers in turn order and resolves in reverse, skipping an eliminated seat", () => {
+  const { g, a, b, c, d, add } = pod();
+  g.active = c;
+  d.life = 0;
+  const order: number[] = [];
+  g.respond = (item) => {
+    order.push(item.me.id);
+    return false;
+  };
+  for (const me of [a, c, b, d])
+    g.pending.push({
+      host: add(me),
+      me,
+      rule: effect("GainLife | LifeAmount$ 1"),
+    });
+  g.priority();
+  assert.deepEqual(order, [1, 0, 2]);
+});
