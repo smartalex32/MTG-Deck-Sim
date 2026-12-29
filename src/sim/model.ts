@@ -135,6 +135,7 @@ export class Card {
   exiled: Card[] = [];
   hidden?: Card;
   linked: Card[] = [];
+  imprinted: Card[] = [];
   ignoreColors = false;
   ignoreColorOnly = false;
   playFree = false;
@@ -197,6 +198,7 @@ export class Card {
   keys: string[];
   buffs: {
     grants?: Rule[];
+    controller?: Seat;
     power: number;
     toughness: number;
     keys: string[];
@@ -659,7 +661,18 @@ export function matches(
           ok = c.zone === "Graveyard" && c.owner !== me;
           break;
         case "IsRemembered":
+        case "IsTriggerRemembered":
           ok = !!ctx.remembered?.includes(c);
+          break;
+        case "IsImprinted":
+          ok = host.imprinted.includes(c);
+          break;
+        case "ExiledWithSourceLKI":
+          ok =
+            c.zone === "Exile" &&
+            (host.linked.includes(c) ||
+              host.exiled.includes(c) ||
+              host.imprinted.includes(c));
           break;
         case "EquippedBy":
         case "AttachedBy":
@@ -746,21 +759,27 @@ export function amount(
   if (typeof a === "number") return a;
   const { host, me, event, target } = ctx;
   if (a.arg === "Targeted" && !target) return 0;
+  if (a.arg === "Imprinted" && !host.imprinted.length) return 0;
+  if (a.arg === "TriggerRemembered" && !ctx.remembered?.length) return 0;
   const ref =
     a.arg === "Sacrificed"
       ? (ctx.sacrificed ?? host)
-      : a.arg === "ParentTargeted" && ctx.parent?.[0] instanceof Card
-        ? ctx.parent[0]
-        : ["Remembered", "RememberedLKI"].includes(a.arg)
+      : a.arg === "Imprinted"
+        ? (host.imprinted.at(-1) ?? host)
+        : a.arg === "TriggerRemembered"
           ? (ctx.remembered?.[0] ?? host)
-          : a.arg === "Targeted" && target instanceof Card
-            ? target
-            : a.arg === "TriggeredCard" ||
-                a.arg === "TriggeredCardLKICopy" ||
-                a.arg === "TriggeredAttackerLKICopy" ||
-                a.arg === "TriggeredSpellAbility"
-              ? (event?.card ?? host)
-              : host;
+          : a.arg === "ParentTargeted" && ctx.parent?.[0] instanceof Card
+            ? ctx.parent[0]
+            : ["Remembered", "RememberedLKI"].includes(a.arg)
+              ? (ctx.remembered?.[0] ?? host)
+              : a.arg === "Targeted" && target instanceof Card
+                ? target
+                : a.arg === "TriggeredCard" ||
+                    a.arg === "TriggeredCardLKICopy" ||
+                    a.arg === "TriggeredAttackerLKICopy" ||
+                    a.arg === "TriggeredSpellAbility"
+                  ? (event?.card ?? host)
+                  : host;
   let n = 0;
   switch (a.kind) {
     case "Compare":
@@ -954,11 +973,13 @@ export function amount(
       n =
         a.arg === "TriggerCount"
           ? (event?.changed?.length ?? event?.amount ?? 0)
-          : a.arg === "PlayerCountOpponents"
-            ? b.players.filter((p) => p !== me && !p.lost).length
-            : a.arg === "PlayerCountPlayers"
-              ? b.players.filter((p) => !p.lost).length
-              : (ctx.remembered?.length ?? 0);
+          : a.arg === "Imprinted"
+            ? host.imprinted.length
+            : a.arg === "PlayerCountOpponents"
+              ? b.players.filter((p) => p !== me && !p.lost).length
+              : a.arg === "PlayerCountPlayers"
+                ? b.players.filter((p) => !p.lost).length
+                : (ctx.remembered?.length ?? 0);
       break;
     case "DamageAmount":
     case "LifeAmount":
@@ -1147,7 +1168,9 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     const scope =
       r.args.PresentDefined === "Remembered"
         ? (ctx.remembered ?? [])
-        : r.args.PresentDefined === "Targeted"
+        : r.args.PresentDefined === "Imprinted"
+          ? ctx.host.imprinted
+          : r.args.PresentDefined === "Targeted"
           ? ctx.target
             ? [ctx.target]
             : []
@@ -1178,7 +1201,9 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     !compare(
       (r.args.ConditionDefined === "Remembered"
         ? (ctx.remembered ?? [])
-        : r.args.ConditionDefined === "Targeted"
+        : r.args.ConditionDefined === "Imprinted"
+          ? ctx.host.imprinted
+          : r.args.ConditionDefined === "Targeted"
           ? ctx.target
             ? [ctx.target]
             : []
@@ -1559,10 +1584,19 @@ export function layers(b: Board) {
             });
           if (l.RemoveType)
             types = types.filter((k) => !l.RemoveType.includes(k));
-          if (l.AddType)
-            types = types.concat(
-              l.AddType.map((t) => (t === "ChosenType" ? host.chosen : t)),
-            );
+          if (l.AddType) {
+            const added: string[] = [];
+            for (const t of l.AddType) {
+              if (t === "ChosenType") added.push(host.chosen);
+              else if (t === "ImprintedCreatureType") {
+                const imp = host.imprinted.at(-1);
+                if (imp)
+                  for (const sub of imp.def.types)
+                    if (imp.def.creatureTypes?.has(sub)) added.push(sub);
+              } else added.push(t);
+            }
+            types = types.concat(added);
+          }
           c.types = types;
           if (a.SetColor) {
             c.colors = resolveColorMask(a.SetColor, host);
@@ -1583,7 +1617,11 @@ export function layers(b: Board) {
             ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
             ...(l.AddKeyword ?? []),
           ];
-        if (layer === 3) {
+        if (layer === 0)
+      for (const c of b.field)
+        for (const buff of c.buffs)
+          if (buff.controller) c.ctrl = buff.controller;
+    if (layer === 3) {
           c.power = amount(b, local, n.SetPower, c.power);
           c.toughness = amount(b, local, n.SetToughness, c.toughness);
         }
@@ -1593,6 +1631,10 @@ export function layers(b: Board) {
         }
       }
     }
+    if (layer === 0)
+      for (const c of b.field)
+        for (const buff of c.buffs)
+          if (buff.controller) c.ctrl = buff.controller;
     if (layer === 3)
       for (const c of b.field)
         if (c.setBy) {
@@ -1615,6 +1657,10 @@ export function layers(b: Board) {
             c.colors = buff.overwriteColors ? mask : c.colors | mask;
           }
         }
+    if (layer === 0)
+      for (const c of b.field)
+        for (const buff of c.buffs)
+          if (buff.controller) c.ctrl = buff.controller;
     if (layer === 3)
       for (const c of b.field)
         for (const buff of c.buffs) {

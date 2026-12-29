@@ -2447,3 +2447,61 @@ test("Transformed ChangeZone moves only transformable cards and PumpZone=Graveya
   assert.equal(p.life, 42);
   assert.ok(p.Exile.some((c) => c.def === gySpell.def));
 });
+
+test("ReplaceAddCounter, temporary GainControl, Imprint, and ManaReflected Is work", () => {
+  const { g, p, o, add } = setup();
+  // Hardened Scales + Doubling Season replace AddCounter
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Creature.YouCtrl+inZoneBattlefield | ValidCounterType$ P1P1 | ReplaceWith$ OneMore\nSVar:OneMore:DB$ ReplaceCounter | ValidCounterType$ P1P1 | ChooseCounter$ True | Amount$ X\nSVar:X:ReplaceCount$CounterNum/Plus.1",
+    p,
+  );
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ActiveZones$ Battlefield | ValidCard$ Permanent.YouCtrl+inZoneBattlefield | EffectOnly$ True | ReplaceWith$ DoubleC\nSVar:DoubleC:DB$ ReplaceCounter | Amount$ Y\nSVar:Y:ReplaceCount$CounterNum/Twice",
+    p,
+  );
+  const bear = add("Types:Creature\nPT:2/2", p);
+  g.addCounter(bear, "P1P1", 1, p);
+  // (1 + 1) * 2 = 4
+  assert.equal(bear.counters.P1P1, 4);
+  // Planeswalker enters with doubled loyalty
+  const pw = add("Types:Planeswalker\nLoyalty:3", p, "Hand");
+  g.move(pw, "Battlefield", p);
+  const fieldPw = g.field.find((c) => c.def === pw.def)!;
+  assert.equal(fieldPw.counters.LOYALTY, 6);
+
+  // Temporary GainControl (Threaten: LoseControl$ EOT, Untap, AddKWs$ Haste)
+  const oppBear = add("Types:Creature\nPT:3/3", o);
+  oppBear.tapped = true;
+  const threaten = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainControl | ValidTgts$ Creature.OppCtrl | LoseControl$ EOT | Untap$ True | AddKWs$ Haste",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(threaten));
+  g.priority();
+  assert.equal(oppBear.ctrl, p);
+  assert.equal(oppBear.tapped, false);
+  assert.ok(oppBear.has("Haste"));
+  g.expire("cleanup");
+  assert.equal(oppBear.ctrl, o);
+  assert.ok(!oppBear.has("Haste"));
+
+  // Imprint + ManaReflected ReflectProperty$ Is (Chrome Mox)
+  const redCard = add("Types:Instant\nManaCost:R\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  const mox = add(
+    "Types:Artifact\nT:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Any | Destination$ Battlefield | Execute$ TrigExile\nSVar:TrigExile:DB$ ChangeZone | Imprint$ True | Origin$ Hand | Destination$ Exile | ChangeType$ Card.nonArtifact+nonLand | ChangeNum$ 1\nA:AB$ ManaReflected | Cost$ T | Valid$ Defined.Imprinted | ColorOrType$ Color | ReflectProperty$ Is",
+    p,
+  );
+  g.priority();
+  assert.equal(mox.imprinted.length, 1);
+  assert.equal(mox.imprinted[0].def, redCard.def);
+  const redSpell = add(
+    "Types:Instant\nManaCost:R\nA:SP$ GainLife | LifeAmount$ 5",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(redSpell));
+  g.priority();
+  assert.equal(p.life, 45);
+  assert.equal(mox.tapped, true);
+});

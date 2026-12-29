@@ -89,6 +89,14 @@ export class Game {
           return this.field.includes(x.host);
         case "UntilUntaps":
           return this.field.includes(x.host) && x.host.tapped;
+        case "UntilHostLeavesOrUntaps":
+          return this.field.includes(x.host) && x.host.tapped;
+        case "AsLongAsControlAndTapped":
+          return (
+            this.field.includes(x.host) &&
+            x.host.ctrl === x.me &&
+            x.host.tapped
+          );
         case "UntilHostLeavesPlayOrEOT":
           return step !== "cleanup" && this.field.includes(x.host);
         case "UntilEndOfCombat":
@@ -162,6 +170,14 @@ export class Game {
         if (c.ctrl === this.active) {
           this.phasedOut.splice(this.phasedOut.indexOf(c), 1);
           this.field.push(c);
+    if (c.def.loyalty)
+      c.counters.LOYALTY = this.replaceCounter(
+        c,
+        "LOYALTY",
+        c.def.loyalty,
+        c.ctrl,
+        true,
+      );
         }
       for (const c of this.field) {
         c.chosenTurn.clear();
@@ -208,13 +224,16 @@ export class Game {
           c.playWithFlash = false;
           c.playAltCost = undefined;
         }
+    if (step === "cleanup" || step === "combat") layers(this);
   }
-  lore(c: Card, n = 1) {
+  lore(c: Card, n = 1, sourcePlayer?: Seat) {
+    const amt = this.replaceCounter(c, "LORE", n, sourcePlayer ?? c.ctrl, true);
+    if (amt <= 0) return;
     const before = c.counters.LORE ?? 0;
-    c.counters.LORE = before + n;
+    c.counters.LORE = before + amt;
     const chapters = c.def.chapters;
     if (!chapters) return;
-    for (const r of chapters.slice(before, before + n))
+    for (const r of chapters.slice(before, before + amt))
       if (r) this.pending.push({ host: c, me: c.ctrl, rule: r, chapter: true });
   }
   recordRemoval(player: Seat, c: Card) {
@@ -645,9 +664,17 @@ export class Game {
       });
     if (target instanceof Seat) {
       target.damagedThisTurn = true;
-      if (source.has("Infect")) target.poison += n;
+      if (source.has("Infect"))
+        this.addPlayerCounter(target, "POISON", n, source.ctrl, false);
       else this.loseLife(target, n, source.ctrl);
-      if (combat && source.def.toxic) target.poison += source.def.toxic;
+      if (combat && source.def.toxic)
+        this.addPlayerCounter(
+          target,
+          "POISON",
+          source.def.toxic,
+          source.ctrl,
+          false,
+        );
       if (combat && source.commander)
         target.damage.set(source.def, (target.damage.get(source.def) ?? 0) + n);
       if (combat && target !== source.ctrl) {
@@ -702,13 +729,114 @@ export class Game {
     }
     return next;
   }
+  replaceCounter(
+    target: Card | Seat,
+    counter: string,
+    n: number,
+    sourcePlayer: Seat,
+    isEffect = true,
+  ): number {
+    if (n <= 0) return 0;
+    const applied = new Set<Rule>();
+    const applyRep = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ) => {
+      if (
+        n <= 0 ||
+        r.kind !== "replace" ||
+        r.op !== "AddCounter" ||
+        r.blocked ||
+        applied.has(r) ||
+        r.level > host.level
+      )
+        return;
+      if (r.args.EffectOnly === "True" && !isEffect) return;
+      if (r.args.ValidCounterType && r.args.ValidCounterType !== counter)
+        return;
+      const ctx: Context = { host, me, remembered, board: this };
+      if (!condition(this, ctx, r)) return;
+      if (
+        r.args.ValidSource &&
+        !matchesPlayer(sourcePlayer, r.args.ValidSource, ctx, this)
+      )
+        return;
+      if (r.filters.ValidCard) {
+        if (!(target instanceof Card) || !matches(target, r.filters.ValidCard, ctx, this))
+          return;
+      }
+      if (r.args.ValidPlayer) {
+        if (
+          !(target instanceof Seat) ||
+          !matchesPlayer(target, r.args.ValidPlayer, ctx, this)
+        )
+          return;
+      }
+      if (r.args.ValidObject) {
+        const parts = r.args.ValidObject.split(",").map((s) => s.trim());
+        const ok =
+          target instanceof Seat
+            ? parts.some(
+                (p) => p === "Player" || matchesPlayer(target, p, ctx, this),
+              )
+            : !!r.filters.ValidObject &&
+              matches(target, r.filters.ValidObject, ctx, this);
+        if (!ok) return;
+      }
+      applied.add(r);
+      if (r.args.Prevent === "True") {
+        n = 0;
+        return;
+      }
+      if (r.run?.op === "ReplaceCounter") {
+        if (
+          r.run.args.ValidCounterType &&
+          r.run.args.ValidCounterType !== counter
+        )
+          return;
+        if (
+          r.run.args.ValidSource &&
+          !matchesPlayer(sourcePlayer, r.run.args.ValidSource, ctx, this)
+        )
+          return;
+        n = Math.max(
+          0,
+          amount(this, { ...ctx, replaceAmount: n }, r.run.nums.Amount, n),
+        );
+      }
+    };
+    for (const host of this.field.slice())
+      for (const r of host.rules)
+        if (!r.args.ActiveZones || r.args.ActiveZones === "Battlefield")
+          applyRep(host, r, host.ctrl);
+    for (const e of this.effects.slice())
+      applyRep(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+    return n;
+  }
+  addPlayerCounter(
+    p: Seat,
+    counter: "ENERGY" | "POISON" | "Experience",
+    n: number,
+    sourcePlayer: Seat,
+    isEffect = true,
+  ) {
+    const amt = this.replaceCounter(p, counter, n, sourcePlayer, isEffect);
+    if (amt <= 0) return;
+    if (counter === "ENERGY") p.energy += amt;
+    else if (counter === "POISON") p.poison += amt;
+    else if (counter === "Experience") p.experience += amt;
+  }
   addCounter(
     c: Card,
     counter: string,
     n: number,
     sourcePlayer: Seat,
     counterPath?: Set<Card>,
+    isEffect = true,
   ) {
+    n = this.replaceCounter(c, counter, n, sourcePlayer, isEffect);
     if (n <= 0) return;
     c.counters[counter] = (c.counters[counter] ?? 0) + n;
     this.emit(
@@ -1710,6 +1838,14 @@ export class Game {
     for (const e of this.effects)
       applyExtETB(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
     this.field.push(c);
+    if (c.def.loyalty)
+      c.counters.LOYALTY = this.replaceCounter(
+        c,
+        "LOYALTY",
+        c.def.loyalty,
+        c.ctrl,
+        true,
+      );
     if (c.def.hideaway)
       this.pending.push({ host: c, me: c.ctrl, hideaway: c.def.hideaway });
     if (c.evoked) this.pending.push({ host: c, me: c.ctrl, evoke: true });
@@ -2872,6 +3008,18 @@ export class Game {
         return ctx.rememberedPlayer
           ? [ctx.rememberedPlayer]
           : (ctx.remembered ?? []);
+      case "Imprinted":
+        return host.imprinted.slice();
+      case "ImprintedController":
+        return host.imprinted.length
+          ? [host.imprinted.at(-1)!.ctrl]
+          : [];
+      case "ImprintedOwner":
+        return host.imprinted.length
+          ? [host.imprinted.at(-1)!.owner]
+          : [];
+      case "ThisTargetedCard":
+        return ctx.targets ?? (ctx.target ? [ctx.target] : []);
       case "TriggeredCardController":
       case "TriggeredSourceController":
         return [event?.card?.ctrl ?? me];
@@ -3070,6 +3218,8 @@ export class Game {
           if (a.ForgetRemembered)
             ctx.remembered = ctx.remembered?.filter((x) => x !== c);
           if (a.RememberPlayed) ctx.remembered = [this.stack.at(-1)!.host];
+          if (a.ImprintPlayed && this.stack.length)
+            host.imprinted.push(this.stack.at(-1)!.host);
         }
         break;
       }
@@ -3267,6 +3417,7 @@ export class Game {
             )
           : [me];
         const effName = a.Name ?? host.def.name + "'s Effect";
+        if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         for (const owner of owners) {
           if (
             a.Unique === "True" &&
@@ -3341,15 +3492,23 @@ export class Game {
         if (r.run && f.RepeatCards)
           for (const c of this.field.filter((c) =>
             matches(c, f.RepeatCards, ctx),
-          ))
-            this.branch({ ...ctx, remembered: [c] }, r.run);
+          )) {
+            if (a.UseImprinted === "True") {
+              const prev = host.imprinted.slice();
+              host.imprinted = [c];
+              this.branch(ctx, r.run);
+              host.imprinted = prev;
+            } else this.branch({ ...ctx, remembered: [c] }, r.run);
+          }
         break;
       }
       case "ImmediateTrigger":
       case "DelayedTrigger": {
         if (r.run) {
           const objects = a.RememberObjects
-            ? this.recipients(ctx, a.RememberObjects)
+            ? a.RememberObjects.split(" & ").flatMap((k) =>
+                this.recipients(ctx, k.trim()),
+              )
             : ctx.remembered;
           const remembered = objects?.filter(
             (x): x is Card => x instanceof Card,
@@ -3672,14 +3831,70 @@ export class Game {
         this.sacrifice(sacrificed);
         break;
       }
-      case "GainControl":
+      case "GainControl": {
+        const lose = a.LoseControl
+          ? a.LoseControl.split(",").map((x) => x.trim())
+          : undefined;
+        if (lose?.includes("LeavesPlay") && !this.field.includes(host)) break;
+        if (lose?.includes("LoseControl") && host.ctrl !== me) break;
+        if (lose?.includes("Untap") && !host.tapped) break;
+        const newCtrl =
+          (a.NewController
+            ? this.recipients(ctx, a.NewController).find(
+                (x): x is Seat => x instanceof Seat,
+              )
+            : undefined) ?? me;
+        const dur = !lose
+          ? undefined
+          : lose.includes("EOT")
+            ? "UntilEndOfTurn"
+            : lose.includes("EndOfCombat")
+              ? "UntilEndOfCombat"
+              : lose.includes("UntilTheEndOfYourNextTurn")
+                ? "UntilTheEndOfYourNextTurn"
+                : lose.includes("LoseControl") && lose.includes("Untap")
+                  ? "AsLongAsControlAndTapped"
+                  : lose.includes("LoseControl")
+                    ? "AsLongAsControl"
+                    : lose.includes("LeavesPlay") && lose.includes("Untap")
+                      ? "UntilHostLeavesOrUntaps"
+                      : lose.includes("Untap")
+                        ? "UntilUntaps"
+                        : "UntilHostLeavesPlay";
         for (const c of cards) {
-          c.base = c.ctrl = me;
-          c.sick = true;
+          if (!this.field.includes(c)) continue;
+          const prevCtrl = c.ctrl;
+          if (dur) {
+            c.buffs.push({
+              controller: newCtrl,
+              power: 0,
+              toughness: 0,
+              keys: l.AddKWs ?? [],
+              expires: this.expiry(ctx, dur),
+            });
+            c.ctrl = newCtrl;
+          } else {
+            c.base = c.ctrl = newCtrl;
+            if (l.AddKWs?.length)
+              c.buffs.push({
+                power: 0,
+                toughness: 0,
+                keys: l.AddKWs,
+                expires: this.expiry(ctx, "Permanent"),
+              });
+          }
+          if (newCtrl !== prevCtrl) c.sick = true;
+          if (a.Untap === "True") c.tapped = false;
+          if (a.RememberControlled === "True") (ctx.remembered ??= []).push(c);
         }
         break;
+      }
       case "Pump":
       case "PumpAll":
+        if (a.ForgetImprinted) {
+          const forgetSet = new Set(this.recipients(ctx, a.ForgetImprinted));
+          host.imprinted = host.imprinted.filter((x) => !forgetSet.has(x));
+        }
         if (a.PumpZone === "Graveyard" && l.KW?.includes("Flashback")) {
           const gyCards = f.ValidCards
             ? this.players
@@ -3809,6 +4024,14 @@ export class Game {
             if (i >= 0) {
               this.phasedOut.splice(i, 1);
               this.field.push(c);
+    if (c.def.loyalty)
+      c.counters.LOYALTY = this.replaceCounter(
+        c,
+        "LOYALTY",
+        c.def.loyalty,
+        c.ctrl,
+        true,
+      );
             } else {
               const j = this.field.indexOf(c);
               if (j >= 0) {
@@ -3898,11 +4121,12 @@ export class Game {
       case "PutCounter":
       case "PutCounterAll":
         if (a.CounterType === "Experience")
-          for (const p of players) p.experience += n;
+          for (const p of players)
+            this.addPlayerCounter(p, "Experience", n, me);
         else if (a.CounterType === "ENERGY")
-          for (const p of players) p.energy += n;
+          for (const p of players) this.addPlayerCounter(p, "ENERGY", n, me);
         else if (a.CounterType === "POISON")
-          for (const p of players) p.poison += n;
+          for (const p of players) this.addPlayerCounter(p, "POISON", n, me);
         else if (a.DividedAsYouChoose && chosen.length) {
           const total = Math.max(0, num("DividedAsYouChoose"));
           const list = chosen.slice(0, total);
@@ -3933,9 +4157,10 @@ export class Game {
           }
         break;
       case "Proliferate":
-        if (me.experience) me.experience++;
-        if (me.energy) me.energy++;
-        for (const opp of this.opponents(me)) if (opp.poison) opp.poison++;
+        if (me.experience) this.addPlayerCounter(me, "Experience", 1, me);
+        if (me.energy) this.addPlayerCounter(me, "ENERGY", 1, me);
+        for (const opp of this.opponents(me))
+          if (opp.poison) this.addPlayerCounter(opp, "POISON", 1, me);
         for (const c of this.field)
           for (const k of Object.keys(c.counters))
             if (c.counters[k] > 0 && (k === "M1M1") !== (c.ctrl === me)) {
@@ -4368,11 +4593,18 @@ export class Game {
         }
         if (a.ForgetChanged)
           ctx.remembered = ctx.remembered?.filter((c) => !list.includes(c));
+        if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         if (a.RememberChanged || a.RememberTargets) ctx.remembered = moved;
         else if (a.RememberLKI) ctx.remembered = list;
+        if (a.Unimprint === "True") host.imprinted = [];
+        if (a.Imprint === "True" && moved.length) {
+          if (a.ImprintLast === "True") host.imprinted = [moved.at(-1)!];
+          else host.imprinted.push(...moved);
+        }
         break;
       }
       case "DigUntil": {
+        if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         for (const p of players) {
           let left = num("Amount");
           const rest: Card[] = [],
@@ -4385,16 +4617,25 @@ export class Game {
             } else rest.push(c);
           }
           if (a.RevealRandomOrder === "True") this.shuffle(rest);
-          for (const [list, zone, pos] of [
-            [rest, a.RevealedDestination, "RevealedLibraryPosition"],
-            [found, a.FoundDestination, "FoundLibraryPosition"],
+          for (const [list, zone, pos, isFound] of [
+            [rest, a.RevealedDestination, "RevealedLibraryPosition", false],
+            [found, a.FoundDestination, "FoundLibraryPosition", true],
           ] as const) {
             if (!zone) continue;
             for (const c of list.reverse()) {
               if (zone === "Library") this.bottom(c, num(pos, 0));
               else {
                 const x = this.move(c, zone as Zone, p, a.Tapped === "True");
-                if (x && a.RememberChanged) (ctx.remembered ??= []).push(x);
+                if (x) {
+                  if (
+                    a.RememberChanged ||
+                    (isFound && a.RememberFound) ||
+                    (!isFound && a.RememberRevealed)
+                  )
+                    (ctx.remembered ??= []).push(x);
+                  if (isFound && a.ImprintFound === "True")
+                    host.imprinted.push(x);
+                }
               }
             }
           }
@@ -4402,7 +4643,10 @@ export class Game {
         break;
       }
       case "Cleanup":
-        ctx.remembered = [];
+        if (a.ClearImprinted === "True") host.imprinted = [];
+        if (a.ClearRemembered !== "False" && !a.ClearImprinted)
+          ctx.remembered = [];
+        else if (a.ClearRemembered === "True") ctx.remembered = [];
         break;
       case "Connive":
         for (const c of chosen) {
@@ -4471,6 +4715,7 @@ export class Game {
                 }
               }
           } else {
+            if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
             if (a.RestRandomOrder === "True") this.shuffle(top);
             // Dig explicitly permits the chooser to see this window.
             if (a.ForceRevealToController === "True" && p === me)
@@ -4507,6 +4752,7 @@ export class Game {
                 );
                 if (moved && (a.RememberChanged || a.RememberMilled))
                   (ctx.remembered ??= []).push(moved);
+                if (moved && a.Imprint === "True") host.imprinted.push(moved);
               }
             }
           }

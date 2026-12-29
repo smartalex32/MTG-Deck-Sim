@@ -130,13 +130,22 @@ export function sources(
         n === 64 ? p.deck.identity : n === 128 ? c.chosenColor : n,
       );
       if (r.op === "ManaReflected") {
-        const mask = b.field.reduce(
-          (n, x) =>
-            x !== c && matches(x, r.filters.Valid, ctx)
-              ? n | colors(x.def, x.ctrl)
-              : n,
-          0,
-        );
+        const mask =
+          r.args.ReflectProperty === "Is"
+            ? r.args.Valid === "Defined.Imprinted"
+              ? c.imprinted.reduce((n, x) => n | x.def.colors, 0)
+              : b.field.reduce(
+                  (n, x) =>
+                    matches(x, r.filters.Valid, ctx, b) ? n | x.colors : n,
+                  0,
+                )
+            : b.field.reduce(
+                (n, x) =>
+                  x !== c && matches(x, r.filters.Valid, ctx)
+                    ? n | colors(x.def, x.ctrl)
+                    : n,
+                0,
+              );
         units = [r.args.ColorOrType === "Color" ? mask & 31 : mask];
       }
       if (!units.length || units.some((n) => !n)) continue;
