@@ -40,8 +40,10 @@ export class Seat {
   experience = 0;
   blessing = false;
   transitions: Event[] = [];
+  lastTurnCasts = 0;
   commandCasts = 0;
   attackersDeclared = 0;
+  drawsThisTurn = 0;
   castThisTurn: Card[] = [];
   get available() {
     return this.Hand.concat(
@@ -77,7 +79,9 @@ export class Card {
   kicked = 0;
   evoked = false;
   turnedUp = false;
+  manaSpent = 0;
   mainCast = false;
+  equipped = false;
   modified = false;
   casts = 0;
   playUntil = -1;
@@ -146,6 +150,7 @@ export class Card {
   types: string[];
   keys: string[];
   buffs: {
+    grants?: Rule[];
     power: number;
     toughness: number;
     keys: string[];
@@ -206,6 +211,7 @@ export interface Context {
   countered?: Map<Rule, import("./game.ts").Item>;
   parent?: (Card | Seat)[];
   kicked?: number;
+  rememberedPlayer?: Seat;
   sacrificed?: Card;
   host: Card;
   me: Seat;
@@ -275,6 +281,37 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "RememberedPlayerCtrl":
+          ok = c.ctrl === ctx.rememberedPlayer;
+          break;
+        case "wasCastByYou":
+          ok = !!c.castFrom && c.ctrl === me;
+          break;
+        case "hasABasicLandType":
+          ok = ["Plains", "Island", "Swamp", "Mountain", "Forest"].some((k) =>
+            c.is(k),
+          );
+          break;
+        case "sharesCreatureTypeWith Commander":
+          ok = me.deck.commanders.some((d) =>
+            d.types.some(
+              (k) =>
+                ![
+                  "Creature",
+                  "Legendary",
+                  "Artifact",
+                  "Enchantment",
+                  "Snow",
+                  "Planeswalker",
+                  "Land",
+                  "Kindred",
+                ].includes(k) && c.is(k),
+            ),
+          );
+          break;
+        case "kicked":
+          ok = c.kicked > 0;
+          break;
         case "TopLibrary":
           ok = c.zone === "Library" && c.owner.Library.at(-1) === c;
           break;
@@ -286,6 +323,9 @@ export function matches(
           break;
         case "StrictlySelf":
           ok = c === host;
+          break;
+        case "equipped":
+          ok = c.equipped;
           break;
         case "modified":
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
@@ -472,15 +512,25 @@ export function amount(
   const ref =
     a.arg === "Sacrificed"
       ? (ctx.sacrificed ?? host)
-      : a.arg === "Targeted" && target instanceof Card
-        ? target
-        : a.arg === "TriggeredCard" ||
-            a.arg === "TriggeredCardLKICopy" ||
-            a.arg === "TriggeredAttackerLKICopy"
-          ? (event?.card ?? host)
-          : host;
+      : ["Remembered", "RememberedLKI"].includes(a.arg)
+        ? (ctx.remembered?.[0] ?? host)
+        : a.arg === "Targeted" && target instanceof Card
+          ? target
+          : a.arg === "TriggeredCard" ||
+              a.arg === "TriggeredCardLKICopy" ||
+              a.arg === "TriggeredAttackerLKICopy"
+            ? (event?.card ?? host)
+            : host;
   let n = 0;
   switch (a.kind) {
+    case "Compare":
+      return compare(amount(b, ctx, a.by), [a.arg, a.value!])
+        ? a.yes!
+        : a.otherwise!;
+    case "CardsInHand":
+      n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
+        .Hand.length;
+      break;
     case "negate":
       return -amount(b, ctx, a.by);
     case "CardNumColors":
@@ -533,9 +583,13 @@ export function amount(
         .flatMap((p) => p.castThisTurn)
         .filter((c) => matches(c, a.filter, ctx));
       n =
-        a.arg === "GreatestCardManaCost"
-          ? Math.max(0, ...cast.map((c) => c.def.mv))
-          : cast.length;
+        a.arg === "DifferentCardNames"
+          ? new Set(cast.map((c) => c.def.name)).size
+          : a.arg === "DifferentCardPower"
+            ? new Set(cast.map((c) => c.power)).size
+            : a.arg === "GreatestCardManaCost"
+              ? Math.max(0, ...cast.map((c) => c.def.mv))
+              : cast.length;
       break;
     }
     case "Valid": {
@@ -555,13 +609,15 @@ export function amount(
                   : b.field;
       const valid = cards.filter((c) => matches(c, a.filter, ctx));
       n =
-        a.arg === "DifferentCardPower"
-          ? new Set(valid.map((c) => c.power)).size
-          : a.arg === "GreatestCardPower"
-            ? Math.max(0, ...valid.map((c) => c.power))
-            : a.arg === "CardPower"
-              ? valid.reduce((x, c) => x + c.power, 0)
-              : valid.length;
+        a.arg === "DifferentCardNames"
+          ? new Set(valid.map((c) => c.def.name)).size
+          : a.arg === "DifferentCardPower"
+            ? new Set(valid.map((c) => c.power)).size
+            : a.arg === "GreatestCardPower"
+              ? Math.max(0, ...valid.map((c) => c.power))
+              : a.arg === "CardPower"
+                ? valid.reduce((x, c) => x + c.power, 0)
+                : valid.length;
       break;
     }
     case "CardManaCost":
@@ -736,9 +792,11 @@ export function layers(b: Board) {
     c.attackHint = false;
     c.cantAttack = false;
     c.cantBlock = c.has("Decayed");
+    c.equipped = false;
     c.modified = false;
     c.blockedBy.length = 0;
     c.rules = c.def.rules;
+    for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.keys = c.def.keywords;
     c.types = c.setBy?.lists.AddType
@@ -765,12 +823,14 @@ export function layers(b: Board) {
         effects.push({ host: c, r });
   }
   for (const c of b.field)
-    if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl))
+    if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
       c.attached.modified = true;
+      if (c.is("Equipment")) c.attached.equipped = true;
+    }
   if (b.effects) effects.push(...b.effects);
   for (let layer = 0; layer < 5; layer++) {
     for (const { host, r, me, remembered } of effects) {
-      if (r.op !== "Continuous") continue;
+      if (r.op !== "Continuous" || r.args.AffectedZone === "Stack") continue;
       const { lists: l, nums: n, filters: f, args: a } = r;
       if (
         !(layer === 0

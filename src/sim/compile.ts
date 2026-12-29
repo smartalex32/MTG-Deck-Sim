@@ -36,6 +36,8 @@ export type Amount =
       mask?: number;
       op?: string;
       by?: Amount;
+      value?: number;
+      yes?: number;
       otherwise?: number;
     };
 export interface Price {
@@ -72,6 +74,8 @@ export interface Rule {
   run?: Rule;
   staticEffect?: Rule;
   grants?: Rule[];
+  whenSpent?: Rule;
+
   unlessExile?: number;
   unlessMana?: Rule;
   manualMana?: boolean;
@@ -126,15 +130,15 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
-  on: "Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
+  fx: "GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  on: "SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "AlternativeCost Panharmonicon CantBlock CantAttack CantBlockBy Continuous ReduceCost CombatDamageToughness CanAttackDefender",
   replace: "CreateToken Moved RollDice BeginPhase",
   enter: "PutCounter",
   kw: "Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
-    "Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
+    "CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
   for (const name of words(names)) supported.add(family + " " + name);
 for (const kw of [
@@ -157,7 +161,7 @@ CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc Ultimate NoRe
 );
 const definitions = new Set(
   words(
-    "ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -366,6 +370,18 @@ export function compile(text: string): Script {
     const [kind, arg = ""] = (body ?? prefix).split(/\.(.*)/);
     const [op, by] =
       math === "Twice" ? ["Times", "2"] : (math?.split(".") ?? []);
+    const branch = body?.match(
+      /^Compare (\w+) (GE|GT|LE|LT|EQ|NE)(-?\d+)\.(-?\d+)\.(-?\d+)$/,
+    );
+    if (branch)
+      return {
+        kind: "Compare",
+        arg: branch[2],
+        by: amount(branch[1], depth + 1),
+        value: +branch[3],
+        yes: +branch[4],
+        otherwise: +branch[5],
+      };
     if (["Kicked", "IfCastInOwnMainPhase"].includes(kind)) {
       block("count " + kind);
       const [yes, no] = arg.split(".").map(Number);
@@ -401,6 +417,7 @@ export function compile(text: string): Script {
       extra.length ||
       (aggregate &&
         ![
+          "DifferentCardNames",
           "DifferentCardPower",
           "CardPower",
           "GreatestCardPower",
@@ -479,6 +496,8 @@ export function compile(text: string): Script {
         "TriggeredDamageAmount",
         "TriggeredLifeAmount",
         "Remembered",
+        "RememberedLKI",
+        "TargetedPlayer",
         "PlayerCountOpponents",
         "TriggerCount",
       ].includes(prefix)
@@ -543,19 +562,91 @@ export function compile(text: string): Script {
     };
     const handled = new Set<string>();
     const allow = (...keys: string[]) => keys.forEach((k) => handled.add(k));
+    // SpellAbility.isPowerUp exposes a classification to ability filters.
+    // AdditionalDescription and ConditionDescription are text for prompts.
+    allow("PowerUp", "AdditionalDescription");
+    if (a.ValidActivatingPlayer === "Player.Opponent")
+      a.ValidActivatingPlayer = "Opponent";
+    if (op === "Drawn" && a.Number && /^\d+$/.test(a.Number)) {
+      allow("Number");
+      r.nums.Number = +a.Number;
+    }
+    if (op === "Mana" && a.TriggersWhenSpent) {
+      r.whenSpent = ref(a.TriggersWhenSpent, level);
+      if (r.whenSpent?.op === "SpellCast" && (!a.Amount || a.Amount === "1"))
+        allow("TriggersWhenSpent");
+      else {
+        missing.add("mana spend trigger");
+        r.whenSpent = undefined;
+      }
+    }
+    if (op === "SpellCast" && a.ValidSA === "Spell.ManaSpent EQ0")
+      allow("ValidSA");
+    if (op === "GenericChoice" && a.Choices) allow("Choices", "ChoiceTitle");
+    if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
+      allow("MayChooseTarget");
+    if (op === "Sacrifice" || op === "SacrificeAll")
+      allow("RememberSacrificed");
+    if (op === "Token" || op === "CopyPermanent") allow("RememberTokens");
+    if (op === "ChangeZone" && a.Destination === "Library") allow("Reorder");
+    if (op === "ChangeZone" && a.Origin === "All" && a.Defined === "Remembered")
+      a.Origin = "Any";
+    if (op === "ChangeZone" || op === "Counter") allow("RememberTargets");
+    if (op === "Dig" && /^(0|-1)$/.test(a.LibraryPosition2)) {
+      allow("LibraryPosition2");
+      r.nums.LibraryPosition2 = +a.LibraryPosition2;
+    }
+    if (op === "Untap" && a.UntapUpTo === "True" && a.UntapType) {
+      allow("UntapUpTo", "UntapType");
+      r.filters.UntapType = filter(a.UntapType);
+    }
+    if (
+      op === "Attach" &&
+      ["TriggeredCardLKICopy", "ParentTarget", "Targeted", "Self"].includes(
+        a.Object,
+      )
+    )
+      allow("Object");
+    if (op === "Draw") allow("Upto");
+    if (a.AB && a.ReduceCost) {
+      allow("ReduceCost");
+      r.nums.ReduceCost = amount(a.ReduceCost);
+    }
+    if (op === "DelayedTrigger" && a.Mode === "Phase" && a.NextTurn === "True")
+      allow("NextTurn");
+    if (op === "Animate" && a.Triggers) {
+      allow("Triggers");
+      for (const id of a.Triggers.split(",")) {
+        const trigger = ref(id.trim(), level);
+        if (trigger) (r.grants ??= []).push(trigger);
+      }
+    }
+    if (
+      op === "Continuous" &&
+      a.AffectedZone === "Stack" &&
+      a.AddKeyword === "Cascade" &&
+      !a.AddAbility &&
+      !a.AddTrigger
+    )
+      allow("AffectedZone");
     if (op === "Play") {
       if (["You", undefined].includes(a.Controller)) allow("Controller");
       else r.blocked = true;
       if (
         !a.ValidSA ||
-        ["Spell", "Spell.cmcLEX", "Spell.cmcLTX"].includes(a.ValidSA)
+        /^Spell(?:\.cmc(?:LE|LT|EQ|GE|GT)(?:X|\d+))?$/.test(a.ValidSA)
       )
         allow("ValidSA");
       else r.blocked = true;
       if (["Exile", "Hand", "Graveyard", "Library"].includes(a.ValidZone))
         allow("ValidZone");
       allow("WithoutManaCost", "ForgetRemembered", "RememberPlayed");
-      if (!a.Defined && !a.ValidTgts && !a.Valid?.includes("IsRemembered")) {
+      if (
+        !a.Defined &&
+        !a.ValidTgts &&
+        !a.Valid?.includes("IsRemembered") &&
+        !(a.Valid && a.ValidZone === "Hand")
+      ) {
         missing.add("play source");
         r.blocked = true;
       }
@@ -618,14 +709,14 @@ export function compile(text: string): Script {
     if (
       op === "Continuous" &&
       a.MayPlay &&
-      a.Affected === "Card.IsRemembered" &&
+      a.Affected?.startsWith("Card.IsRemembered") &&
       a.MayPlayIgnoreType === "True"
     )
       allow("MayPlayIgnoreType");
     if (
       a.MayPlay &&
       !handled.has("MayPlay") &&
-      a.Affected !== "Card.IsRemembered"
+      !a.Affected?.startsWith("Card.IsRemembered")
     )
       r.blocked = true;
     if (
@@ -641,12 +732,31 @@ export function compile(text: string): Script {
     if (op === "ChangeZone" && a.ForgetChanged === "True")
       allow("ForgetChanged");
     if (
-      ["Counter", "Draw"].includes(op) &&
-      /^\d+$/.test(a.UnlessCost) &&
+      [
+        "Counter",
+        "Draw",
+        "Token",
+        "LoseLife",
+        "DealDamage",
+        "Destroy",
+        "Discard",
+      ].includes(op) &&
+      (/^\d+$/.test(a.UnlessCost) || (a.UnlessCost === "X" && !!vars.X)) &&
       (!a.UnlessPayer ||
-        ["TriggeredActivator", "TargetedController"].includes(a.UnlessPayer))
-    )
-      r.unlessMana = rule("fx", { DB: "Counter", Cost: a.UnlessCost });
+        [
+          "TriggeredActivator",
+          "TargetedController",
+          "TriggeredCardController",
+          "You",
+          "Targeted",
+        ].includes(a.UnlessPayer))
+    ) {
+      r.unlessMana = rule("fx", {
+        DB: "Counter",
+        Cost: a.UnlessCost === "X" ? "0" : a.UnlessCost,
+      });
+      if (a.UnlessCost === "X") r.nums.UnlessCost = amount("X");
+    }
     if (
       op === "Animate" &&
       a.Keywords?.startsWith("Enchant:Creature.IsRemembered") &&
@@ -795,7 +905,7 @@ export function compile(text: string): Script {
       allow("RestrictValid");
     if (
       a.AITgts &&
-      /^[A-Za-z,.+!]+$/.test(a.AITgts) &&
+      /^[A-Za-z0-9,.+!]+$/.test(a.AITgts) &&
       a.AITgts !== "BetterThanSource"
     ) {
       allow("AITgts");
@@ -895,7 +1005,7 @@ export function compile(text: string): Script {
       if (
         a.MayPlay === "True" &&
         ["Exile", "Graveyard"].includes(a.AffectedZone) &&
-        a.Affected === "Card.IsRemembered"
+        a.Affected?.startsWith("Card.IsRemembered")
       )
         allow("MayPlay", "AffectedZone");
     }
@@ -961,7 +1071,15 @@ export function compile(text: string): Script {
       allow("RepeatCards");
       r.filters.RepeatCards = filter(a.RepeatCards);
     }
-    if (op === "RepeatEach" && (!a.RepeatCards || !a.RepeatSubAbility))
+    if (
+      op === "RepeatEach" &&
+      ["Player", "Player.Opponent", "Opponent", "You"].includes(a.RepeatPlayers)
+    )
+      allow("RepeatPlayers");
+    if (
+      op === "RepeatEach" &&
+      ((!a.RepeatCards && !handled.has("RepeatPlayers")) || !a.RepeatSubAbility)
+    )
       missing.add("repeat scope");
     if (op === "DigUntil") {
       allow(
@@ -999,9 +1117,16 @@ export function compile(text: string): Script {
         r.blocked = true;
       }
       if (
-        ["RememberedLKI", "Remembered", "Targeted", "Self"].includes(
-          a.RememberObjects,
-        )
+        [
+          "RememberedLKI",
+          "Remembered",
+          "Targeted",
+          "Self",
+          "TriggeredNewCardLKICopy",
+          "TriggeredCardLKICopy",
+          "Sacrificed",
+          "RememberedController",
+        ].includes(a.RememberObjects)
       )
         allow("RememberObjects");
     }
@@ -1211,6 +1336,11 @@ export function compile(text: string): Script {
             ![
               "token",
               "inZoneStack",
+              "kicked",
+              "equipped",
+              "hasABasicLandType",
+              "wasCastByYou",
+              "sharesCreatureTypeWith Commander",
               "withoutDecayed",
               "modified",
               "faceDown",
@@ -1301,7 +1431,8 @@ export function compile(text: string): Script {
       a.AffectedZone &&
       a.AffectedZone !== "Battlefield" &&
       !a.MayPlay &&
-      !handled.has("MayLookAt")
+      !handled.has("MayLookAt") &&
+      !handled.has("AffectedZone")
     )
       r.blocked = true;
     if (a.Cost && a.AB && r.price.invalid) r.blocked = true;
@@ -1429,10 +1560,13 @@ export function compile(text: string): Script {
       r.blocked = true;
     if (op === "Mana" && a.RestrictValid)
       r.filters.RestrictValid = filter(a.RestrictValid);
-    if (a.TokenAttacking && a.TokenAttacking !== "True")
+    if (
+      a.TokenAttacking &&
+      !["TriggeredDefender", "True"].includes(a.TokenAttacking)
+    )
       missing.add("attacking destination");
-    if (a.RememberLKI) missing.add("remember LKI");
-    if (a.Attacking && a.Attacking !== "TriggeredDefender")
+    if (a.RememberLKI && op !== "ChangeZone") missing.add("remember LKI");
+    if (a.Attacking && !["TriggeredDefender", "True"].includes(a.Attacking))
       missing.add("attacking destination");
 
     if (
@@ -1440,7 +1574,8 @@ export function compile(text: string): Script {
       a.AffectedZone &&
       a.AffectedZone !== "Battlefield" &&
       !a.MayPlay &&
-      !handled.has("MayLookAt")
+      !handled.has("MayLookAt") &&
+      !handled.has("AffectedZone")
     )
       missing.add("zone " + a.AffectedZone);
     if (a.Mode === "Continuous" && a.AddType === "AllBasicLandType")
@@ -1453,7 +1588,7 @@ export function compile(text: string): Script {
     if (
       (a.Populate && op !== "CopyPermanent") ||
       a.NumCopies ||
-      (a.Choices && op !== "Charm") ||
+      (a.Choices && !["Charm", "GenericChoice"].includes(op)) ||
       (a.RepeatSubAbility && op !== "RepeatEach")
     )
       missing.add("choice " + op);
@@ -1487,7 +1622,9 @@ export function compile(text: string): Script {
         r.blocked = true;
       }
     }
-    for (const id of (op === "Charm" ? a.Choices?.split(",") : []) ?? []) {
+    for (const id of (["Charm", "GenericChoice"].includes(op)
+      ? a.Choices?.split(",")
+      : []) ?? []) {
       const child = ref(id.trim(), level);
       if (child) r.choices.push(child);
     }

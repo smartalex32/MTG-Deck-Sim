@@ -1371,3 +1371,76 @@ test("cast records use the supplied variant while rules keep the canonical name"
     "Alias",
   );
 });
+
+test("numbered draw triggers use the drawing player's count, with the correct unless payer", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nT:Mode$ Drawn | ValidPlayer$ Opponent | Number$ 2 | Execute$ Gift\nSVar:Gift:DB$ GainLife | LifeAmount$ 3",
+  );
+  add(
+    "Types:Artifact\nT:Mode$ Drawn | ValidCard$ Card.OppOwn | Execute$ Tax\nSVar:Tax:DB$ LoseLife | Defined$ TriggeredCardController | LifeAmount$ 1 | UnlessCost$ 1 | UnlessPayer$ TriggeredCardController",
+  );
+  for (let i = 0; i < 3; i++) add(creature, o, "Library");
+  o.pool.G = 1;
+  g.draw(o, 3);
+  g.priority();
+  assert.equal(o.pool.G, 0);
+  assert.equal(o.life, 38);
+  assert.equal(p.life, 43);
+});
+
+test("mana grants a cast trigger only when spent on a matching spell", () => {
+  const { g, p, add } = setup();
+  const land = add(
+    "Types:Land\nA:AB$ Mana | Cost$ T | Produced$ G | TriggersWhenSpent$ Trig\nSVar:Trig:Mode$ SpellCast | ValidCard$ Creature | Execute$ Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ 2",
+  );
+  assert.deepEqual(land.def.missing, []);
+  const x = add(creature + "\nManaCost:G", p, "Hand");
+  assert.ok(g.play(x));
+  g.priority();
+  assert.equal(p.life, 42);
+  const y = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(y));
+  g.priority();
+  assert.equal(p.life, 42);
+});
+
+test("remembering sacrifices gates follow-ups, and remembered tokens survive their own sweeper", () => {
+  const { g, p, add } = setup();
+  g.tokens.set("example", compile("Name:Gift\n" + creature));
+  const host = add(
+    "Types:Enchantment\nA:AB$ Sacrifice | Cost$ 0 | Defined$ You | SacValid$ Creature | RememberSacrificed$ True | SubAbility$ Make\nSVar:Make:DB$ Token | TokenScript$ example | TokenAmount$ 2 | RememberTokens$ True | ConditionCheckSVar$ X | ConditionSVarCompare$ GE1 | SubAbility$ Sweep\nSVar:X:Remembered$Amount\nSVar:Sweep:DB$ DestroyAll | ValidCards$ Creature.!IsRemembered",
+  );
+  add(creature);
+  add(creature);
+  assert.ok(g.play(host, host.rules[0]));
+  g.priority();
+  assert.equal(g.field.filter((c) => c.token).length, 2);
+  assert.equal(p.Graveyard.length, 2);
+});
+
+test("delayed returns follow the new graveyard object but retain its original mana value", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    creature +
+      "\nManaCost:2 G\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ Delay\nSVar:Delay:DB$ DelayedTrigger | Mode$ Phase | Phase$ End of Turn | RememberObjects$ TriggeredNewCardLKICopy | Execute$ Return\nSVar:Return:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | Defined$ DelayTriggerRememberedLKI | RememberLKI$ True | SubAbility$ Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ X\nSVar:X:RememberedLKI$CardManaCost",
+  );
+  g.die([c]);
+  g.priority();
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  assert.equal(p.Hand[0].physical, c.physical);
+  assert.equal(p.life, 43);
+});
+
+test("Dig preserves an ineligible top card for a subsequent draw", () => {
+  const { g, p, add } = setup();
+  add("Types:Land", p, "Library");
+  const top = add(creature, p, "Library");
+  const host = add(
+    "Types:Artifact\nA:AB$ Dig | Cost$ 0 | DigNum$ 1 | DestinationZone$ Battlefield | ChangeValid$ Land | LibraryPosition2$ 0 | SubAbility$ DrawIt\nSVar:DrawIt:DB$ Draw | NumCards$ 1",
+  );
+  assert.ok(g.play(host, host.rules[0]));
+  g.priority();
+  assert.equal(p.Hand[0].physical, top.physical);
+});

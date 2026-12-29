@@ -63,6 +63,8 @@ export function play(
       for (const x of g.players) {
         x.gained = 0;
         x.attackersDeclared = 0;
+        x.lastTurnCasts = x.castThisTurn.length;
+        x.drawsThisTurn = 0;
         x.castThisTurn = [];
         x.transitions = [];
       }

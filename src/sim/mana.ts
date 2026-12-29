@@ -249,6 +249,8 @@ export function quote(
           generic -= amount(b, ctx, r.nums.Amount, 1);
       }
     }
+  if (ability?.nums.ReduceCost !== undefined)
+    generic -= amount(b, ctx, ability.nums.ReduceCost);
   generic = Math.max(0, generic);
   const available = manaCapacity(p.pool, pool) - generic - pips.length;
   const x = price.x && !free ? Math.floor(available / price.x) : 0;

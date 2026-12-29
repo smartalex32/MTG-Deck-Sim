@@ -23,6 +23,7 @@ export interface Item extends Context {
   rule?: Rule;
   spell?: boolean;
   trigger?: Rule;
+  notBefore?: number;
   chapter?: boolean;
   cascade?: boolean;
   persist?: Card;
@@ -238,7 +239,7 @@ export class Game {
       if (p === this.active && p.Hand.length > 1)
         p.observations.refilled = true;
       this.seen(c);
-      this.emit("Drawn", { player: p, card: c });
+      this.emit("Drawn", { player: p, card: c, amount: ++p.drawsThisTurn });
     }
   }
   gain(p: Seat, n: number) {
@@ -342,6 +343,7 @@ export class Game {
       for (const item of this.delayed.slice()) {
         const a = item.trigger!;
         if (
+          (!item.notBefore || this.turn >= item.notBefore) &&
           a.lists.Phase?.includes(event.phase!) &&
           (a.args.ValidPlayer !== "You" || event.player === item.me) &&
           (a.args.ValidPlayer !== "Opponent" || event.player !== item.me)
@@ -356,7 +358,11 @@ export class Game {
         if (
           r.kind !== "on" ||
           (r.op !== mode &&
-            !(mode === "ChangesZone" && r.op === "ChangesZoneAll")) ||
+            !(mode === "ChangesZone" && r.op === "ChangesZoneAll") &&
+            !(
+              r.op === "SpellCastOrCopy" &&
+              (mode === "SpellCast" || mode === "SpellCopy")
+            )) ||
           !r.run ||
           r.level > host.level
         )
@@ -371,6 +377,10 @@ export class Game {
           host === event.card &&
           !f.ValidCard?.some((group) => group.some((t) => t.key === "Self"))
         )
+          continue;
+        if (r.nums.Number !== undefined && event.amount !== r.nums.Number)
+          continue;
+        if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
           continue;
         if (l.Phase && !l.Phase.includes(event.phase!)) continue;
         if (
@@ -1141,6 +1151,14 @@ export class Game {
     const { x } = q;
     item.x = x;
     item.sacrificed = q.victims[0] ?? (q.price.sac ? c : undefined);
+    const spent: { host: Card; trigger: Rule }[] = [];
+    if (spell)
+      for (const tap of q.pay.taps) {
+        const source = this.field.find((v) => v.id === tap.card);
+        if (!source) continue;
+        const trigger = source.rules.find((r) => r.whenSpent)?.whenSpent;
+        if (trigger?.run) spent.push({ host: source, trigger });
+      }
     this.pay(p, c, q);
     if (spell) {
       if (c.zone === "Command") {
@@ -1157,7 +1175,26 @@ export class Game {
         p === this.active && ["Main1", "Main2"].includes(this.phase);
       item.host.flashback =
         !effectCaster && c.zone === "Graveyard" && !!c.def.flashback;
-      if (c.has("Cascade"))
+      item.host.manaSpent = q.manaSpent;
+      for (const { host, trigger } of spent)
+        if (matches(item.host, trigger.filters.ValidCard, { host, me: p }))
+          this.pending.push({
+            host,
+            me: p,
+            rule: trigger.run,
+            trigger,
+            event: { card: item.host, player: p },
+          });
+      const cascade = this.field.some((host) =>
+        host.rules.some(
+          (mod) =>
+            mod.args.AffectedZone === "Stack" &&
+            mod.lists.AddKeyword?.includes("Cascade") &&
+            condition(this, { host, me: host.ctrl }, mod) &&
+            matches(item.host, mod.filters.Affected, { host, me: host.ctrl }),
+        ),
+      );
+      if (c.has("Cascade") || cascade)
         this.pending.push({ host: item.host, me: p, cascade: true });
       p.castThisTurn.push(item.host);
       p.observations.lastCast = this.turn;
@@ -1356,6 +1393,7 @@ export class Game {
         return [me];
       case "Player":
         return this.players.filter((p) => !p.lost);
+      case "Player.Other":
       case "Player.Opponent":
       case "Opponent":
         return this.opponents(me);
@@ -1366,6 +1404,20 @@ export class Game {
       case "Enchanted":
       case "Attached":
         return host.attached ? [host.attached] : [];
+      case "TriggeredDefendingPlayer":
+        return event?.victim instanceof Seat
+          ? [event.victim]
+          : event?.victim
+            ? [event.victim.ctrl]
+            : [];
+      case "Sacrificed":
+        return ctx.sacrificed ? [ctx.sacrificed] : [];
+      case "RememberedController":
+        return ctx.remembered?.[0] ? [ctx.remembered[0].ctrl] : [];
+      case "DelayTriggerRemembered":
+        return ctx.rememberedPlayer
+          ? [ctx.rememberedPlayer]
+          : (ctx.remembered ?? []);
       case "ExiledWith":
         return (host.hidden ? [host.hidden] : host.linked).filter((c) =>
           c.owner.Exile.includes(c),
@@ -1374,7 +1426,9 @@ export class Game {
       case "RememberedLKI":
       case "RememberedCard":
       case "Remembered":
-        return ctx.remembered ?? [];
+        return ctx.rememberedPlayer
+          ? [ctx.rememberedPlayer]
+          : (ctx.remembered ?? []);
       case "TriggeredCardController":
       case "TriggeredSourceController":
         return [event?.card?.ctrl ?? me];
@@ -1439,13 +1493,29 @@ export class Game {
     let runNext = true;
     if (r.unlessMana) {
       const payer =
-        a.UnlessPayer === "TriggeredActivator"
-          ? event?.player
-          : ctx.target instanceof Card
-            ? ctx.target.ctrl
-            : undefined;
+        a.UnlessPayer === "TriggeredCardController"
+          ? event?.card?.ctrl
+          : a.UnlessPayer === "You"
+            ? me
+            : a.UnlessPayer === "Targeted" && ctx.target instanceof Seat
+              ? ctx.target
+              : a.UnlessPayer === "TriggeredActivator"
+                ? event?.player
+                : ctx.target instanceof Card
+                  ? ctx.target.ctrl
+                  : undefined;
       if (payer) {
-        const pay = quote(this, payer, host, r.unlessMana);
+        const payment =
+          r.nums.UnlessCost === undefined
+            ? r.unlessMana
+            : {
+                ...r.unlessMana,
+                price: {
+                  ...r.unlessMana.price,
+                  mana: { generic: Math.max(0, num("UnlessCost")), pips: [] },
+                },
+              };
+        const pay = quote(this, payer, host, payment);
         if (pay) {
           this.pay(payer, host, pay);
           if (r.next) this.branch(ctx, r.next);
@@ -1479,6 +1549,7 @@ export class Game {
       cards.length || f.ValidTgts || a.Defined || f.ValidCards || f.Valid
         ? cards
         : [host];
+    if (a.RememberTargets) ctx.remembered = cards.slice();
     const n = num("CounterNum");
     switch (op) {
       case "PeekAndReveal":
@@ -1513,7 +1584,9 @@ export class Game {
       }
       case "Play": {
         const pool = f.Valid
-          ? (ctx.remembered ?? []).filter((c) => matches(c, f.Valid, ctx))
+          ? (a.ValidZone === "Hand" ? me.Hand : (ctx.remembered ?? [])).filter(
+              (c) => matches(c, f.Valid, ctx),
+            )
           : cards;
         let left = num("Amount");
         for (const c of pool.slice().sort((x, y) => y.def.mv - x.def.mv)) {
@@ -1533,6 +1606,19 @@ export class Game {
             ctx.remembered = ctx.remembered?.filter((x) => x !== c);
           if (a.RememberPlayed) ctx.remembered = [this.stack.at(-1)!.host];
         }
+        break;
+      }
+      case "GenericChoice": {
+        const valid = r.choices.filter((x) => condition(this, ctx, x));
+        const chooser = players[0] ?? me;
+        const score = (rule: Rule) => this.modeScore?.(rule, ctx) ?? 0;
+        if (valid.length)
+          this.branch(
+            ctx,
+            valid.sort(
+              (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
+            )[0],
+          );
         break;
       }
       case "Branch": {
@@ -1602,6 +1688,10 @@ export class Game {
         break;
       }
       case "RepeatEach": {
+        if (r.run && a.RepeatPlayers)
+          for (const p of this.recipients(ctx, a.RepeatPlayers))
+            if (p instanceof Seat)
+              this.branch({ ...ctx, rememberedPlayer: p }, r.run);
         if (r.run && f.RepeatCards)
           for (const c of this.field.filter((c) =>
             matches(c, f.RepeatCards, ctx),
@@ -1612,17 +1702,22 @@ export class Game {
       case "ImmediateTrigger":
       case "DelayedTrigger": {
         if (r.run) {
-          const remembered = a.RememberObjects
-            ? this.recipients(ctx, a.RememberObjects).filter(
-                (x): x is Card => x instanceof Card,
-              )
+          const objects = a.RememberObjects
+            ? this.recipients(ctx, a.RememberObjects)
             : ctx.remembered;
+          const remembered = objects?.filter(
+            (x): x is Card => x instanceof Card,
+          );
           const item = {
             host,
             me,
             trigger: r,
             rule: r.run,
             remembered,
+            rememberedPlayer: objects?.find(
+              (x): x is Seat => x instanceof Seat,
+            ),
+            notBefore: a.NextTurn ? this.turn + 1 : undefined,
             vars: ctx.vars,
             x: ctx.x,
           };
@@ -1663,13 +1758,20 @@ export class Game {
             setPower: a.Power ? num("Power") : undefined,
             setToughness: a.Toughness ? num("Toughness") : undefined,
             keys: l.Keywords ?? [],
+            grants: r.grants,
             types: l.Types?.map((t) => (t === "ChosenType" ? host.chosen : t)),
             expires: this.expiry(ctx, a.Duration),
           });
         }
         break;
       case "Draw":
-        for (const p of players) this.draw(p, num("NumCards"));
+        for (const p of players)
+          this.draw(
+            p,
+            a.Upto
+              ? Math.min(num("NumCards"), Math.max(0, p.Library.length - 1))
+              : num("NumCards"),
+          );
         break;
       case "LoseLife":
         for (const p of players) {
@@ -1742,15 +1844,18 @@ export class Game {
             break;
           }
         }
+        const sacrificed: Card[] = [];
         if (a.SacValid) {
           for (const p of players)
-            this.sacrifice(
-              this.field
+            sacrificed.push(
+              ...this.field
                 .filter((c) => c.ctrl === p && matches(c, f.SacValid, ctx))
                 .sort((x, y) => sacrificeCost(x, host) - sacrificeCost(y, host))
                 .slice(0, op === "SacrificeAll" ? Infinity : num("Amount")),
             );
-        } else this.sacrifice(chosen);
+        } else sacrificed.push(...chosen.filter((c) => this.field.includes(c)));
+        if (a.RememberSacrificed) ctx.remembered = sacrificed;
+        this.sacrifice(sacrificed);
         break;
       }
       case "GainControl":
@@ -1788,7 +1893,14 @@ export class Game {
       case "TapAll":
       case "Untap":
       case "UntapAll":
-        for (const c of chosen) {
+        for (const c of f.UntapType
+          ? this.field
+              .filter(
+                (c) =>
+                  c.ctrl === me && c.tapped && matches(c, f.UntapType, ctx),
+              )
+              .slice(0, num("Amount"))
+          : chosen) {
           if (r.price.life && c.ctrl.life > r.price.life + 2) {
             c.ctrl.life -= r.price.life;
             continue;
@@ -1807,6 +1919,12 @@ export class Game {
           if (tap && this.field.includes(c))
             this.emit("Taps", { card: c, player: c.ctrl });
         }
+        break;
+      case "MultiplyCounter":
+        for (const c of chosen)
+          for (const [key, n] of Object.entries(c.counters))
+            if (n > 0 && (!a.CounterType || key === a.CounterType))
+              this.addCounter(c, key, n * (num("Multiplier", 2) - 1), me);
         break;
       case "PutCounter":
       case "PutCounterAll":
@@ -1833,7 +1951,10 @@ export class Game {
             }
         break;
       case "Attach":
-        if (cards[0] && this.field.includes(host)) host.attached = cards[0];
+        if (cards[0])
+          for (const obj of a.Object ? this.recipients(ctx, a.Object) : [host])
+            if (obj instanceof Card && this.field.includes(obj))
+              obj.attached = cards[0];
         break;
       case "Level":
         if (this.field.includes(host)) {
@@ -1946,6 +2067,7 @@ export class Game {
               );
             if (groups.length > 500) throw new Limit("token groups");
           }
+        if (a.RememberTokens) ctx.remembered = [];
         for (const { d, count: total } of groups)
           for (let i = 0; i < total; i++) {
             const def =
@@ -1966,6 +2088,7 @@ export class Game {
               c.attacking = host.attacking ?? this.opponents(owner)[0];
             c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
             this.enter(c);
+            if (a.RememberTokens) ctx.remembered!.push(c);
           }
         break;
       }
@@ -1996,7 +2119,12 @@ export class Game {
                 : a.Origin === "Hand"
                   ? searcher.Hand
                   : a.Origin === "Graveyard"
-                    ? searcher.Graveyard
+                    ? op === "ChangeZoneAll" &&
+                      !a.DefinedPlayer &&
+                      !a.Defined &&
+                      !a.ValidTgts
+                      ? this.players.flatMap((p) => p.Graveyard)
+                      : searcher.Graveyard
                     : this.field;
           list = source.filter((c) =>
             matches(c, f.ChangeType ?? f.ValidCards ?? f.Valid, ctx),
@@ -2064,7 +2192,7 @@ export class Game {
           const blink =
             dest === "Exile" &&
             follow?.op === "ChangeZone" &&
-            follow.args.Origin === "Exile" &&
+            (follow.args.Origin === "Exile" || follow.args.Origin === "Any") &&
             follow.args.Destination === "Battlefield";
           const next = this.move(
             c,
@@ -2135,7 +2263,8 @@ export class Game {
         }
         if (a.ForgetChanged)
           ctx.remembered = ctx.remembered?.filter((c) => !list.includes(c));
-        if (a.RememberChanged || a.RememberLKI) ctx.remembered = moved;
+        if (a.RememberChanged || a.RememberTargets) ctx.remembered = moved;
+        else if (a.RememberLKI) ctx.remembered = list;
         break;
       }
       case "DigUntil": {
@@ -2221,15 +2350,20 @@ export class Game {
               );
             let left = num("ChangeNum");
             for (const c of top) {
+              const chosen = left > 0 && matches(c, f.ChangeValid, ctx);
               const zone =
                 op === "Mill"
                   ? "Graveyard"
-                  : left > 0 && matches(c, f.ChangeValid, ctx)
+                  : chosen
                     ? (left--, a.DestinationZone ?? "Hand")
                     : (a.DestinationZone2 ?? "Library");
               if (zone === "Library") {
-                p.Library.splice(p.Library.indexOf(c), 1);
-                p.Library.unshift(c);
+                this.bottom(
+                  c,
+                  chosen
+                    ? num("LibraryPosition", -1)
+                    : num("LibraryPosition2", -1),
+                );
               } else if (
                 ["Hand", "Exile", "Battlefield", "Graveyard"].includes(zone)
               ) {
@@ -2318,7 +2452,7 @@ export class Game {
             const copy = this.card(card.def, me, "Stack");
             copy.token = true;
             copy.x = card.x;
-            this.stack.push({
+            const duplicate: Item = {
               ...original,
               host: copy,
               me,
@@ -2332,13 +2466,27 @@ export class Game {
                   announced: new Map(m.ctx.announced),
                 },
               })),
-            });
+            };
+            if (a.MayChooseTarget && duplicate.rule?.filters.ValidTgts) {
+              const retarget: Item = {
+                ...duplicate,
+                announced: undefined,
+                countered: undefined,
+              };
+              if (this.aim(retarget)) Object.assign(duplicate, retarget);
+            }
+            this.stack.push(duplicate);
+            this.emit("SpellCopy", { card: copy, player: me });
           }
         }
         break;
       }
       case "Counter": {
-        const entry = ctx.countered?.get(r);
+        const entry =
+          ctx.countered?.get(r) ??
+          (a.Defined === "TriggeredSpellAbility"
+            ? this.stack.find((i) => i.host === event?.card && i.spell)
+            : undefined);
         const index = entry ? this.stack.indexOf(entry) : -1;
         if (index >= 0) {
           const [removed] = this.stack.splice(index, 1);
