@@ -60,7 +60,7 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
       {against && total.games > 0 && <p className="small">{change(shared(run, against), shared(against, run))}</p>}
       {(!live || live.at >= 0) && <div className="ts-estimate small">
         <p className="muted"><strong>{simulatorLabel(run)}</strong>. {estimate(run)} The range shows how much results can vary between samples.</p>
-        {fallback.length > 0 && <p role="status">Card scripts were unavailable. {live ? "Using" : "Used"} the basic simulator against {fallback.join(", ")}.</p>}
+        {fallback.length > 0 && <p role="status">The script simulator was unavailable. {live ? "Using" : "Used"} the basic simulator against {fallback.join(", ")}.</p>}
         {run.separate && <p>Games from the other simulator are saved separately. Choose them under Result.</p>}
         {unfinished > 0 && <p role="status">{plural(unfinished, "game")} unfinished. Win rates exclude unfinished games.</p>}
         {run.partial && (run.partial.length

@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { percent, plural } from "../../format.ts";
 import type { Metric, OutcomeTotals, Problem } from "../../game/simulate.ts";
 import type { DeckInfo } from "../shared/decks.ts";
-import { engineOf, insights, podReasons, reasons, type Run } from "./history.ts";
+import { MIN_OUTCOMES, engineOf, insights, podReasons, reasons, type Run } from "./history.ts";
 
 const labels: Record<Problem, string> = {
   short: "Short on lands", flood: "Too many lands", color: "Missing a color",
@@ -38,7 +38,7 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
   if (!current) return caveat;
   const { won, lost, name } = current;
   const pod = script && run.mode === "pod";
-  const found = reasons(won, lost);
+  const found = pod ? null : reasons(won, lost);
   const cards = [...new Set([...Object.keys(lost.stuckCards), ...Object.keys(won.stuckCards)])]
     .map((card) => ({ card, count: (lost.stuckCards[card] ?? 0) + (won.stuckCards[card] ?? 0) }))
     .sort((a, b) => b.count - a.count).slice(0, 3);
@@ -51,9 +51,10 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
             {[...decks].map(([id, item]) => <option key={id} value={id}>{item.name}{id !== "mine" && item.name === deck.name && " (opponent)"}</option>)}
           </select>
         </header>
-        {pod ? <PodBreakdown won={won} lost={lost} /> : !found ? <p>Too few losses to tell. Play until this deck has at least 10 losses.</p>
+        {pod ? <PodBreakdown won={won} lost={lost} /> : !found ? <p>Too few losses to tell. Play until this deck has at least {MIN_OUTCOMES} losses.</p>
           : <>
-            {found.why.length ? <p className="small muted">Problems that come up more in losses than in wins. A loss can have more than one.</p>
+            {won.games < MIN_OUTCOMES ? <p className="small muted">Too few wins for a comparison. These problems appeared in losses.</p>
+              : found.why.length ? <p className="small muted">Problems that come up more in losses than in wins. A loss can have more than one.</p>
               : <p>Nothing went wrong more often in losses than in wins.</p>}
             <ul>{found.why.map((key) => {
               const share = lost.problems[key] / lost.games;
@@ -84,9 +85,9 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
 
 function PodBreakdown({ won, lost }: { won: OutcomeTotals; lost: OutcomeTotals }) {
   const rows = podReasons(won, lost);
-  if (!rows) return <p>Too few losses to tell. Play until this deck has at least 10 losses.</p>;
+  if (!rows) return <p>Too few losses to tell. Play until this deck has at least {MIN_OUTCOMES} losses.</p>;
   return <>
-    <p className="small muted">Four evenly matched decks each win 25% of games. These problems came up in at least 10 games. A game can have more than one.</p>
+    <p className="small muted">Four evenly matched decks each win 25% of games. The list shows problems seen in at least {MIN_OUTCOMES} games with a win rate below 25%.</p>
     {rows.length ? <ul>{rows.map(({ problem, games, winRate }) => (
       <li key={problem}>
         <span>{labels[problem]} in {games} games. <strong className="num">Won {shareText(winRate)}.</strong></span>
