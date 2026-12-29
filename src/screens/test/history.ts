@@ -72,12 +72,30 @@ export const matchKey = (match: Match) => match.opponents.map((deck) => deck.id)
 
 function addOutcome(total: OutcomeTotals, part: OutcomeTotals) {
   total.games += part.games;
+  total.clear += part.clear;
   for (const key of Object.keys(total.problems) as Problem[]) total.problems[key] += part.problems[key];
   for (const key of Object.keys(total.metrics) as Metric[]) {
     total.metrics[key].sum += part.metrics[key].sum;
     total.metrics[key].count += part.metrics[key].count;
   }
   for (const [name, count] of Object.entries(part.stuckCards)) total.stuckCards[name] = (total.stuckCards[name] ?? 0) + count;
+}
+
+const ENOUGH = 10;
+/** A problem has to be this much more common in losses to count as a reason. */
+const MARGIN = 0.03;
+
+/** Splits what went wrong into problems that go with losing, strongest first, and those that turn up in wins as often.
+ * Without enough wins to compare, every problem counts. Null when there are too few losses. */
+export function reasons(won: OutcomeTotals, lost: OutcomeTotals): { why: Problem[]; also: Problem[] } | null {
+  if (lost.games < ENOUGH) return null;
+  const inLosses = (key: Problem) => lost.problems[key] / lost.games;
+  const extra = (key: Problem) => inLosses(key) - (won.games < ENOUGH ? 0 : won.problems[key] / won.games);
+  const seen = (Object.keys(lost.problems) as Problem[]).filter((key) => lost.problems[key]);
+  return {
+    why: seen.filter((key) => extra(key) >= MARGIN).sort((a, b) => extra(b) - extra(a)),
+    also: seen.filter((key) => extra(key) < MARGIN).sort((a, b) => inLosses(b) - inLosses(a)),
+  };
 }
 
 /** Pool actual games for each deck, including repeat opponents in different pods.

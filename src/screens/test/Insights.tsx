@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from "react";
 import { percent, plural } from "../../format.ts";
 import type { Metric, OutcomeTotals, Problem } from "../../game/simulate.ts";
 import type { DeckInfo } from "../shared/decks.ts";
-import { insights, type Run } from "./history.ts";
+import { insights, reasons, type Run } from "./history.ts";
 
 const labels: Record<Problem, string> = {
   short: "Short on lands", flood: "Too many lands", color: "Missing a color",
@@ -36,7 +36,7 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
   const caveat = <p className="muted small">Bots don't understand every card, so a deck can look weaker than it is.</p>;
   if (!current) return caveat;
   const { won, lost, name } = current;
-  const ranked = (Object.keys(labels) as Problem[]).filter((key) => lost.problems[key]).sort((a, b) => lost.problems[b] - lost.problems[a]);
+  const found = reasons(won, lost);
   const cards = [...new Set([...Object.keys(lost.stuckCards), ...Object.keys(won.stuckCards)])]
     .map((card) => ({ card, count: (lost.stuckCards[card] ?? 0) + (won.stuckCards[card] ?? 0) }))
     .sort((a, b) => b.count - a.count).slice(0, 3);
@@ -49,11 +49,11 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
             {[...decks].map(([id, item]) => <option key={id} value={id}>{item.name}{id !== "mine" && item.name === deck.name && " (opponent)"}</option>)}
           </select>
         </header>
-        {lost.games < 10 ? <p>Too few losses to tell. Play until this deck has at least 10 losses.</p>
-          : !ranked.length ? <p>No common problem stood out in {lost.games} losses.</p>
+        {!found ? <p>Too few losses to tell. Play until this deck has at least 10 losses.</p>
           : <>
-            <p className="small muted">A loss can have more than one problem.</p>
-            <ul>{ranked.map((key) => {
+            {found.why.length ? <p className="small muted">Problems that come up more in losses than in wins. A loss can have more than one.</p>
+              : <p>Nothing went wrong more often in losses than in wins.</p>}
+            <ul>{found.why.map((key) => {
               const share = lost.problems[key] / lost.games;
               return <li key={key}>
                 <span>{labels[key]} in <strong className="num">{shareText(share)}</strong> of losses
@@ -62,6 +62,8 @@ export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
                 <span className="ts-rate" aria-hidden><span className="ts-fill" style={{ "--to": share } as CSSProperties} /></span>
               </li>;
             })}</ul>
+            {found.also.length > 0 && <p className="small muted">No more common in losses than in wins: {found.also.map((key) => `${labels[key].toLowerCase()} (${shareText(lost.problems[key] / lost.games)} of losses)`).join(", ")}.</p>}
+            <p className="small">{shareText(lost.clear / lost.games)} of losses showed none of these. The other deck was probably just stronger.</p>
           </>}
         {cards.length > 0 && <div>
           <h3>Cards the bots could not use</h3>

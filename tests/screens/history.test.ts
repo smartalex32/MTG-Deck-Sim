@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { outcomeTotals } from "../../src/game/simulate.ts";
-import { insights, overall, rateOf, takeaway, type Run } from "../../src/screens/test/history.ts";
+import { insights, overall, rateOf, reasons, takeaway, type Run } from "../../src/screens/test/history.ts";
 
 const run = (...results: [wins: number, games: number][]) => ({
   matches: results.map(([wins, games], index) => ({ opponents: [{ id: `${index}`, name: "" }], result: games ? { games, decks: [{ wins }] } : null })),
@@ -69,4 +69,17 @@ test("breakdowns combine games across matchups, keeping each metric's own sample
   assert.deepEqual(own.lost.metrics.handByTurn5, { sum: 13, count: 11 });
   assert.equal(opponent.won.games, 13);
   assert.equal(opponent.lost.games, 0);
+});
+
+test("only problems that go with losing are reasons", () => {
+  const won = outcomeTotals(), lost = outcomeTotals();
+  Object.assign(won, { games: 20 });
+  Object.assign(lost, { games: 20 });
+  Object.assign(won.problems, { empty: 8, short: 1 });
+  Object.assign(lost.problems, { empty: 4, short: 6, color: 3 });
+  assert.deepEqual(reasons(won, lost), { why: ["short", "color"], also: ["empty"] });
+  won.games = 5; // too few wins to compare with
+  assert.deepEqual(reasons(won, lost)?.why, ["short", "empty", "color"]);
+  lost.games = 9;
+  assert.equal(reasons(won, lost), null);
 });

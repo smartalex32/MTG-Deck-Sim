@@ -285,6 +285,8 @@ const sample = () => ({ sum: 0, count: 0 });
 export function outcomeTotals() {
   return {
     games: 0,
+    /** Games that showed none of the problems. */
+    clear: 0,
     problems: { short: 0, flood: 0, color: 0, empty: 0, slow: 0, stuck: 0 },
     stuckCards: Object.create(null) as Record<string, number>,
     metrics: {
@@ -299,6 +301,7 @@ export type Metric = keyof OutcomeTotals["metrics"];
 
 function addGame(totals: OutcomeTotals, own: SeatStats) {
   totals.games++;
+  if (!own.problems.length) totals.clear++;
   for (const problem of own.problems) totals.problems[problem]++;
   for (const name of own.stuckCards) totals.stuckCards[name] = (totals.stuckCards[name] ?? 0) + 1;
   const add = (key: Metric, value: number | null | undefined) => {
