@@ -96,7 +96,7 @@ function stateShape(players: number): Record<string, Check> {
     id: any, defId: any, owner: seat, controller: seat, zone: oneOf("library", "hand", "battlefield", "graveyard", "exile", "command", "stack"),
     face: total, faceDown: bool, tapped: bool, counters: each(number), damage: number, sinceTurn: number, attachedTo: orNull(any), isCommander: bool, isToken: bool,
     commanderCasts: number, attacking: orNull(has({ kind: oneOf("seat", "card") })), blocking: orNull(any), blocked: opt(bool), pumpP: number, pumpT: number,
-    revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, blank: opt(any), gains: opt(list(any, 100)), uncreature: opt(bool), linked: opt(any), chosenType: opt(str(40)), note: any, order: number,
+    revealedTo: list(int(-1, players - 1), 10), phasedOut: bool, blank: opt(any), gains: opt(list(any, 100)), uncreature: opt(bool), linked: opt(any), returns: opt(ids), previousController: opt(seat), chosenType: opt(str(40)), note: any, order: number,
   };
   const player: ShapeOf<PlayerState> = {
     seat, name: any, kind: oneOf("human", "bot"), team: orNull(number), deckName: any, houseRule: bool, life: number, poison: number, counters: each(number), mana: each(number),
@@ -113,8 +113,8 @@ function stateShape(players: number): Record<string, Check> {
   };
   const waiting: ShapeOf<Waiting> = {
     id: any, seat, kind: oneOf("trigger", "discard", "sacrifice", "punish", "choose"), cardId: orNull(any), defId: any, face: total, text: any, player: opt(seat), amount: opt(number), subject: opt(any),
-    how: opt(oneOf("returnLand", "creatureType", "payLife", "discardFor", "sacrificeFor", "imprint", "begin", "offer", "match", "revive", "regrow", "free", "castFound", "retarget", "seek")), to: opt(oneOf("top", "cast", "exile", "hand", "battlefield", "tapped", "graveyard")), bargained: opt(bool),
-    count: opt(number), what: opt(any), times: number, used: opt(list(number, 10)),
+    how: opt(oneOf("returnLand", "creatureType", "payLife", "discardFor", "sacrificeFor", "imprint", "begin", "offer", "match", "revive", "regrow", "free", "castFound", "retarget", "seek", "counterTax", "inspect", "showHand", "attacking")), to: opt(oneOf("top", "cast", "exile", "hand", "battlefield", "tapped", "graveyard")), bargained: opt(bool),
+    count: opt(number), what: opt(any), times: number, unsure: opt(bool), optional: opt(bool), privateHand: opt(ids), used: opt(list(number, 10)),
   };
   const delayed: ShapeOf<Delayed> = { seat: orNull(seat), cards: list(has({ id: any, to: seat }), 10_000), discard: seats, name: any };
   const permit: ShapeOf<Permit> = { seat, card: any, free: opt(bool), anyMana: opt(bool), turn: opt(number) };
@@ -125,7 +125,7 @@ function stateShape(players: number): Record<string, Check> {
     // Tokens get longer ids than the cards people bring.
     defs: each(has({ ...cardDef, id: any, oracleId: any })), stack: list(has(item), 10_000), requests: list(has(request), 1_000), log: list(has(entry), 100_000),
     outcome, decided: outcome, searching: orNull(seat), searchOf: opt(seat), organizer: seat, resolved: opt(orNull(has({ seat, defId: any, targets: list(has({}), 100), done: number, text: any, kicked: opt(bool), applied: opt(bool) }))), drawnTurn: opt(number),
-    waiting: opt(list(has(waiting), 1_000)), handled: opt(list(any, 10_000)), drew: opt(seats), delayed: opt(list(has(delayed), 1_000)), permits: opt(list(has(permit), 1_000)), fromGrave: opt(seats), events: opt(list(any, 0)), round: opt(total), first: opt(seat), rng: number,
+    waiting: opt(list(has(waiting), 1_000)), handled: opt(list(any, 10_000)), drew: opt(seats), delayed: opt(list(has(delayed), 1_000)), permits: opt(list(has(permit), 1_000)), fromGrave: opt(seats), extraTurns: opt(list(seat, 10_000)), resumeAfter: opt(seat), events: opt(list(any, 0)), round: opt(total), first: opt(seat), rng: number,
   };
   return state;
 }

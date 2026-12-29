@@ -242,7 +242,7 @@ test("anything a player has to judge stays with the player", () => {
   };
   for (const text of [
     "You may draw a card.", "Draw two cards, then discard a card.", "Scry 2.", "Search your library for a basic land card, put it onto the battlefield tapped, then shuffle.", "Proliferate.",
-    "Choose one —\n• Draw a card.\n• You gain 3 life.", "Draw a card. If you control a Swamp, you gain 2 life.", "Take an extra turn after this one.",
+    "Choose one —\n• Draw a card.\n• You gain 3 life.", "Draw a card. If a creature died this turn, you gain 2 life.", "Take an extra turn after this one if a creature died this turn.",
     "Kicker {2}\nDraw a card.", "Draw a card.\nStorm", "Create a 1/1 white Spirit creature token with \"When this token dies, draw a card.\"",
     "Some Spell deals 3 damage to any target.", // no target was chosen
   ]) manual(spell(text));

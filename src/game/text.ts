@@ -41,7 +41,7 @@ export function parseFilter(phrase: string): CardFilter | null {
 }
 
 function readFilter(phrase: string): CardFilter | null {
-  let rest = phrase.trim();
+  let rest = phrase.trim().replace(/^(non[a-z-]+), (?=non)/, "$1 ");
   const found: { -readonly [K in keyof CardFilter]?: CardFilter[K] } = {};
   const take = (pattern: RegExp, use: (m: RegExpMatchArray) => void) => {
     const m = rest.match(pattern);
@@ -56,6 +56,7 @@ function readFilter(phrase: string): CardFilter | null {
   take(/ (?:you don't control|an opponent controls|your opponents control|opponents control|(?:target|that|defending) (?:player|opponent) controls)$/, () => (found.controller = "opponent"));
   take(/ you control$/, () => (found.controller = "you"));
   take(/ with power (\d+) or (less|greater)$/, (m) => (m[2] === "less" ? (found.maxPower = Number(m[1])) : (found.minPower = Number(m[1]))));
+  take(/ with mana value (\d+)$/, (m) => (found.minCost = found.maxCost = Number(m[1])));
   take(/ with (?:mana value|converted mana cost) (\d+) or (less|greater)$/, (m) => (m[2] === "less" ? (found.maxCost = Number(m[1])) : (found.minCost = Number(m[1]))));
   take(/ with (flying|reach|defender|trample|deathtouch|lifelink|menace|haste|vigilance|first strike)$/, (m) => (found.keyword = m[1]));
   take(/ without (flying|reach|defender|trample)$/, (m) => (found.withoutKeyword = m[1]));
@@ -277,6 +278,9 @@ export function selfNames(name: string): string[] {
 }
 
 function readFace(face: CardFace, def?: CardDef): FaceInfo {
+  const names = selfNames(face.name);
+  const short = face.typeLine.includes("Legendary") && face.name.match(/^([A-Z][a-z'-]{2,}) of (?:the )?[A-Z]/)?.[1];
+  if (short) names.push(short);
   const printed: string[] = [];
   const lines: string[] = [];
   for (const line of face.oracleText.split("\n")) {
@@ -284,7 +288,7 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
     if (!plain) continue;
     printed.push(plain);
     // Drop ability words such as "Landfall — " but keep chapter and mode marks.
-    lines.push(normalize(plain, selfNames(face.name)).replace(/^[a-z][a-z' ]+ — (?=when|at the|if |~)/, ""));
+    lines.push(normalize(plain, names).replace(/^[a-z][a-z' ]+ — (?=when|at the|if |~)/, ""));
   }
   const text = lines.join("\n");
   // Class levels and leveler creatures: what stands below the first level is not active yet.
@@ -831,6 +835,7 @@ export function eventTriggers(table: Table, event: GameEvent, gone: readonly Tab
       if (trigger.moment !== event.kind) continue;
       if (movement) {
         if (!trackedTrigger(trigger)) continue;
+        if (event.kind === "leaves" && card.returns?.length && trigger.effect === "return the exiled card to the battlefield under its owner's control.") continue;
         if (event.kind === "enters" && event.card?.id === card.id && trigger.event.startsWith("~")) continue;
         if (event.kind === "leavesGrave") {
           if (card.controller !== event.seat || (trigger.event.endsWith("during your turn") && !activeSeats(table).includes(card.controller))) continue;
@@ -881,8 +886,28 @@ export function lossFactor(table: Table, seat: Seat): number {
 
 /** Permanents that can change what an effect does, apart from what the table handles itself or what only concerns how they enter. */
 const REPLACES = /\bwould\b|\b(?:players|opponents|you) can't\b|can't be countered|don't cause abilities|\btwice\b/;
-export const interferes = (table: Table, card: TableCard): boolean =>
-  REPLACES.test(infoOf(table, card).text.replace(GRAVE_GUARD, "").replace(DOUBLE_LOSS, "").replace(/(?:^|\n)if ~ would enter[^\n]*/, ""));
+const MORE_COUNTERS = /^if one or more \+1\/\+1 counters would be put on (an artifact or creature|a creature) you control, that many plus one \+1\/\+1 counters are put on it instead\.$/;
+export function placedCounters(table: Table, card: TableCard | undefined, name: string, count: number): number {
+  if (!card || name !== "+1/+1" || count <= 0) return count;
+  for (const id of table.players[card.controller].battlefield) {
+    const other = table.cards[id];
+    if (other.phasedOut || other.faceDown) continue;
+    for (const line of infoOf(table, other).lines) {
+      const match = line.match(MORE_COUNTERS);
+      if (match && (isType(table, card, "creature") || (match[1].startsWith("an artifact") && isType(table, card, "artifact")))) count++;
+    }
+  }
+  return count;
+}
+
+export function interferes(table: Table, card: TableCard): boolean {
+  if (card.phasedOut || card.faceDown) return false;
+  const info = infoOf(table, card);
+  if (!REPLACES.test(info.text)) return false;
+  // Activated abilities do not change every unrelated spell just by being in play.
+  return info.lines.some((line) => !/^(?:[^:]+: |if ~ would enter|~ can't be countered\.$)/.test(line) && !MORE_COUNTERS.test(line)
+    && REPLACES.test(line.replace(GRAVE_GUARD, "").replace(DOUBLE_LOSS, "")));
+}
 
 /* ---------- numbers and conditions that depend on the table ---------- */
 
@@ -902,14 +927,20 @@ export interface SettleContext {
  * "equal to that card's mana value". Null when a condition in front does not hold. What it cannot tell stays as it was.
  */
 export function settle(table: Table, text: string, ctx: SettleContext): string | null {
-  if (!text || !/\b(?:if |have |they |where x is |for each |each opponent loses |that much|that many|equal to |half |threshold |round (?:up|down))/.test(text)) return text;
+  if (!text || !/\b(?:if |have |they |where x is |for each |each opponent loses |that much|that many|equal to |half |threshold |round (?:up|down))/.test(text) && !text.includes('"')) return text;
   let out = text.replace(/\bhave (that player|target player|target opponent|each opponent) (lose|draw|discard|mill)\b/g, "$1 $2s");
+  // A final period inside a quoted token ability also ends the outer sentence.
+  out = out.replace(/"~ can't block\."/g, "~ can't block.");
   const condition = ctx.triggered ? out.match(/^if ([^,.]+), /) : null;
   if (condition) {
     const holds = conditionHolds(table, condition[1], ctx);
     if (holds === false) return null;
     if (holds) out = out.slice(condition[0].length);
   }
+  if (out.includes("if ")) out = out.replace(/(^|[.\n]"? *)if ([^,.\n]+), ([^.\n]+\.?)/g, (all, start: string, test: string, body: string) => {
+    const holds = conditionHolds(table, test, ctx);
+    return holds === null ? all : start + (holds ? body : "");
+  });
   if (ctx.player !== undefined) out = out.replace(/(?<!unless )\bthey (lose|draw|discard|mill|gain)\b/g, "that player $1s");
   const seated = ctx.targets?.find((target) => target.kind === "seat");
   const who = seated?.seat ?? ctx.player;
@@ -991,12 +1022,21 @@ export function measure(table: Table, phrase: string, before: string, ctx: Settl
 }
 
 /** Null when the table cannot tell. */
-function conditionHolds(table: Table, condition: string, { seat, cardId }: SettleContext): boolean | null {
+function conditionHolds(table: Table, condition: string, { seat, cardId, x }: SettleContext): boolean | null {
   const card = cardAt(table, cardId);
   let m: RegExpMatchArray | null;
   if (/^(?:~|it|he|she) was kicked$/.test(condition)) {
     const spell = table.stack.find((item) => item.kind === "spell" && item.cardId === cardId);
     return spell ? !!spell.kicked : null;
+  }
+  if ((m = condition.match(/^x is (\w+)(?: or (more|greater|less|fewer))?$/))) {
+    const n = readNumber(m[1]);
+    if (x === undefined || !Number.isFinite(n) || m[1] === "x") return null;
+    return !m[2] ? x === n : m[2] === "more" || m[2] === "greater" ? x >= n : x <= n;
+  }
+  if ((m = condition.match(/^you control an? (commander|[a-z-]+)$/))) {
+    const filter = parseFilter(m[1]);
+    return filter && table.players[seat].battlefield.some((id) => !table.cards[id].phasedOut && matchesFilter(table, seat, table.cards[id], filter));
   }
   if ((m = condition.match(/^~ is (un)?tapped$/))) return card ? card.tapped !== Boolean(m[1]) : null;
   if ((m = condition.match(/^~ has (\w+) or more ([a-z]+) counters on it$/))) return card ? (card.counters[counterName(m[2])] ?? 0) >= readNumber(m[1]) : null;

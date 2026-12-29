@@ -12,6 +12,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Cards that react to drawing, life changes, discards, sacrifices, damage and cards going to a graveyard: carried out when there is nothing to choose, asked about otherwise
 - Cards with a choice of their own: giving something up to keep a permanent, searching in someone else's place, casting for free, playing from a graveyard or exile, new targets, protection from everything, split second and bargain
 - Common cast and zone-change triggers, extra land plays, land entry conditions, discounts, fixed mana kicker costs, cycling and chosen creature types for some anthems
+- Common sacrifices, discards and life payments when casting, filtered counterspells, protection in combat, reanimation, control Auras, exile until the source leaves, token copies and extra turns
 - A local card text coverage report by EDHREC rank with the most common unread instructions
 - Bots in any seat, and bot-against-bot testing in the browser
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
@@ -22,7 +23,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - Test the browser Forge release on Cloudflare, Safari, Firefox and phones. Check memory use and compare more matchups with Java.
 - Try multiplayer across real networks and devices, and with Safari and Firefox as organizer. So far Chrome and simulated iPhone Safari have connected on one computer.
 - A relay server for networks that block direct connections. This needs a paid or self-hosted service.
-- Extend the table readers to handle convoke, variable kicker costs, copying spells, temporary exile, restricted mana, more token abilities and additional combats.
+- Extend the table readers to handle convoke, variable kicker costs, copying spells, more ways to return cards from exile, restricted mana, more token abilities and additional combats.
 - Bots that understand more combos and board states
 
 ## Later

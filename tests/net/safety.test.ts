@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
+import { viewFor } from "../../src/game/view.ts";
 import type { Action, GameState, Seat } from "../../src/game/types.ts";
 import type { RoomClient } from "../../src/net/handle.ts";
 import { sha256 } from "../../src/net/hash.ts";
@@ -384,4 +385,26 @@ test("the organizer can move past someone who never keeps a hand or cleans up", 
   await expectOk(cid.act({ type: "concede" }));
   await expectOk(host.host!.kick(2));
   await until(() => !host.view!.players[2].cleanupPending, "Cid's cards are cleared");
+});
+
+test("a saved game keeps a private choice private, with an extra turn and temporary exile pending", async () => {
+  const { host } = await playing();
+  const file = JSON.parse(host.host!.exportSave()) as SavedGame;
+  const state = JSON.parse(file.session!) as GameState;
+  state.rules.consent = "trust";
+  const source = put(state, 0, card({ name: "Prison", type: "Artifact" }));
+  const body = put(state, 1, card({ name: "Exiled", type: "Creature", pt: "1/1" }));
+  must(state, 0, { type: "move", cards: [body.id], to: "exile", until: source.id });
+  const hidden = put(state, 1, card({ name: "Surprise", type: "Instant" }), "hand");
+  for (const [name, text] of [["Time", "Take an extra turn after this one."], ["Look", "Target player reveals their hand. You choose a nonland card from it. That player discards that card."]]) {
+    const spell = put(state, 0, card({ name, type: "Sorcery", text }), "hand");
+    must(state, 0, { type: "cast", card: spell.id, free: true, targets: name === "Look" ? [{ kind: "seat", seat: 1 }] : [] });
+    must(state, 0, { type: "resolve", item: state.stack[0].id });
+  }
+  const id = await importGame(JSON.stringify({ ...file, session: JSON.stringify(state) }), t.store);
+  const restored = JSON.parse((await t.store.load(id))!.session!) as GameState;
+  assert.deepEqual(restored.extraTurns, [0]);
+  assert.deepEqual(restored.cards[source.id].returns, [body.id]);
+  assert.ok(viewFor(restored, 0).cards[hidden.id]);
+  assert.ok(!JSON.stringify(viewFor(restored, 2)).includes(hidden.id));
 });

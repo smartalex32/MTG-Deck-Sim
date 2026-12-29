@@ -2,9 +2,9 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ManaKind } from "../../cards/types.ts";
 import { attackTargets, cannotAttack, cannotBlock, defendingSeats } from "../../game/combat.ts";
-import { EXTRA_COST, kicker, type Effect } from "../../game/effects.ts";
+import { additionalCost, kicker, type Effect } from "../../game/effects.ts";
 import { FREE_CAST_HINT, suggestedOutcome } from "../../game/engine.ts";
-import { castableFaces, castCost, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
+import { castableFaces, castCost, commanderFree, costText, manaChoices, manaSources, payment } from "../../game/mana.ts";
 import { BARGAIN, sacrificeable } from "../../game/choices.ts";
 import { defOf, faceOf, landRules, permitFor, publicName } from "../../game/table.ts";
 import { faceInfo, isLandFace, isType } from "../../game/text.ts";
@@ -144,7 +144,7 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (cards.length) set({ dialog: { kind: "pick", title: targeting.title, cards, count: 1, label: targeting.verb, run: (ids) => { set({ targeting: null }); targeting.finish(ids.map((id) => ({ kind: "card", id }))); } } });
     };
 
-    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; kicked?: boolean; faceDown?: boolean; /** null = without it */ bargain?: CardId | null } = {}): void => {
+    const play = (id: CardId, options: { face?: number; x?: number; free?: boolean; kicked?: boolean; faceDown?: boolean; /** null = without it */ bargain?: CardId | null; paymentCard?: CardId; payLife?: boolean } = {}): void => {
       const { view: now, me: seat } = latest.current;
       const card = now.cards[id];
       const def = card && defOf(now, card);
@@ -162,6 +162,9 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
         return now.players[seat].landsPlayed >= landRules(now, seat).drops && !options.free ? void toast("You already played a land this turn", { action: { label: "Play anyway", run } }) : run();
       }
       const { name } = def.faces[face];
+      if (options.free === undefined && commanderFree(now, card, face)) {
+        return set({ dialog: { kind: "confirm", safe: true, title: `Cast ${name} without paying mana?`, body: "You control a commander.", label: "Cast for free", run: () => play(id, { ...options, face, free: true }), alt: { label: "Pay mana", run: () => play(id, { ...options, face, free: false }) } } });
+      }
       const canPay = (x: number) => { const cost = castCost(now, card, face, x); return cost !== null && payment(now.players[seat], cost, manaSources(now, seat)) !== null; };
       if (/\{X\}/.test(costText(now, card, face) ?? "") && options.x === undefined && !gift) {
         let max = 0;
@@ -171,10 +174,22 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (!options.free && now.rules.autoSteps && !canPay(options.x ?? 0)) {
         return void toast(`Not enough mana for ${name}`, { action: { label: "Cast anyway", run: () => play(id, { ...options, face, free: true }) } });
       }
-      const life = faceInfo(def.faces[face], def).lines.some((line) => line.match(EXTRA_COST)?.[1] === "x");
-      if (life && options.x === undefined && !options.free) {
+      const extra = now.rules.autoSteps && additionalCost(def.faces[face]);
+      if (extra && extra.life === "x" && options.x === undefined) {
         const most = Math.max(0, now.players[seat].life);
         return set({ dialog: { kind: "number", title: `Choose X for ${name}`, note: "You pay that much life", min: 0, max: most, start: Math.min(3, most), label: (x) => `Cast with X = ${x}`, run: (x) => play(id, { ...options, face, x }) } });
+      }
+      if (extra && (extra.sacrifice || extra.discard) && !options.paymentCard && !options.payLife) {
+        const cards = extra.sacrifice ? sacrificeable(now, seat, extra.sacrifice) : [];
+        if (extra.discard) cards.push(...now.players[seat].hand.filter((other) => other !== id));
+        const pay = () => play(id, { ...options, face, payLife: true });
+        const skip = extra.alternative && now.players[seat].life >= extra.alternative ? { label: `Pay ${extra.alternative} life`, run: pay } : undefined;
+        const title = extra.sacrifice ? `Sacrifice ${extra.sacrifice}${extra.discard ? " or discard a card" : ""}` : "Discard a card";
+        if (!cards.length) {
+          if (!skip) return void toast(`You need to ${title.toLowerCase()} for ${name}`, { tone: "bad" });
+          return set({ dialog: { kind: "confirm", title: skip.label, body: name, label: "Pay and cast", run: pay } });
+        }
+        return set({ dialog: { kind: "pick", title, cards, count: 1, label: "Choose", skip, run: ([paymentCard]) => play(id, { ...options, face, paymentCard }) } });
       }
       const kick = kicker(def.faces[face]);
       if (kick && options.kicked === undefined && !options.free && now.rules.autoSteps) {
@@ -187,8 +202,8 @@ export function useTable(room: RoomClient, snapshot: RoomSnapshot, view: GameVie
       if (spare.length) {
         return set({ dialog: { kind: "pick", title: `Sacrifice something to bargain ${name}?`, cards: spare, count: 1, label: "Sacrifice and cast", skip: { label: "Cast without", run: () => play(id, { ...options, face, bargain: null }) }, run: ([bargain]) => play(id, { ...options, face, bargain }) } });
       }
-      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free, ...(options.kicked && { kicked: true }), ...(options.bargain && { bargain: options.bargain }) });
-      const plan = castTargets(now, seat, def, face, options.kicked);
+      const send = (targets: TargetRef[]) => void act({ type: "cast", card: id, face, targets, x: options.x, free: options.free, paymentCard: options.paymentCard, payLife: options.payLife, ...(options.kicked && { kicked: true }), ...(options.bargain && { bargain: options.bargain }) });
+      const plan = castTargets(now, seat, def, face, options.kicked, options.x);
       if (plan) target({ title: `Choose a target for ${name}`, source: id, plan, skip: "Cast without target", verb: "Cast", finish: send });
       else send([]);
     };

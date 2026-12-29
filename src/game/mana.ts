@@ -1,7 +1,8 @@
 // Mana: what a permanent can make, what a spell costs, and which sources to tap.
 import type { CardFace, ManaKind } from "../cards/types.ts";
 import { activeSeats } from "./presets.ts";
-import { kicker } from "./effects.ts";
+import { additionalCost, kicker } from "./effects.ts";
+import { sacrificeable } from "./choices.ts";
 import { counterName } from "./counter-names.ts";
 import { cardAt, defOf, faceOf, landRules, permitFor } from "./table.ts";
 import type { Table, TableCard, TablePlayer } from "./table.ts";
@@ -265,6 +266,18 @@ export function costText(table: Table, card: TableCard, face: number): string | 
   return flashback ? flashback[1] : printed.manaCost || null;
 }
 
+/** The normal cost is still available to a player who wants to pay it. */
+export function commanderFree(table: Table, card: TableCard, face = 0): boolean {
+  const printed = defOf(table, card)?.faces[face];
+  return !!printed && card.zone === "hand" && faceInfo(printed).lines.includes("if you control a commander, you may cast ~ without paying its mana cost.")
+    && table.players[card.controller].battlefield.some((id) => table.cards[id].isCommander && !table.cards[id].phasedOut);
+}
+
+/** The same permanent can tap to pay and then be sacrificed, but cannot be sacrificed twice. */
+export function reserving(sources: readonly ManaSource[], victim?: CardId): readonly ManaSource[] {
+  return victim ? sources.map((s) => s.card !== victim ? s : { ...s, options: s.options.filter((o) => !o.sacrifice) }).filter((s) => s.options.length) : sources;
+}
+
 /** Full cost to cast a card from where it is, commander tax included. */
 export function castCost(table: Table, card: TableCard, face = 0, x = 0, kicked = false): Cost | null {
   const text = costText(table, card, face);
@@ -503,8 +516,17 @@ export function isPlayable(table: Table, seat: Seat, cardId: CardId): boolean {
   let sources: ManaSource[] | null = null;
   for (const face of adventure ? [0] : castableFaces(table, card)) {
     if (!mainPhase && !instantSpeed(table, card, face)) continue;
-    const cost = castCost(table, card, face);
-    if (cost && payment(player, cost, (sources ??= manaSources(table, seat)))) return true;
+    const cost = commanderFree(table, card, face) ? parseCost("") : castCost(table, card, face);
+    if (!cost) continue;
+    sources ??= manaSources(table, seat);
+    const paid = payment(player, cost, sources);
+    if (!paid) continue;
+    const extra = additionalCost(def.faces[face]);
+    if (!extra) return true;
+    const left = player.life - paid.life;
+    if (extra.life) return extra.life === "x" || left >= Number(extra.life);
+    if (extra.discard && (player.hand.some((id) => id !== cardId) || (extra.alternative && extra.alternative <= left))) return true;
+    if (extra.sacrifice && sacrificeable(table, seat, extra.sacrifice).some((id) => payment(player, cost, reserving(sources!, id)))) return true;
   }
   return false;
 }

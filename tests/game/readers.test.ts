@@ -431,3 +431,38 @@ test("a bot makes as many tokens as fit when a count passes the limit", () => {
   assert.equal(playBotStep(state, applyInPlace, () => 0.5)?.refused, 0);
   assert.equal(state.players[0].battlefield.length, 221);
 });
+
+test("a quoted token ability ends the sentence before the X check, and only older creatures die", () => {
+  for (const x of [3, 5]) for (const kind of ["bot", "human"] as const) {
+    const state = table("duel", { kinds: [kind, "human"] });
+    const older = put(state, 0, C.elf, "battlefield", { isToken: true });
+    const foe = put(state, 1, C.wurm);
+    const text = 'You gain X life. Create X 1/1 colorless Mite artifact creature tokens with toxic 1 and "This token can\'t block." If X is 5 or more, destroy all other creatures.';
+    const spell = put(state, 0, card({ name: "Wave", type: "Sorcery", text }), "hand");
+    must(state, 0, { type: "cast", card: spell.id, free: true, x });
+    must(state, 0, { type: "resolve", item: state.stack[0].id });
+    assert.ok(state.resolved?.applied);
+    assert.equal(resolvedStep(viewFor(state, 0), 0), null);
+    assert.equal(state.players[0].life, 20 + x);
+    assert.equal(foe.zone, x < 5 ? "battlefield" : "graveyard");
+    assert.equal(!!state.cards[older.id], x < 5);
+    assert.equal(state.players[0].battlefield.filter((id) => id !== older.id).length, x);
+  }
+});
+
+test("an unknown condition cannot escape through a quoted ability, a comma or a bot step", () => {
+  const state = table("duel", { kinds: ["bot", "human"] });
+  const foe = put(state, 1, C.wurm);
+  const text = 'Create a 1/1 white Spirit creature token with "When this token dies, draw a card." If you won a flip, draw two cards, then destroy all creatures.';
+  const spell = put(state, 0, card({ name: "Flip", type: "Sorcery", text }), "hand");
+  must(state, 0, { type: "cast", card: spell.id, free: true });
+  must(state, 0, { type: "resolve", item: state.stack[0].id });
+  const before = state.players[0].hand.length;
+  for (let i = 0; i < 4; i++) {
+    const action = resolvedStep(viewFor(state, 0), 0);
+    if (!action) break;
+    must(state, 0, action);
+  }
+  assert.equal(state.players[0].hand.length, before);
+  assert.equal(foe.zone, "battlefield");
+});

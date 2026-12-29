@@ -162,6 +162,7 @@ const mayCounter = (view: GameView, me: Seat, item: StackItem) =>
 export function autoDelay(view: GameView, me: Seat | null, mine: readonly Seat[], { autoResolve, fast }: { autoResolve: boolean; fast: boolean }): number | null {
   const top = view.stack.at(-1);
   if (me === null || view.status !== "playing") return null;
+  if (view.waiting?.some((item) => item.how === "counterTax" || item.how === "attacking" || item.how === "showHand" || item.how === "inspect")) return null;
   // Whoever just took something back does not want it to happen again by itself.
   if (view.log.filter((entry) => entry.seat === me).at(-1)?.text.endsWith(UNDID)) return null;
   const canAnswer = () => [...view.players[me].hand, ...view.players[me].command].some((id) => isPlayable(view, me, id));

@@ -50,7 +50,7 @@ export function defendingSeats(table: Table): Seat[] {
 
 const LANDWALKS = ["island", "swamp", "mountain", "forest", "plains"];
 
-function protectedFrom(table: Table, card: TableCard, source: TableCard): boolean {
+export function protectedFrom(table: Table, card: TableCard, source: TableCard): boolean {
   return protectionsOf(table, card).some((quality) => {
     if (quality === "everything") return true;
     if (quality === "each color" || quality === "all colors") return colorsOf(table, source).length > 0;
