@@ -49,6 +49,9 @@ export function mulligan(g: Game, p: Seat) {
         g.seen(c);
       }
       p.stats.keep = p.Hand.length;
+      for (const c of p.Hand.slice())
+        if (c.def.openingHand && p.Hand.includes(c))
+          g.effect({ host: c, me: p }, c.def.openingHand);
       return;
     }
     p.Library.push(...hand);
@@ -68,14 +71,18 @@ export function value(c: Card) {
 const removal = (r: Rule) =>
   [
     "Destroy",
+    "DestroyAll",
     "Fight",
     "GainControl",
     "DealDamage",
+    "DamageAll",
     "Tap",
     "LoseLife",
     "Discard",
+    "Mill",
     "Counter",
     "Sacrifice",
+    "SacrificeAll",
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
   (r.op === "Pump" && Number(r.nums.NumDef) < 0);
@@ -96,12 +103,21 @@ export function target(
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
-  if (r.op === "Attach" && r.args.TgtZone === "Graveyard")
+  if (
+    (r.op === "Attach" && r.args.TgtZone === "Graveyard") ||
+    (r.op === "ChangeZone" &&
+      r.args.Destination === "Battlefield" &&
+      r.args.GainControl === "True")
+  )
     return options
       .filter((x): x is Card => x instanceof Card)
       .sort((a, b) => value(b) - value(a))[0];
   if (r.op === "Counter")
-    return options.find((t) => t instanceof Card && t.ctrl !== ctx.me);
+    return options.find((t) => {
+      if (!(t instanceof Card) || t.ctrl === ctx.me) return false;
+      const entry = g.stackTargets(r).find((i) => i.host === t);
+      return !entry || !g.cantBeCountered(entry, ctx.host);
+    });
   if (r.op === "CopySpellAbility")
     return (
       options.find((x) => x instanceof Card && x.ctrl === ctx.me) ?? options[0]
@@ -220,10 +236,15 @@ export function land(g: Game, p: Seat) {
     .available(p)
     .filter(
       (c) =>
-        c.is("Land") && (!c.def.needsLand || owned.some((x) => x.is("Land"))),
+        c.is("Land") &&
+        !g.cantPlayLand(p, c) &&
+        (!c.def.needsLand || owned.some((x) => x.is("Land"))),
     )
     .sort((a, b) => score(b) - score(a))[0];
-  return ordinary ?? g.available(p).find((c) => c.def.landFace);
+  return (
+    ordinary ??
+    g.available(p).find((c) => c.def.landFace && !g.cantPlayLand(p, c))
+  );
 }
 function worth(
   g: Game,
@@ -241,6 +262,7 @@ function worth(
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
   if (
     r?.op === "Counter" ||
+    r?.op === "ChangeTargets" ||
     r?.op === "Regenerate" ||
     r?.op === "PreventDamage" ||
     r?.op === "CopySpellAbility"
@@ -517,10 +539,20 @@ export function response(g: Game, item: Item) {
           return true;
     }
     for (const c of p.Hand) {
-      if (!c.is("Instant")) continue;
+      if (!g.hasFlash(p, c)) continue;
       const r = spell(c);
       if (!r || r.blocked) continue;
       if (r.op === "Counter" && g.stackTargets(r).includes(item) && g.play(c))
+        return true;
+      if (
+        r.op === "ChangeTargets" &&
+        item.rule &&
+        removal(item.rule) &&
+        ((item.target instanceof Card && item.target.ctrl === p) ||
+          item.target === p) &&
+        g.stackTargets(r).includes(item) &&
+        g.play(c)
+      )
         return true;
       if (!allowed(g, c)) continue;
       if (

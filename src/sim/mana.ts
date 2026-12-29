@@ -5,8 +5,19 @@ import {
   type ManaSource,
   type ManaOption,
 } from "../game/mana.ts";
-import type { Price, Rule, Script } from "./compile.ts";
-import { Card, Seat, amount, condition, matches, type Board } from "./model.ts";
+import { filter, bits, type Price, type Rule, type Script } from "./compile.ts";
+import {
+  Card,
+  Seat,
+  amount,
+  cantBeActivated,
+  condition,
+  matches,
+  matchesAbility,
+  matchesPlayer,
+  type Board,
+  type Context,
+} from "./model.ts";
 
 export function colors(def: Script, p: Seat) {
   let mask = def.basicMana;
@@ -16,18 +27,58 @@ export function colors(def: Script, p: Seat) {
         mask |= unit === 64 ? p.deck.identity : unit === 128 ? 31 : unit;
   return mask;
 }
+function stackKeywords(b: Board, spell: Card): string[] {
+  const out: string[] = [];
+  const prevCastFrom = spell.castFrom;
+  if (!prevCastFrom) spell.castFrom = spell.zone;
+  try {
+    const check = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
+      if (
+        r.kind !== "static" ||
+        r.op !== "Continuous" ||
+        r.args.AffectedZone !== "Stack" ||
+        !r.lists.AddKeyword ||
+        r.blocked ||
+        r.level > host.level
+      )
+        return;
+      const ctx = { host, me, remembered };
+      if (
+        condition(b, ctx, r) &&
+        (!r.filters.Affected || matches(spell, r.filters.Affected, ctx))
+      )
+        out.push(...r.lists.AddKeyword);
+    };
+    for (const host of b.field)
+      for (const r of host.rules) check(host, r, host.ctrl);
+    for (const e of b.effects ?? [])
+      check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  } finally {
+    spell.castFrom = prevCastFrom;
+  }
+  return out;
+}
 export function sources(
   b: Board,
   p: Seat,
   spell?: Card,
   exclude?: Card,
   activation?: Card,
+  forCumulativeUpkeep = false,
+  hasX = false,
 ) {
   const out: ManaSource[] = [];
+  const granted = spell ? stackKeywords(b, spell) : [];
   for (const c of b.field) {
     if (c.ctrl !== p || c === exclude) continue;
-    const improvise = spell?.has("Improvise") && c.is("Artifact") && !c.tapped;
-    const convoke = spell?.has("Convoke") && c.creature && !c.tapped;
+    const improvise =
+      (spell?.has("Improvise") || granted.includes("Improvise")) &&
+      c.is("Artifact") &&
+      !c.tapped;
+    const convoke =
+      (spell?.has("Convoke") || granted.includes("Convoke")) &&
+      c.creature &&
+      !c.tapped;
     if (
       !c.ready &&
       !convoke &&
@@ -36,18 +87,17 @@ export function sources(
     )
       continue;
     const options: ManaOption[] = [];
-    if (
-      c.ready &&
-      c.types.includes("Plains") &&
-      c.types.includes("Forest") &&
-      c.types.includes("Island") &&
-      c.types.includes("Mountain") &&
-      c.types.includes("Swamp")
-    )
-      options.push({ units: [31], life: 0, sacrifice: false, filter: false });
-    else if (c.ready && c.def.basicMana)
+    const liveBasic =
+      c.types === c.def.types
+        ? c.def.basicMana
+        : (c.types.includes("Plains") ? 1 : 0) |
+          (c.types.includes("Island") ? 2 : 0) |
+          (c.types.includes("Swamp") ? 4 : 0) |
+          (c.types.includes("Mountain") ? 8 : 0) |
+          (c.types.includes("Forest") ? 16 : 0);
+    if (c.ready && liveBasic)
       options.push({
-        units: [c.def.basicMana],
+        units: [liveBasic],
         life: 0,
         sacrifice: false,
         filter: false,
@@ -62,29 +112,47 @@ export function sources(
         (r.args.ActivationZone && r.args.ActivationZone !== "Battlefield") ||
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
-        !condition(b, ctx, r)
+        !condition(b, ctx, r) ||
+        cantBeActivated(b, p, c, r)
       )
         continue;
-      if (
-        r.args.RestrictValid &&
-        !(spell
-          ? r.filters.Spell && matches(spell, r.filters.Spell, ctx)
-          : activation &&
-            r.filters.Activated &&
-            matches(activation, r.filters.Activated, ctx))
-      )
-        continue;
+      if (r.args.RestrictValid) {
+        const rv = r.args.RestrictValid;
+        if (rv === "CantCastNonArtifactSpells") {
+          if (spell && !spell.is("Artifact")) continue;
+        } else if (rv === "CumulativeUpkeep") {
+          if (!forCumulativeUpkeep) continue;
+        } else if (rv === "CostContainsX") {
+          if (!hasX) continue;
+        } else if (
+          !(spell
+            ? r.filters.Spell && matches(spell, r.filters.Spell, ctx)
+            : activation &&
+              r.filters.Activated &&
+              matches(activation, r.filters.Activated, ctx))
+        )
+          continue;
+      }
       let units = r.produce.map((n) =>
         n === 64 ? p.deck.identity : n === 128 ? c.chosenColor : n,
       );
       if (r.op === "ManaReflected") {
-        const mask = b.field.reduce(
-          (n, x) =>
-            x !== c && matches(x, r.filters.Valid, ctx)
-              ? n | colors(x.def, x.ctrl)
-              : n,
-          0,
-        );
+        const mask =
+          r.args.ReflectProperty === "Is"
+            ? r.args.Valid === "Defined.Imprinted"
+              ? c.imprinted.reduce((n, x) => n | x.def.colors, 0)
+              : b.field.reduce(
+                  (n, x) =>
+                    matches(x, r.filters.Valid, ctx, b) ? n | x.colors : n,
+                  0,
+                )
+            : b.field.reduce(
+                (n, x) =>
+                  x !== c && matches(x, r.filters.Valid, ctx)
+                    ? n | colors(x.def, x.ctrl)
+                    : n,
+                0,
+              );
         units = [r.args.ColorOrType === "Color" ? mask & 31 : mask];
       }
       if (!units.length || units.some((n) => !n)) continue;
@@ -106,6 +174,64 @@ export function sources(
           sacrifice: r.price.sac,
           filter: r.price.mana.generic === 1,
         });
+    }
+    // Static TapsForMana triggers (Wild Growth, Mirari's Wake, Fertile Ground, etc.)
+    // add bonus mana when this permanent is tapped for mana.
+    if (options.length) {
+      const bonusUnits: number[] = [];
+      let reflectCount = 0;
+      const checkBonus = (
+        host: Card,
+        tr: Rule,
+        me: Seat,
+        remembered?: Card[],
+      ) => {
+        if (
+          tr.kind !== "on" ||
+          tr.op !== "TapsForMana" ||
+          tr.args.Static !== "True" ||
+          tr.blocked ||
+          tr.level > host.level ||
+          !tr.run
+        )
+          return;
+        const tctx = { host, me, remembered };
+        if (
+          !matchesPlayer(p, tr.args.Activator, tctx, b) ||
+          (tr.filters.ValidCard && !matches(c, tr.filters.ValidCard, tctx)) ||
+          !condition(b, tctx, tr)
+        )
+          return;
+        const eff = tr.run;
+        if (eff.op === "Mana") {
+          const cnt = Math.min(16, amount(b, tctx, eff.nums.Amount, 1));
+          if (cnt <= 0) return;
+          const u = eff.produce.map((n) =>
+            n === 64 ? p.deck.identity : n === 128 ? host.chosenColor : n,
+          );
+          if (u.length && u.every((n) => n > 0))
+            for (let i = 0; i < cnt; i++) bonusUnits.push(...u);
+        } else if (
+          eff.op === "ManaReflected" &&
+          eff.args.ReflectProperty === "Produced"
+        ) {
+          reflectCount += Math.max(0, amount(b, tctx, eff.nums.Amount, 1));
+        }
+      };
+      for (const host of b.field)
+        for (const tr of host.rules) checkBonus(host, tr, host.ctrl);
+      for (const e of b.effects ?? [])
+        checkBonus(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+      if (bonusUnits.length || reflectCount > 0)
+        for (let idx = 0; idx < options.length; idx++) {
+          const opt = options[idx];
+          if (opt.sacrifice && !c.ready) continue;
+          const extra: number[] = [...bonusUnits];
+          for (let i = 0; i < reflectCount && opt.units.length; i++)
+            extra.push(opt.units[0]);
+          if (extra.length)
+            options[idx] = { ...opt, units: opt.units.concat(extra) };
+        }
     }
     // A colorless creature can pay generic, never a colorless pip.
     if (improvise)
@@ -138,21 +264,43 @@ export function quote(
   free = false,
   alternative?: Price,
   reserved?: Set<string>,
+  forCumulativeUpkeep = false,
+  targets?: (Card | Seat)[],
+  event?: Context["event"],
 ) {
   const price =
     alternative ??
     ability?.price ??
-    (c.zone === "Graveyard" ? c.def.flashback : undefined) ??
+    (c.zone === "Graveyard"
+      ? c.tempFlashback
+        ? c.def.cost
+        : c.def.flashback
+      : undefined) ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??
     c.def.cost;
+  const baseLife =
+    price.life +
+    (price.lifeCMC ? c.def.mv : 0) +
+    (extra?.life ?? 0) +
+    (extra?.lifeCMC ? c.def.mv : 0);
+  const needEnergy = (price.energy ?? 0) + (extra?.energy ?? 0);
   if (
     (price.noCost && !free) ||
     extra?.invalid ||
     price.invalid ||
-    price.life >= p.life ||
+    baseLife >= p.life ||
+    needEnergy > p.energy ||
     (price.tap && !c.ready)
   )
     return;
+  const effReturnSelf = !!(price.returnSelf || extra?.returnSelf);
+  const effExileSelf = !!(price.exileSelf || extra?.exileSelf);
+  if ((effReturnSelf || effExileSelf) && !b.field.includes(c)) return;
+  const effSacrifice = price.sacrifice ?? extra?.sacrifice;
+  const effDiscard = price.discard ?? extra?.discard;
+  const effExile = price.exile ?? extra?.exile;
+  const effReturnPerm = price.returnPerm ?? extra?.returnPerm;
+  const effExilePerm = price.exilePerm ?? extra?.exilePerm;
   if (
     (price.isLoyalty || ability?.args.Planeswalker) &&
     ((c.counters.LOYALTY ?? 0) + price.loyalty < 0 ||
@@ -164,7 +312,26 @@ export function quote(
     (c.counters[price.counter.name] ?? 0) + price.counter.delta < 0
   )
     return;
+  const effRemoveAny = price.removeAnyCounter ?? extra?.removeAnyCounter;
   const ctx = { host: c, me: p };
+  if (effRemoveAny) {
+    const cands = effRemoveAny.self
+      ? [c]
+      : b.field.filter(
+          (x) =>
+            x.ctrl === p &&
+            (!effRemoveAny.filter || matches(x, effRemoveAny.filter, ctx, b)),
+        );
+    const avail = cands.reduce(
+      (s, x) =>
+        s +
+        (effRemoveAny.name
+          ? (x.counters[effRemoveAny.name] ?? 0)
+          : Object.values(x.counters).reduce((a, v) => a + (v > 0 ? v : 0), 0)),
+      0,
+    );
+    if (avail < effRemoveAny.count) return;
+  }
   const helpers: Card[] = [];
   if (price.crew || price.tapOthers) {
     const candidates = b.field
@@ -177,7 +344,11 @@ export function quote(
             : (!price.tap || x !== c) &&
               matches(x, price.tapOthers?.filter, ctx)),
       )
-      .sort((x, y) => Number(y.sick) - Number(x.sick) || x.power - y.power);
+      .sort(
+        (x, y) =>
+          Number(y.sick) - Number(x.sick) ||
+          (ability?.args.StationPower ? y.power - x.power : x.power - y.power),
+      );
     let left = price.crew ?? price.tapOthers!.count;
     for (const candidate of candidates) {
       if (left <= 0) break;
@@ -186,49 +357,82 @@ export function quote(
     }
     if (left > 0) return;
   }
-  const victims = price.sacrifice
+  const victims = effSacrifice
     ? b.field
         .filter(
           (x) =>
             x.ctrl === p &&
             (!price.sac || x !== c) &&
-            matches(x, price.sacrifice!.filter, { host: c, me: p }),
+            matches(x, effSacrifice.filter, { host: c, me: p }),
         )
         .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
-        .slice(0, price.sacrifice.count)
+        .slice(0, effSacrifice.count)
     : [];
-  if (price.sacrifice && victims.length !== price.sacrifice.count) return;
-  const exile = price.exile
-    ? (price.exile.hand ? p.Hand : p.Graveyard)
+  if (effSacrifice && victims.length !== effSacrifice.count) return;
+  const returned = effReturnPerm
+    ? b.field
         .filter(
-          (x) => matches(x, price.exile!.filter, ctx) && (!!ability || x !== c),
+          (x) =>
+            x.ctrl === p &&
+            ((!price.sac && !effReturnSelf && !effExileSelf) || x !== c) &&
+            !victims.includes(x) &&
+            matches(x, effReturnPerm.filter, ctx),
+        )
+        .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
+        .slice(0, effReturnPerm.count)
+    : [];
+  if (effReturnPerm && returned.length !== effReturnPerm.count) return;
+  const exiledPerm = effExilePerm
+    ? b.field
+        .filter(
+          (x) =>
+            x.ctrl === p &&
+            ((!price.sac && !effReturnSelf && !effExileSelf) || x !== c) &&
+            !victims.includes(x) &&
+            !returned.includes(x) &&
+            matches(x, effExilePerm.filter, ctx),
+        )
+        .sort((a, b) => sacrificeCost(a, c) - sacrificeCost(b, c))
+        .slice(0, effExilePerm.count)
+    : [];
+  if (effExilePerm && exiledPerm.length !== effExilePerm.count) return;
+  const exile = effExile
+    ? (effExile.hand ? p.Hand : p.Graveyard)
+        .filter(
+          (x) => matches(x, effExile.filter, ctx) && (!!ability || x !== c),
         )
         .sort((a, b) => a.def.mv - b.def.mv)
-        .slice(0, price.exile.count)
+        .slice(0, effExile.count)
     : [];
-  if (price.exile && exile.length !== price.exile.count) return;
+  if (effExile && exile.length !== effExile.count) return;
   if (price.discardSelf && (!p.Hand.includes(c) || exile.includes(c))) return;
-  const discard = price.discard
+  const discard = effDiscard
     ? p.Hand.filter(
         (x) =>
           x !== c &&
           !exile.includes(x) &&
-          matches(x, price.discard!.filter, ctx),
+          matches(x, effDiscard.filter, ctx),
       )
         .sort((a, b) => b.def.mv - a.def.mv)
-        .slice(0, price.discard.count)
+        .slice(0, effDiscard.count)
     : [];
-  if (price.discard && discard.length !== price.discard.count) return;
+  if (effDiscard && discard.length !== effDiscard.count) return;
   let pool = sources(
     b,
     p,
     ability ? undefined : c,
     price.sac || price.tap ? c : undefined,
     ability?.args.AB ? c : undefined,
+    forCumulativeUpkeep,
+    price.x > 0,
   );
   // A Treasure cannot both pay a sacrifice cost and sacrifice itself for mana.
   for (const source of pool)
-    if (victims.some((c) => c.id === source.card)) {
+    if (
+      victims.some((v) => v.id === source.card) ||
+      returned.some((v) => v.id === source.card) ||
+      exiledPerm.some((v) => v.id === source.card)
+    ) {
       const i = pool.indexOf(source);
       pool[i] = {
         ...source,
@@ -246,51 +450,211 @@ export function quote(
     (free ? 0 : price.mana.generic) +
     (extra?.mana.generic ?? 0) +
     (!ability && c.zone === "Command" ? 2 * c.casts : 0);
-  if (!ability && c.ignoreColors) {
-    generic += pips.length;
-    pips.length = 0;
+  let extraLife = 0;
+  const costMods: {
+    host: Card;
+    r: Rule;
+    me: Seat;
+    remembered?: Card[];
+  }[] = [];
+  const collectCostMod = (
+    host: Card,
+    r: Rule,
+    me: Seat,
+    remembered?: Card[],
+  ) => {
+    if (
+      r.kind !== "static" ||
+      (r.op !== "RaiseCost" && r.op !== "ReduceCost") ||
+      r.blocked ||
+      r.level > host.level
+    )
+      return;
+    if (host === c && r.args.EffectZone !== "All") return;
+    if (r.args.Type === "Spell" && ability) return;
+    if (r.args.Type === "Ability" && !ability) return;
+    const modCtx = { host, me, remembered };
+    if (!matchesPlayer(p, r.args.Activator, modCtx, b)) return;
+    if (r.lists.AffectedZone && !r.lists.AffectedZone.includes(c.zone)) return;
+    if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, modCtx)) return;
+    if (
+      r.args.ValidSpell &&
+      !matchesAbility(r.args.ValidSpell, c, ability, modCtx, r.filters.ValidSpell)
+    )
+      return;
+    if (r.args.ValidTarget) {
+      if (!targets?.length) return;
+      const hit = targets.some((t) =>
+        t instanceof Card
+          ? matches(t, r.filters.ValidTarget, modCtx, b)
+          : matchesPlayer(t, r.args.ValidTarget, modCtx, b),
+      );
+      if (!hit) return;
+    }
+    if (condition(b, modCtx, r)) costMods.push({ host, r, me, remembered });
+  };
+  for (const host of b.field)
+    for (const r of host.rules) collectCostMod(host, r, host.ctrl);
+  for (const e of b.effects ?? [])
+    collectCostMod(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  if (!b.field.includes(c))
+    for (const r of c.rules) collectCostMod(c, r, p);
+  // Forge CostAdjustment: apply RaiseCost before ReduceCost.
+  for (const { host, r, me, remembered } of costMods) {
+    if (r.op !== "RaiseCost") continue;
+    const n = amount(b, { host, me, remembered }, r.nums.Amount, 1);
+    if (n <= 0) continue;
+    if (r.args.Cost) {
+      generic += r.price.mana.generic * n;
+      for (let i = 0; i < n; i++) pips.push(...r.price.mana.pips);
+      extraLife += r.price.life * n;
+    } else generic += n;
   }
-  if (!ability)
-    for (const f of c.def.affinity ?? [])
+  if (baseLife + extraLife >= p.life) return;
+  if (!ability) {
+    const affinities = [...(c.def.affinity ?? [])];
+    for (const kw of stackKeywords(b, c))
+      if (kw.startsWith("Affinity:")) affinities.push(filter(kw.slice(9)));
+    for (const f of affinities)
       generic -= b.field.filter(
         (x) => x.ctrl === p && matches(x, f, ctx),
       ).length;
-  if (!ability)
-    for (const host of [...b.field, c]) {
-      if (host.ctrl !== p) continue;
-      for (const r of host.def.rules) {
-        if (
-          r.op !== "ReduceCost" ||
-          r.args.Type !== "Spell" ||
-          (host === c && r.args.EffectZone !== "All")
-        )
-          continue;
-        const ctx = { host, me: p };
-        if (condition(b, ctx, r) && matches(c, r.filters.ValidCard, ctx))
-          generic -= amount(b, ctx, r.nums.Amount, 1);
+  }
+  for (const { host, r, me, remembered } of costMods) {
+    if (r.op !== "ReduceCost") continue;
+    const modCtx = { host, me, remembered };
+    if (
+      r.args.OnlyFirstSpell === "True" &&
+      p.castThisTurn.some(
+        (x) => !r.filters.ValidCard || matches(x, r.filters.ValidCard, modCtx),
+      )
+    )
+      continue;
+    const n = amount(b, modCtx, r.nums.Amount, 1);
+    if (n <= 0) continue;
+    const minMana = amount(b, modCtx, r.nums.MinMana, 0);
+    if (r.args.Color) {
+      for (const token of r.args.Color.split(/\s+/)) {
+        if (/^\d+$/.test(token)) {
+          const amt = Number(token) * n;
+          if (minMana > 0 && !price.x) {
+            const cap = Math.max(0, generic + pips.length - minMana);
+            generic -= Math.min(amt, cap);
+          } else generic -= amt;
+        } else {
+          const mask = bits[token] ?? 0;
+          let left = n;
+          for (let i = pips.length - 1; i >= 0 && left > 0; i--) {
+            if (pips[i].mask & mask && generic + pips.length > minMana) {
+              pips.splice(i, 1);
+              left--;
+            }
+          }
+          if (left > 0 && r.args.IgnoreGeneric !== "True") {
+            if (minMana > 0 && !price.x) {
+              const cap = Math.max(0, generic + pips.length - minMana);
+              generic -= Math.min(left, cap);
+            } else generic -= left;
+          }
+        }
       }
+    } else {
+      if (minMana > 0 && !price.x) {
+        const cap = Math.max(0, generic + pips.length - minMana);
+        generic -= Math.min(n, cap);
+      } else generic -= n;
     }
+  }
   if (ability?.nums.ReduceCost !== undefined)
     generic -= amount(b, ctx, ability.nums.ReduceCost);
+  if (!ability && c.ignoreColors) {
+    generic += pips.length;
+    pips.length = 0;
+  } else if (!ability && c.ignoreColorOnly) {
+    const colorless = pips.filter((pip) => pip.mask === 32);
+    generic += pips.length - colorless.length;
+    pips.length = 0;
+    pips.push(...colorless);
+  }
+  const extraReduction = Math.max(0, -generic);
   generic = Math.max(0, generic);
-  const available = manaCapacity(p.pool, pool) - generic - pips.length;
-  const x = price.x && !free ? Math.floor(available / price.x) : 0;
-  if (price.x && !free && x <= 0) return;
+  const delve: Card[] = [];
+  if (!ability && !free && c.has("Delve") && generic > 0) {
+    const gyPool = p.Graveyard.filter(
+      (x) => x !== c && !exile.includes(x),
+    ).sort((a, b) => a.def.mv - b.def.mv);
+    const take = Math.min(generic, gyPool.length);
+    delve.push(...gyPool.slice(0, take));
+    generic -= take;
+  }
+  const lifeX = !!(price.lifeX || extra?.lifeX);
+  let totalLife = baseLife + extraLife;
+  const available =
+    manaCapacity(p.pool, pool) +
+    (price.x ? extraReduction : 0) -
+    generic -
+    pips.length;
+  let x = 0;
+  if (price.x && !free) {
+    x = Math.floor(available / price.x);
+    if (lifeX) x = Math.min(x, Math.max(0, p.life - totalLife - 1));
+    if (x <= 0) return;
+    if (lifeX) totalLife += x;
+  } else if (lifeX && !free) {
+    if (ability?.nums.LifeX !== undefined) {
+      x = Math.max(
+        0,
+        amount(b, { host: c, me: p, event }, ability.nums.LifeX, 0),
+      );
+      if (totalLife + x >= p.life) return;
+      totalLife += x;
+    } else {
+      const safeLife = p.life - totalLife;
+      x = safeLife > 5 ? Math.min(4, safeLife - 4) : Math.min(3, safeLife - 1);
+      if (x <= 0) return;
+      totalLife += x;
+    }
+  }
+  const totalGeneric = Math.max(
+    0,
+    generic + price.x * x - (price.x ? extraReduction : 0),
+  );
   const pay = payment(
-    { mana: p.pool, life: p.life - price.life },
-    { generic: generic + price.x * x, pips },
+    { mana: p.pool, life: p.life - totalLife },
+    { generic: totalGeneric, pips },
     pool,
   );
   if (pay)
     return {
       pay,
-      manaSpent: generic + price.x * x + pips.length,
-      price,
+      manaSpent: totalGeneric + pips.length,
+      price:
+        totalLife !== price.life ||
+        needEnergy !== (price.energy ?? 0) ||
+        effReturnSelf !== !!price.returnSelf ||
+        effExileSelf !== !!price.exileSelf ||
+        effRemoveAny !== price.removeAnyCounter
+          ? {
+              ...price,
+              life: totalLife,
+              energy: needEnergy || undefined,
+              returnSelf: effReturnSelf || undefined,
+              exileSelf: effExileSelf || undefined,
+              removeAnyCounter: effRemoveAny,
+            }
+          : price,
       x,
       victims,
+      returned,
       discard,
       helpers,
-      exile,
+      exile: [
+        ...exile,
+        ...delve,
+        ...exiledPerm,
+      ],
+      extra,
+      alternative,
     };
 }
 
