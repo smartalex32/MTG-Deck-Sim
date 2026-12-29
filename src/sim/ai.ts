@@ -973,8 +973,11 @@ function attackBonuses(g: Game, o: Seat) {
     }
   if (!bonuses.length) return;
   return (attacker: Card) => {
-    const view: Card = Object.create(attacker);
-    view.attacking = o;
+    // Share a prototype across forecasts. Using each attacker as a prototype
+    // creates a different object shape for every combat in a long batch.
+    const view: Card = Object.assign(Object.create(Card.prototype), attacker, {
+      attacking: o,
+    });
     for (const { host, r } of bonuses) {
       const ctx = {
         host: host === attacker ? view : host,

@@ -4251,7 +4251,7 @@ export class Game {
             this.field.includes(c)
           ) {
             // A single-faced card copying the front of a transforming
-            // permanent cannot transform (CR 701.28). Keep its physical face.
+            // permanent cannot transform (Card.canTransform). Keep its physical face.
             if (c.def.transform && !c.front) {
               c.front = c.def;
               c.def = c.def.transform;
