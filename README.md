@@ -12,9 +12,13 @@ Build Magic: The Gathering decks, play them against bots or friends, and measure
 
 **Play.** Duels, 2 to 6 player Commander, Two- and Three-Headed Giant, and five-player Pinnacle, with any mix of friends and bots. Not sure what to do? The light bulb says what a sensible player would do now and why, from the opening hand on. The table handles common triggers for casts, arrivals, deaths, draws, life changes and cards leaving the graveyard. It asks you to choose targets, creature types and how to pay common extra costs, including sacrifices, discards and life. Bots weigh commander damage when attacking or holding back blockers. They can spend creature tokens with a simple sacrifice-for-mana ability, counter spells and protect creatures in response to removal or combat. The table tracks extra land plays, conditional tapped lands, landcycling, common discounts, experience counters and some abilities that count spells cast this turn. It handles Ravenous and effects that let defenders attack or use toughness for combat damage. Bots can explore, populate, use outlast and choose from some groups of revealed cards. People make those choices by hand. Cards that let you play from your graveyard or from exile put those cards next to your hand. It pays mana, moves cards, tracks turns, combat, counters and commander damage, and offers buttons for common card text. You decide everything else by hand: DeckLab is not a full rules engine.
 
-**Test.** Run hundreds of bot games between your decks for win rates and opening-hand statistics. **Test → Matchups** starts with one-on-one games and remembers your choice. Commander duels use the duel simulator when its [script pack](#commander-matchup-scripts) is available. Four-player pods and 60-card games use the table simulator. If a duel has to switch to the table simulator, the result says so. Each simulator has separate results. A single matchup estimate can be off by about 15 percentage points. Expand the list of partly understood cards before making changes.
+**Test.** Run bot games between your decks for win rates and opening-hand statistics. **Test → Matchups** starts Commander with four players and remembers your choice. Choose one on one to play each opponent separately. Both modes use the [script pack](#commander-matchup-scripts). The basic simulator handles 60-card decks and takes over if the script simulator is unavailable. The result tells you when that happens. The playable table is unchanged.
 
-Under **Why it loses**, choose a deck to compare wins and losses. After 10 losses it lists problems that come up more in losses than in wins. Unfinished games do not count toward the duel win rate or these comparisons. Bots can miss a play or lack a target. On sites with browser Forge installed, **Test → Forge** runs two decks under full rules in this tab. GitHub Pages can open saved reports but lacks the headers needed to run Forge.
+Four equal decks would each win 25% of games. The range shows how much the estimate can vary between samples. Bots can miss plays or misunderstand cards. Expand the list of partly understood cards before changing your deck. Compare saved results only for the same opponents, table size, simulator and simulator version. Old results remain available.
+
+Under **Why it loses**, choose a deck to compare wins and losses. After 10 losses, a four-player script result highlights problems that occurred in at least 10 games and came with a win rate below 25%. A deck's numbers stop when it leaves. Unfinished games count toward progress but stay out of win rates and loss analysis. Draws count as finished games and stay out of the win and loss breakdown.
+
+On sites with browser Forge installed, **Test → Forge** runs two decks under full rules in this tab. GitHub Pages can open saved reports but lacks the headers needed to run Forge.
 
 ## Playing with friends
 
@@ -55,7 +59,7 @@ The first lookup loads the catalog in a worker. Starter decks, names, deck impor
 
 ### Commander matchup scripts
 
-To include the duel simulator data in a static build, use Node 22.6 or newer. The packer needs Forge 2.0.14 and its extracted card scripts. For a fresh checkout on macOS or Linux, prepare these once.
+To include the Commander simulator data in a static build, use Node 22.6 or newer. The packer needs Forge 2.0.14 and its extracted card scripts. For a fresh checkout on macOS or Linux, prepare these once.
 
 ```sh
 ./scripts/setup-forge.sh
@@ -72,7 +76,7 @@ npm test
 npm run build
 ```
 
-Serve all of `dist/` over HTTPS. The packer replaces old hashed folders in the ignored `public/card-scripts/` directory. Revalidate its manifest and cache hashed files as in [the headers](public/_headers). Include the [notices and source](docs/licensing.md#commander-matchup-scripts). Builds without this step in a clean checkout still work and use the table simulator. No Java runtime or browser Forge installation is needed to play these games. See [the decision and measurements](docs/decisions/0005-commander-matchups.md).
+Serve all of `dist/` over HTTPS. The packer replaces old hashed folders in the ignored `public/card-scripts/` directory. Revalidate its manifest and cache hashed files as in [the headers](public/_headers). Include the [notices and source](docs/licensing.md#commander-matchup-scripts). Builds without this step in a clean checkout still work and use the basic simulator. No Java runtime or browser Forge installation is needed to play these games. See the decisions for [duels](docs/decisions/0005-commander-matchups.md) and [four players](docs/decisions/0006-commander-pods.md).
 
 ### Forge
 
@@ -106,7 +110,7 @@ npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtur
 | `scripts/cards` | Bulk card and tag importer, compressed catalog build |
 | `src/deck` | Deck model, library, import, export, statistics |
 | `src/game` | Table rules, bots and table simulation |
-| `src/sim` | Commander duel script compiler, simulator, pack loader and worker |
+| `src/sim` | Commander script compiler, simulator, pack loader and worker |
 | `src/net` | Rooms, peer connections, saved games |
 | `src/screens` | One folder per screen, plus `shared` |
 | `src/ui` | Design tokens and shared controls |
