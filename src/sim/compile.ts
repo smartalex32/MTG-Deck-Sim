@@ -31,7 +31,7 @@ export type Amount =
       filter?: Filter;
       zone?: string;
       op?: string;
-      by?: number;
+      by?: Amount;
     };
 export interface Price {
   mana: Cost;
@@ -183,7 +183,8 @@ export function compile(text: string): Script {
     }
     return { mana: parseCost(mana), tap, sac, life, x, invalid };
   }
-  function amount(v: string): Amount {
+  function amount(v: string, depth=0): Amount {
+ if(depth>8){missing.add("recursive amount "+v);return 0}
     if (/^[+-]?\d+$/.test(v)) return Number(v);
     if (v === "All") return Infinity;
     if (v.startsWith("+")) v = v.slice(1);
@@ -199,7 +200,7 @@ export function compile(text: string): Script {
       aggregate ||
       (math &&
         (!["Plus", "Minus", "Times", "DivideDown", "DivideUp"].includes(op) ||
-          !Number.isFinite(+by)))
+          !Number.isFinite(+by)&&!vars[by]))
     )
       missing.add("math " + raw);
     const valid = kind.match(/^Valid(Graveyard|Hand)? (.+)$/);
@@ -211,10 +212,10 @@ export function compile(text: string): Script {
         zone: valid[1],
         filter: filter(valid[2]),
         op,
-        by: +by,
+        by: by?amount(by,depth+1):undefined,
       };
     }
-    if (prefix === "Number") return +kind;
+    if (prefix === "Number") return Number.isFinite(+kind)?+kind:0;
     if (!body && v === "X" && !vars[v] && !text.includes("ResultSVar$ X"))
       return { kind: "xPaid", arg: "" };
     if (
@@ -237,7 +238,7 @@ export function compile(text: string): Script {
       kind: body ? kind : "variable",
       arg: body ? (prefix === "Count" ? arg : prefix) : v,
       op,
-      by: +by,
+      by: by?amount(by,depth+1):undefined,
     };
   }
   const cache = new Map<string, Rule>(),

@@ -323,7 +323,7 @@ export function amount(
     case "variable":
       n = ctx.vars?.[a.arg] ?? 0;
   }
-  const y = a.by ?? 0;
+  const y = a.by===undefined?0:amount(b,ctx,a.by);
   switch (a.op) {
     case "Plus":
       return n + y;

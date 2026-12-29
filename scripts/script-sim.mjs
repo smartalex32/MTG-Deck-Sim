@@ -41,4 +41,66 @@ const catalog = new Catalog((name, token) => {
 const data = JSON.parse(read(join(folder, "decks.json")));
 const decks = data.map((d) => ({ ...catalog.deck(d.game), name: d.name }));
 if (mode === "coverage") console.log(JSON.stringify(coverage(decks)));
-else throw Error("Unknown mode");
+else if (mode === "play") {
+  const { play } = await import("../src/sim/play.ts");
+  for (const id of ["r_1_1_goblin", "c_a_treasure_sac"]) catalog.get(id, true);
+  const games = Number(process.argv[4] ?? 100);
+  const path = process.argv[5] ?? join(folder, "pairs.json");
+  const pairs = existsSync(path)
+    ? JSON.parse(read(path))
+    : decks.flatMap((d, i) =>
+        decks.flatMap((e, j) =>
+          j > i && e.commander === d.commander ? [[i, j]] : [],
+        ),
+      );
+  if (
+    !Number.isInteger(games) ||
+    games < 1 ||
+    (process.argv[5] && !existsSync(path))
+  )
+    throw Error("Check game count and pairs path");
+  const totals = {},
+    counts = new Map();
+  let elapsed = 0,
+    played = 0;
+  for (const [a, b] of pairs) {
+    for (let i = 0; i < games; i++) {
+      const seed = Number(process.env.SEED ?? 1) + i * 7919;
+      const start = performance.now();
+      try {
+        const { record, misses } = play(
+          [decks[a], decks[b]],
+          catalog.tokens,
+          seed,
+          process.env.TRACE ? console.error : undefined,
+        );
+        elapsed += performance.now() - start;
+        totals[record.status] = (totals[record.status] ?? 0) + 1;
+        for (const [c, n] of misses) counts.set(c, (counts.get(c) ?? 0) + n);
+        console.log(JSON.stringify(record));
+        played++;
+      } catch (e) {
+        console.error("Failed at pair", a, b, "seed", seed);
+        throw e;
+      }
+    }
+  }
+  if (process.env.MISSES) {
+    const { writeFileSync } = await import("node:fs");
+    writeFileSync(
+      process.env.MISSES,
+      JSON.stringify(
+        [...counts]
+          .map(([c, n]) => ({
+            name: c.name,
+            encounters: n,
+            missing: c.missing,
+          }))
+          .sort((a, b) => b.encounters - a.encounters),
+      ),
+    );
+  }
+  console.error(
+    JSON.stringify({ played, totals, msPerGame: elapsed / played }),
+  );
+} else throw Error("Expected coverage or play");

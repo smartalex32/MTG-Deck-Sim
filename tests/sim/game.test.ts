@@ -146,3 +146,16 @@ test("tax and combat damage follow a commander through the command zone", () => 
   g.priority();
   assert.ok(o.lost);
 });
+test("token quantity is fixed before the first token changes the count", () => {
+  const { g, p, add } = setup();
+  g.tokens.set("scout", compile("Name:Scout\n" + creature));
+  add(creature);
+  const spell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Token | TokenAmount$ N | TokenScript$ scout\nSVar:N:Count$Valid Creature.YouCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(spell));
+  g.priority();
+  assert.equal(g.field.length, 2);
+});

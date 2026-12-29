@@ -588,7 +588,7 @@ export class Game {
         const owner = a.TokenOwner ? this.recipients(ctx, a.TokenOwner)[0] : me;
         for (const d of defs)
           if (d && owner instanceof Seat)
-            for (let i = 0; i < num("TokenAmount"); i++) {
+            for (let i = 0, total = num("TokenAmount"); i < total; i++) {
               const def =
                 a.NonLegendary || a.TokenPower || a.TokenToughness
                   ? {
