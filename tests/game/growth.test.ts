@@ -119,3 +119,18 @@ test("command zone casts remain public when a commander is hidden", () => {
   }
   assert.equal(countPhrase(viewFor(state, 1), 0, phrase), 3);
 });
+
+test("a number of tokens equal to a known count keeps the printed stats and abilities", () => {
+  const state = table("ffa");
+  const text = "Create a number of 3/3 green Beast creature tokens with trample equal to the number of opponents you have.";
+  const spell = put(state, 0, card({ name: "Herd", type: "Sorcery", cost: "{0}", text }), "hand");
+  must(state, 0, { type: "cast", card: spell.id });
+  must(state, 0, { type: "resolve", item: state.stack[0].id });
+  assert.equal(state.players[0].battlefield.length, 3);
+  for (const id of state.players[0].battlefield) {
+    assert.ok(hasKeyword(state, state.cards[id], "trample"));
+    assert.equal(effectivePT(state, state.cards[id])?.power, 3);
+  }
+  const unknown = "create a number of treasure tokens equal to the result.";
+  assert.equal(settle(state, unknown, { seat: 0 }), unknown);
+});

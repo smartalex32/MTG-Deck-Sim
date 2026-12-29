@@ -270,7 +270,7 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   const list = zoneList(state, moved);
   if (to === "library") list.splice(place.index ?? 0, 0, moved.id);
   else list.push(moved.id);
-  if (to === "battlefield" && from !== to) entered(state, moved);
+  if (to === "battlefield" && from !== to) entered(state, moved, from);
   if (to === "graveyard" && from !== "graveyard") {
     const event = { seat: moved.owner, amount: 1, times: 1, card: { ...moved }, from, ...(died && { died }) };
     if (from === "hand") raise(state, { kind: "discards", ...event });
@@ -279,10 +279,10 @@ export function moveCard(state: GameState, card: GameCard, to: Zone, place: Plac
   return moved;
 }
 
-export function entered(state: GameState, card: GameCard): void {
+export function entered(state: GameState, card: GameCard, from?: Zone): void {
   const event = { seat: card.controller, amount: 1, times: 1, card: { ...card } };
   raise(state, { kind: "enters", ...event });
-  if (isType(state, card, "land")) raise(state, { kind: "landfall", ...event });
+  if (isType(state, card, "land")) raise(state, { kind: "landfall", ...event, from });
 }
 
 /** An opponent's permanent that exiles whatever would go to this player's graveyard. */

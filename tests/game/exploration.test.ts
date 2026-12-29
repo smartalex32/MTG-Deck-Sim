@@ -120,3 +120,20 @@ test("reveal selections take only matching cards, even when none qualify", () =>
   }
   assert.deepEqual(parseEffects("reveal the top three cards of your library. put one into your hand and exile the rest.").modes[0].effects, []);
 });
+
+test("playing from exile differs from a land moving from exile onto the battlefield", () => {
+  const state = table();
+  const watcher = (event: string) => put(state, 0, card({ name: "Watcher " + event.length, type: "Creature", pt: "1/1", text: "Whenever " + event + ", put a +1/+1 counter on this creature." }));
+  const played = watcher("you play a card from exile");
+  const entered = watcher("you cast a spell from exile or a land you control enters from exile");
+  const counts = () => [played, entered].map((c) => c.counters["+1/+1"] ?? 0);
+  const land = put(state, 0, C.forest, "exile");
+  must(state, 0, { type: "move", cards: [land.id], to: "battlefield" });
+  assert.deepEqual(counts(), [0, 1]);
+  const other = put(state, 0, C.plains, "hand");
+  must(state, 0, { type: "playLand", card: other.id });
+  assert.deepEqual(counts(), [0, 1]);
+  const spell = put(state, 0, C.bear, "exile");
+  must(state, 0, { type: "cast", card: spell.id, free: true });
+  assert.deepEqual(counts(), [1, 2]);
+});

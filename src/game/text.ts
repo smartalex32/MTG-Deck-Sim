@@ -468,13 +468,15 @@ function readTriggers(line: string, text: string): Trigger[] {
   return line.slice(head[0].length, comma).split(/ and when(?:ever)? /).flatMap((event) => momentsOf(head[1], event).map((moment) => ({ moment, event, effect, text })));
 }
 
+const CAST_OR_LAND_FROM_EXILE = "you cast a spell from exile or a land you control enters from exile";
 const EVENTS: readonly [EventKind, RegExp][] = [
   ["draws", /\bdraws?\b/], ["gains", /\bgains?\b.*\blife\b/], ["loses", /\bloses?\b.*\blife\b/], ["discards", /\bdiscards?\b/], ["sacrifices", /\bsacrifices?\b/],
   ["buried", /\b(?:is|are) put into (?!a graveyard from the battlefield).*\bgraveyards?\b|\bmills?\b/], ["damages", /\bdeals?\b.*\bdamage to\b/],
 ];
 
 function momentsOf(head: string, event: string): Moment[] {
-  if (event === "you play a card from exile" || event === "you cast a spell from exile or a land you control enters from exile") return ["playExile"];
+  if (event === "you play a card from exile") return ["playExile"];
+  if (event === CAST_OR_LAND_FROM_EXILE) return ["cast", "landfall"];
   const moments: Moment[] = [];
   if (head === "at the beginning of") {
     const step = STEP_EVENTS.find(([, pattern]) => pattern.test(event));
@@ -749,6 +751,7 @@ export interface Reminder {
 
 /** Reminders use looser matches. Only complete, unqualified event heads can run by themselves. */
 export function trackedTrigger({ moment, event, effect }: Trigger): boolean {
+  if (event === CAST_OR_LAND_FROM_EXILE) return !effect.includes("this ability triggers");
   if (moment === "cast" && /^you cast a (?:creature )?spell of the chosen type$/.test(event)) return !effect.includes("this ability triggers");
   if (/\b(?:only once|first time|second time|except|during|unless|chosen|one or more|each turn|would|if)\b/.test(event) && moment !== "leavesGrave") return false;
   // A pronoun may mean the entering creature rather than the permanent watching it.
@@ -936,7 +939,9 @@ export function eventTriggers(table: Table, event: GameEvent, gone: readonly Tab
         if (!trackedTrigger(trigger)) continue;
         if (event.kind === "leaves" && card.returns?.length && trigger.effect === "return the exiled card to the battlefield under its owner's control.") continue;
         if (event.kind === "enters" && event.card?.id === card.id && trigger.event.startsWith("~")) continue;
-        if (event.kind === "leavesGrave") {
+        if (trigger.event === CAST_OR_LAND_FROM_EXILE) {
+          if (card.controller !== event.seat || (event.kind === "cast" ? spell?.from : event.from) !== "exile") continue;
+        } else if (event.kind === "leavesGrave") {
           if (card.controller !== event.seat || (trigger.event.endsWith("during your turn") && !activeSeats(table).includes(card.controller))) continue;
         } else if (!happens(table, card, trigger, event.card, spell)) continue;
         const effect = settle(table, trigger.effect, { seat: card.controller, cardId: card.id, player: event.seat, subject: event.card?.id, triggered: true });
@@ -1052,6 +1057,10 @@ export function settle(table: Table, text: string, ctx: SettleContext): string |
   if (out.includes(", where x is ")) out = out.replace(/([^.\n]+?), where x is ([^.,\n]+)(?=\.|$)/g, (all, body: string, phrase: string) => {
     const n = amountOf(phrase, "");
     return n === null || n < 0 ? all : body.replace(/\bx\b/g, String(n));
+  });
+  out = out.replace(/^create a number of ([^.]+? tokens?(?: with [a-z -]+)?) equal to the number of ([^.,\n]+)\.$/, (all, token: string, phrase: string) => {
+    const n = tally(table, phrase, "", ctx);
+    return n === null ? all : `create ${n} ${token}.`;
   });
   if (out.includes("for each ")) out = out
     .replace(/\b(create|creates) (?:an?|one) ([^.,\n]+? tokens?(?: with [a-z -]+)?) for each ([^.,\n]+)/g, (all, verb: string, token: string, phrase: string) => {
