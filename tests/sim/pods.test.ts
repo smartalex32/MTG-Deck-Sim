@@ -255,3 +255,81 @@ test("a lethal hit cannot give the departed defender a new token", () => {
   );
   assert.equal(g.field.length, 1);
 });
+
+import { chooseDefender, target, vote, attack } from "../../src/sim/ai.ts";
+test("threat selection sees the board, the crown, lethal burn and competing planeswalkers", () => {
+  const { g, a, b, c, d, add } = pod();
+  g.monarch = c;
+  assert.equal(chooseDefender(g, a), c);
+  g.monarch = undefined;
+  const small = add(b);
+  const large = add(
+    d,
+    compile("Name:Colossus\nTypes:Creature\nPT:12/12\nManaCost:9"),
+  );
+  assert.equal(chooseDefender(g, a), d);
+  const ctx = { host: add(), me: a };
+  assert.equal(
+    target(g, [small, large], effect("Destroy | ValidTgts$ Creature"), ctx),
+    large,
+  );
+  c.life = 2;
+  assert.equal(
+    target(
+      g,
+      [small, b, c, d],
+      effect("DealDamage | NumDmg$ 3 | ValidTgts$ Any"),
+      ctx,
+    ),
+    c,
+  );
+  c.life = 40;
+  const walker = add(c, compile("Name:Guard\nTypes:Planeswalker\nLoyalty:5"));
+  walker.counters.LOYALTY = 5;
+  assert.equal(chooseDefender(g, a), c);
+  assert.equal(attack(g, a, c)[0].walker, walker);
+});
+test("a third seat can require holding back a blocker", () => {
+  const { g, a, b, c, add } = pod();
+  a.life = 5;
+  add(a);
+  add(c, compile("Name:Giant\nTypes:Creature\nPT:5/5"));
+  assert.deepEqual(attack(g, a, b), []);
+});
+test("non-targeted player choices, tied votes and named voting hints resolve in voter order", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(a),
+    ctx = { me: a, host };
+  g.choose = (options, r, scope) => target(g, options, r, scope);
+  d.hexproof = true;
+  d.Hand.push(g.card(bear, d, "Hand"));
+  g.effect(
+    ctx,
+    effect(
+      "ChoosePlayer | Choices$ Opponent | AILogic$ MostCardsInHand | SubAbility$ Hurt\nSVar:Hurt:DB$ LoseLife | LifeAmount$ 2 | Defined$ ChosenPlayer",
+    ),
+  );
+  assert.equal(d.life, 38);
+  const order: number[] = [];
+  g.vote = (p, options) => {
+    order.push(p.id);
+    return options[p.id % 2];
+  };
+  g.effect(
+    { host, me: c },
+    effect(
+      "Vote | Defined$ Player | Choices$ One,Two | VoteTiedAbility$ Tie\nSVar:One:DB$ GainLife | LifeAmount$ 1\nSVar:Two:DB$ GainLife | LifeAmount$ 2\nSVar:Tie:DB$ GainLife | LifeAmount$ 5",
+    ),
+  );
+  assert.deepEqual(order, [2, 3, 0, 1]);
+  assert.equal(c.life, 45);
+  const victim = add(b);
+  g.vote = (p, opts, r, first) => vote(g, p, opts, r, first);
+  g.effect(
+    ctx,
+    effect(
+      "Vote | Defined$ Player | VoteCard$ Creature.OppCtrl | AILogic$ Judgment | VoteSubAbility$ Out\nSVar:Out:DB$ ChangeZone | Defined$ Remembered | Origin$ Battlefield | Destination$ Exile",
+    ),
+  );
+  assert.equal(b.Exile[0].physical, victim.physical);
+});

@@ -6,6 +6,8 @@ import type { Script } from "./compile.ts";
 import { amount, condition, matches } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
+  chooseDefender,
+  vote,
   afterAttack,
   cycleAtEnd,
   modeValue,
@@ -58,6 +60,7 @@ export function play(
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
   g.modeScore = (r, ctx) => modeValue(g, r, ctx);
   g.respond = (item) => response(g, item);
+  g.vote = (p, options, r, first) => vote(g, p, options, r, first);
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
   const phase = (phase: string) => {
@@ -153,7 +156,7 @@ export function play(
       develop(true);
       do {
         phase("BeginCombat");
-        const o = g.opponents(p).sort((a, b) => a.life - b.life)[0];
+        const o = chooseDefender(g, p);
         if (!o || p.lost) break;
         const send = attack(g, p, o);
         declare(g, send, o);
