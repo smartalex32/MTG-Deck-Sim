@@ -1843,3 +1843,51 @@ test("MayPlay alt life cost, ignore-color vs colorless, and Stack-granted Convok
   assert.ok(g.play(spell));
   assert.ok(g.field.some((c) => c.creature && c.tapped));
 });
+test("Effect hosts triggers and replacement effects until expiry", () => {
+  const { g, p, add } = setup();
+  const effSpell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Effect | Triggers$ TrigDraw | Duration$ UntilEndOfTurn | Name$ Bonus Draw\nSVar:TrigDraw:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | Execute$ DBDraw\nSVar:DBDraw:DB$ Draw | NumCards$ 1",
+    p,
+    "Hand",
+  );
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  assert.ok(g.play(effSpell));
+  g.priority();
+  const bear = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(bear));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+  g.expire("cleanup");
+  const bear2 = add(creature + "\nManaCost:0", p, "Hand");
+  assert.ok(g.play(bear2));
+  g.priority();
+  assert.equal(p.Hand.length, 1);
+});
+test("type removal, color overwrite, CantAttack,CantBlock, and PumpKeywords work across layers", () => {
+  const { g, p, add } = setup();
+  const forest = add("Types:Basic Land Forest", p);
+  const elf = add("Types:Creature Elf\nManaCost:G\nPT:2/2", p);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Land.Basic | RemoveLandTypes$ True | AddType$ Mountain\nS:Mode$ Continuous | Affected$ Creature.Elf | RemoveCreatureTypes$ True | AddType$ Frog | Colors$ Blue | OverwriteColors$ True\nS:Mode$ CantAttack,CantBlock | ValidCard$ Creature.Frog",
+    p,
+  );
+  g.state();
+  assert.ok(forest.is("Mountain") && !forest.is("Forest"));
+  assert.ok(elf.is("Frog") && !elf.is("Elf"));
+  assert.equal(elf.colors, 2);
+  assert.ok(elf.cantAttack && elf.cantBlock);
+  // PumpKeywords expires at cleanup while AddKeywords persists
+  g.tokens.set("tok", compile("Name:Tok\n" + creature));
+  const maker = add(
+    "Types:Artifact\nA:AB$ Token | Cost$ 0 | TokenScript$ tok | AddTypes$ Artifact | AddKeywords$ Flying | PumpKeywords$ Haste",
+    p,
+  );
+  g.effect({ host: maker, me: p }, maker.rules[0]);
+  const tok = g.field.find((c) => c.token)!;
+  g.state();
+  assert.ok(tok.is("Artifact") && tok.has("Flying") && tok.has("Haste"));
+  g.expire("cleanup");
+  g.state();
+  assert.ok(tok.has("Flying") && !tok.has("Haste"));
+});

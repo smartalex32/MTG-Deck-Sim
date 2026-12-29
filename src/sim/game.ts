@@ -1,6 +1,6 @@
 // Simplified stack, state actions and effects following Forge 2.0.14
 // forge-game (Card-Forge contributors, GPL-3.0). No script text at runtime.
-import { compile, type Rule, type Script } from "./compile.ts";
+import { compile, parseColorMask, type Rule, type Script } from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import {
   Card,
@@ -13,6 +13,7 @@ import {
   matches,
   matchesAbility,
   matchesPlayer,
+  stripTypes,
   type Event,
   type Context,
   type Zone,
@@ -60,7 +61,13 @@ export class Game {
   damageBatch?: Map<Card | Seat, Map<Card, number>>;
   modeScore?: (r: Rule, ctx: Context) => number;
   expiry(ctx: Context, duration?: string): Expiry {
-    return { duration, me: ctx.me, host: ctx.host, turn: ctx.me.stats.t };
+    return {
+      duration,
+      me: ctx.me,
+      host: ctx.host,
+      turn: ctx.me.stats.t,
+      phase: this.phase,
+    };
   }
   expire(step: string) {
     const keep = (x?: Expiry) => {
@@ -71,13 +78,24 @@ export class Game {
         case "Permanent":
           return true;
         case "UntilHostLeavesPlay":
+        case "AsLongAsInPlay":
           return this.field.includes(x.host);
+        case "UntilUntaps":
+          return this.field.includes(x.host) && x.host.tapped;
         case "UntilHostLeavesPlayOrEOT":
           return step !== "cleanup" && this.field.includes(x.host);
         case "UntilEndOfCombat":
           return step !== "combat";
         case "UntilYourNextTurn":
+        case "UntilTheEndOfYourNextUntap":
+        case "UntilYourNextUpkeep":
           return x.me.stats.t <= x.turn;
+        case "UntilYourNextEndStep":
+          return (
+            step !== "cleanup" ||
+            this.active !== x.me ||
+            (x.phase === "End of Turn" && x.me.stats.t <= x.turn)
+          );
         case "UntilTheEndOfYourNextTurn":
           return (
             step !== "cleanup" || this.active !== x.me || x.me.stats.t <= x.turn
@@ -87,6 +105,7 @@ export class Game {
       }
     };
     this.effects = this.effects.filter((x) => keep(x.expires));
+    if (step === "start") for (const e of this.effects) e.used?.clear();
     for (const c of this.field) {
       if (step === "start") c.usedCount.clear();
       if (c.buffs.length) c.buffs = c.buffs.filter((v) => keep(v.expires));
@@ -417,225 +436,248 @@ export class Game {
         }
       }
     }
-    for (const host of observers)
-      for (const r of host.rules) {
-        if (
-          r.kind !== "on" ||
-          (r.op !== mode &&
-            !(mode === "ChangesZone" && r.op === "ChangesZoneAll") &&
-            !(
-              r.op === "SpellCastOrCopy" &&
-              (mode === "SpellCast" || mode === "SpellCopy")
-            )) ||
-          !r.run ||
-          r.level > host.level
-        )
-          continue;
-        const me = host.ctrl,
-          ctx = { host, me, event },
-          a = r.args,
-          l = r.lists,
-          f = r.filters;
-        if (
-          mode === "SpellCast" &&
-          host === event.card &&
-          !f.ValidCard?.some((group) => group.some((t) => t.key === "Self"))
-        )
-          continue;
-        if (r.nums.Number !== undefined && event.amount !== r.nums.Number)
-          continue;
-        if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
-          continue;
-        if (
-          a.WerewolfTransformCondition &&
-          (this.turn === 1 || this.players.some((p) => p.lastTurnCasts > 0))
-        )
-          continue;
-        if (
-          a.WerewolfUntransformCondition &&
-          !this.players.some((p) => p.lastTurnCasts > 1)
-        )
-          continue;
-        if (l.Phase && !l.Phase.includes(event.phase!)) continue;
-        if (
-          l.Origin &&
-          !l.Origin.includes("Any") &&
-          !l.Origin.includes(event.origin!)
-        )
-          continue;
-        if (
-          l.Destination &&
-          !l.Destination.includes("Any") &&
-          !l.Destination.includes(event.destination!)
-        )
-          continue;
-        if (r.op === "ChangesZoneAll") {
-          if (!event.card || !matches(event.card, f.ValidCards, ctx)) continue;
-          const prior = this.pending.find(
-            (i) =>
-              i.host === host &&
-              i.trigger === r &&
-              i.event?.batch === event.batch,
-          );
-          const changed = event.after ?? event.card;
-          if (prior?.event?.changed) {
-            prior.event.changed.push(changed);
-            continue;
-          }
-          ctx.event = { ...event, changed: [changed] };
+    const checkTrigger = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      used: Set<Rule>,
+      remembered?: Card[],
+      rememberedPlayer?: Seat,
+      fromEffect = false,
+    ) => {
+      if (
+        r.kind !== "on" ||
+        (r.op !== mode &&
+          !(mode === "ChangesZone" && r.op === "ChangesZoneAll") &&
+          !(
+            r.op === "SpellCastOrCopy" &&
+            (mode === "SpellCast" || mode === "SpellCopy")
+          )) ||
+        !r.run ||
+        (!fromEffect && r.level > host.level)
+      )
+        return;
+      const ctx: Context = {
+        host,
+        me,
+        event,
+        remembered,
+        rememberedPlayer,
+      };
+      const a = r.args,
+        l = r.lists,
+        f = r.filters;
+      if (
+        mode === "SpellCast" &&
+        host === event.card &&
+        !f.ValidCard?.some((group) => group.some((t) => t.key === "Self"))
+      )
+        return;
+      if (r.nums.Number !== undefined && event.amount !== r.nums.Number) return;
+      if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
+        return;
+      if (
+        a.WerewolfTransformCondition &&
+        (this.turn === 1 || this.players.some((p) => p.lastTurnCasts > 0))
+      )
+        return;
+      if (
+        a.WerewolfUntransformCondition &&
+        !this.players.some((p) => p.lastTurnCasts > 1)
+      )
+        return;
+      if (l.Phase && !l.Phase.includes(event.phase!)) return;
+      if (
+        l.Origin &&
+        !l.Origin.includes("Any") &&
+        !l.Origin.includes(event.origin!)
+      )
+        return;
+      if (
+        l.Destination &&
+        !l.Destination.includes("Any") &&
+        !l.Destination.includes(event.destination!)
+      )
+        return;
+      if (r.op === "ChangesZoneAll") {
+        if (!event.card || !matches(event.card, f.ValidCards, ctx)) return;
+        const prior = this.pending.find(
+          (i) =>
+            i.host === host &&
+            i.trigger === r &&
+            i.event?.batch === event.batch,
+        );
+        const changed = event.after ?? event.card;
+        if (prior?.event?.changed) {
+          prior.event.changed.push(changed);
+          return;
         }
-        if (
-          (a.ActivationLimit || a.ResolvedLimit || a.FirstTime) &&
-          host.used.has(r)
-        )
-          continue;
-        if (
-          a.ActivatorThisTurnCast &&
-          (!event.player ||
-            !compare(
-              event.player.castThisTurn.filter((c) =>
-                matches(c, f.ValidCard, ctx),
-              ).length,
-              r.comparisons.ActivatorThisTurnCast,
-            ))
-        )
-          continue;
-        // Decline an optional trigger that would revisit a source in this
-        // uninterrupted chain. Independent placements start a fresh chain.
-        if (
-          mode === "CounterAddedOnce" &&
-          a.OptionalDecider === "You" &&
-          event.counterPath?.has(host)
-        )
-          continue;
-        if (
-          mode === "CounterAddedOnce" &&
-          ((a.CounterType && a.CounterType !== event.counter) ||
-            (a.ValidSource === "You" && event.sourcePlayer !== me) ||
-            (a.ValidSource === "Opponent" && event.sourcePlayer === me))
-        )
-          continue;
-        if (
-          mode === "AttackersDeclared" &&
-          ((a.AttackingPlayer === "You" && event.player !== me) ||
-            ((a.AttackingPlayer === "Opponent" ||
-              a.AttackingPlayer === "Player.Opponent") &&
-              event.player === me) ||
-            (f.ValidAttackers &&
-              !this.field.some(
-                (c) => c.attacking && matches(c, f.ValidAttackers, ctx),
-              )))
-        )
-          continue;
-        const who = a.ValidPlayer ?? a.ValidActivatingPlayer;
-        if (
-          (who === "You" && event.player !== me) ||
-          (who === "Opponent" && event.player === me)
-        )
-          continue;
-        if (
-          (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
-          (!event.card ||
-            !matches(event.card, f.ValidCard ?? f.ValidSource, ctx))
-        )
-          continue;
-        if (
-          f.ValidTarget &&
-          (!event.victim || !matches(event.victim, f.ValidTarget, ctx))
-        )
-          continue;
-        if (
-          f.ValidBlocker &&
-          mode === "AttackerBlocked" &&
-          !this.field.some(
-            (c) => c.blocking === event.card && matches(c, f.ValidBlocker, ctx),
-          )
-        )
-          continue;
-        if (
-          f.TargetsValid &&
-          !event.targets?.some((t) => matches(t, f.TargetsValid, ctx))
-        )
-          continue;
-        if (a.CombatDamage && !!event.combat !== (a.CombatDamage === "True"))
-          continue;
-        if (
-          l.ValidResult &&
-          !l.ValidResult.some((x, i) =>
-            x === "Highest"
-              ? event.amount === event.highest
-              : r.results?.[i] === event.amount,
-          )
-        )
-          continue;
-        if (
-          (a.FirstAttack && event.card?.attacks !== 1) ||
-          (a.Alone && this.field.filter((c) => c.attacking).length !== 1)
-        )
-          continue;
-        if (a.ClassLevel && host.level !== r.nums.ClassLevel) continue;
-        if (!condition(this, ctx, r)) continue;
-        if (a.ActivationLimit || a.ResolvedLimit || a.FirstTime)
-          host.used.add(r);
-        if (mode === "DamageDoneOnce") {
-          const prior = this.pending.find(
-            (i) =>
-              i.host === host &&
-              i.trigger === r &&
-              i.event?.victim === event.victim,
-          );
-          if (prior?.event) {
-            prior.event = {
-              ...prior.event,
-              amount: (prior.event.amount ?? 0) + (event.amount ?? 0),
-            };
-            continue;
-          }
-        }
-        this.pending.push({ ...ctx, rule: r.run, trigger: r });
-        // StaticAbilityPanharmonicon excludes delayed and activation-limited triggers.
-        if (
-          !a.ActivationLimit &&
-          !a.ResolvedLimit &&
-          host.zone === "Battlefield"
-        )
-          for (const source of observers)
-            for (const mod of source.rules) {
-              if (
-                mod.op !== "Panharmonicon" ||
-                (mod.lists.ValidMode && !mod.lists.ValidMode.includes(r.op))
-              )
-                continue;
-              const scope = { me: source.ctrl, host: source };
-              if (
-                !condition(this, scope, mod) ||
-                (mod.args.CombatDamage &&
-                  !!event.combat !== (mod.args.CombatDamage === "True")) ||
-                (mod.filters.ValidSource &&
-                  (!event.card ||
-                    !matches(event.card, mod.filters.ValidSource, scope))) ||
-                (mod.filters.ValidTarget &&
-                  (!event.victim ||
-                    !matches(event.victim, mod.filters.ValidTarget, scope))) ||
-                !matches(host, mod.filters.ValidCard, scope) ||
-                (mod.args.Origin && mod.args.Origin !== event.origin) ||
-                (mod.args.Destination &&
-                  mod.args.Destination !== event.destination)
-              )
-                continue;
-              if (
-                !mod.filters.ValidCause ||
-                (event.card
-                  ? matches(event.card, mod.filters.ValidCause, scope)
-                  : this.field.some(
-                      (c) =>
-                        c.attacking &&
-                        matches(c, mod.filters.ValidCause, scope),
-                    ))
-              )
-                this.pending.push({ ...ctx, rule: r.run, trigger: r });
-            }
+        ctx.event = { ...event, changed: [changed] };
       }
+      if (
+        (a.ActivationLimit || a.ResolvedLimit || a.FirstTime) &&
+        used.has(r)
+      )
+        return;
+      if (
+        a.ActivatorThisTurnCast &&
+        (!event.player ||
+          !compare(
+            event.player.castThisTurn.filter((c) =>
+              matches(c, f.ValidCard, ctx),
+            ).length,
+            r.comparisons.ActivatorThisTurnCast,
+          ))
+      )
+        return;
+      // Decline an optional trigger that would revisit a source in this
+      // uninterrupted chain. Independent placements start a fresh chain.
+      if (
+        mode === "CounterAddedOnce" &&
+        a.OptionalDecider === "You" &&
+        event.counterPath?.has(host)
+      )
+        return;
+      if (
+        mode === "CounterAddedOnce" &&
+        ((a.CounterType && a.CounterType !== event.counter) ||
+          (a.ValidSource === "You" && event.sourcePlayer !== me) ||
+          (a.ValidSource === "Opponent" && event.sourcePlayer === me))
+      )
+        return;
+      if (
+        mode === "AttackersDeclared" &&
+        ((a.AttackingPlayer === "You" && event.player !== me) ||
+          ((a.AttackingPlayer === "Opponent" ||
+            a.AttackingPlayer === "Player.Opponent") &&
+            event.player === me) ||
+          (f.ValidAttackers &&
+            !this.field.some(
+              (c) => c.attacking && matches(c, f.ValidAttackers, ctx),
+            )))
+      )
+        return;
+      const who = a.ValidPlayer ?? a.ValidActivatingPlayer;
+      if (
+        (who === "You" && event.player !== me) ||
+        (who === "Opponent" && event.player === me)
+      )
+        return;
+      if (
+        (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
+        (!event.card || !matches(event.card, f.ValidCard ?? f.ValidSource, ctx))
+      )
+        return;
+      if (
+        f.ValidTarget &&
+        (!event.victim || !matches(event.victim, f.ValidTarget, ctx))
+      )
+        return;
+      if (
+        f.ValidBlocker &&
+        mode === "AttackerBlocked" &&
+        !this.field.some(
+          (c) => c.blocking === event.card && matches(c, f.ValidBlocker, ctx),
+        )
+      )
+        return;
+      if (
+        f.TargetsValid &&
+        !event.targets?.some((t) => matches(t, f.TargetsValid, ctx))
+      )
+        return;
+      if (a.CombatDamage && !!event.combat !== (a.CombatDamage === "True"))
+        return;
+      if (
+        l.ValidResult &&
+        !l.ValidResult.some((x, i) =>
+          x === "Highest"
+            ? event.amount === event.highest
+            : r.results?.[i] === event.amount,
+        )
+      )
+        return;
+      if (
+        (a.FirstAttack && event.card?.attacks !== 1) ||
+        (a.Alone && this.field.filter((c) => c.attacking).length !== 1)
+      )
+        return;
+      if (a.ClassLevel && host.level !== r.nums.ClassLevel) return;
+      if (!condition(this, ctx, r)) return;
+      if (a.ActivationLimit || a.ResolvedLimit || a.FirstTime) used.add(r);
+      if (mode === "DamageDoneOnce") {
+        const prior = this.pending.find(
+          (i) =>
+            i.host === host &&
+            i.trigger === r &&
+            i.event?.victim === event.victim,
+        );
+        if (prior?.event) {
+          prior.event = {
+            ...prior.event,
+            amount: (prior.event.amount ?? 0) + (event.amount ?? 0),
+          };
+          return;
+        }
+      }
+      this.pending.push({ ...ctx, rule: r.run, trigger: r });
+      // StaticAbilityPanharmonicon excludes delayed and activation-limited triggers.
+      if (
+        !fromEffect &&
+        !a.ActivationLimit &&
+        !a.ResolvedLimit &&
+        host.zone === "Battlefield"
+      )
+        for (const source of observers)
+          for (const mod of source.rules) {
+            if (
+              mod.op !== "Panharmonicon" ||
+              (mod.lists.ValidMode && !mod.lists.ValidMode.includes(r.op))
+            )
+              continue;
+            const scope = { me: source.ctrl, host: source };
+            if (
+              !condition(this, scope, mod) ||
+              (mod.args.CombatDamage &&
+                !!event.combat !== (mod.args.CombatDamage === "True")) ||
+              (mod.filters.ValidSource &&
+                (!event.card ||
+                  !matches(event.card, mod.filters.ValidSource, scope))) ||
+              (mod.filters.ValidTarget &&
+                (!event.victim ||
+                  !matches(event.victim, mod.filters.ValidTarget, scope))) ||
+              !matches(host, mod.filters.ValidCard, scope) ||
+              (mod.args.Origin && mod.args.Origin !== event.origin) ||
+              (mod.args.Destination &&
+                mod.args.Destination !== event.destination)
+            )
+              continue;
+            if (
+              !mod.filters.ValidCause ||
+              (event.card
+                ? matches(event.card, mod.filters.ValidCause, scope)
+                : this.field.some(
+                    (c) =>
+                      c.attacking &&
+                      matches(c, mod.filters.ValidCause, scope),
+                  ))
+            )
+              this.pending.push({ ...ctx, rule: r.run, trigger: r });
+          }
+    };
+    for (const host of observers)
+      for (const r of host.rules) checkTrigger(host, r, host.ctrl, host.used);
+    for (const e of this.effects.slice())
+      if (e.r.kind === "on")
+        checkTrigger(
+          e.host,
+          e.r,
+          e.me ?? e.host.ctrl,
+          (e.used ??= new Set()),
+          e.remembered,
+          e.rememberedPlayer,
+          true,
+        );
   }
   cantBeCountered(target: Item, cause?: Card): boolean {
     if (target.spell && target.host.uncounterable) return true;
@@ -2098,17 +2140,63 @@ export class Game {
           (!this.field.includes(host) && r.kind !== "enter")
         )
           break;
-        if (a.Duration === "UntilEndOfTurn")
+        if (
+          ["UntilEndOfTurn", "EndOfTurn", "EOT", "UntilYourNextTurn"].includes(
+            a.Duration,
+          )
+        )
           host.revert ??= { def: host.def, front: host.front };
         host.front ??= host.def;
-        host.def = a.GainThisAbility
-          ? { ...source.def, rules: source.def.rules.concat(r) }
-          : source.def;
+        const modify =
+          a.GainThisAbility ||
+          a.RemoveCardTypes ||
+          a.RemoveCreatureTypes ||
+          a.RemoveLandTypes ||
+          l.AddTypes ||
+          l.AddKeywords ||
+          a.Colors ||
+          a.OverwriteColors;
+        if (modify) {
+          let types = source.def.types;
+          if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
+            types = stripTypes(types, source.def.creatureTypes, {
+              removeCardTypes: a.RemoveCardTypes === "True",
+              removeCreatureTypes: a.RemoveCreatureTypes === "True",
+              removeLandTypes: a.RemoveLandTypes === "True",
+            });
+          if (l.AddTypes) types = types.concat(l.AddTypes);
+          const keywords = l.AddKeywords
+            ? source.def.keywords.concat(l.AddKeywords)
+            : source.def.keywords;
+          let colors = source.def.colors;
+          if (a.Colors || a.OverwriteColors === "True") {
+            const m = a.Colors ? parseColorMask(a.Colors) : 0;
+            const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
+            colors = a.OverwriteColors === "True" ? resolved : colors | resolved;
+          }
+          host.def = {
+            ...source.def,
+            types,
+            keywords,
+            colors,
+            rules: a.GainThisAbility
+              ? source.def.rules.concat(r)
+              : source.def.rules,
+          };
+        } else host.def = source.def;
         host.rules = host.def.rules;
         host.keys = host.def.keywords;
         host.types = host.def.types;
+        host.colors = host.def.colors;
         host.power = host.def.power;
         host.toughness = host.def.toughness;
+        if (l.PumpKeywords)
+          host.buffs.push({
+            power: 0,
+            toughness: 0,
+            keys: l.PumpKeywords,
+            expires: this.expiry(ctx, a.Duration),
+          });
         break;
       }
       case "Goad":
@@ -2148,57 +2236,93 @@ export class Game {
         }
         break;
       case "Effect": {
-        const remembered = (
-          a.RememberObjects
-            ? this.recipients(ctx, a.RememberObjects)
-            : (ctx.remembered ?? [])
-        ).filter((x): x is Card => x instanceof Card);
-        for (const child of r.statics ?? []) {
-          if (child.blocked) continue;
-          if (child.args.MayPlay === "True" && child.args.Affected?.includes("IsRemembered")) {
-            for (const c of remembered)
-              if (
-                (!child.lists.AffectedZone ||
-                  child.lists.AffectedZone.includes(c.zone)) &&
-                matches(c, child.filters.Affected, { ...ctx, remembered })
-              ) {
-                const who =
-                  child.args.MayPlayPlayer === "CardOwner" ? c.owner : me;
-                c.playUntil =
-                  a.Duration === "Permanent"
-                    ? Infinity
-                    : who.stats.t +
-                      (a.Duration === "UntilTheEndOfYourNextTurn" ? 1 : 0);
-                c.permission = this.expiry({ ...ctx, me: who }, a.Duration);
-                c.ignoreColors = child.args.MayPlayIgnoreType === "True";
-                c.ignoreColorOnly = child.args.MayPlayIgnoreColor === "True";
-                c.playFree = child.args.MayPlayWithoutManaCost === "True";
-                c.playWithFlash = child.args.MayPlayWithFlash === "True";
-                c.playAltCost =
-                  child.args.MayPlayAltManaCost === "PayLife<ConvertedManaCost>"
-                    ? {
-                        ...c.def.cost,
-                        mana: { generic: 0, pips: [] },
-                        x: 0,
-                        life: c.def.mv,
-                        noCost: false,
-                        invalid: false,
-                      }
-                    : child.args.MayPlayAltManaCost
-                      ? child.price
-                      : undefined;
-                this.seen(c);
-              }
-          } else
-            this.effects.push({
-              host,
-              me,
-              r: child,
-              remembered,
-              expires: this.expiry(ctx, a.Duration),
-              forget: a.ForgetOnMoved ?? a.ExileOnMoved,
-              exileOnMove: !!a.ExileOnMoved,
-            });
+        const rawObjects = a.RememberObjects
+          ? a.RememberObjects.split(" & ").flatMap((k) =>
+              this.recipients(ctx, k.trim()),
+            )
+          : (ctx.remembered ?? []);
+        const remembered = rawObjects.filter(
+          (x): x is Card => x instanceof Card,
+        );
+        const rememberedPlayer =
+          rawObjects.find((x): x is Seat => x instanceof Seat) ??
+          ctx.rememberedPlayer;
+        if (
+          a.RememberObjects &&
+          !remembered.length &&
+          !rememberedPlayer &&
+          (a.ForgetOnMoved || a.ExileOnMoved)
+        )
+          break;
+        const owners = a.EffectOwner
+          ? this.recipients(ctx, a.EffectOwner).filter(
+              (x): x is Seat => x instanceof Seat,
+            )
+          : [me];
+        const effName = a.Name ?? host.def.name + "'s Effect";
+        for (const owner of owners) {
+          if (
+            a.Unique === "True" &&
+            this.effects.some((e) => e.name === effName && e.me === owner)
+          )
+            continue;
+          for (const child of r.statics ?? []) {
+            if (child.blocked) continue;
+            if (
+              child.args.MayPlay === "True" &&
+              child.args.Affected?.includes("IsRemembered")
+            ) {
+              for (const c of remembered)
+                if (
+                  (!child.lists.AffectedZone ||
+                    child.lists.AffectedZone.includes(c.zone)) &&
+                  matches(c, child.filters.Affected, {
+                    ...ctx,
+                    me: owner,
+                    remembered,
+                  })
+                ) {
+                  const who =
+                    child.args.MayPlayPlayer === "CardOwner" ? c.owner : owner;
+                  c.playUntil =
+                    a.Duration === "Permanent"
+                      ? Infinity
+                      : who.stats.t +
+                        (a.Duration === "UntilTheEndOfYourNextTurn" ? 1 : 0);
+                  c.permission = this.expiry({ ...ctx, me: who }, a.Duration);
+                  c.ignoreColors = child.args.MayPlayIgnoreType === "True";
+                  c.ignoreColorOnly = child.args.MayPlayIgnoreColor === "True";
+                  c.playFree = child.args.MayPlayWithoutManaCost === "True";
+                  c.playWithFlash = child.args.MayPlayWithFlash === "True";
+                  c.playAltCost =
+                    child.args.MayPlayAltManaCost ===
+                    "PayLife<ConvertedManaCost>"
+                      ? {
+                          ...c.def.cost,
+                          mana: { generic: 0, pips: [] },
+                          x: 0,
+                          life: c.def.mv,
+                          noCost: false,
+                          invalid: false,
+                        }
+                      : child.args.MayPlayAltManaCost
+                        ? child.price
+                        : undefined;
+                  this.seen(c);
+                }
+            } else
+              this.effects.push({
+                host,
+                me: owner,
+                r: child,
+                remembered,
+                rememberedPlayer,
+                name: effName,
+                expires: this.expiry({ ...ctx, me: owner }, a.Duration),
+                forget: a.ForgetOnMoved ?? a.ExileOnMoved,
+                exileOnMove: !!a.ExileOnMoved,
+              });
+          }
         }
         break;
       }
@@ -2265,6 +2389,15 @@ export class Game {
           t.shield += num("Amount");
         break;
       case "Animate":
+      case "AnimateAll": {
+        const colorMask = a.Colors
+          ? (() => {
+              const m = parseColorMask(a.Colors);
+              return m < 0
+                ? undefined
+                : (m & 31) | (m & 128 ? host.chosenColor : 0);
+            })()
+          : undefined;
         for (const c of chosen) {
           if (a.AtEOT) c.expires = a.AtEOT;
           c.buffs.push({
@@ -2275,10 +2408,16 @@ export class Game {
             keys: l.Keywords ?? [],
             grants: r.grants,
             types: l.Types?.map((t) => (t === "ChosenType" ? host.chosen : t)),
+            removeCardTypes: a.RemoveCardTypes === "True",
+            removeCreatureTypes: a.RemoveCreatureTypes === "True",
+            removeLandTypes: a.RemoveLandTypes === "True",
+            colorMask,
+            overwriteColors: a.OverwriteColors === "True",
             expires: this.expiry(ctx, a.Duration),
           });
         }
         break;
+      }
       case "Draw":
         for (const p of players)
           this.draw(
@@ -2583,27 +2722,76 @@ export class Game {
             if (groups.length > 500) throw new Limit("token groups");
           }
         if (a.RememberTokens) ctx.remembered = [];
+        const attachTarget = a.AttachedTo
+          ? this.recipients(ctx, a.AttachedTo).find(
+              (x): x is Card => x instanceof Card && this.field.includes(x),
+            )
+          : undefined;
         for (const { d, count: total } of groups)
           for (let i = 0; i < total; i++) {
-            const def =
-              a.NonLegendary || a.TokenPower || a.TokenToughness
-                ? {
-                    ...d,
-                    types: d.types.filter(
-                      (t) => !a.NonLegendary || t !== "Legendary",
-                    ),
-                    power: num("TokenPower", d.power),
-                    toughness: num("TokenToughness", d.toughness),
-                  }
-                : d;
+            const modify =
+              a.NonLegendary ||
+              a.TokenPower ||
+              a.TokenToughness ||
+              l.AddTypes ||
+              l.AddKeywords ||
+              a.RemoveCardTypes ||
+              a.RemoveCreatureTypes ||
+              a.RemoveLandTypes ||
+              a.Colors ||
+              a.OverwriteColors;
+            let def = d;
+            if (modify) {
+              let types = d.types.filter(
+                (t) => !a.NonLegendary || t !== "Legendary",
+              );
+              if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
+                types = stripTypes(types, d.creatureTypes, {
+                  removeCardTypes: a.RemoveCardTypes === "True",
+                  removeCreatureTypes: a.RemoveCreatureTypes === "True",
+                  removeLandTypes: a.RemoveLandTypes === "True",
+                });
+              if (l.AddTypes) types = types.concat(l.AddTypes);
+              const keywords = l.AddKeywords
+                ? d.keywords.concat(l.AddKeywords)
+                : d.keywords;
+              let colors = d.colors;
+              if (a.Colors || a.OverwriteColors === "True") {
+                const m = a.Colors ? parseColorMask(a.Colors) : 0;
+                const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
+                colors =
+                  a.OverwriteColors === "True" ? resolved : colors | resolved;
+              }
+              def = {
+                ...d,
+                types,
+                keywords,
+                colors,
+                power: num("TokenPower", d.power),
+                toughness: num("TokenToughness", d.toughness),
+              };
+            }
             const c = this.card(def, owner, "Battlefield");
             c.token = true;
             c.tapped = a.TokenTapped === "True";
+            if (attachTarget) c.attached = attachTarget;
             if (a.TokenAttacking && a.TokenAttacking !== "False")
               c.attacking = host.attacking ?? this.opponents(owner)[0];
             c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
             if (a.AtEOT === "YourSacrificeUpkeep") c.upkeepSacrifice = me;
+            if (a.WithCountersType === "FINALITY") c.finality = true;
+            else if (a.WithCountersType)
+              c.counters[a.WithCountersType] =
+                (c.counters[a.WithCountersType] ?? 0) +
+                num("WithCountersAmount");
             this.enter(c);
+            if (l.PumpKeywords)
+              c.buffs.push({
+                power: 0,
+                toughness: 0,
+                keys: l.PumpKeywords,
+                expires: this.expiry(ctx, a.Duration),
+              });
             if (a.RememberTokens) ctx.remembered!.push(c);
           }
         break;
@@ -2716,13 +2904,19 @@ export class Game {
             follow?.op === "ChangeZone" &&
             (follow.args.Origin === "Exile" || follow.args.Origin === "Any") &&
             follow.args.Destination === "Battlefield";
+          const attachTo =
+            dest === "Battlefield" && a.AttachedTo
+              ? this.recipients(ctx, a.AttachedTo).find(
+                  (x): x is Card => x instanceof Card && this.field.includes(x),
+                )
+              : undefined;
           const next = this.move(
             c,
             dest,
             a.GainControl === "True" ? me : c.owner,
             a.Tapped === "True",
             undefined,
-            undefined,
+            attachTo,
             false,
             blink,
             a.WithCountersType || r.staticEffect

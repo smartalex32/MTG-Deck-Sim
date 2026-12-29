@@ -1,6 +1,6 @@
 // Simplified Forge 2.0.14 game objects and validity expressions (GPL-3.0).
 import { Observations } from "./insights.ts";
-import type { Script, Rule, Filter, Amount } from "./compile.ts";
+import { parseColorMask, type Script, type Rule, type Filter, type Amount } from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import { emptyPool } from "../game/mana.ts";
 
@@ -160,6 +160,7 @@ export class Card {
   used = new Set<Rule>();
   power: number;
   toughness: number;
+  colors: number;
   types: string[];
   keys: string[];
   buffs: {
@@ -168,6 +169,11 @@ export class Card {
     toughness: number;
     keys: string[];
     types?: string[];
+    removeCardTypes?: boolean;
+    removeCreatureTypes?: boolean;
+    removeLandTypes?: boolean;
+    colorMask?: number;
+    overwriteColors?: boolean;
     setPower?: number;
     setToughness?: number;
     expires?: Expiry;
@@ -182,6 +188,7 @@ export class Card {
     if (def.loyalty) this.counters.LOYALTY = def.loyalty;
     this.types = def.types;
     this.keys = def.keywords;
+    this.colors = def.colors;
     this.power = def.power;
     this.toughness = def.toughness;
   }
@@ -243,6 +250,7 @@ export interface Expiry {
   host: Card;
   me: Seat;
   turn: number;
+  phase?: string;
 }
 export interface Continuous {
   forget?: string;
@@ -251,6 +259,9 @@ export interface Continuous {
   r: Rule;
   me?: Seat;
   remembered?: Card[];
+  rememberedPlayer?: Seat;
+  name?: string;
+  used?: Set<Rule>;
   expires?: Expiry;
 }
 export interface Board {
@@ -462,7 +473,7 @@ export function matches(
           ok = c.attached === host;
           break;
         case "ChosenColor":
-          ok = !!(host.chosenColor & c.def.colors);
+          ok = !!(host.chosenColor & c.colors);
           break;
         case "ChosenType":
           ok = c.is(host.chosen);
@@ -513,15 +524,15 @@ export function matches(
         case "Red":
         case "Green":
           ok = !!(
-            c.def.colors &
+            c.colors &
             { White: 1, Blue: 2, Black: 4, Red: 8, Green: 16 }[key]
           );
           break;
         case "Colorless":
-          ok = c.def.colors === 0;
+          ok = c.colors === 0;
           break;
         case "MultiColor":
-          ok = !!(c.def.colors & (c.def.colors - 1));
+          ok = !!(c.colors & (c.colors - 1));
           break;
         default:
           ok = c.is(key);
@@ -565,7 +576,7 @@ export function amount(
     case "negate":
       return -amount(b, ctx, a.by);
     case "CardNumColors":
-      for (let mask = ref.def.colors; mask; mask &= mask - 1) n++;
+      for (let mask = ref.colors; mask; mask &= mask - 1) n++;
       break;
     case "TimesKicked":
       n = host.kicked;
@@ -915,6 +926,104 @@ export function cantBeActivated(
     if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
   return false;
 }
+const CARD_TYPES = new Set([
+  "Artifact",
+  "Battle",
+  "Creature",
+  "Enchantment",
+  "Instant",
+  "Kindred",
+  "Land",
+  "Planeswalker",
+  "Sorcery",
+  "Tribal",
+]);
+const LAND_SUBTYPES = new Set([
+  "Plains",
+  "Island",
+  "Swamp",
+  "Mountain",
+  "Forest",
+  "Desert",
+  "Gate",
+  "Lair",
+  "Locus",
+  "Mine",
+  "Power-Plant",
+  "Sphere",
+  "Tower",
+  "Urza's",
+  "Cave",
+  "Town",
+  "Planet",
+]);
+const NON_CREATURE_SUBTYPES = new Set([
+  "Basic",
+  "Legendary",
+  "Snow",
+  "World",
+  ...CARD_TYPES,
+  ...LAND_SUBTYPES,
+  "Aura",
+  "Background",
+  "Cartouche",
+  "Case",
+  "Class",
+  "Curse",
+  "Role",
+  "Room",
+  "Rune",
+  "Saga",
+  "Shard",
+  "Shrine",
+  "Blood",
+  "Clue",
+  "Contraption",
+  "Equipment",
+  "Food",
+  "Fortification",
+  "Gold",
+  "Incubator",
+  "Junk",
+  "Lander",
+  "Map",
+  "Powerstone",
+  "Spacecraft",
+  "Treasure",
+  "Vehicle",
+  "Arcane",
+  "Adventure",
+  "Lesson",
+  "Omen",
+  "Trap",
+  "Siege",
+]);
+export function stripTypes(
+  types: string[],
+  creatureTypes: Set<string> | undefined,
+  opts: {
+    removeCardTypes?: boolean;
+    removeCreatureTypes?: boolean;
+    removeLandTypes?: boolean;
+  },
+): string[] {
+  return types.filter((t) => {
+    if (opts.removeCardTypes && CARD_TYPES.has(t)) return false;
+    if (opts.removeLandTypes && LAND_SUBTYPES.has(t)) return false;
+    if (
+      opts.removeCreatureTypes &&
+      (creatureTypes ? creatureTypes.has(t) : !NON_CREATURE_SUBTYPES.has(t))
+    )
+      return false;
+    return true;
+  });
+}
+function resolveColorMask(spec: string | undefined, host: Card): number {
+  if (!spec) return 0;
+  const mask = parseColorMask(spec);
+  if (mask < 0) return 0;
+  return (mask & 31) | (mask & 128 ? host.chosenColor : 0);
+}
 // Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
 export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
@@ -932,6 +1041,7 @@ export function layers(b: Board) {
     c.rules = c.def.rules;
     for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
+    c.colors = c.def.colors;
     c.keys = c.def.keywords;
     for (const [key, n] of Object.entries(c.counters))
       if (
@@ -948,11 +1058,28 @@ export function layers(b: Board) {
         ].includes(key)
       )
         c.keys = c.keys.concat(key);
-    c.types = c.setBy?.lists.AddType
-      ? c.def.types.concat(c.setBy.lists.AddType)
-      : c.def.types;
-    if (c.setBy?.lists.AddKeyword)
-      c.keys = c.keys.concat(c.setBy.lists.AddKeyword);
+    c.types = c.def.types;
+    if (c.setBy) {
+      const sa = c.setBy.args,
+        sl = c.setBy.lists;
+      if (sa.RemoveCardTypes || sa.RemoveCreatureTypes || sa.RemoveLandTypes)
+        c.types = stripTypes(c.types, c.def.creatureTypes, {
+          removeCardTypes: sa.RemoveCardTypes === "True",
+          removeCreatureTypes: sa.RemoveCreatureTypes === "True",
+          removeLandTypes: sa.RemoveLandTypes === "True",
+        });
+      if (sl.RemoveType)
+        c.types = c.types.filter((k) => !sl.RemoveType.includes(k));
+      if (sl.AddType) c.types = c.types.concat(sl.AddType);
+      if (sl.RemoveKeyword)
+        c.keys = c.keys.filter((k) => !sl.RemoveKeyword.includes(k));
+      if (sl.AddKeyword) c.keys = c.keys.concat(sl.AddKeyword);
+      if (c.setBy.grants) c.rules = c.rules.concat(c.setBy.grants);
+      if (sa.Colors || sa.AddColor || sa.OverwriteColors === "True") {
+        const mask = resolveColorMask(sa.Colors ?? sa.AddColor, c);
+        c.colors = sa.OverwriteColors === "True" ? mask : c.colors | mask;
+      }
+    }
     c.power = c.def.power;
     c.toughness = c.def.toughness;
     for (const r of c.def.rules)
@@ -965,6 +1092,7 @@ export function layers(b: Board) {
           "CanAttackDefender",
           "CantBlock",
           "CantAttack",
+          "CantAttack,CantBlock",
           "CantBlockBy",
         ].includes(r.op) &&
         r.level <= c.level &&
@@ -992,13 +1120,21 @@ export function layers(b: Board) {
   if (b.effects) effects.push(...b.effects);
   for (let layer = 0; layer < 5; layer++) {
     for (const { host, r, me, remembered } of effects) {
-      if (r.op !== "Continuous" || r.args.AffectedZone === "Stack") continue;
+      if (r.kind !== "static" || r.op !== "Continuous" || r.args.AffectedZone === "Stack")
+        continue;
       const { lists: l, nums: n, filters: f, args: a } = r;
       if (
         !(layer === 0
           ? a.GainControl
           : layer === 1
-            ? l.AddType || l.RemoveType
+            ? l.AddType ||
+              l.RemoveType ||
+              a.RemoveCardTypes ||
+              a.RemoveCreatureTypes ||
+              a.RemoveLandTypes ||
+              a.Colors ||
+              a.AddColor ||
+              a.OverwriteColors
             : layer === 2
               ? l.AddKeyword ||
                 l.RemoveKeyword ||
@@ -1024,13 +1160,26 @@ export function layers(b: Board) {
         if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
         const local = { ...ctx, affected: c };
         if (layer === 0) c.ctrl = ctx.me;
-        if (layer === 1)
-          c.types = [
-            ...c.types.filter((k) => !l.RemoveType?.includes(k)),
-            ...(l.AddType ?? []).map((t) =>
-              t === "ChosenType" ? host.chosen : t,
-            ),
-          ];
+        if (layer === 1) {
+          let types = c.types;
+          if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
+            types = stripTypes(types, c.def.creatureTypes, {
+              removeCardTypes: a.RemoveCardTypes === "True",
+              removeCreatureTypes: a.RemoveCreatureTypes === "True",
+              removeLandTypes: a.RemoveLandTypes === "True",
+            });
+          if (l.RemoveType)
+            types = types.filter((k) => !l.RemoveType.includes(k));
+          if (l.AddType)
+            types = types.concat(
+              l.AddType.map((t) => (t === "ChosenType" ? host.chosen : t)),
+            );
+          c.types = types;
+          if (a.Colors || a.AddColor || a.OverwriteColors === "True") {
+            const mask = resolveColorMask(a.Colors ?? a.AddColor, host);
+            c.colors = a.OverwriteColors === "True" ? mask : c.colors | mask;
+          }
+        }
         if (layer === 2 && a.Goad) c.goadSource = ctx.me;
         if (layer === 2 && r.attackHint) c.attackHint = true;
         if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
@@ -1058,8 +1207,19 @@ export function layers(b: Board) {
         }
     if (layer === 1)
       for (const c of b.field)
-        for (const buff of c.buffs)
+        for (const buff of c.buffs) {
+          if (
+            buff.removeCardTypes ||
+            buff.removeCreatureTypes ||
+            buff.removeLandTypes
+          )
+            c.types = stripTypes(c.types, c.def.creatureTypes, buff);
           if (buff.types) c.types = c.types.concat(buff.types);
+          if (buff.colorMask !== undefined || buff.overwriteColors) {
+            const mask = buff.colorMask ?? 0;
+            c.colors = buff.overwriteColors ? mask : c.colors | mask;
+          }
+        }
     if (layer === 3)
       for (const c of b.field)
         for (const buff of c.buffs) {
@@ -1081,9 +1241,31 @@ export function layers(b: Board) {
       c.power += v.power;
       c.toughness += v.toughness;
     }
+    if (c.setBy) {
+      const ctx = { host: c, me: c.ctrl };
+      c.power += amount(b, ctx, c.setBy.nums.AddPower);
+      c.toughness += amount(b, ctx, c.setBy.nums.AddToughness);
+    }
+    // Include combat statics granted onto c.rules in layer 2.
+    if (c.rules !== c.def.rules)
+      for (const r of c.rules)
+        if (
+          r.kind === "static" &&
+          !c.def.rules.includes(r) &&
+          !r.blocked &&
+          [
+            "CombatDamageToughness",
+            "CanAttackDefender",
+            "CantBlock",
+            "CantAttack",
+            "CantAttack,CantBlock",
+            "CantBlockBy",
+          ].includes(r.op)
+        )
+          effects.push({ host: c, r });
   }
   for (const { host, r, me, remembered } of effects) {
-    if (r.op === "Continuous") continue;
+    if (r.kind !== "static" || r.op === "Continuous") continue;
     const ctx = { host, me: me ?? host.ctrl, remembered };
     if (!condition(b, ctx, r)) continue;
     for (const c of b.field) {
@@ -1091,8 +1273,10 @@ export function layers(b: Board) {
         continue;
       if (r.op === "CantBlockBy")
         c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
-      if (r.op === "CantBlock") c.cantBlock = true;
-      if (r.op === "CantAttack") c.cantAttack = true;
+      if (r.op === "CantBlock" || r.op === "CantAttack,CantBlock")
+        c.cantBlock = true;
+      if (r.op === "CantAttack" || r.op === "CantAttack,CantBlock")
+        c.cantAttack = true;
       if (r.op === "CombatDamageToughness") c.damageToughness = true;
       if (r.op === "CanAttackDefender") c.ignoreDefender = true;
     }

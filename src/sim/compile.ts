@@ -133,10 +133,10 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
-    "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
+    "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace: "CreateToken Moved RollDice BeginPhase Counter",
   enter: "PutCounter",
   kw: "Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
@@ -205,10 +205,31 @@ const numKeys = words(
   "PeekAmount BranchConditionSVar Amount NumCards NumDmg LifeAmount NumAtt NumDef AddPower AddToughness SetPower SetToughness ChangeNum TokenAmount TokenPower TokenToughness CounterNum DigNum ScryNum SurveilNum NumCycles Modifier Sides NumToMill CheckSVar ConditionCheckSVar MinCharmNum CharmNum NumTurns IgnoreLower NumCopies ClassLevel ActivationLimit ResolvedLimit Expression TargetMin TargetMax NumLimitEachTurn MinMana MayPlayLimit",
 );
 const listKeys = words(
-  "ValidMode Origin Destination AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult TokenScript TriggerZones TargetType AffectedZone Phases",
+  "ValidMode Origin Destination AddKeyword RemoveKeyword AddType RemoveType AddTypes AddKeywords PumpKeywords KW Phase ValidResult TokenScript TriggerZones TargetType AffectedZone Phases",
 );
 const meta = words(
   "Name ManaCost Types PT Colors Oracle DeckHints DeckHas DeckNeeds AI Picture Text Loyalty HandSizeModifier LifeModifier SetInfo",
+);
+export function parseColorMask(s: string): number {
+  let mask = 0;
+  for (const raw of s.split(/\s*(?:,| & )\s*/)) {
+    const c = raw.trim().toLowerCase();
+    if (c === "white") mask |= 1;
+    else if (c === "blue") mask |= 2;
+    else if (c === "black") mask |= 4;
+    else if (c === "red") mask |= 8;
+    else if (c === "green") mask |= 16;
+    else if (c === "all") mask |= 31;
+    else if (c === "chosencolor") mask |= 128;
+    else if (c === "colorless") continue;
+    else return -1;
+  }
+  return mask;
+}
+const aiOnlySVars = new Set(
+  words(
+    "HasAttackEffect HasBlockEffect EquipMe EnchantMe AITapDown SacMe MustBeBlocked DestroyWhenDamaged DontEquip BuffedBy NonStackingEffect NonStackingAttachEffect RemAIDeck PlayMain1 AttachAILogic AttachAIValid AIRemoveDeck",
+  ),
 );
 export function compile(text: string): Script {
   const alternate = text.match(/^ALTERNATE\s*\r?\n([\s\S]*)/m);
@@ -658,8 +679,27 @@ export function compile(text: string): Script {
         r.filters.Choices = filter(a.Choices);
         allow("Choices");
       }
-      if (a.Duration === "UntilEndOfTurn") allow("Duration");
+      if (
+        [
+          "UntilEndOfTurn",
+          "EndOfTurn",
+          "EOT",
+          "UntilYourNextTurn",
+          "Permanent",
+        ].includes(a.Duration)
+      )
+        allow("Duration");
       if (a.GainThisAbility === "True") allow("GainThisAbility");
+      allow(
+        "AddTypes",
+        "AddKeywords",
+        "PumpKeywords",
+        "RemoveCardTypes",
+        "RemoveCreatureTypes",
+        "RemoveLandTypes",
+        "OverwriteColors",
+      );
+      if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
       if (
         !a.Choices &&
         !a.ValidTgts &&
@@ -667,6 +707,43 @@ export function compile(text: string): Script {
       ) {
         missing.add("clone source");
         r.blocked = true;
+      }
+    }
+    if (op === "Token" || op === "CopyPermanent") {
+      allow(
+        "AddTypes",
+        "AddKeywords",
+        "PumpKeywords",
+        "RemoveCardTypes",
+        "RemoveCreatureTypes",
+        "RemoveLandTypes",
+        "OverwriteColors",
+      );
+      if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (
+        ["EOT", "EndOfTurn", "UntilEndOfTurn", "Permanent"].includes(a.Duration)
+      )
+        allow("Duration");
+      if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
+      if (
+        a.WithCountersType &&
+        [
+          "Flying",
+          "Vigilance",
+          "Deathtouch",
+          "Haste",
+          "Lifelink",
+          "First Strike",
+          "Trample",
+          "Reach",
+          "FINALITY",
+          "P1P1",
+          "M1M1",
+        ].includes(a.WithCountersType)
+      ) {
+        allow("WithCountersType", "WithCountersAmount");
+        if (a.WithCountersAmount)
+          r.nums.WithCountersAmount = amount(a.WithCountersAmount);
       }
     }
     if (kind === "on" && op === "Phase")
@@ -1077,18 +1154,33 @@ export function compile(text: string): Script {
       r.staticEffect = ref(a.StaticEffect, level);
       const effect = r.staticEffect;
       if (
-        op === "ChangeZone" &&
+        ["ChangeZone", "ChangeZoneAll"].includes(op) &&
         effect?.args.Affected === "Card.IsRemembered" &&
         effect.op === "Continuous" &&
         !effect.blocked &&
+        (!effect.lists.AddType?.includes("Aura") || !!a.AttachedTo) &&
         Object.keys(effect.args).every((k) =>
           [
             "Mode",
             "Affected",
             "SetPower",
             "SetToughness",
+            "AddPower",
+            "AddToughness",
             "AddType",
+            "RemoveType",
             "AddKeyword",
+            "RemoveKeyword",
+            "RemoveCardTypes",
+            "RemoveCreatureTypes",
+            "RemoveLandTypes",
+            "Colors",
+            "AddColor",
+            "OverwriteColors",
+            "AddAbility",
+            "AddTrigger",
+            "AddStaticAbility",
+            "AddSVar",
             "Description",
           ].includes(k),
         )
@@ -1296,6 +1388,7 @@ export function compile(text: string): Script {
     if (op === "ChangeZone" || op === "ChangeZoneAll") {
       if (a.GainControl === "True" || a.GainControl === "False")
         allow("GainControl");
+      if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
       if (a.LibraryPosition && /^(-1|\d+)$/.test(a.LibraryPosition)) {
         allow("LibraryPosition");
         r.nums.LibraryPosition = +a.LibraryPosition;
@@ -1315,13 +1408,27 @@ export function compile(text: string): Script {
     }
     if (op === "Dig" && a.ForceRevealToController === "True")
       allow("ForceRevealToController");
-    if (
-      op === "Continuous" &&
-      a.AddSVar &&
-      vars[a.AddSVar] === "SVar:HasAttackEffect:TRUE"
-    ) {
-      r.attackHint = true;
-      allow("AddSVar");
+    if (op === "Continuous" && a.AddSVar) {
+      const grantedText = [a.AddAbility, a.AddTrigger, a.AddStaticAbility]
+        .filter(Boolean)
+        .flatMap((x) => x.split(/\s*(?:,| & )\s*/))
+        .map((id) => vars[id.trim()] ?? "")
+        .join("\n");
+      const svarIds = a.AddSVar.split(/\s*(?:,| & )\s*/).map((s) => s.trim());
+      const allHandled = svarIds.every((id) => {
+        const val = vars[id];
+        if (!val) return false;
+        const m = val.match(/^SVar:([^:]+):/);
+        if (m && aiOnlySVars.has(m[1])) {
+          if (m[1] === "HasAttackEffect") r.attackHint = true;
+          return true;
+        }
+        // Compiler already resolves SVar references inside granted rules at compile time.
+        if (grantedText && new RegExp("\\b" + id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(grantedText))
+          return true;
+        return false;
+      });
+      if (allHandled) allow("AddSVar");
     }
     if (
       ["ChangeZone", "ChangeZoneAll"].includes(op) &&
@@ -1331,8 +1438,19 @@ export function compile(text: string): Script {
     )
       allow("Duration");
     if (op === "Continuous") {
-      allow("AddAbility", "AddTrigger", "AdjustLandPlays");
-      for (const id of [a.AddAbility, a.AddTrigger]
+      allow(
+        "AddAbility",
+        "AddTrigger",
+        "AddStaticAbility",
+        "AdjustLandPlays",
+        "RemoveCardTypes",
+        "RemoveCreatureTypes",
+        "RemoveLandTypes",
+        "OverwriteColors",
+      );
+      if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (a.AddColor && parseColorMask(a.AddColor) >= 0) allow("AddColor");
+      for (const id of [a.AddAbility, a.AddTrigger, a.AddStaticAbility]
         .filter(Boolean)
         .flatMap((x) => x.split(/,| & /))) {
         const child = ref(id.trim(), level);
@@ -1347,8 +1465,27 @@ export function compile(text: string): Script {
       )
         allow("MayPlay", "AffectedZone");
     }
-    if (op === "Animate") {
-      allow("Types", "Keywords", "Power", "Toughness");
+    if (op === "Animate" || op === "AnimateAll") {
+      allow(
+        "Types",
+        "Keywords",
+        "Power",
+        "Toughness",
+        "RemoveCardTypes",
+        "RemoveCreatureTypes",
+        "RemoveLandTypes",
+        "OverwriteColors",
+      );
+      if (a.Colors && parseColorMask(a.Colors) >= 0) allow("Colors");
+      if (a.Triggers || a.Abilities || a.StaticAbilities) {
+        allow("Triggers", "Abilities", "StaticAbilities");
+        for (const id of [a.Triggers, a.Abilities, a.StaticAbilities]
+          .filter(Boolean)
+          .flatMap((x) => x.split(/,| & /))) {
+          const child = ref(id.trim(), level);
+          if (child) (r.grants ??= []).push(child);
+        }
+      }
       for (const k of ["Types", "Keywords"])
         if (a[k]) r.lists[k] = a[k].split(/,| & /).map((x) => x.trim());
       for (const k of ["Power", "Toughness"])
@@ -1363,10 +1500,15 @@ export function compile(text: string): Script {
       }
     }
     if (
-      ["Effect", "Animate", "Pump", "PumpAll"].includes(op) &&
+      ["Effect", "Animate", "AnimateAll", "Pump", "PumpAll"].includes(op) &&
       [
         "UntilYourNextTurn",
+        "UntilYourNextUpkeep",
+        "UntilYourNextEndStep",
+        "UntilTheEndOfYourNextUntap",
+        "UntilUntaps",
         "AsLongAsControl",
+        "AsLongAsInPlay",
         "EndOfTurn",
         "UntilHostLeavesPlay",
         "UntilHostLeavesPlayOrEOT",
@@ -1379,16 +1521,25 @@ export function compile(text: string): Script {
     )
       allow("Duration");
     if (op === "Effect") {
-      allow("StaticAbilities");
+      // Name and Image are display metadata (EffectEffect.java:118-163).
+      allow("StaticAbilities", "Triggers", "ReplacementEffects", "Name", "Image", "Unique");
       if (
+        !a.EffectOwner ||
         [
-          "Remembered",
-          "RememberedCard",
+          "You",
           "Targeted",
-          "Self",
-          "TriggeredCard",
-          "ParentTarget",
-        ].includes(a.RememberObjects)
+          "TriggeredPlayer",
+          "Player",
+          "Opponent",
+          "Player.Opponent",
+        ].includes(a.EffectOwner)
+      )
+        allow("EffectOwner");
+      if (
+        a.RememberObjects &&
+        a.RememberObjects.split(" & ").every(
+          (x) => definitions.has(x.trim()) || x.trim() === "RememberedCard",
+        )
       )
         allow("RememberObjects");
       if (["Exile", "Graveyard", "Battlefield"].includes(a.ForgetOnMoved))
@@ -1396,7 +1547,9 @@ export function compile(text: string): Script {
       if (["Exile", "Battlefield", "Graveyard"].includes(a.ExileOnMoved))
         allow("ExileOnMoved");
       r.statics = [];
-      for (const id of a.StaticAbilities?.split(",") ?? []) {
+      for (const id of [a.StaticAbilities, a.Triggers, a.ReplacementEffects]
+        .filter(Boolean)
+        .flatMap((x) => x.split(","))) {
         const child = ref(id.trim(), level);
         if (child) r.statics.push(child);
       }
@@ -1691,7 +1844,7 @@ export function compile(text: string): Script {
     for (const k of listKeys)
       if (a[k]) r.lists[k] = a[k].split(/\s*(?:,| & )\s*/);
     for (const id of r.lists.TokenScript ?? []) tokens.add(id);
-    for (const key of ["KW", "AddKeyword", "RemoveKeyword"])
+    for (const key of ["KW", "AddKeyword", "RemoveKeyword", "AddKeywords", "PumpKeywords"])
       for (const kw of r.lists[key] ?? [])
         block("kw " + (kw.startsWith("Affinity:") ? "Affinity" : kw));
     for (const group of Object.values(r.filters))

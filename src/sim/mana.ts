@@ -78,18 +78,17 @@ export function sources(
     )
       continue;
     const options: ManaOption[] = [];
-    if (
-      c.ready &&
-      c.types.includes("Plains") &&
-      c.types.includes("Forest") &&
-      c.types.includes("Island") &&
-      c.types.includes("Mountain") &&
-      c.types.includes("Swamp")
-    )
-      options.push({ units: [31], life: 0, sacrifice: false, filter: false });
-    else if (c.ready && c.def.basicMana)
+    const liveBasic =
+      c.types === c.def.types
+        ? c.def.basicMana
+        : (c.types.includes("Plains") ? 1 : 0) |
+          (c.types.includes("Island") ? 2 : 0) |
+          (c.types.includes("Swamp") ? 4 : 0) |
+          (c.types.includes("Mountain") ? 8 : 0) |
+          (c.types.includes("Forest") ? 16 : 0);
+    if (c.ready && liveBasic)
       options.push({
-        units: [c.def.basicMana],
+        units: [liveBasic],
         life: 0,
         sacrifice: false,
         filter: false,
