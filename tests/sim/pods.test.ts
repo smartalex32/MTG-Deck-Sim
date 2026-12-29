@@ -498,3 +498,22 @@ test("loss insights compare decided games with the seat count and retain early e
     0.5,
   );
 });
+
+test("survivors see departures leave play without a death or an ability for the lost player", () => {
+  const { g, a, b, c, add } = pod();
+  const front = compile(
+    "Name:Courier\nTypes:Creature\nPT:2/2\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 1",
+  );
+  const stolen = add(b, front);
+  stolen.base = stolen.ctrl = c;
+  add(b, front);
+  add(
+    a,
+    compile(
+      "Name:Witness\nTypes:Enchantment\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Creature | Execute$ Gain\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Creature | Execute$ Death\nSVar:Gain:DB$ GainLife | LifeAmount$ 1\nSVar:Death:DB$ GainLife | LifeAmount$ 10",
+    ),
+  );
+  b.life = 0;
+  g.priority();
+  assert.deepEqual([a.life, b.life, c.life], [42, 0, 41]);
+});

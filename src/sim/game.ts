@@ -967,6 +967,17 @@ export class Game {
             0;
       }
     const removed = this.field.filter((c) => c.owner.lost);
+    // Game.onPlayerLost and CR 800.4d. Surviving controllers can
+    // observe a permanent leaving, including their stolen permanent's
+    // own leave trigger. There is no destination and nothing died.
+    const observers = this.field.filter((c) => !c.ctrl.lost);
+    this.batch++;
+    for (const card of removed)
+      this.emit(
+        "ChangesZone",
+        { card, player: card.ctrl, origin: "Battlefield" },
+        observers,
+      );
     this.field = this.field.filter((c) => !c.owner.lost);
     this.pending = this.pending.filter((i) => !i.me.lost);
     this.delayed = this.delayed.filter((i) => !i.me.lost);
