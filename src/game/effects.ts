@@ -343,9 +343,17 @@ export function parseEffects(text: string, x = 0): ParsedText {
 /** Only plain cycling has a fixed draw. Typecycling searches instead. */
 export const cyclingCost = (line: string): string | null => line.match(/^cycling ((?:\{(?:\d+|[wubrgc])\})+)$/i)?.[1] ?? null;
 
+/** Fixed-cost land typecycling searches for the stated type, without a draw. */
+export function landcycling(text: string) {
+  const match = text.match(/^(basic land|plains|island|swamp|mountain|forest)cycling ((?:\{(?:\d+|[wubrgc])\})+)$/i);
+  return match ? { type: match[1].toLowerCase(), cost: match[2] } : null;
+}
+
 /** The effect part of an ability: after the cost, or after the trigger condition. */
 export function abilityEffect(text: string, def?: CardDef): string {
   const plain = normalize(text, def?.faces.flatMap((face) => selfNames(face.name))).replace(/^[a-z][a-z' ]+ — (?=when|at the)/, "");
+  const find = landcycling(plain);
+  if (find) return `search your library for a ${find.type} card, reveal it, put it into your hand, then shuffle.`;
   if (cyclingCost(plain)) return "draw a card.";
   if (CHAPTER.test(plain)) return plain.replace(CHAPTER, "");
   if (/^(?:when|whenever|at the beginning of) /.test(plain)) return plain.slice(plain.search(/, (?!non[a-z]+ )/) + 2);

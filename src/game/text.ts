@@ -149,6 +149,12 @@ export function matchesFilter(table: Table, seat: Seat, card: TableCard, filter:
 /** "creatures you control", "cards in your graveyard"... Null when not understood. */
 export function countPhrase(table: Table, seat: Seat, phrase: string, self?: CardId): number | null {
   if (/^cards? in your hand$/.test(phrase)) return handSize(table.players[seat]);
+  const onSource = phrase.match(/^(?:(\+1\/\+1|[a-z]+) )?counters? on ~$/);
+  if (onSource) {
+    const counters = cardAt(table, self)?.counters;
+    return !counters ? null : onSource[1] ? counters[counterName(onSource[1])] ?? 0 : Object.values(counters).reduce((a, b) => a + b, 0);
+  }
+  if (phrase === "attacking creature") return battlefield(table).filter((c) => !c.phasedOut && c.attacking && isType(table, c, "creature")).length;
   if (phrase === "your life total") return table.players[seat].life;
   if (phrase === "experience counter you have" || phrase === "experience counters you have") return table.players[seat].counters.Experience ?? 0;
   if (/^times? you've cast (?:your|a) commander from the command zone this game$/.test(phrase)) {
@@ -180,7 +186,7 @@ export function countPhrase(table: Table, seat: Seat, phrase: string, self?: Car
       for (const id of player.graveyard) if (matchesFilter(table, seat, table.cards[id], filter, self, true)) total++;
     return total;
   }
-  if (!/you control(?: with (?:a )?(?:\+1\/\+1 )?counters? on (?:it|them))?$|on the battlefield$|opponents control$/.test(phrase)) return null;
+  if (!/you control(?: with (?:defender|flying|trample|vigilance|(?:a )?(?:\+1\/\+1 )?counters? on (?:it|them)))?$|on the battlefield$|opponents control$/.test(phrase)) return null;
   for (const card of battlefield(table)) if (!card.phasedOut && matchesFilter(table, seat, card, filter, self, true)) total++;
   return total;
 }
@@ -221,6 +227,8 @@ interface Boost {
   readonly unblockable: boolean;
   /** Loses its own abilities. */
   readonly blank: boolean;
+  readonly ignoresDefender: boolean;
+  readonly toughnessDamage: boolean;
 }
 
 interface FaceInfo {
@@ -348,7 +356,7 @@ function readFace(face: CardFace, def?: CardDef): FaceInfo {
   return {
     text, lines, printed, types, keywords, protection, toxic, triggers,
     entersTapped: /(?:^|[.\n] ?)~ enters(?: the battlefield)? tapped(?=\.|$|\n| with | and )/.test(text),
-    cantAttack: /(?:^|[.\n] ?)~ can't attack(?: or block)?(?=\.|$|\n)/.test(text) || (keywords.has("defender") && !text.includes("didn't have defender")),
+    cantAttack: /(?:^|[.\n] ?)~ can't attack(?: or block)?(?=\.|$|\n)/.test(text),
     cantBlock: /(?:^|[.\n] ?)~ can't (?:attack or )?block(?=\.|$|\n)/.test(text) || keywords.has("decayed"),
     unblockable: /(?:^|[.\n] ?)~ can't be blocked(?=\.|$|\n)/.test(active.join("\n")),
     entryBonus: active.flatMap((line) => {
@@ -381,6 +389,8 @@ function readBoost(text: string): Boost {
     cantBlock: /can't (?:attack or )?block\b/.test(text),
     staysTapped: text.includes("doesn't untap during"),
     unblockable: UNBLOCKABLE.test(text),
+    ignoresDefender: text === "creatures you control can attack as though they didn't have defender.",
+    toughnessDamage: /^(?:each creature(?: you control)?|~) assigns combat damage equal to its toughness rather than its power\.$/.test(text),
     blank: /loses all (?:other )?abilities/.test(text),
   };
 }
@@ -391,6 +401,7 @@ function readAttached(lines: readonly string[]): Boost | null {
     .map(readBoost);
   if (boosts.length === 0) return null;
   return boosts.reduce((a, b) => ({
+    ignoresDefender: false, toughnessDamage: false,
     power: a.power + b.power, toughness: a.toughness + b.toughness, per: a.per ?? b.per, keywords: [...a.keywords, ...b.keywords], protection: [...a.protection, ...b.protection], base: a.base ?? b.base,
     cantAttack: a.cantAttack || b.cantAttack, cantBlock: a.cantBlock || b.cantBlock, staysTapped: a.staysTapped || b.staysTapped, unblockable: a.unblockable || b.unblockable, blank: a.blank || b.blank,
   }));
@@ -399,6 +410,9 @@ function readAttached(lines: readonly string[]): Boost | null {
 function readStatics(lines: readonly string[]): (Boost & { filter: CardFilter })[] {
   return lines.flatMap((line) => {
     if (/until end of turn|as long as|\bif\b/.test(line)) return [];
+    if (/^(?:each creature(?: you control)? assigns combat damage equal to its toughness rather than its power|creatures you control can attack as though they didn't have defender)\.$/.test(line)) {
+      return [{ ...readBoost(line), filter: parseFilter(line.includes("you control") ? "creature you control" : "creature")! }];
+    }
     const counted = line.match(/^((?:each |other )?creatures? you control with (?:a )?(?:\+1\/\+1 )?counters? on (?:it|them)) (?:gets?|have|has|can't be blocked)/);
     if (counted) return [{ ...readBoost(line.slice(counted[1].length)), filter: parseFilter(counted[1])! }];
     const chosen = line.match(/^(?:other )?creatures(?: you control)? of the chosen type(?= (?:get|have) )/);
@@ -593,6 +607,7 @@ interface PowerToughness {
 }
 
 interface Restrictions {
+  readonly toughnessDamage: boolean;
   readonly cantAttack: boolean;
   readonly cantBlock: boolean;
   readonly staysTapped: boolean;
@@ -678,13 +693,17 @@ export function protectionsOf(table: Table, card: TableCard): string[] {
 export function restrictions(table: Table, card: TableCard): Restrictions {
   return remember(derived(table)?.restrictions, card, () => {
     const info = infoOf(table, card);
-    const out = { cantAttack: info.cantAttack, cantBlock: info.cantBlock, staysTapped: info.text.includes("~ doesn't untap during your untap step"), unblockable: info.unblockable };
+    let ignoresDefender = info.lines.includes("~ can attack as though it didn't have defender.");
+    const out = { toughnessDamage: info.lines.includes("~ assigns combat damage equal to its toughness rather than its power."), cantAttack: info.cantAttack, cantBlock: info.cantBlock, staysTapped: info.text.includes("~ doesn't untap during your untap step"), unblockable: info.unblockable };
     for (const { boost } of boostsOn(table, card)) {
+      ignoresDefender ||= boost.ignoresDefender;
+      out.toughnessDamage ||= boost.toughnessDamage;
       out.cantAttack ||= boost.cantAttack;
       out.cantBlock ||= boost.cantBlock;
       out.staysTapped ||= boost.staysTapped;
       out.unblockable ||= boost.unblockable;
     }
+    if (!ignoresDefender && hasKeyword(table, card, "defender")) out.cantAttack = true;
     return out;
   });
 }

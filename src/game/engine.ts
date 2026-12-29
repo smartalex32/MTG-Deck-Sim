@@ -14,7 +14,7 @@ import { BARGAIN, attackingFromHand, beginsWith, castsFree, choicesFor, costOf, 
 import { activeHolds, battlefield, faceOf, handSize, isProtected, permitFor, PROTECTION, publicName, seesFace, shownTo } from "./table.ts";
 import type { Table } from "./table.ts";
 import type { Reminder } from "./text.ts";
-import { FIGHT, answerActions, certainActions, cyclingCost, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
+import { FIGHT, answerActions, certainActions, cyclingCost, landcycling, effectsNow, additionalCost, kicker, parseEffects } from "./effects.ts";
 import { countPhrase, effectivePT, entersTappedNow, entersWith, eventTriggers, faceInfo, hasKeyword, infoOf, isLandFace, isSick, isType, lossFactor, matchesFilter, measure, parseFilter, readNumber, restrictions, selfNames, settle as settleText, skipsDraw, startingCounters, stepKey, triggers } from "./text.ts";
 import type {
   Action, ApplyResult, AttackTarget, CardDef, CardId, ConsentRequest, GameCard, GameState, Phase, PlayerState, PresetId, ResolvedItem, Seat, StackItem, TableRules, TargetRef, Waiting, Zone,
@@ -1556,7 +1556,7 @@ const HANDLERS: Handlers = {
     const card = visibleCard(state, ctx.seat, action.card);
     if (card.zone === "stack" || card.zone === "library") refuse("That card cannot be used from there");
     if (!action.text) refuse("Choose an ability first");
-    if (cyclingCost(action.text) && card.zone !== "hand") refuse("Cycle a card from your hand");
+    if ((cyclingCost(action.text) || landcycling(action.text)) && card.zone !== "hand") refuse("Cycle a card from your hand");
     if (!action.free) requireNoSplitSecond(state);
     const who = mayActFor(state, ctx.seat, card.controller) ? card.controller : ctx.seat;
     const targets = action.targets ?? [];

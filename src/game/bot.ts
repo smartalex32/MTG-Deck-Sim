@@ -3,7 +3,7 @@
 // (`resolved.done` and the log), so any host can call it at any moment.
 import type { CardFace } from "../cards/types.ts";
 import { attackTargets, canBlock, cannotAttack, commanderKey, defenderOf, defendingSeats, lethalCards, minBlockers, previewCombat, protectedFrom } from "./combat.ts";
-import { FIGHT, fightDamage, abilityEffect, additionalCost, answerActions, cyclingCost, effectActions, effectsNow, effectText, graveCards, kicker, parseEffects } from "./effects.ts";
+import { FIGHT, fightDamage, abilityEffect, additionalCost, answerActions, cyclingCost, landcycling, effectActions, effectsNow, effectText, graveCards, kicker, parseEffects } from "./effects.ts";
 import type { Effect, EffectContext, Mode, ParsedText } from "./effects.ts";
 import { castableFaces, castCost, commanderFree, reserving, costSize, costText, instantSpeed, manaAbilities, manaCapacity, manaSources, parseCost, payment, reductions, commanderTax } from "./mana.ts";
 import type { ManaSource } from "./mana.ts";
@@ -631,6 +631,7 @@ function unfinished(action: Action): boolean {
 }
 
 function pointless(view: GameView, effect: Effect, action: Action): boolean {
+  if (action.type === "mill") return !view.players[action.seat ?? view.viewer!].libraryCount;
   if (action.type === "life" || action.type === "poison") return action.delta === 0;
   if (action.type === "counters") return action.delta === 0 || view.cards[action.card]?.zone !== "battlefield";
   if (action.type === "pump") return view.cards[action.card]?.zone !== "battlefield";
@@ -1030,8 +1031,9 @@ export function activation(view: GameView, seat: Seat, sources: readonly ManaSou
           && !hasKeyword(view, card, "vigilance") && value.modes.every((mode) => mode.effects.every((effect) =>
             effect.kind === "token" && effect.token.power !== undefined && !/\bhaste\b/i.test(effect.token.text)))
           && chooseAttacks(view, seat, skill).some((a) => a.card === id)) return;
+      if (!card.tapped && abilityEffect(text, def) === "untap ~.") return;
       const mana = parts.filter((part) => /^(?:\{[^TQ}]+\})+$/.test(part)).join("");
-      if (mana && (mana.includes("{X}") || !payment(me, parseCost(mana), sources.filter((s) => s.card !== id)))) return;
+      if (mana && (mana.includes("{X}") || !payment(me, parseCost(mana), parts.includes("{T}") || cost.includes("Sacrifice") ? sources.filter((s) => s.card !== id) : sources))) return;
       const loyaltyWorth = loyalty ? (loyalty[1] === "+" ? 1 : -Number(loyalty[2]) * 0.4) : 0;
       offer({ type: "activate", card: id, text, ...(value.targets.length && { targets: value.targets }) } as Action, value.worth + loyaltyWorth);
     });
@@ -1042,6 +1044,10 @@ export function activation(view: GameView, seat: Seat, sources: readonly ManaSou
     const card = view.cards[id];
     const info = infoOf(view, card);
     if (!info.text.includes("cycling ")) continue;
+    const find = info.printed.find((line) => landcycling(line));
+    if (find && view.searching === null && !me.hand.some((other) => other !== id && isType(view, view.cards[other], "land"))
+        && me.battlefield.filter((other) => isType(view, view.cards[other], "land")).length < 5
+        && payment(me, parseCost(landcycling(find)!.cost), sources)) return { type: "activate", card: id, text: find };
     const text = info.printed.find((line) => cyclingCost(line));
     if (!text) continue;
     const lands = me.battlefield.filter((other) => isType(view, view.cards[other], "land")).length;
@@ -1168,7 +1174,7 @@ export function duels(view: GameView): Duel {
 }
 
 export const powerOf = (view: GameView, card: TableCard): number => {
-  const power = Math.max(0, effectivePT(view, card)?.power ?? 0);
+  const power = Math.max(0, effectivePT(view, card)?.[restrictions(view, card).toughnessDamage ? "toughness" : "power"] ?? 0);
   return hasKeyword(view, card, "double strike") ? power * 2 : power;
 };
 

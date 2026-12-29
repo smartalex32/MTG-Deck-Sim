@@ -1,6 +1,6 @@
 // Mana: what a permanent can make, what a spell costs, and which sources to tap.
 import type { CardFace, ManaKind } from "../cards/types.ts";
-import { activeSeats } from "./presets.ts";
+import { activeSeats, livingOpponents } from "./presets.ts";
 import { additionalCost, kicker } from "./effects.ts";
 import { sacrificeable } from "./choices.ts";
 import { counterName } from "./counter-names.ts";
@@ -39,6 +39,7 @@ interface ManaAbility extends ManaOption {
   readonly per: string | null;
   /** Has a cost or restriction that is not worked out automatically. */
   readonly manual: boolean;
+  readonly minLands?: number;
 }
 
 const abilityCache = new WeakMap<CardFace, readonly ManaAbility[]>();
@@ -46,6 +47,8 @@ const BASIC_TYPES: Readonly<Record<string, string>> = { plains: "W", island: "U"
 
 function parseAdded(phrase: string): { choices: Unit[][]; per: string | null } | null {
   const [, body, per = null] = phrase.replace(/^x (mana of any one color), where x is the number of /, "one $1 for each ").match(/^(.*?)(?: for each (.*))?$/)!;
+  const scaled = phrase.match(/^x mana in any combination of colors, where x is the number of (.+)$/);
+  if (scaled) return { choices: [[ANY_COLOR]], per: scaled[1] };
   const any = body.match(/^(\w+) mana (?:of any (one )?(?:color|type)|in any combination of (?:colors|(.*)$)|of the chosen color)/);
   if (any) {
     const count = readNumber(any[1]);
@@ -89,9 +92,11 @@ export function manaAbilities(face: CardFace, producedMana: readonly ManaKind[] 
     }
     const life = Number(m[1].match(/pay (\d+) life/)?.[1] ?? 0) + Number(m[4].match(/~ deals (\d+) damage to you/)?.[1] ?? 0);
     const known = costs.every((cost) => /^(?:\{t\}|\{1\}|sacrifice ~|pay \d+ life)$/.test(cost));
-    const manual = m[2] !== undefined || /^[^:]* — /.test(line) || !known || !costs.includes("{t}") || /spend this mana only|activate/.test(m[4]);
+    const limit = m[4].match(/^ activate only if you control (\w+) or more lands\.$/);
+    const minLands = limit && readNumber(limit[1]);
+    const manual = m[2] !== undefined || /^[^:]* — /.test(line) || !known || !costs.includes("{t}") || (!minLands && /spend this mana only|activate/.test(m[4]));
     for (const units of added.choices) {
-      found.push({ units, per: added.per, life, sacrifice: costs.includes("sacrifice ~"), filter: costs.includes("{1}"), manual, ...more });
+      found.push({ units, per: added.per, life, sacrifice: costs.includes("sacrifice ~"), filter: costs.includes("{1}"), manual, ...(minLands && { minLands }), ...more });
     }
   }
   if (found.length === 0 && producedMana.length > 0 && info.types.has("land") && !info.text.includes("add ")) {
@@ -145,6 +150,7 @@ function optionsNow(table: Table, card: TableCard, includeManual: boolean, help 
   if (instead && card.counters[counterName(instead[1])]) return [{ ...plain, units: [ANY_COLOR] }];
   for (const ability of manaAbilities(faceOf(table, card), defOf(table, card)?.producedMana)) {
     if (ability.manual && !includeManual) continue;
+    if (ability.minLands && countPhrase(table, card.controller, "lands you control")! < ability.minLands) continue;
     if (!ability.per) { out.push(ability); continue; }
     const times = ability.per === DEVOTION ? devotion(table, card.controller, ability.units[0]) : countPhrase(table, card.controller, ability.per, card.id) ?? 0;
     if (times > 0) out.push({ ...ability, units: Array.from({ length: times }, () => ability.units).flat() });
@@ -298,6 +304,9 @@ export function castCost(table: Table, card: TableCard, face = 0, x = 0, kicked 
 
 /** Only generic mana can be saved. Keep the multiplier unevaluated until payment. */
 export function readDiscount(line: string) {
+  if (line === "undaunted") return { amount: 1, per: "opponents" };
+  const outside = line.match(/^spells you cast (but don't own|from anywhere other than your hand|from your graveyard or from exile) cost \{(\d+)\} less to cast\.$/);
+  if (outside) return { filter: parseFilter("spell")!, zone: outside[1], amount: Number(outside[2]) };
   const chosen = line.match(/^creature spells( you cast)? of the chosen type cost \{(\d+)\} less to cast\.$/);
   if (chosen) return { filter: parseFilter("creature of the chosen type")!, amount: Number(chosen[2]), global: !chosen[1] };
   const self = line.match(/^~ costs \{(\d+)\} less to cast for each (.+)\.$/);
@@ -308,7 +317,7 @@ export function readDiscount(line: string) {
   const spells = line.match(/^((?:[a-z-]+ )*)spells you cast( with (?:power|mana value) \d+ or (?:less|greater))? cost \{(\d+)\} less to cast(?: for each (.+))?\.$/);
   if (!self && !affinity && !first && !spells) return null;
   const per = affinity ? affinity[1] + " you control" : self?.[2] ?? spells?.[4];
-  if (per && !/^(?:[a-z-]+ ){1,3}(?:you control|on the battlefield|in your graveyard)$|^(?:[+-]\d\/[+-]\d|[a-z]+) counter on ~$/.test(per)) return null;
+  if (per && !/^(?:[a-z-]+ ){1,3}(?:you control|your opponents control|on the battlefield|in your graveyard)$|^instant and sorcery card in your graveyard$|^attacking creature$|^(?:[+-]\d\/[+-]\d|[a-z]+) counter on ~$/.test(per)) return null;
   const filter = first ? parseFilter(first[1] ?? "spell") : spells ? parseFilter(spells[1] + "spell" + (spells[2] ?? "")) : null;
   if ((spells || first) && !filter) return null;
   return { filter, first: first ? first[1] ?? "spell" : null, amount: Number(self?.[1] ?? spells?.[3] ?? first?.[2] ?? 1), per };
@@ -340,9 +349,10 @@ function discount(table: Table, card: TableCard, face: number, seat: Seat): numb
         continue;
       }
       if (own !== !rule.filter || (rule.filter && !matchesFilter(table, seat, spell, rule.filter, source.id, true))) continue;
+      if (rule.zone && !(rule.zone === "but don't own" ? spell.owner !== seat : rule.zone === "from anywhere other than your hand" ? spell.zone !== "hand" : spell.zone === "graveyard" || spell.zone === "exile")) continue;
       if (rule.first && table.handled?.includes(`cast:${seat}:${rule.first}`)) continue;
       const counter = rule.per?.match(/^(.+) counter on ~$/);
-      const times = counter ? source.counters[counterName(counter[1])] ?? 0 : rule.per ? countPhrase(table, seat, rule.per, source.id) ?? 0 : 1;
+      const times = rule.per === "opponents" ? livingOpponents(table, seat).length : counter ? source.counters[counterName(counter[1])] ?? 0 : rule.per ? countPhrase(table, seat, rule.per, source.id) ?? 0 : 1;
       less += rule.amount * times;
     }
   };
