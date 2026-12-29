@@ -106,6 +106,9 @@ test("release shards round trip through the worker loader and reject missing or 
     mkdirSync(join(name, ".."), { recursive: true });
     writeFileSync(name, text);
   }
+  write(join(forge, "res/formats/Casual/Commander.txt"), "Banned:Excluded");
+  write(join(forge, "res/editions/sample.txt"), "Type=Expansion");
+  write(join(root, "forge-scripts/x.txt"), "Name:Excluded\nTypes:Creature");
   const card = join(root, "forge-scripts/upcoming/a.txt");
   write(
     card,
@@ -144,6 +147,10 @@ test("release shards round trip through the worker loader and reject missing or 
     assert.doesNotMatch(text, /display only/);
     return new Response(text);
   };
+  await assert.rejects(
+    fetchScripts([deck("Excluded")], base, request),
+    /Missing packed script/,
+  );
   const d = deck("Signal");
   const packed = await fetchScripts([d, d], base, request);
   assert.equal(packed.decks[0].commanders[0].power, 1);

@@ -1,8 +1,8 @@
 // Forge 2.0.14 edition and script formats, Card-Forge contributors (GPL-3.0).
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { commanderWeights } from "./commander-weights.mjs";
-import { scriptFiles } from "./forge-scripts.mjs";
+import { commanderFront, scriptFiles } from "./forge-scripts.mjs";
 import { Catalog } from "../src/sim/deck.ts";
 import { bits } from "../src/sim/compile.ts";
 const root = process.env.FORGE_TOOLS ?? ".tools";
@@ -12,49 +12,12 @@ const random = (seed) => (n) =>
   Math.floor(
     n * ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32),
   );
-function excluded() {
-  const banned = new Set(
-    read(join(res, "formats/Casual/Commander.txt"))
-      .match(/^Banned:(.*)$/m)[1]
-      .split(/;\s*/),
-  );
-  const paper = new Set(),
-    other = new Set();
-  for (const file of readdirSync(join(res, "editions")).sort()) {
-    if (!file.endsWith(".txt")) continue;
-    const text = read(join(res, "editions", file));
-    const set =
-      /^Type=(Funny|Online)\s*$/im.test(text) ||
-      /^(Alchemy|Unfinity|Unhinged|Unglued|Unstable|Unsanctioned)/i.test(file)
-        ? other
-        : paper;
-    for (const [, name] of text.matchAll(/^(?:\S+ )?[CULRMSTB] ([^@\r\n]+)/gm))
-      set.add(name.trim().split(" // ")[0]);
-  }
-  for (const name of other) if (!paper.has(name)) banned.add(name);
-  return banned;
-}
-const exclude = excluded(),
+const front = commanderFront(res),
   raw = new Map();
-const source = join(root, "forge-scripts");
-for (const path of scriptFiles(source)) {
+for (const path of scriptFiles(join(root, "forge-scripts"))) {
   const text = read(path),
-    name = text.match(/^Name:(.+)$/m)?.[1].trim();
-  const types = text.match(/^Types:(.+)$/m)?.[1] ?? "";
-  if (
-    !name ||
-    name.startsWith("A-") ||
-    exclude.has(name) ||
-    raw.has(name) ||
-    !/\b(Land|Creature|Artifact|Enchantment|Planeswalker|Instant|Sorcery|Battle)\b/.test(
-      types,
-    ) ||
-    /\b(Conspiracy|Plane|Scheme|Vanguard|Phenomenon|Attraction|Contraption)\b/.test(
-      types,
-    )
-  )
-    continue;
-  raw.set(name, text);
+    name = front(text);
+  if (name && !raw.has(name)) raw.set(name, text);
 }
 const typesPath = join(root, "forge-2.0.14/res/lists/TypeLists.txt");
 const catalog = new Catalog(

@@ -43,9 +43,20 @@ export async function fetchScripts(
       mode: "same-origin",
     });
     if (!response.ok) throw Error("Missing script data");
-    const text = await response.text();
-    if (text.length > 1024 * 1024) throw Error("Oversize script data");
-    return text;
+    if (!response.body) throw Error("Empty script data");
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let text = "",
+      size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      if ((size += value.byteLength) > 1024 * 1024) {
+        await reader.cancel();
+        throw Error("Oversize script data");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
   };
   const manifest: unknown = JSON.parse(await read("manifest.json"));
   if (

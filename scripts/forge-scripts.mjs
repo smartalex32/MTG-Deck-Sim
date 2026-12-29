@@ -39,3 +39,44 @@ export function scriptIndex(root) {
   const entries = scriptEntries(root);
   return (name) => entries.get(key(name));
 }
+
+// Share the benchmark's Commander front-face approximation with the static pack.
+export function commanderFront(res) {
+  const read = (file) => readFileSync(file, "utf8");
+  const banned = new Set(
+    read(join(res, "formats/Casual/Commander.txt"))
+      .match(/^Banned:(.*)$/m)[1]
+      .split(/;\s*/),
+  );
+  const paper = new Set(),
+    other = new Set();
+  for (const file of readdirSync(join(res, "editions")).sort()) {
+    if (!file.endsWith(".txt")) continue;
+    const text = read(join(res, "editions", file));
+    const set =
+      /^Type=(Funny|Online)\s*$/im.test(text) ||
+      /^(Alchemy|Unfinity|Unhinged|Unglued|Unstable|Unsanctioned)/i.test(file)
+        ? other
+        : paper;
+    for (const [, name] of text.matchAll(/^(?:\S+ )?[CULRMSTB] ([^@\r\n]+)/gm))
+      set.add(name.trim().split(" // ")[0]);
+  }
+  for (const name of other) if (!paper.has(name)) banned.add(name);
+  return (text) => {
+    const name = text.match(/^Name:(.+)$/m)?.[1].trim();
+    const types = text.match(/^Types:(.+)$/m)?.[1] ?? "";
+    if (
+      !name ||
+      name.startsWith("A-") ||
+      banned.has(name) ||
+      !/\b(Land|Creature|Artifact|Enchantment|Planeswalker|Instant|Sorcery|Battle)\b/.test(
+        types,
+      ) ||
+      /\b(Conspiracy|Plane|Scheme|Vanguard|Phenomenon|Attraction|Contraption)\b/.test(
+        types,
+      )
+    )
+      return;
+    return name;
+  };
+}

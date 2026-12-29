@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { scriptEntries } from "./forge-scripts.mjs";
+import { commanderFront, scriptEntries } from "./forge-scripts.mjs";
 import { Catalog } from "../src/sim/deck.ts";
 import {
   digest,
@@ -56,17 +56,10 @@ const clean = (text) =>
     .join("\n");
 const usable = (text) =>
   /^Name:\s*\S/m.test(text) && /^Types:\s*\S/m.test(text);
+const front = commanderFront(res);
 const cards = new Map();
 for (const [key, text] of raw) {
-  const body = clean(text);
-  if (
-    !usable(body) ||
-    !/^Types:.*\b(?:Land|Creature|Artifact|Enchantment|Planeswalker|Instant|Sorcery|Battle)\b/m.test(
-      body,
-    )
-  )
-    continue;
-  cards.set(key, body);
+  if (front(text)) cards.set(key, clean(text));
 }
 if (!cards.size) throw Error("No card scripts found");
 const tokens = new Map();
