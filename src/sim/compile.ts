@@ -47,7 +47,7 @@ export interface Price {
   sac: boolean;
   loyalty: number;
   discardSelf?: boolean;
-  exile?: { count: number; filter: Filter };
+  exile?: { count: number; filter: Filter; hand: boolean };
   discard?: { count: number; filter: Filter };
   tapOthers?: { count: number; filter: Filter };
   counter?: { name: string; delta: number };
@@ -133,10 +133,10 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
-    "CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantBlockBy Continuous ReduceCost CombatDamageToughness CanAttackDefender",
+    "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantBlockBy Continuous ReduceCost CombatDamageToughness CanAttackDefender",
   replace: "CreateToken Moved RollDice BeginPhase",
   enter: "PutCounter",
   kw: "Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
@@ -286,7 +286,7 @@ export function compile(text: string): Script {
       s === "no cost"
         ? ""
         : s.replace(
-            /(Sac|Discard|tapXType|ExileFromGrave)<(\d+)\/([^/>]+)\/[^>]+>/g,
+            /(Sac|Discard|tapXType|ExileFromGrave|ExileFromHand)<(\d+)\/([^/>]+)\/[^>]+>/g,
             "$1<$2/$3>",
           ),
     )) {
@@ -299,7 +299,7 @@ export function compile(text: string): Script {
       } else if (/^(Add|Sub)Counter<\d+\/\w+>$/.test(w)) {
         const [n, name] = w.slice(11, -1).split("/");
         counter = { name, delta: (w.startsWith("Add") ? 1 : -1) * Number(n) };
-        if (!["P1P1", "M1M1", "CHARGE"].includes(name))
+        if (!["P1P1", "M1M1", "BURDEN", "CHARGE"].includes(name))
           missing.add("counter " + name);
       } else if (/^Sac<\d+\/[^>]+>$/.test(w)) {
         const [count, type] = w.slice(4, -1).split("/");
@@ -309,9 +309,10 @@ export function compile(text: string): Script {
         };
       } else if (/^Discard<1\/(CARDNAME|NICKNAME)>$/.test(w))
         discardSelf = true;
-      else if (/^ExileFromGrave<\d+\/[^>]+>$/.test(w)) {
+      else if (/^ExileFrom(?:Grave|Hand)<\d+\/[^>]+>$/.test(w)) {
         const [count, type] = w.slice(w.indexOf("<") + 1, -1).split("/");
         exile = {
+          hand: w.startsWith("ExileFromHand"),
           count: +count,
           filter: filter(
             ["CARDNAME", "NICKNAME"].includes(type)
@@ -923,7 +924,7 @@ export function compile(text: string): Script {
     }
     if (op === "Panharmonicon") {
       allow("ValidMode", "ValidCause");
-      if (!a.ValidMode || !a.ValidCard || !a.ValidCause) {
+      if (!a.ValidCard || (a.ValidCause && !a.ValidMode)) {
         missing.add("trigger multiplier");
         r.blocked = true;
       }
@@ -943,6 +944,26 @@ export function compile(text: string): Script {
       missing.add("token replacement " + a.Type);
     }
     if (op === "ChooseColor" && (a.Choices || a.Random)) r.blocked = true;
+    if (op === "Sacrifice" || op === "SacrificeAll") allow("SacMessage");
+    if (op === "PeekAndReveal" && a.RevealOptional === "True" && a.RevealValid)
+      allow("RevealOptional");
+    if (op === "Connive" && a.ConniveNum) {
+      allow("ConniveNum");
+      r.nums.ConniveNum = amount(a.ConniveNum);
+    }
+    for (const [predicate, key] of [
+      ["IsPresent", "PresentZone"],
+      ["ConditionPresent", "ConditionPresentZone"],
+    ]) {
+      if (!a[predicate] || !a[key]) continue;
+      if (
+        ["Hand", "Graveyard", "Exile", "Command", "Battlefield"].includes(
+          a[key],
+        )
+      )
+        allow(key);
+      else r.blocked = true;
+    }
     if (op === "Discard") allow("RememberDiscarded");
     if (kind === "on") {
       if (a.PlayerTurn === "True" || a.PlayerTurn === "False")
@@ -1329,6 +1350,7 @@ export function compile(text: string): Script {
     if (
       a.EffectZone &&
       a.EffectZone !== "Battlefield" &&
+      !(op === "Continuous" && a.EffectZone === "Graveyard") &&
       op !== "ReduceCost" &&
       !(op === "AlternativeCost" && a.EffectZone === "All")
     )
@@ -1398,13 +1420,27 @@ export function compile(text: string): Script {
       missing.add("owner " + a.TokenOwner);
     if (
       a.CounterType &&
-      !["P1P1", "M1M1", "Experience", "LOYALTY", "LORE", "CHARGE"].includes(
-        a.CounterType,
-      )
+      ![
+        "P1P1",
+        "M1M1",
+        "Experience",
+        "LOYALTY",
+        "LORE",
+        "BURDEN",
+        "CHARGE",
+      ].includes(a.CounterType)
     )
       missing.add("counter " + a.CounterType);
     for (const k of filterKeys) if (a[k]) r.filters[k] = filter(a[k]);
-    for (const k of numKeys) if (a[k]) r.nums[k] = amount(a[k]);
+    for (const k of numKeys) {
+      if (
+        (op === "Pump" || op === "PumpAll") &&
+        (k === "NumAtt" || k === "NumDef") &&
+        a[k] === "Double"
+      )
+        continue;
+      if (a[k]) r.nums[k] = amount(a[k]);
+    }
     if (a.Mode === "Continuous" && a.AdjustLandPlays)
       r.nums.AdjustLandPlays =
         a.AdjustLandPlays === "Unlimited"
@@ -1436,6 +1472,7 @@ export function compile(text: string): Script {
               "inZoneStack",
               "kicked",
               "equipped",
+              "enchanted",
               "hasABasicLandType",
               "wasCastByYou",
               "sharesCreatureTypeWith Commander",
@@ -1751,7 +1788,11 @@ export function compile(text: string): Script {
         });
     }
     r.rolls.sort((x, y) => y.lo - x.lo);
-    if (op === "Mana" && r.next && r.next.op !== "DealDamage")
+    if (
+      op === "Mana" &&
+      r.next &&
+      !["DealDamage", "GainLife"].includes(r.next.op)
+    )
       missing.add("mana subability");
     return r;
   }
@@ -2008,6 +2049,17 @@ export function compile(text: string): Script {
         ),
       );
   }
+  const manaRules = rules.filter(
+    (r) => r.args.AB && (r.op === "Mana" || r.op === "ManaReflected"),
+  );
+  if (
+    manaRules.some((r) => r.next?.op === "GainLife") &&
+    (manaRules.length > 1 ||
+      data.Types?.split(" ").some((t) =>
+        ["Plains", "Island", "Swamp", "Mountain", "Forest"].includes(t),
+      ))
+  )
+    missing.add("mana subability choice");
   // CardFactoryUtil: Overload retains the effect but substitutes the full
   // matching set for its target restrictions. The resulting spell has no targets.
   if (overloadPrice) {

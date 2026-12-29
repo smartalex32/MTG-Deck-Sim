@@ -1,3 +1,4 @@
+import { untapOthers } from "../../src/sim/play.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compile } from "../../src/sim/compile.ts";
@@ -1576,4 +1577,85 @@ test("unsupported counter conditions cannot counter every spell, and returning w
     ).length,
     2,
   );
+});
+test("other-seat untaps respect type and controller without curing sickness", () => {
+  const { g, p, o, add } = setup();
+  add(
+    "Types:Enchantment\nS:Mode$ UntapOtherPlayer | ValidCard$ Artifact.YouCtrl",
+    o,
+  );
+  const other = add("Types:Artifact Creature\nPT:1/2", o),
+    mine = add("Types:Artifact", p),
+    land = add("Types:Land", o);
+  other.tapped = mine.tapped = land.tapped = true;
+  untapOthers(g);
+  assert.equal(other.tapped, false);
+  assert.ok(other.sick && mine.tapped && land.tapped);
+});
+test("a general trigger multiplier doubles a phase trigger but respects activation limits", () => {
+  const { g, p, add } = setup();
+  add("Types:Enchantment\nS:Mode$ Panharmonicon | ValidCard$ Creature.YouCtrl");
+  for (const limit of ["", " | ActivationLimit$ 1"])
+    add(
+      creature +
+        "\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | Execute$ Heal" +
+        limit +
+        "\nSVar:Heal:DB$ GainLife | LifeAmount$ 1",
+    );
+  g.emit("Phase", { player: p, phase: "Upkeep" });
+  g.priority();
+  assert.equal(p.life, 43);
+});
+test("graveyard statics start on death and end when the source leaves", () => {
+  const { g, add } = setup();
+  const helper = add(
+    creature +
+      "\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | EffectZone$ Graveyard | AddKeyword$ Haste | IsPresent$ Creature.YouOwn | PresentZone$ Graveyard",
+  );
+  const c = add(creature);
+  g.state();
+  assert.equal(c.has("Haste"), false);
+  const dead = g.move(helper, "Graveyard")!;
+  g.state();
+  assert.ok(c.has("Haste"));
+  g.move(dead, "Exile");
+  g.state();
+  assert.equal(c.has("Haste"), false);
+});
+test("connive counts only nonlands discarded and doubling uses current stats", () => {
+  const { g, p, add } = setup();
+  add("Types:Land", p, "Library");
+  add(creature + "\nManaCost:3", p, "Library");
+  const c = add(
+    creature +
+      "\nA:AB$ Connive | Cost$ 0 | ConniveNum$ 2\nA:AB$ Pump | Cost$ 0 | Defined$ Self | NumAtt$ Double | NumDef$ Double",
+  );
+  g.effect({ host: c, me: p }, c.rules[0]);
+  g.state();
+  assert.equal(p.Graveyard.length, 2);
+  assert.equal(c.power, 3);
+  g.effect({ host: c, me: p }, c.rules[1]);
+  g.state();
+  assert.equal(c.toughness, 6);
+});
+test("exile from hand excludes the cast spell and automatic mana resolves its life bonus once", () => {
+  const { g, p, add } = setup();
+  const pitch = add(
+    creature +
+      "\nManaCost:5 U\nS:Mode$ AlternativeCost | ValidSA$ Spell.Self | EffectZone$ All | Cost$ PayLife<1> ExileFromHand<1/Card.Blue+Other>",
+    p,
+    "Hand",
+  );
+  assert.equal(g.play(pitch), false);
+  add(creature + "\nManaCost:U", p, "Hand");
+  assert.ok(g.play(pitch));
+  g.priority();
+  assert.equal(p.Exile.length, 1);
+  assert.equal(p.life, 39);
+  add(
+    "Types:Artifact\nA:AB$ Mana | Cost$ T | Produced$ W | SubAbility$ Heal\nSVar:Heal:DB$ GainLife | LifeAmount$ 3",
+  );
+  assert.ok(g.play(add(creature + "\nManaCost:W", p, "Hand")));
+  g.priority();
+  assert.equal(p.life, 42);
 });

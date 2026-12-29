@@ -199,16 +199,22 @@ export function quote(
     : [];
   if (price.sacrifice && victims.length !== price.sacrifice.count) return;
   const exile = price.exile
-    ? p.Graveyard.filter(
-        (x) => matches(x, price.exile!.filter, ctx) && (!!ability || x !== c),
-      )
+    ? (price.exile.hand ? p.Hand : p.Graveyard)
+        .filter(
+          (x) => matches(x, price.exile!.filter, ctx) && (!!ability || x !== c),
+        )
         .sort((a, b) => a.def.mv - b.def.mv)
         .slice(0, price.exile.count)
     : [];
   if (price.exile && exile.length !== price.exile.count) return;
-  if (price.discardSelf && !p.Hand.includes(c)) return;
+  if (price.discardSelf && (!p.Hand.includes(c) || exile.includes(c))) return;
   const discard = price.discard
-    ? p.Hand.filter((x) => x !== c && matches(x, price.discard!.filter, ctx))
+    ? p.Hand.filter(
+        (x) =>
+          x !== c &&
+          !exile.includes(x) &&
+          matches(x, price.discard!.filter, ctx),
+      )
         .sort((a, b) => b.def.mv - a.def.mv)
         .slice(0, price.discard.count)
     : [];

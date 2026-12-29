@@ -87,6 +87,7 @@ export class Card {
   manaSpent = 0;
   mainCast = false;
   equipped = false;
+  enchanted = false;
   modified = false;
   casts = 0;
   playUntil = -1;
@@ -331,6 +332,9 @@ export function matches(
           break;
         case "StrictlySelf":
           ok = c === host;
+          break;
+        case "enchanted":
+          ok = c.enchanted;
           break;
         case "equipped":
           ok = c.equipped;
@@ -701,6 +705,17 @@ export function amount(
       return n;
   }
 }
+function presentCards(b: Board, zone?: string) {
+  switch (zone) {
+    case "Hand":
+    case "Graveyard":
+    case "Exile":
+    case "Command":
+      return b.players.flatMap((p) => p[zone]);
+    default:
+      return b.field;
+  }
+}
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
@@ -769,7 +784,9 @@ export function condition(b: Board, ctx: Context, r: Rule) {
   if (
     f.IsPresent &&
     !compare(
-      b.field.filter((x) => matches(x, f.IsPresent, ctx)).length,
+      presentCards(b, r.args.PresentZone).filter((x) =>
+        matches(x, f.IsPresent, ctx),
+      ).length,
       c.PresentCompare,
     )
   )
@@ -785,7 +802,7 @@ export function condition(b: Board, ctx: Context, r: Rule) {
             : []
           : r.args.ConditionDefined === "Self"
             ? [ctx.host]
-            : b.field
+            : presentCards(b, r.args.ConditionPresentZone)
       ).filter((x) => matches(x, f.ConditionPresent, ctx)).length,
       c.ConditionCompare,
     )
@@ -804,6 +821,7 @@ export function layers(b: Board) {
     c.cantAttack = false;
     c.cantBlock = c.has("Decayed");
     c.equipped = false;
+    c.enchanted = false;
     c.modified = false;
     c.blockedBy.length = 0;
     c.rules = c.def.rules;
@@ -835,6 +853,7 @@ export function layers(b: Board) {
     for (const r of c.def.rules)
       if (
         r.kind === "static" &&
+        r.args.EffectZone !== "Graveyard" &&
         [
           "Continuous",
           "CombatDamageToughness",
@@ -848,11 +867,23 @@ export function layers(b: Board) {
       )
         effects.push({ host: c, r });
   }
-  for (const c of b.field)
+  for (const p of b.players)
+    for (const host of p.Graveyard)
+      for (const r of host.rules)
+        if (
+          r.kind === "static" &&
+          r.op === "Continuous" &&
+          r.args.EffectZone === "Graveyard" &&
+          !r.blocked
+        )
+          effects.push({ host, r });
+  for (const c of b.field) {
+    if (c.attached && c.is("Aura")) c.attached.enchanted = true;
     if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
       c.attached.modified = true;
       if (c.is("Equipment")) c.attached.equipped = true;
     }
+  }
   if (b.effects) effects.push(...b.effects);
   for (let layer = 0; layer < 5; layer++) {
     for (const { host, r, me, remembered } of effects) {

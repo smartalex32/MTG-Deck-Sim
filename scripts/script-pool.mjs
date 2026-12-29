@@ -117,6 +117,9 @@ function rank(priority, snapshot) {
         commanderAlone: 0,
         weight: 0,
         weightAlone: 0,
+        pair: 0,
+        commanderPair: 0,
+        weightPair: 0,
       };
       entry.total++;
       if (cmd) entry.commanders++;
@@ -125,6 +128,11 @@ function rank(priority, snapshot) {
         entry.alone++;
         if (cmd) entry.commanderAlone++;
         entry.weightAlone += weight;
+      } else if (missing.length === 2) {
+        // Both blockers share this weight. Do not sum it across names.
+        entry.pair++;
+        if (cmd) entry.commanderPair++;
+        entry.weightPair += weight;
       }
       ranked.set(name, entry);
     }

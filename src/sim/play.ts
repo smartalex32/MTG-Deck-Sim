@@ -3,7 +3,7 @@ import { summarize } from "./insights.ts";
 import { emptyPool } from "../game/mana.ts";
 import type { Deck } from "./deck.ts";
 import type { Script } from "./compile.ts";
-import { amount, condition } from "./model.ts";
+import { amount, condition, matches } from "./model.ts";
 import { Game, Limit } from "./game.ts";
 import {
   afterAttack,
@@ -19,6 +19,29 @@ import {
   tricks,
 } from "./ai.ts";
 import { damage, declare, endCombat } from "./combat.ts";
+
+// Forge Untap.executeAt and StaticAbilityUntapOtherPlayer. Off-turn
+// untaps neither clear summoning sickness nor consume the next-turn skip.
+export function untapOthers(g: Game) {
+  for (const host of g.field)
+    for (const r of host.rules) {
+      if (r.op !== "UntapOtherPlayer") continue;
+      const ctx = { host, me: host.ctrl };
+      if (
+        (r.args.ValidPlayer === "You" && host.ctrl !== g.active) ||
+        (r.args.ValidPlayer === "Opponent" && host.ctrl === g.active) ||
+        !condition(g, ctx, r)
+      )
+        continue;
+      for (const c of g.field)
+        if (
+          c.ctrl !== g.active &&
+          c.tapped &&
+          matches(c, r.filters.ValidCard, ctx)
+        )
+          c.tapped = false;
+    }
+}
 
 export function play(
   decks: Deck[],
@@ -90,6 +113,7 @@ export function play(
           c.sick = false;
         }
       }
+      if (!skipUntap) untapOthers(g);
       if (g.initiative === p) g.venture(p, true);
       phase("Upkeep");
       if (g.turn > 1 || decks.length > 2) g.draw(p);

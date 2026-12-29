@@ -564,16 +564,17 @@ export class Game {
           }
         }
         this.pending.push({ ...ctx, rule: r.run, trigger: r });
+        // StaticAbilityPanharmonicon excludes delayed and activation-limited triggers.
         if (
-          mode === "ChangesZone" ||
-          mode === "Attacks" ||
-          mode === "AttackersDeclared"
+          !a.ActivationLimit &&
+          !a.ResolvedLimit &&
+          host.zone === "Battlefield"
         )
           for (const source of observers)
             for (const mod of source.rules) {
               if (
                 mod.op !== "Panharmonicon" ||
-                !mod.lists.ValidMode?.includes(r.op)
+                (mod.lists.ValidMode && !mod.lists.ValidMode.includes(r.op))
               )
                 continue;
               const scope = { me: source.ctrl, host: source };
@@ -586,13 +587,14 @@ export class Game {
               )
                 continue;
               if (
-                event.card
+                !mod.filters.ValidCause ||
+                (event.card
                   ? matches(event.card, mod.filters.ValidCause, scope)
                   : this.field.some(
                       (c) =>
                         c.attacking &&
                         matches(c, mod.filters.ValidCause, scope),
-                    )
+                    ))
               )
                 this.pending.push({ ...ctx, rule: r.run, trigger: r });
             }
@@ -1204,6 +1206,7 @@ export class Game {
                 !a.price.invalid,
             )
           : undefined;
+      if (!q && alt?.price.exile?.hand) q = quote(this, p, c, r);
       if (!q && alt) q = quote(this, p, c, r, undefined, false, alt.price);
       q ??= quote(this, p, c, r, undefined, free);
       if (!q && spell && !free && c.def.evoke && c.zone !== "Graveyard") {
@@ -1348,6 +1351,20 @@ export class Game {
         source.tapped = true;
         this.emit("Taps", { card: source, player: p });
       }
+      const bonus = source.rules.find(
+        (r) => r.op === "Mana" && r.args.AB && r.next?.op === "GainLife",
+      );
+      if (
+        bonus?.next &&
+        !source.def.basicMana &&
+        !source.rules.some(
+          (r) =>
+            r !== bonus &&
+            r.args.AB &&
+            (r.op === "Mana" || r.op === "ManaReflected"),
+        )
+      )
+        this.effect({ me: p, host: source }, bonus.next);
       if (tap.sacrifice) this.sacrifice([source]);
     }
     p.pool = pay.pool;
@@ -2065,8 +2082,8 @@ export class Game {
           )
             c.skipUntap = true;
           c.buffs.push({
-            power: num("NumAtt", 0),
-            toughness: num("NumDef", 0),
+            power: a.NumAtt === "Double" ? c.power : num("NumAtt", 0),
+            toughness: a.NumDef === "Double" ? c.toughness : num("NumDef", 0),
             keys: l.KW ?? [],
             expires: this.expiry(ctx, a.Duration),
           });
@@ -2486,6 +2503,22 @@ export class Game {
       }
       case "Cleanup":
         ctx.remembered = [];
+        break;
+      case "Connive":
+        for (const c of chosen) {
+          const count = num("ConniveNum"),
+            p = c.ctrl;
+          this.draw(p, count);
+          let nonland = 0;
+          for (const card of p.Hand.slice()
+            .sort((x, y) => y.def.mv - x.def.mv)
+            .slice(0, count)) {
+            if (!card.is("Land")) nonland++;
+            this.discard(card);
+          }
+          if (nonland && this.field.includes(c))
+            this.addCounter(c, "P1P1", nonland, p);
+        }
         break;
       case "Discard":
       case "Mill":
