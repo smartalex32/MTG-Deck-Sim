@@ -43,10 +43,13 @@ async function forgeDeck(id: string) {
   return { name: deck.name.slice(0, 80), dck: exportDeck(deck, cardStore.lookup, "forge") };
 }
 
+/** A module holding one try_table, the exception opcode the engine is compiled with. Older browsers reject it. */
+const TRY_TABLE = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 10, 8, 1, 6, 0, 31, 64, 0, 11, 11]);
+
 async function browserEngine(): Promise<Manifest | string> {
   if (!globalThis.isSecureContext) return "Browser Forge needs HTTPS or localhost.";
   if (!globalThis.crossOriginIsolated) return "This host lacks the isolation headers Forge needs. GitHub Pages can’t set them.";
-  if (typeof SharedArrayBuffer === "undefined" || typeof DecompressionStream === "undefined" || typeof WebAssembly === "undefined" || !AbortSignal.any) {
+  if (typeof SharedArrayBuffer === "undefined" || typeof DecompressionStream === "undefined" || typeof WebAssembly === "undefined" || !WebAssembly.validate(TRY_TABLE) || !AbortSignal.any) {
     return "This browser lacks features Forge needs. Try a current desktop browser.";
   }
   try {
