@@ -1,5 +1,5 @@
 // Reads how many targets a text asks for and which ones fit. Only a guide: players may pick anything.
-import { abilityEffect, effectText, parseEffects } from "../../game/effects.ts";
+import { FIGHT, abilityEffect, effectText, parseEffects } from "../../game/effects.ts";
 import { livingOpponents, opponentsOf } from "../../game/presets.ts";
 import { specialOf } from "../../game/choices.ts";
 import { cardAt, isProtected } from "../../game/table.ts";
@@ -21,9 +21,10 @@ function countTargets(text: string): number {
   return Math.min(total, 99);
 }
 
-function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
+function planFor(view: GameView, seat: Seat, text: string, x = 0): TargetPlan | null {
   if (!/\btarget\b/.test(text)) return null;
-  const { modes, choose } = parseEffects(text);
+  if (text === FIGHT) return { max: 2, graveyard: false, fits: (t) => t.kind === "card" && view.cards[t.id]?.zone === "battlefield" && matchesFilter(view, seat, view.cards[t.id], parseFilter("creature")!) };
+  const { modes, choose } = parseEffects(text, x);
   const effects = modes.flatMap((mode) => [...mode.effects, ...mode.conditional]);
   const cards: CardFilter[] = [];
   let players: "any" | "opponent" | null = null;
@@ -51,9 +52,14 @@ function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
     max: Math.max(1, max), graveyard,
     fits(target) {
       if (target.kind === "seat") return !view.players[target.seat].eliminated && !isProtected(view, target.seat) && (open || players === "any" || (players === "opponent" && foes.includes(target.seat)));
-      if (target.kind === "stack") return open || spells;
+      if (target.kind === "stack") {
+        const spell = view.stack.find((item) => item.id === target.id);
+        const filters = effects.filter((e) => e.kind === "counterSpell");
+        return open || (spells && (!filters.length || !!(spell?.kind === "spell" && spell.cardId && filters.some((e) => matchesFilter(view, seat, view.cards[spell.cardId!], e.what, undefined, true)))));
+      }
       const card = cardAt(view, target.id);
-      if (!card || (card.zone !== "battlefield") === !graveyard) return false;
+      if (!card || card.zone !== (graveyard ? "graveyard" : "battlefield")) return false;
+      if (graveyard) return (!text.includes("from your graveyard") || card.owner === seat) && (open || cards.some((filter) => matchesFilter(view, seat, card, filter, undefined, true)));
       if (foes.includes(card.controller) && (hasKeyword(view, card, "hexproof") || hasKeyword(view, card, "shroud"))) return false;
       return open || cards.some((filter) => matchesFilter(view, seat, card, filter));
     },
@@ -61,14 +67,14 @@ function planFor(view: GameView, seat: Seat, text: string): TargetPlan | null {
 }
 
 /** Targets to choose while casting this face, or null when it has none. */
-export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number, kicked = false): TargetPlan | null {
+export function castTargets(view: GameView, seat: Seat, def: CardDef, face: number, kicked = false, x = 0): TargetPlan | null {
   const info = faceInfo(def.faces[face], def);
   const enchant = info.types.has("aura") ? info.text.match(/(?:^|\n)enchant ([^\n]+)/)?.[1] : undefined;
   const special = specialOf(view, { defId: def.id, face, text: "" })?.how;
   // Chosen as it resolves; and with two players both of them are meant.
   if (view.rules.autoSteps && (special === "revive" || (special === "eachSeeks" && view.players.filter((player) => !player.eliminated).length === 2))) return null;
   if (special === "retarget") return { max: 1, graveyard: false, fits: (target) => target.kind === "stack" && view.stack.some((item) => item.id === target.id && item.kind === "spell" && item.targets.length === 1) };
-  if (!enchant) return planFor(view, seat, effectText(def, face, "resolve", kicked));
+  if (!enchant) return planFor(view, seat, effectText(def, face, "resolve", kicked), x);
   const filter = parseFilter(enchant);
   return {
     max: 1, graveyard: enchant.includes("graveyard"),

@@ -4,7 +4,7 @@ import { abilityEffect, effectText } from "./effects.ts";
 import { livingOpponents, opponentsOf } from "./presets.ts";
 import { cardAt, defOf } from "./table.ts";
 import type { Table, TableCard } from "./table.ts";
-import { infoOf, isLandFace, matchesFilter, parseFilter, readNumber } from "./text.ts";
+import { infoOf, isLandFace, isType, matchesFilter, parseFilter, readNumber } from "./text.ts";
 import type { CardId, ResolvedItem, Seat, Waiting } from "./types.ts";
 
 type Hands = Table & { readonly players: readonly { readonly hand: readonly CardId[]; readonly library?: readonly CardId[] | null }[] };
@@ -19,7 +19,7 @@ export const GIVES_UP = "nonland permanent";
 export const BARGAIN = "artifact, enchantment, or token";
 
 /** What this player may choose for something that waits for them. */
-export function choicesFor(table: Hands, item: Pick<Waiting, "seat" | "kind" | "what" | "how" | "cardId" | "amount" | "player">): CardId[] {
+export function choicesFor(table: Hands, item: Pick<Waiting, "seat" | "kind" | "what" | "how" | "cardId" | "amount" | "player" | "privateHand">): CardId[] {
   const { seat, kind, what = "", how, cardId } = item;
   const { hand, graveyard } = table.players[seat];
   if (kind === "discard") return [...hand];
@@ -28,6 +28,8 @@ export function choicesFor(table: Hands, item: Pick<Waiting, "seat" | "kind" | "
   const filter = parseFilter(what || "card");
   const fits = (id: CardId) => filter !== null && matchesFilter(table, seat, table.cards[id], filter, undefined, true);
   switch (how) {
+    case "attacking": return hand.filter((id) => isType(table, table.cards[id], "creature") && fits(id));
+    case "inspect": return table.players[item.player!].hand.filter((id) => item.privateHand?.includes(id) && fits(id));
     case "returnLand": return sacrificeable(table, seat, "land");
     case "discardFor": case "imprint": return hand.filter(fits);
     case "begin": return hand.filter((id) => id !== cardId);
@@ -62,9 +64,20 @@ export function onArrival(table: Table, card: TableCard): (Asked & { readonly ta
 export const beginsWith = (table: Table, card: TableCard): string | null =>
   infoOf(table, card).text.match(/if ~ is in your opening hand and you're not the starting player, you may begin the game with ~ on the battlefield with an? ([a-z]+) counter on it/)?.[1] ?? null;
 
+/** This trigger puts a creature into combat without declaring it as an attacker. */
+export function attackingFromHand(table: Table, card: TableCard): string | undefined {
+  for (const { event, effect } of infoOf(table, card).triggers) {
+    if (event !== "~ attacks an opponent") continue;
+    const match = effect.match(/^you may put an? (?:([a-z ,'-]+) )?creature card from your hand onto the battlefield tapped and attacking that opponent\.$/);
+    if (match) return match[1] ?? "creature";
+  }
+}
+
 /* ---------- as it resolves ---------- */
 
 export type Special =
+  | { readonly how: "extraTurn"; readonly opponent: boolean; readonly target: boolean }
+  | { readonly how: "inspect"; readonly what: string; readonly opponent: boolean; readonly life: number }
   | { readonly how: "retarget" | "eachSeeks" | "fromGrave" | "free" | "castFound" }
   | { readonly how: "revive"; readonly what: string }
   | { readonly how: "regrow"; readonly what: string; readonly mill: number; readonly to: "hand" | "battlefield" | "tapped"; readonly all: boolean };
@@ -74,6 +87,8 @@ export const FROM_GRAVE = /until end of turn, you may play lands and cast spells
 /** Spells and abilities the table handles as a whole. */
 export function specialText(text: string): Special | null {
   let m: RegExpMatchArray | null;
+  if ((m = text.match(/^(?:(?:you )?take|(target player|target opponent) takes) an extra turn after this one\.(?:\s+exile ~\.)?$/))) return { how: "extraTurn", target: !!m[1], opponent: m[1] === "target opponent" };
+  if ((m = text.match(/^target (player|opponent) reveals their hand\. you choose a (nonland|noncreature, nonland|creature) card from it\. that player discards that card\.(?: you lose (\d+) life\.)?$/))) return { how: "inspect", what: m[2] + " card", opponent: m[1] === "opponent", life: Number(m[3] ?? 0) };
   if (/^change the target of target spell with a single target\. you lose life equal to that spell's mana value/.test(text)) return { how: "retarget" };
   if (/^choose two target players\. each of them searches their library for a card, then shuffles and puts that card on top/.test(text)) return { how: "eachSeeks" };
   if (FROM_GRAVE.test(text)) return { how: "fromGrave" };

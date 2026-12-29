@@ -283,8 +283,9 @@ test("costs beyond mana are collected", () => {
   must(state, 0, { type: "activate", card: wishclaw.id, text: state.defs[wishclaw.defId].faces[0].oracleText.split("\n")[1] });
   assert.deepEqual(wishclaw.counters, {});
   must(state, 0, { type: "resolve", item: state.stack[0].id });
-  must(state, 0, { type: "cast", card: put(state, 0, real("Diabolic Intent"), "hand").id });
-  answer(state, { targets: [at(elf.id)] });
+  const tutor = put(state, 0, real("Diabolic Intent"), "hand");
+  assert.match(refused(state, 0, { type: "cast", card: tutor.id }), /Choose the additional cost/);
+  must(state, 0, { type: "cast", card: tutor.id, paymentCard: elf.id });
   assert.equal(elf.zone, "graveyard");
   must(state, 0, { type: "resolve", item: state.stack[0].id });
   must(state, 0, { type: "tapForMana", card: state.players[0].battlefield[1], color: "B" });

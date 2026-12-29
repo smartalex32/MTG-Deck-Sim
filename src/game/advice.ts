@@ -3,7 +3,7 @@
 import type { CardFace } from "../cards/types.ts";
 import { plural } from "../format.ts";
 import {
-  activation, advance, aim, bestModes, castPlay, chooseAttacks, chooseBlocks, chooseLand, counterspell, creaturesOf, duels, extraLegend, isKeepable, mulligan, PASS_STEP, plannedSpells, powerOf, resolvedStep, unitsMask, worstCards,
+  activation, advance, aim, bestModes, castPlay, chooseAttacks, chooseBlocks, chooseLand, counterspell, creaturesOf, duels, extraLegend, isKeepable, mulligan, PASS_STEP, plannedSpells, powerOf, protect, resolvedStep, unitsMask, worstCards,
 } from "./bot.ts";
 import type { Play } from "./bot.ts";
 import { canBlock, cannotAttack, currentPlan, defenderOf, defendingSeats, previewCombat } from "./combat.ts";
@@ -108,6 +108,10 @@ export function adviseOpening(view: GameView, seat: Seat): Advice {
 /** What to do now. Triggers and rules questions are asked by the table itself; see hint.ts. */
 export function advise(view: GameView, seat: Seat): Advice {
   const top = view.stack.at(-1);
+  if ((top && top.controller !== seat) || (!top && view.combatStep === "damage")) {
+    const save = protect(view, seat);
+    if (save?.type === "cast") return { title: `Cast ${called(view, save.card)}`, why: ["It can save a permanent you would otherwise lose."], action: save };
+  }
   if (top) return adviseStack(view, seat);
   if (view.combatStep === "blockers" && defendingSeats(view).includes(seat) && !view.blocksDone.includes(seat)) return adviseBlocks(view, seat);
   if (!activeSeats(view).includes(seat)) return waitForTurn(view, seat);
@@ -277,7 +281,7 @@ function effectReason(view: GameView, seat: Seat, effect: Effect, target: Target
     case "destroy": case "exile": return card ? `It gets rid of ${name}, the most valuable card it can hit.` : "It clears away more on your opponents' side than on yours.";
     case "bounce": return card ? `It sends ${name} back to hand, so ${owner} has to spend the mana again.` : "It sends back more on your opponents' side than on yours.";
     case "steal": return card ? `You get ${name}, and ${owner} loses it.` : null;
-    case "return": return card ? `It brings back ${name}, the best card it can find in your graveyard.` : null;
+    case "return": return card ? `It brings back ${name}, the best card it can find in a graveyard.` : null;
     case "counters": case "pump": return card ? (groupOf(view, seat).includes(card.controller) ? `It makes ${name} stronger.` : `It shrinks ${name} enough to kill it.`) : effect.on === "all" ? "It makes your whole team stronger." : null;
     case "token": return `${effect.who ? "Its controller gets" : "You get"} ${plural(effect.n, `${effect.token.power !== undefined ? `${effect.token.power}/${effect.token.toughness} ` : ""}${effect.token.name} token`)}.`;
     case "search": {

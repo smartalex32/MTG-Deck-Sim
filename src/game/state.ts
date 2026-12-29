@@ -3,7 +3,7 @@ import type { CardData } from "../cards/types.ts";
 import { counterName } from "./counter-names.ts";
 import { opponentsOf, seatLabel } from "./presets.ts";
 import { battlefield, faceOf } from "./table.ts";
-import { entersWith, GRAVE_GUARD, infoOf, isType } from "./text.ts";
+import { entersTappedNow, entersWith, GRAVE_GUARD, infoOf, isType, placedCounters } from "./text.ts";
 import type { CardDef, CardId, GameCard, GameEvent, GameState, LogEntry, PlayerState, Seat, Zone } from "./types.ts";
 
 /* ---------- random ---------- */
@@ -167,7 +167,20 @@ function lift(state: GameState, card: GameCard): void {
     list.splice(list.indexOf(card.id), 1);
   }
   const wasOnBattlefield = card.zone === "battlefield";
-  if (card.zone === "exile") forgetPermit(state, card.id);
+  if (card.zone === "exile") {
+    forgetPermit(state, card.id);
+    for (const source of battlefield(state)) if (source.returns?.includes(card.id)) source.returns = source.returns.filter((id) => id !== card.id);
+  }
+  if (wasOnBattlefield) {
+    releaseControl(state, card);
+    for (const id of card.returns ?? []) {
+      const back = state.cards[id];
+      if (back?.zone !== "exile" || state.players[back.owner].eliminated) continue;
+      moveCard(state, back, "battlefield", { tapped: entersTappedNow(faceOf(state, back), state, back.owner) });
+      addLog(state, null, `${faceOf(state, back).name} returns to the battlefield`, { cardId: id });
+    }
+  }
+  delete card.returns;
   delete card.blank;
   delete card.gains;
   delete card.uncreature;
@@ -282,7 +295,14 @@ function enter(state: GameState, card: GameCard, place: Placement): void {
   card.tapped = place.tapped ?? false;
   if (card.faceDown) return;
   const face = faceOf(state, card);
-  for (const [name, count] of Object.entries(entersWith(face, place.x))) card.counters = { ...card.counters, [counterName(name)]: count };
+  for (const [name, count] of Object.entries(entersWith(face, place.x))) card.counters = { ...card.counters, [counterName(name)]: placedCounters(state, card, name, count) };
+}
+
+export function releaseControl(state: GameState, aura: GameCard): void {
+  const host = aura.attachedTo && state.cards[aura.attachedTo];
+  const previous = aura.previousController;
+  if (host && previous !== undefined && host.controller === aura.controller && host.controller !== previous && !state.players[previous].eliminated) changeController(state, host, previous);
+  delete aura.previousController;
 }
 
 export function changeController(state: GameState, card: GameCard, to: Seat): void {

@@ -64,6 +64,10 @@ export interface GameCard {
   uncreature?: boolean;
   /** The card exiled with it, for Chrome Mox. */
   linked?: CardId;
+  /** Cards to return when this permanent leaves play. */
+  returns?: CardId[];
+  /** Control of the enchanted permanent before this Aura took it. */
+  previousController?: Seat;
   /** Creature type chosen as this permanent entered. */
   chosenType?: string;
   note: string;
@@ -219,7 +223,7 @@ export interface GameEvent {
  * free: one of the opponents' cards with a void counter. castFound: cast `subject` for nothing, or put it into hand.
  * retarget: a new target for the spell `subject`. seek: cards from the library of `player`, to go to `to`.
  */
-export type ChoiceKind = "returnLand" | "creatureType" | "payLife" | "discardFor" | "sacrificeFor" | "imprint" | "begin" | "offer" | "match" | "revive" | "regrow" | "free" | "castFound" | "retarget" | "seek";
+export type ChoiceKind = "returnLand" | "creatureType" | "payLife" | "discardFor" | "sacrificeFor" | "imprint" | "begin" | "offer" | "match" | "revive" | "regrow" | "free" | "castFound" | "retarget" | "seek" | "counterTax" | "inspect" | "showHand" | "attacking";
 
 /** A card someone may play although it is not in their hand. */
 export interface Permit {
@@ -260,6 +264,12 @@ export interface Waiting {
   /** sacrifice: what kind of permanent, "creature". */
   readonly what?: string;
   times: number;
+  /** A search that may be declined without shuffling. */
+  readonly optional?: boolean;
+  /** Snapshot for a private hand choice. Removed from public views. */
+  readonly privateHand?: readonly CardId[];
+  /** The event itself could not be verified. */
+  readonly unsure?: boolean;
   /** Bullets already chosen, of "choose any number". */
   used?: number[];
 }
@@ -318,6 +328,9 @@ export interface GameState {
   drew?: Seat[];
   delayed?: Delayed[];
   permits?: Permit[];
+  /** Most recently granted turn first. Resume normal order from the last regular turn. */
+  extraTurns?: Seat[];
+  resumeAfter?: Seat;
   /** Seats that may play from their graveyard this turn, and whose cards are exiled instead of going there. */
   fromGrave?: Seat[];
   rng: number;
@@ -334,17 +347,17 @@ export type Action =
   | { type: "endTurn" }
   // casting and playing
   | { type: "playLand"; card: CardId; face?: number }
-  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; kicked?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId }
+  | { type: "cast"; card: CardId; face?: number; targets?: TargetRef[]; x?: number; /** skip mana payment */ free?: boolean; kicked?: boolean; faceDown?: boolean; /** sacrificed for bargain */ bargain?: CardId; paymentCard?: CardId; payLife?: boolean }
   | { type: "activate"; card: CardId; text: string; targets?: TargetRef[]; x?: number; /** skip paying the cost written before the colon */ free?: boolean }
   | { type: "resolve"; item: string }
-  | { type: "counterItem"; item: string }
+  | { type: "counterItem"; item: string; tax?: number }
   | { type: "respond"; item: string; response: "ok" | "hold" | "release" }
   | { type: "setTargets"; item: string; targets: TargetRef[] }
   // cards
   | { type: "tap"; cards: CardId[]; tapped: boolean }
   | { type: "tapForMana"; card: CardId; color: ManaKind }
   | { type: "untapAll" }
-  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat; /** battlefield only: the side that is up */ face?: number; /** to the graveyard as a sacrifice */ sacrifice?: boolean }
+  | { type: "move"; cards: CardId[]; to: Exclude<Zone, "stack">; position?: "top" | "bottom" | number; faceDown?: boolean; tapped?: boolean; /** battlefield only; defaults to actor */ controller?: Seat; /** battlefield only: the side that is up */ face?: number; /** to the graveyard as a sacrifice */ sacrifice?: boolean; until?: CardId; basicSearch?: "tapped" | "battlefield" }
   | { type: "reorder"; card: CardId; index: number } // own hand, or own battlefield row
   | { type: "counters"; card: CardId; name: string; delta: number }
   | { type: "damageCard"; card: CardId; amount: number }
@@ -356,7 +369,7 @@ export type Action =
   | { type: "flip"; card: CardId; face?: number; faceDown?: boolean }
   | { type: "phase"; card: CardId; out: boolean }
   | { type: "note"; card: CardId; text: string }
-  | { type: "giveControl"; card: CardId; to: Seat }
+  | { type: "giveControl"; card: CardId; to: Seat; aura?: CardId }
   | { type: "reveal"; cards: CardId[]; to: Seat[] | "all" }
   | { type: "createToken"; seat?: Seat; def: CardDef; count: number; tapped?: boolean }
   | { type: "copyCard"; card: CardId; count: number }

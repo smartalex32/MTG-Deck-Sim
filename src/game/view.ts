@@ -28,8 +28,9 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
 
   const players = state.players.map((player): PlayerView => {
     const { library, hand } = player;
+    const inspecting = state.waiting?.find((item) => item.how === "inspect" && item.seat === me && item.player === player.seat);
     const seesHand = player.seat === me || partners.includes(player.seat);
-    const visibleHand = seesHand ? hand : hand.filter((id) => shownTo(state.cards[id], me));
+    const visibleHand = seesHand ? hand : hand.filter((id) => inspecting?.privateHand?.includes(id) || shownTo(state.cards[id], me));
     for (const id of visibleHand) list(state.cards[id], true);
     for (const id of player.battlefield) {
       const card = state.cards[id];
@@ -75,7 +76,12 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
     schema: state.schema, id: state.id, preset: state.preset, rules: state.rules, status: state.status, revision: state.revision, turn: state.turn, round: state.round, first: state.first,
     active: state.active, phase: state.phase, combatStep: state.combatStep, blocksDone: state.blocksDone, defs, stack: state.stack, outcome: state.outcome, decided: state.decided,
     searching: state.searching, searchOf: state.searchOf, organizer: state.organizer, resolved: state.resolved, drawnTurn: state.drawnTurn,
-    waiting: state.waiting, handled: state.handled, delayed: state.delayed, permits: state.permits, fromGrave: state.fromGrave,
+    extraTurns: state.extraTurns, resumeAfter: state.resumeAfter,
+    waiting: state.waiting?.map((item) => {
+      if (!item.privateHand || item.seat === me) return item;
+      const { privateHand: _, ...publicItem } = item;
+      return publicItem;
+    }), handled: state.handled, delayed: state.delayed, permits: state.permits, fromGrave: state.fromGrave,
     viewer: seat, players, cards, log, canUndo,
     requests: seat === null ? [] : state.requests.filter((r) => r.from === seat || r.to === seat || state.players[r.to].delegate === seat || (seat === state.organizer && !state.players[r.to].connected)),
   };

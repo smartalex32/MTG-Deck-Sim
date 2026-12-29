@@ -8,7 +8,7 @@ import { addressYou, autoDelay, BOARD_RATIO, groupBoard, layoutBoard, layersOf, 
 import { hintFor } from "../../src/screens/table/hint.ts";
 import { nextStep } from "../../src/screens/table/nextStep.ts";
 import type { TableApi } from "../../src/screens/table/useTable.ts";
-import { C, lands, must, put, table } from "../game/helpers.ts";
+import { C, card, lands, must, put, table } from "../game/helpers.ts";
 
 const auto = { autoResolve: true, fast: false };
 
@@ -176,4 +176,15 @@ test("a commander that died is offered back once per death", () => {
   assert.equal(stepFor(state, 0)!.label, "Return it");
   assert.equal(stepFor(state, 0, new Set([`commander:${id}:graveyard`]))!.label, "End turn");
   assert.equal(stepFor(state, 1)!.run, undefined);
+});
+
+test("automatic resolution waits for the player to answer a counter tax", () => {
+  const state = started({ kinds: ["human", "bot"] });
+  lands(state, 0, C.forest, 2);
+  must(state, 0, { type: "cast", card: put(state, 0, C.bear, "hand").id, free: true });
+  const counter = put(state, 1, card({ name: "Tax", type: "Instant", text: "Counter target spell unless its controller pays {2}." }), "hand");
+  must(state, 1, { type: "cast", card: counter.id, free: true, targets: [{ kind: "stack", id: state.stack[0].id }] });
+  must(state, 1, { type: "resolve", item: state.stack[1].id });
+  assert.equal(state.waiting?.[0].how, "counterTax");
+  assert.equal(autoDelay(viewFor(state, 0), 0, [0], auto), null);
 });
