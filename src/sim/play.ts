@@ -60,6 +60,7 @@ export function play(
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
   g.modeScore = (r, ctx) => modeValue(g, r, ctx);
   g.respond = (item, priority) => response(g, item, priority);
+  g.attackDestination = (p) => chooseDefender(g, p);
   g.vote = (p, options, r, first) => vote(g, p, options, r, first);
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
@@ -249,6 +250,7 @@ export function play(
       if (living().length > 1)
         do {
           g.active = g.players[(g.active.id + 1) % g.players.length];
+          if (g.active.lost) g.expire("skipped");
         } while (g.active.lost);
     }
   } catch (e) {

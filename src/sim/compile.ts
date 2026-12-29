@@ -622,7 +622,8 @@ export function compile(text: string): Script {
       r.yes = ref(a.VoteSubAbility, level);
       r.no = ref(a.VoteTiedAbility, level);
     }
-    if (op === "GenericChoice" && a.Choices) allow("Choices", "ChoiceTitle");
+    if (op === "GenericChoice" && a.Choices)
+      allow("Choices", "ChoiceTitle", "AtRandom", "TempRemember");
     if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
       allow("MayChooseTarget");
     if (op === "Sacrifice" || op === "SacrificeAll")

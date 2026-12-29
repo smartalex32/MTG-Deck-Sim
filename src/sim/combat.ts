@@ -105,7 +105,25 @@ export const lethal = (a: Card, b: Card) =>
 // the most possible, preferring the designated player, then lowest life
 // (Forge AttackRequirement and AiAttackController.declareAttackers).
 export function goadDefender(g: Game, c: Card, preferred: Seat) {
-  const opponents = g.opponents(c.ctrl);
+  // A requirement never forces payment. Forge's forced attack pass
+  // skips a taxed defender even if the controller could afford the tax.
+  const opponents = g.opponents(c.ctrl).filter(
+    (p) =>
+      !g.field.some(
+        (host) =>
+          host.ctrl === p &&
+          host.rules.some((r) => {
+            if (r.op !== "CantAttackUnless") return false;
+            const ctx = { host, me: p };
+            if (!condition(g, ctx, r) || !matches(c, r.filters.ValidCard, ctx))
+              return false;
+            return (
+              r.price.mana.pips.length > 0 ||
+              amount(g, ctx, r.nums.AttackCost, r.price.mana.generic) > 0
+            );
+          }),
+      ),
+  );
   const alternatives = opponents.filter(
     (p) =>
       p !== c.goadedBy &&

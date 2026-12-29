@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compile } from "../../src/sim/compile.ts";
 import { Game } from "../../src/sim/game.ts";
-import { summarize } from "../../src/sim/insights.ts";
+import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
@@ -394,4 +394,107 @@ test("flip is one-way and copying a spell cannot recursively retarget the copy e
   );
   assert.equal(target(g, [copy, draw], copy.rules[0], ctx), draw);
   assert.equal(target(g, [copy], copy.rules[0], ctx), undefined);
+});
+
+test("each opponent chooses independently using temporary remembered players", () => {
+  const { g, a, b, c, d, add } = pod();
+  const host = add(a);
+  const ctx = { host, me: a, rememberedPlayers: [a] };
+  g.effect(
+    ctx,
+    effect(
+      "GenericChoice | Defined$ Opponent | Choices$ Lose | TempRemember$ True\nSVar:Lose:DB$ LoseLife | LifeAmount$ 1 | Defined$ Remembered",
+    ),
+  );
+  assert.deepEqual([a.life, b.life, c.life, d.life], [40, 39, 39, 39]);
+  assert.deepEqual(ctx.rememberedPlayers, [a]);
+  const chosen = [add(b), add(c), add(b), add(d)];
+  assert.deepEqual(
+    g
+      .recipients({ host, me: a, remembered: chosen }, "RememberedController")
+      .map((x) => x.id),
+    [1, 2, 3],
+  );
+});
+
+test("goad prefers a free attack and expires at the departed seat's next turn", () => {
+  const { g, a, b, c, d, add } = pod();
+  const attacker = add(a),
+    host = add(b);
+  add(
+    c,
+    compile(
+      "Name:Toll\nTypes:Enchantment\nS:Mode$ CantAttackUnless | ValidCard$ Creature | Target$ You | Cost$ 2",
+    ),
+  );
+  g.effect(
+    { host, me: b, target: attacker },
+    effect("Goad | ValidTgts$ Creature"),
+  );
+  declare(g, [attacker], c);
+  assert.equal(attacker.attacking, d);
+  endCombat(g);
+  b.life = 0;
+  g.priority();
+  assert.equal(attacker.goadedBy, b);
+  g.active = b;
+  g.expire("skipped");
+  assert.equal(attacker.goadedBy, undefined);
+  assert.equal(b.stats.t, 0);
+});
+
+test("the caster gets priority first, then the active player after resolution", () => {
+  const { g, b, c, d, add } = pod();
+  const rule = effect("GainLife | LifeAmount$ 1");
+  g.active = c;
+  g.stack.push({ me: b, host: add(b), rule }, { me: d, host: add(d), rule });
+  const order: number[] = [];
+  g.respond = (_item, priority) => {
+    order.push(priority!.id);
+    return false;
+  };
+  g.priority();
+  assert.deepEqual(order, [3, 2]);
+});
+
+test("loss insights compare decided games with the seat count and retain early exits", () => {
+  const { g, a, b, c, d } = pod();
+  a.stats.t = 3;
+  a.observations.end(g, a, 0);
+  a.life = b.life = c.life = 0;
+  g.priority();
+  d.stats.t = 14;
+  const result = summarize(g, "completed");
+  assert.equal(result.perSeat[0].ownTurns, 3);
+  assert.equal(result.perSeat[0].castsByTurn3, 0);
+  assert.equal(result.perSeat[0].landsByTurn4, null);
+  assert.deepEqual(
+    lossInsights(
+      [
+        result,
+        summarize(g, "limit work"),
+        { ...result, winners: [], reason: "draw" },
+      ],
+      0,
+    ),
+    [
+      {
+        problem: "slow",
+        games: 1,
+        wins: 0,
+        winRate: 0,
+        baselineWinRate: 0.25,
+        shortfall: 0.25,
+      },
+    ],
+  );
+  const duel = new Game([deck, deck], new Map(), 0);
+  duel.active.stats.t = 3;
+  duel.active.observations.end(duel, duel.active, 0);
+  duel.active.life = 0;
+  duel.state();
+  assert.equal(
+    lossInsights([summarize(duel, "completed")], 0)[0].shortfall,
+    0.5,
+  );
 });

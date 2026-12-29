@@ -183,3 +183,33 @@ export function summarize(g: Game, status: string): SimResult {
     perSeat: g.players.map((p) => p.observations.finish(g, p)),
   };
 }
+
+/** Observed win rate when each problem occurred, for a fixed seat.
+ * Positive shortfalls mean wins were less common than the equal-seat rate.
+ * These associations are descriptive. A single loss can have several flags. */
+export function lossInsights(results: readonly SimResult[], seat: number) {
+  const counts = new Map<
+    Problem,
+    { games: number; wins: number; expected: number }
+  >();
+  for (const game of results) {
+    if (game.winners.length !== 1 || !game.perSeat[seat]) continue;
+    for (const problem of game.perSeat[seat].problems) {
+      const row = counts.get(problem) ?? { games: 0, wins: 0, expected: 0 };
+      row.games++;
+      row.wins += Number(game.winners[0] === seat);
+      row.expected += game.baselineWinRate;
+      counts.set(problem, row);
+    }
+  }
+  return [...counts]
+    .map(([problem, { games, wins, expected }]) => ({
+      problem,
+      games,
+      wins,
+      winRate: wins / games,
+      baselineWinRate: expected / games,
+      shortfall: (expected - wins) / games,
+    }))
+    .sort((a, b) => b.shortfall - a.shortfall);
+}

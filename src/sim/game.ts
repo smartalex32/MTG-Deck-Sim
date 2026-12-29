@@ -55,6 +55,7 @@ export class Game {
   delayed: Item[] = [];
   effects: Continuous[] = [];
   damageBatch?: Map<Card | Seat, Map<Card, number>>;
+  attackDestination?: (p: Seat) => Seat | undefined;
   modeScore?: (r: Rule, ctx: Context) => number;
   expiry(ctx: Context, duration?: string): Expiry {
     return { duration, me: ctx.me, host: ctx.host, turn: ctx.me.stats.t };
@@ -62,6 +63,14 @@ export class Game {
   expire(step: string) {
     const keep = (x?: Expiry) => {
       if (!x) return step !== "cleanup";
+      // CR 800.4. A departed player's next turn still defines the end
+      // of a duration, without awarding that player another personal turn.
+      if (step === "skipped")
+        return (
+          x.me !== this.active ||
+          (x.duration !== "UntilYourNextTurn" &&
+            x.duration !== "UntilTheEndOfYourNextTurn")
+        );
       switch (x.duration) {
         case "AsLongAsControl":
           return this.field.includes(x.host) && x.host.ctrl === x.me;
@@ -86,7 +95,10 @@ export class Game {
     this.effects = this.effects.filter((x) => keep(x.expires));
     for (const c of this.field) {
       if (c.buffs.length) c.buffs = c.buffs.filter((v) => keep(v.expires));
-      if (step === "start" && c.goaders?.delete(this.active))
+      if (
+        (step === "start" || step === "skipped") &&
+        c.goaders?.delete(this.active)
+      )
         c.goadedBy = c.goaders.values().next().value;
       if (step === "cleanup" && c.revert) {
         c.def = c.revert.def;
@@ -967,10 +979,6 @@ export class Game {
     const previous = new Map(this.field.map((c) => [c, c.ctrl]));
     for (const c of this.field) {
       if (c.control) c.control = c.control.filter((p) => !p.lost);
-      if (c.goaders) {
-        for (const p of c.goaders) if (p.lost) c.goaders.delete(p);
-        c.goadedBy = c.goaders.values().next().value;
-      }
     }
     this.effects = this.effects.filter(
       (e) => !(e.r.args.GainControl && (e.me ?? e.host.ctrl).lost),
@@ -1750,7 +1758,7 @@ export class Game {
       case "Sacrificed":
         return ctx.sacrificed ? [ctx.sacrificed] : [];
       case "RememberedController":
-        return ctx.remembered?.[0] ? [ctx.remembered[0].ctrl] : [];
+        return [...new Set(ctx.remembered?.map((c) => c.ctrl))];
       case "DelayTriggerRemembered":
         return ctx.rememberedPlayer
           ? [ctx.rememberedPlayer]
@@ -1801,7 +1809,10 @@ export class Game {
     const player =
       target instanceof Card
         ? target.ctrl
-        : (target ?? ctx.host.attacking ?? this.opponents(card.ctrl)[0]);
+        : (target ??
+          ctx.host.attacking ??
+          this.attackDestination?.(card.ctrl) ??
+          this.opponents(card.ctrl)[0]);
     if (!player || player.lost || player === card.ctrl) return;
     card.attacking = player;
     if (target instanceof Card) card.walker = target;
@@ -1913,17 +1924,17 @@ export class Game {
     switch (op) {
       case "PeekAndReveal":
       case "Reveal": {
-        const p = players[0] ?? me;
         const n = Math.max(0, num(op === "Reveal" ? "NumCards" : "PeekAmount"));
         // For a hand reveal the owner chooses the least valuable cards.
-        const visible =
+        const visible = players.flatMap((p) =>
           op === "Reveal"
             ? p.Hand.slice()
                 .sort((x, y) => x.def.mv - y.def.mv)
                 .slice(0, n)
             : n
               ? p.Library.slice(-n).reverse()
-              : [];
+              : [],
+        );
         if (a.RememberRevealed)
           ctx.remembered = visible.filter((c) =>
             matches(c, f.RevealValid, ctx),
@@ -2036,16 +2047,23 @@ export class Game {
         break;
       }
       case "GenericChoice": {
-        const valid = r.choices.filter((x) => condition(this, ctx, x));
-        const chooser = players[0] ?? me;
-        const score = (rule: Rule) => this.modeScore?.(rule, ctx) ?? 0;
-        if (valid.length)
+        // ChooseGenericEffect.resolve evaluates choices for every defined
+        // player and restores any previous remembered players afterwards.
+        for (const chooser of players) {
+          const valid = r.choices.filter((x) => condition(this, ctx, x));
+          if (!valid.length) continue;
+          const score = (rule: Rule) => this.modeScore?.(rule, ctx) ?? 0;
+          const choice =
+            a.AtRandom || a.AILogic === "Random"
+              ? valid[this.random(valid.length)]
+              : valid.sort(
+                  (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
+                )[0];
           this.branch(
-            ctx,
-            valid.sort(
-              (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
-            )[0],
+            a.TempRemember ? { ...ctx, rememberedPlayers: [chooser] } : ctx,
+            choice,
           );
+        }
         break;
       }
       case "Branch": {
