@@ -22,8 +22,10 @@ export function play(
   tokens: Map<string, Script>,
   seed: number,
   trace?: (s: string) => void,
+  checks = false,
 ) {
   const g = new Game(decks, tokens, seed);
+  if (checks) g.enableChecks();
   g.trace = trace;
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
   g.respond = (item) => response(g, item);
@@ -38,6 +40,7 @@ export function play(
   let status = "completed";
   try {
     for (const p of g.players) mulligan(g, p);
+    g.check?.();
     while (living().length > 1) {
       if (++g.turn > 120) throw new Limit("turns");
       const p = g.active;
@@ -55,11 +58,20 @@ export function play(
         x.gained = 0;
         x.castThisTurn = [];
       }
+      g.activated.clear();
+      const skipUntap = g.field.some((c) =>
+        c.rules.some(
+          (r) =>
+            r.kind === "replace" &&
+            r.op === "BeginPhase" &&
+            condition(g, { host: c, me: c.ctrl }, r),
+        ),
+      );
       for (const c of g.field) {
         c.attacks = 0;
         c.used.clear();
         if (c.ctrl === p) {
-          c.tapped = false;
+          if (!skipUntap) c.tapped = false;
           c.sick = false;
         }
       }
@@ -181,6 +193,7 @@ export function play(
     if (!(e instanceof Limit)) throw e;
     status = "limit " + e.message;
   }
+  if (status === "completed") g.check?.();
   return {
     record: {
       a: decks[0].name,

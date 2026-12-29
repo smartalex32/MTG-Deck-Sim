@@ -65,6 +65,7 @@ export interface Rule {
   run?: Rule;
   staticEffect?: Rule;
   grants?: Rule[];
+  unlessExile?: number;
   statics?: Rule[];
   results?: number[];
   choices: Rule[];
@@ -106,7 +107,7 @@ for (const [family, names] of Object.entries({
   on: "DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "CantBlock CantAttack CantBlockBy Continuous ReduceCost CombatDamageToughness CanAttackDefender",
-  replace: "Moved RollDice",
+  replace: "Moved RollDice BeginPhase",
   enter: "PutCounter",
   kw: "Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
@@ -584,6 +585,30 @@ export function compile(text: string): Script {
       (!a.ValidTgts || !a.ValidTgts.startsWith("Spell"))
     )
       missing.add("copy nonspell");
+    if (op === "BeginPhase") {
+      if (a.Phase === "Untap" && a.Skip === "True" && !a.ValidPlayer)
+        allow("Skip");
+      else {
+        r.blocked = true;
+        missing.add("replace phase " + a.Phase);
+      }
+    }
+    if (op === "UntapAll") allow("RememberUntapped");
+    if (op === "TapAll") allow("RememberTapped", "TapperController");
+    if (
+      a.UnlessSwitched === "True" &&
+      a.UnlessPayer === "You" &&
+      a.UnlessResolveSubs === "WhenNotPaid"
+    ) {
+      const exile = a.UnlessCost?.match(/^ExileFromGrave<(\d+)\/Card>$/);
+      if (exile) {
+        r.unlessExile = +exile[1];
+        allow("UnlessSwitched", "UnlessResolveSubs");
+      }
+    }
+    // An unsupported target restriction must not shut combat off globally.
+    if (a.Target && kind === "static") r.blocked = true;
+    if (a.Transformed || a.AttachedToPlayer) r.blocked = true;
     for (const key of Object.keys(a)) {
       if (handled.has(key)) continue;
       if (
@@ -616,7 +641,11 @@ export function compile(text: string): Script {
       missing.add("defined " + a.Defined);
       r.blocked = true;
     }
-    if (a.FaceDown || a.FaceDownSetType || (a.UnlessCost && op !== "Tap"))
+    if (
+      a.FaceDown ||
+      a.FaceDownSetType ||
+      (a.UnlessCost && !r.unlessExile && op !== "Tap" && op !== "Sacrifice")
+    )
       r.blocked = true;
     if (
       a.ConditionDefined &&
@@ -677,7 +706,15 @@ export function compile(text: string): Script {
       missing.add("mana cost");
       r.blocked = true;
     }
-    if (a.UnlessCost) {
+    if (a.UnlessCost && op === "Sacrifice") {
+      if (
+        a.UnlessPayer !== "You" ||
+        !/^(?:[WUBRGC]|\d+)(?: (?:[WUBRGC]|\d+))*$/.test(a.UnlessCost)
+      ) {
+        missing.add("unless " + a.UnlessCost);
+        r.blocked = true;
+      } else r.price = price(a.UnlessCost);
+    } else if (a.UnlessCost && !r.unlessExile) {
       if (op === "Tap" && /^PayLife<\d+>$/.test(a.UnlessCost))
         r.price = price(a.UnlessCost);
       else missing.add("unless " + a.UnlessCost);
@@ -776,6 +813,7 @@ export function compile(text: string): Script {
     if (
       a.Phase &&
       ![
+        "Untap",
         "Upkeep",
         "Draw",
         "Main1",
@@ -945,6 +983,24 @@ export function compile(text: string): Script {
       missing.add("mana shared color");
     r.next = ref(a.SubAbility, level);
     r.run = ref(a.Execute ?? a.ReplaceWith ?? a.RepeatSubAbility, level);
+    if (op === "Repeat") {
+      // A loop is only executable when the controlling variable can be
+      // updated by our interpreter. Never substitute zero for a missing guard.
+      let writes = false;
+      for (let step = r.run; step; step = step.next) {
+        if (step.blocked) break;
+        if (
+          step.op === "StoreSVar" &&
+          step.args.SVar === a.RepeatCheckSVar &&
+          step.args.Type === "Number"
+        )
+          writes = true;
+      }
+      if (!writes || a.RepeatPresent || a.RepeatDefined || a.MaxRepeat) {
+        missing.add("repeat condition");
+        r.blocked = true;
+      }
+    }
     for (const id of (op === "Charm" ? a.Choices?.split(",") : []) ?? []) {
       const child = ref(id.trim(), level);
       if (child) r.choices.push(child);

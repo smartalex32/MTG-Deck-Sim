@@ -794,3 +794,45 @@ test("a copy leaves no physical card, and mana effects and clues use their scrip
   assert.equal(g.field.length, 2);
   assert.equal(p.Graveyard.length, 2);
 });
+
+test("an optional payment repeat stops on failure and does not retrigger the entry ability", () => {
+  const { g, p, add } = setup();
+  for (let i = 0; i < 7; i++) g.move(add(creature, p, "Hand"), "Graveyard");
+  add(
+    "Types:Enchantment\nT:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Start\nSVar:Start:DB$ StoreSVar | Type$ Number | Expression$ 1 | SVar$ Next | SubAbility$ Again\nSVar:Again:DB$ Repeat | RepeatCheckSVar$ Next | RepeatSVarCompare$ GT0 | RepeatSubAbility$ Spend\nSVar:Spend:DB$ GainLife | LifeAmount$ 2 | UnlessCost$ ExileFromGrave<3/Card> | UnlessSwitched$ True | UnlessPayer$ You | UnlessResolveSubs$ WhenNotPaid | SubAbility$ Stop\nSVar:Stop:DB$ StoreSVar | SVar$ Next | Type$ Number | Expression$ 0",
+  );
+  g.priority();
+  assert.equal(p.life, 44);
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(p.Exile.length, 6);
+  assert.ok(g.actions < 30);
+});
+test("unsupported guard and face changes cannot generate repeating zone transfers", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    creature +
+      "\nT:Mode$ ChangesZone | Destination$ Graveyard | Origin$ Battlefield | ValidCard$ Card.Self | Execute$ Back\nSVar:Back:DB$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | Defined$ TriggeredNewCardLKICopy | Transformed$ True",
+  );
+  g.die([c]);
+  g.priority();
+  assert.equal(g.field.length, 0);
+  const spell = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Repeat | RepeatCheckSVar$ Unknown | RepeatSVarCompare$ EQ0 | RepeatSubAbility$ Life\nSVar:Life:DB$ GainLife | LifeAmount$ 1",
+    p,
+    "Hand",
+  );
+  assert.ok(spell.def.missing.includes("repeat condition"));
+  assert.ok(spell.rules[0].blocked);
+});
+test("untap and tap batches respect the acting player and the pre-effect tapped set", () => {
+  const { g, p, o, add } = setup();
+  const a = add(creature),
+    b = add(creature),
+    c = add(creature, o);
+  a.tapped = true;
+  const effect = compile(
+    "Name:Reverse\nTypes:Instant\nManaCost:0\nA:SP$ UntapAll | Defined$ TriggeredPlayer | ValidCards$ Creature.tapped | RememberUntapped$ True | SubAbility$ Tap\nSVar:Tap:DB$ TapAll | Defined$ TriggeredPlayer | ValidCards$ Creature.untapped+!IsRemembered",
+  );
+  g.effect({ me: o, host: c, event: { player: p } }, effect.rules[0]);
+  assert.ok(!a.tapped && b.tapped && !c.tapped);
+});

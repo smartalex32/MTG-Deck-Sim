@@ -56,6 +56,7 @@ export class Seat {
 }
 export class Card {
   id: string;
+  physical: number;
   def: Script;
   owner: Seat;
   base: Seat;
@@ -123,6 +124,7 @@ export class Card {
   }[] = [];
   constructor(id: number, def: Script, owner: Seat, zone: Zone) {
     this.id = String(id);
+    this.physical = id;
     this.def = def;
     this.rules = def.rules;
     this.owner = this.ctrl = this.base = owner;

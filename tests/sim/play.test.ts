@@ -51,3 +51,32 @@ test("the seed stride balances starting seats independently of deck size", () =>
   );
   assert.equal(starts.filter((id) => id === 0).length, 50);
 });
+
+test("stress invariants distinguish a physical card from a fresh object, token or stack item", () => {
+  const g = new Game([deck, deck], new Map(), 6);
+  g.enableChecks();
+  const p = g.players[0],
+    old = p.Library.find((c) => c.creature)!,
+    card = g.move(old, "Hand")!;
+  assert.notEqual(card.id, old.id);
+  assert.equal(card.physical, old.physical);
+  g.check!();
+  p.Hand.push(card);
+  assert.throws(() => g.check!(), /duplicate/);
+  p.Hand.pop();
+  p.Hand.pop();
+  assert.throws(() => g.check!(), /lost/);
+  p.Hand.push(card);
+  p.pool.G = -1;
+  assert.throws(() => g.check!(), /invalid mana/);
+  p.pool.G = 1;
+  assert.ok(g.play(card));
+  g.check!();
+  g.priority();
+  const token = g.card(scout, p, "Battlefield");
+  token.token = true;
+  g.enter(token);
+  g.check!();
+  g.die([token]);
+  g.check!();
+});

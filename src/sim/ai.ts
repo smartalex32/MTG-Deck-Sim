@@ -213,6 +213,7 @@ export function main(g: Game, p: Seat, before: boolean) {
           !r.args.AB ||
           r.blocked ||
           c.used.has(r) ||
+          g.activated.get(r)?.has(c.physical) ||
           r.op === "Mana" ||
           r.op === "ManaReflected" ||
           r.op === "Counter"

@@ -105,4 +105,147 @@ else if (mode === "audit") {
         .join("\n"),
     );
   }
-}
+} else if (mode === "stress") {
+  const { play } = await import("../src/sim/play.ts");
+  const count = Number(arg ?? 5000);
+  if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(+seed))
+    throw Error("Expected stress <games> <seed>");
+  // Include both faces, printed colored costs, color indicators, basic types
+  // and rules symbols outside reminder text. Colorless mana adds no color.
+  const identity = new Map();
+  for (const c of cards) {
+    const text = raw.get(c.name);
+    let mask = c.colors | c.basicMana;
+    for (const [, line] of text.matchAll(
+      /^(?:ManaCost|Colors|Types|Oracle):(.+)$/gm,
+    )) {
+      const body = line.replace(/\([^()]*\)/g, "");
+      for (const [symbol] of body.matchAll(
+        /\{[WUBRGP2/]+\}|\b(?:[WUBRG](?:\/[WUBRGP])?|[2WUBRG][WUBRGP])\b/g,
+      ))
+        for (const k of symbol) mask |= bits[k] ?? 0;
+    }
+    for (const [, types] of text.matchAll(/^Types:(.+)$/gm))
+      for (const [i, k] of [
+        "Plains",
+        "Island",
+        "Swamp",
+        "Mountain",
+        "Forest",
+      ].entries())
+        if (types.split(" ").includes(k)) mask |= 1 << i;
+    for (const [, colors] of text.matchAll(/^Colors:(.+)$/gm))
+      for (const [i, k] of ["white", "blue", "black", "red", "green"].entries())
+        if (colors.toLowerCase().includes(k)) mask |= 1 << i;
+    identity.set(c, mask & 31);
+  }
+  const commanders = cards.filter(
+    (c) =>
+      c.types.includes("Legendary") &&
+      c.types.includes("Creature") &&
+      identity.get(c) &&
+      !c.cost.noCost,
+  );
+  const pools = new Map();
+  function pool(mask) {
+    if (!pools.has(mask)) {
+      const allowed = cards.filter((c) => !(identity.get(c) & ~mask));
+      const basics = allowed.filter(
+        (c) =>
+          c.types.includes("Land") &&
+          c.types.includes("Basic") &&
+          !c.types.includes("Snow") &&
+          c.basicMana,
+      );
+      const lands = allowed.filter(
+        (c) =>
+          (c.types.includes("Land") &&
+            !c.types.includes("Basic") &&
+            c.rules.some((r) => r.op === "Mana" && !r.blocked)) ||
+          (c.types.includes("Land") &&
+            !c.types.includes("Basic") &&
+            c.basicMana),
+      );
+      const spells = allowed.filter((c) => !c.types.includes("Land"));
+      pools.set(mask, { basics, lands, spells });
+    }
+    return pools.get(mask);
+  }
+  function deck(pick, seat) {
+    const commander = commanders[pick(commanders.length)],
+      mask = identity.get(commander);
+    const { basics, lands, spells } = pool(mask);
+    const chosen = new Set([commander]);
+    function add(list, n) {
+      const left = chosen.size + n;
+      if (list.length < n) throw Error("insufficient pool");
+      while (chosen.size < left) chosen.add(list[pick(list.length)]);
+    }
+    add(lands, 12);
+    add(spells, 62);
+    chosen.delete(commander);
+    const main = [...chosen];
+    for (let i = 0; i < 25; i++) main.push(basics[i % basics.length]);
+    if (
+      main.length !== 99 ||
+      main.filter((c) => c.types.includes("Land")).length !== 37 ||
+      main.some((c) => identity.get(c) & ~mask)
+    )
+      throw Error("invalid deck");
+    return {
+      name: String(seat),
+      commander: true,
+      identity: mask,
+      main,
+      commanders: [commander],
+    };
+  }
+  let crashes = 0,
+    limits = 0,
+    elapsed = 0;
+  const statuses = {};
+  for (let i = 0; i < count; i++) {
+    const gameSeed = (+seed + Math.imul(i, 7919)) >>> 0,
+      pick = random(gameSeed);
+    const decks = [deck(pick, 0), deck(pick, 1)];
+    const start = performance.now();
+    try {
+      const { record } = play(
+        decks,
+        catalog.tokens,
+        gameSeed,
+        process.env.TRACE ? console.error : undefined,
+        true,
+      );
+      statuses[record.status] = (statuses[record.status] ?? 0) + 1;
+      if (record.status !== "completed") {
+        limits++;
+        console.error(
+          JSON.stringify({
+            gameSeed,
+            status: record.status,
+            turns: record.s.map((x) => x.t),
+          }),
+        );
+      }
+    } catch (e) {
+      crashes++;
+      console.error(JSON.stringify({ gameSeed, error: e.stack }));
+    }
+    elapsed += performance.now() - start;
+  }
+  console.log(
+    JSON.stringify({
+      count,
+      seed: +seed,
+      crashes,
+      limits,
+      statuses,
+      msPerGame: elapsed / count,
+    }),
+  );
+  if (crashes || limits / count >= 0.001) process.exitCode = 1;
+} else
+  throw Error(
+    "Expected rank, audit <before.json> [seed] or stress [games] [seed]",
+  );

@@ -103,7 +103,53 @@ export class Game {
   initiative?: Seat;
   monarch?: Seat;
   extra = 0;
+  activated = new Map<Rule, Set<number>>();
   serial = 0;
+  check?: () => void;
+  // A new rules object still represents the same physical card. The only
+  // objects outside this initial manifest must be tokens or spell copies.
+  enableChecks() {
+    const original = new Map<number, { def: Script; owner: Seat }>();
+    for (const p of this.players)
+      for (const c of [...p.Library, ...p.Command])
+        original.set(c.physical, { def: c.def, owner: p });
+    this.check = () => {
+      const seen = new Set<number>();
+      const check = (c: Card, zone: Zone, owner?: Seat) => {
+        if (c.zone !== zone || (owner && owner !== c.owner))
+          throw Error("wrong zone " + c.id + " " + zone);
+        if (seen.has(c.physical))
+          throw Error("duplicate physical card " + c.physical);
+        seen.add(c.physical);
+        const initial = original.get(c.physical);
+        if (c.token) {
+          if (initial) throw Error("physical card became token");
+        } else if (
+          !initial ||
+          initial.owner !== c.owner ||
+          initial.def !== (c.front ?? c.def)
+        )
+          throw Error("unexpected physical card " + c.physical);
+      };
+      for (const p of this.players) {
+        for (const n of Object.values(p.pool))
+          if (!Number.isSafeInteger(n) || n < 0) throw Error("invalid mana");
+        for (const zone of [
+          "Hand",
+          "Command",
+          "Library",
+          "Graveyard",
+          "Exile",
+        ] as const)
+          for (const c of p[zone]) check(c, zone, p);
+      }
+      for (const c of this.field) check(c, "Battlefield");
+      for (const item of this.stack) if (item.spell) check(item.host, "Stack");
+      for (const id of original.keys())
+        if (!seen.has(id)) throw Error("lost physical card " + id);
+    };
+    this.check();
+  }
   actions = 0;
   turn = 0;
   phase = "Main1";
@@ -391,6 +437,8 @@ export class Game {
       who,
       to,
     );
+    after.physical = c.physical;
+    after.token = c.token;
     if (to === "Battlefield" && from === "Stack") after.front = c.front;
     for (const e of this.effects)
       if (e.forget === from && e.remembered?.includes(c)) {
@@ -607,6 +655,7 @@ export class Game {
       back = front.otherFace;
     if (!back || c.zone !== "Hand") return false;
     const view = new Card(+c.id, back, c.owner, c.zone);
+    view.physical = c.physical;
     const index = c.owner.Hand.indexOf(c);
     if (index < 0) return false;
     c.owner.Hand[index] = view;
@@ -682,7 +731,11 @@ export class Game {
         ...this.field,
         item.host,
       ]);
-    } else c.used.add(r!);
+    } else {
+      c.used.add(r!);
+      if (!this.activated.has(r!)) this.activated.set(r!, new Set());
+      this.activated.get(r!)!.add(c.physical);
+    }
     this.stack.push(item);
     this.trace?.(
       p.id +
@@ -735,6 +788,7 @@ export class Game {
   priority() {
     for (;;) {
       this.state();
+      this.check?.();
       if (this.players.filter((p) => !p.lost).length < 2) return;
       const pending = this.pending.splice(0);
       for (let i = 0; i < this.players.length; i++) {
@@ -851,6 +905,18 @@ export class Game {
   effect(ctx: Context, r: Rule) {
     this.budget();
     if (!condition(this, ctx, r)) return;
+    this.trace?.(
+      "resolve " +
+        ctx.host.def.name +
+        " " +
+        r.op +
+        " field " +
+        this.field.length +
+        " pending " +
+        this.pending.length +
+        " stack " +
+        this.stack.length,
+    );
     const { me, host, event } = ctx,
       { op, args: a, filters: f, lists: l } = r;
     const num = (key: string, d = 1) => {
@@ -858,6 +924,18 @@ export class Game {
       if (!Number.isFinite(result)) throw new Limit("invalid amount");
       return result;
     };
+    let runNext = true;
+    if (r.unlessExile) {
+      const payment = me.Graveyard.slice()
+        .sort((a, b) => a.def.mv - b.def.mv)
+        .slice(0, r.unlessExile);
+      if (payment.length < r.unlessExile) {
+        if (r.next) this.branch(ctx, r.next);
+        return;
+      }
+      for (const c of payment) this.move(c, "Exile");
+      runNext = false;
+    }
     const targets = f.Defined
       ? this.field.filter((c) => matches(c, f.Defined, ctx))
       : f.ValidTgts || a.Defined
@@ -1026,6 +1104,13 @@ export class Game {
         break;
       case "Sacrifice":
       case "SacrificeAll": {
+        if (a.UnlessCost) {
+          const q = quote(this, me, host, r);
+          if (q) {
+            this.pay(me, host, q);
+            break;
+          }
+        }
         if (a.SacValid) {
           for (const p of players)
             this.die(
@@ -1062,7 +1147,19 @@ export class Game {
             c.ctrl.life -= r.price.life;
             continue;
           }
-          c.tapped = op === "Tap" || op === "TapAll";
+          if (
+            (op === "TapAll" || op === "UntapAll") &&
+            (a.Defined || f.ValidTgts) &&
+            !players.includes(c.ctrl)
+          )
+            continue;
+          const tap = op === "Tap" || op === "TapAll";
+          if (c.tapped === tap) continue;
+          c.tapped = tap;
+          if (a.RememberUntapped || a.RememberTapped)
+            (ctx.remembered ??= []).push(c);
+          if (tap && this.field.includes(c))
+            this.emit("Taps", { card: c, player: c.ctrl });
         }
         break;
       case "PutCounter":
@@ -1400,7 +1497,17 @@ export class Game {
         let iterations = 0;
         if (r.run)
           do {
+            const before = ctx.vars?.[a.RepeatCheckSVar],
+              serial = this.serial;
             this.effect(ctx, r.run);
+            if (
+              before === ctx.vars?.[a.RepeatCheckSVar] &&
+              this.serial === serial &&
+              compare(before ?? 0, r.comparisons.RepeatSVarCompare)
+            ) {
+              if (a.RepeatOptional) break;
+              throw new Limit("actions");
+            }
           } while (
             (!a.RepeatOptional || ++iterations < 20) &&
             a.RepeatCheckSVar &&
@@ -1469,7 +1576,7 @@ export class Game {
         this.venture(me, false);
         break;
     }
-    if (r.next) this.branch(ctx, r.next);
+    if (r.next && runNext) this.branch(ctx, r.next);
   }
   branch(ctx: Context, rule: Rule) {
     const picked = ctx.announced?.get(rule);
