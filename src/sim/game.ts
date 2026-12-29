@@ -95,6 +95,11 @@ export class Game {
     for (const r of chapters.slice(before, before + n))
       if (r) this.pending.push({ host: c, me: c.ctrl, rule: r, chapter: true });
   }
+  recordRemoval(player: Seat, c: Card) {
+    if (player === c.ctrl) return;
+    player.observations.removed++;
+    c.ctrl.observations.lostToRemoval++;
+  }
   destroy(c: Card) {
     if (c.has("Indestructible")) return false;
     if (!c.regenerate) return true;
@@ -225,10 +230,13 @@ export class Game {
       const c = p.Library.pop();
       if (!c) {
         p.lost = true;
+        p.observations.eliminatedBy = "library";
         break;
       }
       c.zone = "Hand";
       p.Hand.push(c);
+      if (p === this.active && p.Hand.length > 1)
+        p.observations.refilled = true;
       this.seen(c);
       this.emit("Drawn", { player: p, card: c });
     }
@@ -262,6 +270,7 @@ export class Game {
       });
     if (target instanceof Seat) {
       target.life -= n;
+      if (source.ctrl !== target) source.ctrl.observations.damage += n;
       if (combat && source.commander)
         target.damage.set(source.def, (target.damage.get(source.def) ?? 0) + n);
       if (combat && target !== source.ctrl) {
@@ -673,7 +682,11 @@ export class Game {
       who[
         after.zone as "Command" | "Hand" | "Library" | "Graveyard" | "Exile"
       ].push(after);
-      if (to === "Hand") this.seen(after);
+      if (to === "Hand") {
+        this.seen(after);
+        if (who === this.active && who.Hand.length > 1)
+          who.observations.refilled = true;
+      }
     }
     if (to !== "Battlefield")
       this.emit(
@@ -767,8 +780,15 @@ export class Game {
       }
       layers(this);
       for (const p of this.players)
-        if (p.life <= 0 || [...p.damage.values()].some((v) => v >= 21))
-          p.lost = true;
+        if (!p.lost) {
+          const commander = [...p.damage.values()].some((v) => v >= 21);
+          if (p.life <= 0 || commander) {
+            p.lost = true;
+            p.observations.eliminatedBy = commander
+              ? "commander damage"
+              : "life";
+          }
+        }
       const legends = new Map<Seat, Set<Script>>(),
         dead: Card[] = [];
       for (const c of this.field) {
@@ -1140,6 +1160,8 @@ export class Game {
       if (c.has("Cascade"))
         this.pending.push({ host: item.host, me: p, cascade: true });
       p.castThisTurn.push(item.host);
+      p.observations.lastCast = this.turn;
+      if (c.commander) p.observations.commanderTurn ??= p.stats.t;
       p.stats.cast.push([p.stats.t, c.def.printedName ?? c.def.name]);
     } else {
       c.used.add(r!);
@@ -1163,6 +1185,7 @@ export class Game {
   }
   pay(p: Seat, c: Card, q: NonNullable<ReturnType<typeof quote>>) {
     const { pay, price, victims, discard } = q;
+    if (p === this.active) p.observations.spent += q.manaSpent;
 
     for (const tap of pay.taps) {
       const source = this.field.find((c) => c.id === tap.card)!;
@@ -1649,7 +1672,11 @@ export class Game {
         for (const p of players) this.draw(p, num("NumCards"));
         break;
       case "LoseLife":
-        for (const p of players) p.life -= num("LifeAmount");
+        for (const p of players) {
+          const n = num("LifeAmount");
+          p.life -= n;
+          if (p !== me) me.observations.damage += n;
+        }
         break;
       case "GainLife":
         for (const p of players) this.gain(p, num("LifeAmount"));
@@ -1696,13 +1723,16 @@ export class Game {
         break;
       }
       case "DestroyAll":
-      case "Destroy":
-        this.die(
-          chosen.filter((c) =>
-            a.NoRegen === "True" ? !c.has("Indestructible") : this.destroy(c),
-          ),
+      case "Destroy": {
+        const dying = chosen.filter(
+          (c) =>
+            this.field.includes(c) &&
+            (a.NoRegen === "True" ? !c.has("Indestructible") : this.destroy(c)),
         );
+        for (const c of dying) this.recordRemoval(me, c);
+        this.die(dying);
         break;
+      }
       case "Sacrifice":
       case "SacrificeAll": {
         if (a.UnlessCost) {
@@ -2061,6 +2091,8 @@ export class Game {
               !next.token
             )
               host.exiled.push(next);
+            if (c.zone === "Battlefield" && dest !== "Battlefield" && !blink)
+              this.recordRemoval(me, c);
             if (r === host.def.unearth) {
               next.unearth = true;
               next.expires = "Exile";
@@ -2394,7 +2426,10 @@ export class Game {
       if (room === 2) boost(2);
       if (room === 3) {
         const o = this.opponents(p)[0];
-        if (o) o.life -= 5;
+        if (o) {
+          o.life -= 5;
+          p.observations.damage += 5;
+        }
       }
       if (room === 4) token("c_a_treasure_sac");
       if (room === 5) {

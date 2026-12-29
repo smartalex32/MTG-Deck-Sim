@@ -258,7 +258,17 @@ export function quote(
     { generic: generic + price.x * x, pips },
     pool,
   );
-  if (pay) return { pay, price, x, victims, discard, helpers, exile };
+  if (pay)
+    return {
+      pay,
+      manaSpent: generic + price.x * x + pips.length,
+      price,
+      x,
+      victims,
+      discard,
+      helpers,
+      exile,
+    };
 }
 
 export function sacrificeCost(x: Card, host: Card) {

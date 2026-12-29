@@ -1,4 +1,5 @@
 // Simplified Forge 2.0.14 game objects and validity expressions (GPL-3.0).
+import { Observations } from "./insights.ts";
 import type { Script, Rule, Filter, Amount } from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import { emptyPool } from "../game/mana.ts";
@@ -20,6 +21,7 @@ export interface Stats {
   hand: number[];
 }
 export class Seat {
+  observations = new Observations();
   hexproof = false;
   shroud = false;
   id: number;

@@ -1,4 +1,5 @@
 // Headless priority windows for simplified Forge 2.0.14 AI games (GPL-3.0).
+import { summarize } from "./insights.ts";
 import { emptyPool } from "../game/mana.ts";
 import type { Deck } from "./deck.ts";
 import type { Script } from "./compile.ts";
@@ -94,6 +95,7 @@ export function play(
       if (living().length < 2) break;
       for (const c of g.field) if (c.ctrl === p && c.def.chapters) g.lore(c);
       phase("Main1");
+      p.observations.main(g, p);
       let played = 0;
       const develop = (before: boolean) => {
         for (;;) {
@@ -190,6 +192,7 @@ export function play(
           g.discard(worst);
         }
       }
+      p.observations.end(g, p, played);
       p.stats.hand.push(p.Hand.length);
       g.expire("cleanup");
       for (const c of g.field) {
@@ -208,6 +211,7 @@ export function play(
   }
   if (status === "completed") g.check?.();
   return {
+    result: summarize(g, status),
     record: {
       a: decks[0].name,
       b: decks[1].name,
