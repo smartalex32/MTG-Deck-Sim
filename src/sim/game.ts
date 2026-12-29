@@ -121,8 +121,16 @@ export class Game {
         pl.tokensCreatedThisTurn = 0;
         pl.damagedThisTurn = false;
         pl.combatsThisTurn = 0;
-        for (const gy of pl.Graveyard) gy.discardedThisTurn = false;
+        for (const gy of pl.Graveyard) {
+          gy.discardedThisTurn = false;
+          gy.tempFlashback = false;
+        }
       }
+      for (const c of this.active.Exile.slice())
+        if (c.rebound) {
+          c.rebound = false;
+          this.play(c, undefined, true, this.active);
+        }
       // ReplaceUntap (Layer$ CantHappen) and Stun counters prevent untapping during untap step.
       const cantUntap = (c: Card): boolean => {
         const check = (
@@ -157,6 +165,8 @@ export class Game {
         }
       for (const c of this.field) {
         c.chosenTurn.clear();
+        c.resolvedCount.clear();
+        c.enteredFrom = undefined;
         if (c.ctrl === this.active && c.tapped) {
           if (cantUntap(c)) c.skipUntap = true;
           else if (!c.skipUntap && (c.counters.STUN ?? 0) > 0) {
@@ -214,6 +224,15 @@ export class Game {
   }
   destroy(c: Card, ignoreRegen = false) {
     if (c.has("Indestructible")) return false;
+    const umbra = this.field.find(
+      (a) => a.attached === c && a.is("Aura") && a.has("Umbra armor"),
+    );
+    if (umbra) {
+      c.damage = 0;
+      c.deadly = false;
+      this.die([umbra]);
+      return false;
+    }
     if ((c.counters.SHIELD ?? 0) > 0) {
       c.counters.SHIELD--;
       return false;
@@ -348,8 +367,72 @@ export class Game {
   opponents(p: Seat) {
     return this.players.filter((o) => o !== p && !o.lost);
   }
-  draw(p: Seat, n = 1) {
+  draw(p: Seat, n = 1, replaced = new Set<Rule>()) {
+    if (n <= 0 || p.lost) return;
+    const findDrawRep = () => {
+      const check = (
+        host: Card,
+        r: Rule,
+        me: Seat,
+        remembered?: Card[],
+      ): { host: Card; r: Rule; me: Seat; remembered?: Card[] } | undefined => {
+        if (
+          r.kind !== "replace" ||
+          r.op !== "Draw" ||
+          r.blocked ||
+          replaced.has(r) ||
+          r.level > host.level
+        )
+          return;
+        if (
+          r.args.NotFirstCardInDrawStep === "True" &&
+          this.phase === "Draw" &&
+          p === this.active &&
+          p.drawsThisTurn === 0
+        )
+          return;
+        const ctx: Context = { host, me, remembered, board: this };
+        if (!condition(this, ctx, r)) return;
+        if (
+          r.args.ValidPlayer &&
+          !matchesPlayer(p, r.args.ValidPlayer, ctx, this)
+        )
+          return;
+        return { host, r, me, remembered };
+      };
+      for (const host of this.field.slice())
+        for (const r of host.rules)
+          if (!r.args.ActiveZones || r.args.ActiveZones === "Battlefield") {
+            const hit = check(host, r, host.ctrl);
+            if (hit) return hit;
+          }
+      for (const e of this.effects.slice()) {
+        const hit = check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
     for (let i = 0; i < n && !p.lost; i++) {
+      const rep = findDrawRep();
+      if (rep) {
+        const nextReplaced = new Set(replaced);
+        nextReplaced.add(rep.r);
+        if (rep.r.args.Prevent === "True" || rep.r.args.Layer === "CantHappen")
+          continue;
+        if (rep.r.run) {
+          this.effect(
+            {
+              host: rep.host,
+              me: rep.me,
+              remembered: rep.remembered,
+              event: { player: p },
+              replacedDraw: nextReplaced,
+            },
+            rep.r.run,
+          );
+          continue;
+        }
+      }
       // Dredge is optional. Recover a land for a missed drop or a
       // playable creature when the seat has no other threat in hand.
       const dredge = p.Graveyard.find(
@@ -400,7 +483,56 @@ export class Game {
     return false;
   }
   gain(p: Seat, n: number) {
-    if (n > 0 && !this.cantChangeLife(p)) {
+    if (n <= 0 || this.cantChangeLife(p)) return;
+    const applied = new Set<Rule>();
+    const applyGainRep = (
+      host: Card,
+      r: Rule,
+      me: Seat,
+      remembered?: Card[],
+    ) => {
+      if (
+        n <= 0 ||
+        r.kind !== "replace" ||
+        r.op !== "GainLife" ||
+        r.blocked ||
+        applied.has(r) ||
+        r.level > host.level
+      )
+        return;
+      const ctx: Context = { host, me, remembered, board: this };
+      if (!condition(this, ctx, r)) return;
+      if (
+        r.args.ValidPlayer &&
+        !matchesPlayer(p, r.args.ValidPlayer, ctx, this)
+      )
+        return;
+      applied.add(r);
+      if (r.args.Prevent === "True") {
+        n = 0;
+        return;
+      }
+      if (r.run?.op === "ReplaceEffect" && r.run.args.VarName === "LifeGained")
+        n = Math.max(
+          0,
+          amount(this, { ...ctx, replaceAmount: n }, r.run.nums.VarValue, n),
+        );
+      else if (r.run) {
+        const amt = n;
+        n = 0;
+        this.effect(
+          { ...ctx, event: { player: p }, replaceAmount: amt },
+          r.run,
+        );
+      }
+    };
+    for (const host of this.field.slice())
+      for (const r of host.rules)
+        if (!r.args.ActiveZones || r.args.ActiveZones === "Battlefield")
+          applyGainRep(host, r, host.ctrl);
+    for (const e of this.effects.slice())
+      applyGainRep(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+    if (n > 0) {
       p.life += n;
       p.gained += n;
       p.lifeGainedCount++;
@@ -671,6 +803,8 @@ export class Game {
           }
       }
       if (event.phase === "End of Turn") {
+        for (const c of this.field.filter((x) => x.expires === "Bounce"))
+          this.move(c, "Hand");
         for (const c of this.field.filter((x) => x.expires === "WarpExile")) {
           const ex = this.move(c, "Exile");
           if (ex) {
@@ -751,8 +885,45 @@ export class Game {
       )
         return;
       if (r.nums.Number !== undefined && event.amount !== r.nums.Number) return;
-      if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
+      if (
+        a.EvolveCheck === "True" &&
+        (!event.card ||
+          (event.card.power <= host.power &&
+            event.card.toughness <= host.toughness))
+      )
         return;
+      if (mode === "SpellCast" || mode === "SpellCopy") {
+        if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
+          return;
+        else if (
+          a.ValidSA === "Spell.ManaFromTreasure" &&
+          !event.card?.manaFromTreasure
+        )
+          return;
+        else if (
+          a.ValidSA === "Spell.ManaFromCard.StrictlySelf" &&
+          !event.card?.manaSources?.has(host)
+        )
+          return;
+        else if (a.ValidSA?.startsWith("Spell.ManaSpent ")) {
+          const m = a.ValidSA.match(/^Spell\.ManaSpent (GE|GT|LE|LT|EQ)(\d+)$/);
+          if (m && !compare(event.card?.manaSpent ?? 0, [m[1], +m[2]])) return;
+        } else if (
+          a.ValidSA &&
+          a.ValidSA !== "Spell.ManaSpent EQ0" &&
+          (!event.card || !matches(event.card, f.ValidSA, ctx, this))
+        )
+          return;
+      }
+      if (mode === "AbilityCast" && a.ValidSA) {
+        const saOk = a.ValidSA.split(",").some((s) => {
+          const p = s.trim();
+          if (p === "Activated.Exhaust") return !!event.exhaust;
+          if (!event.ability) return false;
+          return matchesAbility(p, event.card ?? host, event.ability, ctx);
+        });
+        if (!saOk) return;
+      }
       if (
         a.WerewolfTransformCondition &&
         (this.turn === 1 || this.players.some((p) => p.lastTurnCasts > 0))
@@ -850,12 +1021,13 @@ export class Game {
         return;
       if (
         (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
-        (!event.card || !matches(event.card, f.ValidCard ?? f.ValidSource, ctx))
+        (!event.card ||
+          !matches(event.card, f.ValidCard ?? f.ValidSource, ctx, this))
       )
         return;
       if (
         f.ValidTarget &&
-        (!event.victim || !matches(event.victim, f.ValidTarget, ctx))
+        (!event.victim || !matches(event.victim, f.ValidTarget, ctx, this))
       )
         return;
       if (
@@ -1281,6 +1453,7 @@ export class Game {
       amount: number;
       source: Seat;
       manifest?: boolean;
+      transformed?: boolean;
     },
   ) {
     if (c.unearth && c.zone === "Battlefield") to = "Exile";
@@ -1321,9 +1494,11 @@ export class Game {
             !r.lists.Origin.includes(from)
           )
             return;
-          const rctx: Context = { host, me, remembered };
+          const rctx: Context = { host, me, remembered, board: this };
           if (!condition(this, rctx, r)) return;
-          if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, rctx))
+          if (r.filters.ValidCard && !matches(c, r.filters.ValidCard, rctx, this))
+            return;
+          if (r.filters.ValidLKI && !matches(c, r.filters.ValidLKI, rctx, this))
             return;
           const dest = r.run.args.Destination as Zone;
           if (!["Exile", "Library", "Hand", "Graveyard"].includes(dest)) return;
@@ -1383,9 +1558,11 @@ export class Game {
       after.castFrom = c.castFrom;
       after.evoked = c.evoked;
       after.offspring = c.offspring;
+      after.dashed = c.dashed;
       after.warped = c.warped;
       after.kicked = c.kicked;
       after.mainCast = c.mainCast;
+      after.manaSpent = c.manaSpent;
     }
     if (from === "Stack") after.x = c.x;
     if (to === "Stack") after.castFrom = from;
@@ -1393,6 +1570,17 @@ export class Game {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
       after.attached = attach;
+      after.enteredFrom = from;
+      if (entry?.transformed && after.def.transform) {
+        after.front = after.def;
+        after.def = after.def.transform;
+        after.rules = after.def.rules;
+        after.keys = after.def.keywords;
+        after.types = after.def.types;
+        after.colors = after.def.colors;
+        after.power = after.def.power;
+        after.toughness = after.def.toughness;
+      }
       if (entry?.manifest) {
         after.front = after.def;
         after.def = manifestedBody;
@@ -1528,6 +1716,15 @@ export class Game {
     if (c.offspring)
       this.pending.push({ host: c, me: c.ctrl, offspring: true });
     if (c.warped) c.expires = "WarpExile";
+    if (c.dashed) {
+      c.expires = "Bounce";
+      c.buffs.push({
+        power: 0,
+        toughness: 0,
+        keys: ["Haste"],
+        expires: this.expiry(ctx, "Permanent"),
+      });
+    }
     if (c.def.echo) c.echoPending = true;
     if (c.def.partner)
       this.pending.push({ host: c, me: c.ctrl, partner: c.def.partner });
@@ -1646,24 +1843,29 @@ export class Game {
       this.die(dead);
     }
   }
-  stackTargets(r: Rule) {
+  stackTargets(r: Rule, ctx?: Context) {
     const types = r.lists.TargetType ?? ["Spell"];
     return this.stack
-      .filter((i) => {
-        if (types.includes("SpellAbility")) return true;
-        if (types.includes("SpellAbility.singleTarget")) {
-          let total = 0;
-          for (const [, grp] of i.announced ?? []) total += grp.length;
-          return total === 1;
-        }
-        return types.includes(
-          i.spell
+      .filter((i) =>
+        types.some((raw) => {
+          if (raw === "SpellAbility") return true;
+          if (raw === "SpellAbility.singleTarget") {
+            let total = 0;
+            for (const [, grp] of i.announced ?? []) total += grp.length;
+            return total === 1;
+          }
+          const [base, mod] = raw.split(".");
+          if (mod === "YouCtrl" && ctx && i.me !== ctx.me) return false;
+          if (mod === "OppCtrl" && ctx && i.me === ctx.me) return false;
+          if (base === "SpellAbility") return true;
+          const kind = i.spell
             ? "Spell"
             : i.rule?.args.AB && !i.trigger
               ? "Activated"
-              : "Triggered",
-        );
-      })
+              : "Triggered";
+          return base === kind;
+        }),
+      )
       .reverse();
   }
   legal(ctx: Context, r: Rule) {
@@ -1671,8 +1873,9 @@ export class Game {
       r.op === "Counter" ||
       r.op === "CopySpellAbility" ||
       r.op === "ChangeTargets"
-        ? this.stackTargets(r).map((i) => i.host)
-        : r.args.TgtZone === "Stack,Battlefield"
+        ? this.stackTargets(r, ctx).map((i) => i.host)
+        : r.args.TgtZone === "Stack,Battlefield" ||
+            r.args.TgtZone === "Battlefield,Stack"
           ? [
               ...this.field,
               ...this.stack.filter((i) => i.spell).map((i) => i.host),
@@ -1688,7 +1891,7 @@ export class Game {
     return options.filter(
       (t) =>
         (!reqCtrls || (t instanceof Card && reqCtrls.includes(t.ctrl))) &&
-        matches(t, r.filters.ValidTgts, ctx) &&
+        matches(t, r.filters.ValidTgts, ctx, this) &&
         (r.op === "Counter" ||
           r.op === "ChangeTargets" ||
           ((!(t instanceof Seat) ||
@@ -1744,6 +1947,7 @@ export class Game {
       const min = amount(this, item, part.nums.TargetMin, 1),
         max = amount(this, item, part.nums.TargetMax, 1);
       const picked: (Card | Seat)[] = [];
+      const seenPlayers = new Set<Seat>();
       while (options.length && picked.length < max) {
         const t =
           this.choose(options, part, item) ??
@@ -1753,6 +1957,18 @@ export class Game {
         if (!t) break;
         picked.push(t);
         options.splice(options.indexOf(t), 1);
+        if (part.args.TargetsForEachPlayer === "True" && t instanceof Card) {
+          const ownerOrCtrl = t.zone === "Battlefield" ? t.ctrl : t.owner;
+          seenPlayers.add(ownerOrCtrl);
+          for (let j = options.length - 1; j >= 0; j--) {
+            const o = options[j];
+            if (
+              o instanceof Card &&
+              seenPlayers.has(o.zone === "Battlefield" ? o.ctrl : o.owner)
+            )
+              options.splice(j, 1);
+          }
+        }
       }
       if (picked.length < min) return false;
       (item.announced ??= new Map()).set(part, picked);
@@ -1881,7 +2097,16 @@ export class Game {
         { card: item.host, player: item.me, targets: [...targets] },
         [...this.field, item.host],
       );
+    let crime = false;
     for (const victim of targets) {
+      if (
+        (victim instanceof Seat && victim !== item.me) ||
+        (victim instanceof Card &&
+          (victim.zone === "Battlefield" || victim.zone === "Stack"
+            ? victim.ctrl !== item.me
+            : victim.owner !== item.me))
+      )
+        crime = true;
       this.emit("BecomesTarget", { card: item.host, player: item.me, victim });
       if (
         victim instanceof Card &&
@@ -1902,6 +2127,7 @@ export class Game {
           });
       }
     }
+    if (crime) this.emit("CommitCrime", { player: item.me, card: item.host });
   }
   play(c: Card, r?: Rule, free = false, effectCaster?: Seat) {
     const p = effectCaster ?? c.permission?.me ?? c.ctrl,
@@ -1921,6 +2147,7 @@ export class Game {
         !r.args.AB ||
         !c.rules.includes(r) ||
         (r.args.ActivationLimit && c.used.has(r)) ||
+        (r.args.Exhaust === "True" && c.exhausted.has(r)) ||
         ((r.price.isLoyalty ||
           r.args.Planeswalker ||
           r.args.SorcerySpeed === "True") &&
@@ -1979,6 +2206,7 @@ export class Game {
       evoked = false,
       offspring = false,
       buyback = false,
+      dashed = false,
       warped = false;
     let q =
       spell && c.def.entwine
@@ -2058,6 +2286,10 @@ export class Game {
         q = quote(this, p, c, r, undefined, false, c.def.warp);
         warped = !!q;
       }
+      if (!q && spell && !free && c.def.dash && c.zone === "Hand") {
+        q = quote(this, p, c, r, undefined, false, c.def.dash);
+        dashed = !!q;
+      }
       if (!q && spell && !free && c.def.evoke && c.zone !== "Graveyard") {
         q = quote(this, p, c, r, undefined, false, c.def.evoke);
         evoked = !!q;
@@ -2127,11 +2359,15 @@ export class Game {
     item.sacrificed = q.victims[0] ?? (q.price.sac ? c : undefined);
     item.tappedHelper = q.helpers[0];
     let uncounterable = false;
+    let manaFromTreasure = false;
+    const manaSources = new Set<Card>();
     const spent: { host: Card; trigger: Rule }[] = [];
     if (spell)
       for (const tap of q.pay.taps) {
         const source = this.field.find((v) => v.id === tap.card);
         if (!source) continue;
+        manaSources.add(source);
+        if (source.is("Treasure")) manaFromTreasure = true;
         for (const mana of source.rules) {
           if (
             !mana.args.AddsNoCounter ||
@@ -2162,13 +2398,18 @@ export class Game {
       item.host.evoked = evoked;
       item.host.offspring = offspring;
       item.host.buyback = buyback;
+      item.host.dashed = dashed;
       item.host.warped = warped;
       item.host.mainCast =
         p === this.active && ["Main1", "Main2"].includes(this.phase);
       item.host.flashback =
-        (!effectCaster && c.zone === "Graveyard" && !!c.def.flashback) ||
+        (!effectCaster &&
+          c.zone === "Graveyard" &&
+          (!!c.def.flashback || c.tempFlashback)) ||
         grant?.r.args.ReplaceGraveyard === "Exile";
       item.host.manaSpent = q.manaSpent;
+      item.host.manaFromTreasure = manaFromTreasure;
+      item.host.manaSources = manaSources;
       item.host.uncounterable = uncounterable;
       for (const { host, trigger } of spent)
         if (matches(item.host, trigger.filters.ValidCard, { host, me: p }))
@@ -2218,8 +2459,15 @@ export class Game {
       p.stats.cast.push([p.stats.t, c.def.printedName ?? c.def.name]);
     } else {
       c.used.add(r!);
+      if (r!.args.Exhaust === "True") c.exhausted.add(r!);
       if (!this.activated.has(r!)) this.activated.set(r!, new Set());
       this.activated.get(r!)!.add(c.physical);
+      this.emit("AbilityCast", {
+        card: c,
+        player: p,
+        ability: r,
+        exhaust: r!.args.Exhaust === "True",
+      });
     }
     if (r?.op === "Mana" && !r.price.isLoyalty) {
       this.effect(item, r);
@@ -2290,6 +2538,38 @@ export class Game {
     if (price.counter)
       c.counters[price.counter.name] =
         (c.counters[price.counter.name] ?? 0) + price.counter.delta;
+    if (price.removeAnyCounter) {
+      let left = price.removeAnyCounter.count;
+      const { name: cname, filter: cfilter, self } = price.removeAnyCounter;
+      const cands = self
+        ? [c]
+        : this.field.filter(
+            (perm) =>
+              perm.ctrl === p &&
+              (!cfilter || matches(perm, cfilter, { host: c, me: p }, this)),
+          );
+      for (const perm of cands) {
+        if (left <= 0) break;
+        if (cname) {
+          const have = perm.counters[cname] ?? 0;
+          if (have > 0) {
+            const take = Math.min(have, left);
+            perm.counters[cname] -= take;
+            left -= take;
+          }
+        } else {
+          for (const k of Object.keys(perm.counters)) {
+            if (left <= 0) break;
+            const have = perm.counters[k] ?? 0;
+            if (have > 0) {
+              const take = Math.min(have, left);
+              perm.counters[k] -= take;
+              left -= take;
+            }
+          }
+        }
+      }
+    }
     for (const helper of q.helpers) {
       helper.tapped = true;
       this.emit("Taps", { card: helper, player: p });
@@ -2519,7 +2799,10 @@ export class Game {
         }
         if (spell) {
           if (ok && host.buyback) this.move(host, "Hand");
-          else if (ok && host.adventure) {
+          else if (ok && host.has("Rebound") && host.castFrom === "Hand") {
+            const ex = this.move(host, "Exile");
+            if (ex) ex.rebound = true;
+          } else if (ok && host.adventure) {
             const next = this.move(host, "Exile");
             if (next) next.playUntil = Infinity;
           } else this.move(host, "Graveyard");
@@ -2552,7 +2835,10 @@ export class Game {
       case "Opponent":
         return this.opponents(me);
       case "Self":
+      case "Parent":
         return [host];
+      case "Player.IsRemembered":
+        return ctx.rememberedPlayer ? [ctx.rememberedPlayer] : [];
       case "ReplacedCard":
         return [ctx.replaced ?? host];
       case "TriggeredActivator":
@@ -2590,6 +2876,7 @@ export class Game {
       case "TriggeredSourceController":
         return [event?.card?.ctrl ?? me];
       case "TriggeredPlayer":
+      case "ReplacedPlayer":
         return event?.player ? [event.player] : [];
       case "TriggeredTarget":
       case "TriggeredTargetLKICopy":
@@ -2622,6 +2909,8 @@ export class Game {
   }
   effect(ctx: Context, r: Rule) {
     this.budget();
+    ctx.board = this;
+    ctx.rule = r;
     if (!condition(this, ctx, r)) {
       // Condition applies to the current effect, not an independent follow-up.
       if (
@@ -2629,11 +2918,14 @@ export class Game {
         r.next &&
         (r.args.Condition ||
           r.args.ConditionPresent ||
-          r.args.ConditionCheckSVar)
+          r.args.ConditionCheckSVar ||
+          r.args.ConditionPhases ||
+          r.args.ConditionPlayerTurn)
       )
         this.branch(ctx, r.next);
       return;
     }
+    ctx.host.resolvedCount.set(r, (ctx.host.resolvedCount.get(r) ?? 0) + 1);
     this.batch++;
     this.trace?.(
       "resolve " +
@@ -2858,6 +3150,7 @@ export class Game {
           a.RemoveLandTypes ||
           l.AddTypes ||
           l.AddKeywords ||
+          l.SetCreatureTypes ||
           a.Colors ||
           a.SetColor ||
           a.OverwriteColors ||
@@ -2870,6 +3163,10 @@ export class Game {
               removeCreatureTypes: a.RemoveCreatureTypes === "True",
               removeLandTypes: a.RemoveLandTypes === "True",
             });
+          if (l.SetCreatureTypes)
+            types = stripTypes(types, source.def.creatureTypes, {
+              removeCreatureTypes: true,
+            }).concat(l.SetCreatureTypes);
           if (l.AddTypes) types = types.concat(l.AddTypes);
           const keywords = l.AddKeywords
             ? source.def.keywords.concat(l.AddKeywords)
@@ -2905,7 +3202,7 @@ export class Game {
             power: 0,
             toughness: 0,
             keys: l.PumpKeywords,
-            expires: this.expiry(ctx, a.Duration),
+            expires: this.expiry(ctx, a.PumpDuration ?? a.Duration),
           });
         break;
       }
@@ -3057,9 +3354,14 @@ export class Game {
           const remembered = objects?.filter(
             (x): x is Card => x instanceof Card,
           );
+          const trigCtrl = a.TriggerController
+            ? this.recipients(ctx, a.TriggerController).find(
+                (x): x is Seat => x instanceof Seat,
+              ) ?? me
+            : me;
           const item = {
             host,
-            me,
+            me: trigCtrl,
             trigger: r,
             rule: r.run,
             remembered,
@@ -3137,6 +3439,7 @@ export class Game {
             a.Upto
               ? Math.min(num("NumCards"), Math.max(0, p.Library.length - 1))
               : num("NumCards"),
+            ctx.replacedDraw,
           );
         break;
       case "LoseLife": {
@@ -3240,6 +3543,31 @@ export class Game {
         }
         break;
       }
+      case "Fog": {
+        const fogRule = compile(
+          "Name:Fog\nTypes:Instant\nR:Event$ DamageDone | IsCombat$ True | Prevent$ True",
+        ).rules[0];
+        this.effects.push({
+          host,
+          me,
+          r: fogRule,
+          expires: this.expiry(ctx, "UntilEndOfTurn"),
+        });
+        break;
+      }
+      case "WinsGame":
+        for (const p of players)
+          for (const opp of this.opponents(p)) {
+            opp.lost = true;
+            opp.observations.eliminatedBy = "life";
+          }
+        break;
+      case "LosesGame":
+        for (const p of players) {
+          p.lost = true;
+          p.observations.eliminatedBy = "life";
+        }
+        break;
       case "RingTemptsYou":
         for (const p of players) {
           p.ringLevel = Math.min(4, p.ringLevel + 1);
@@ -3352,6 +3680,19 @@ export class Game {
         break;
       case "Pump":
       case "PumpAll":
+        if (a.PumpZone === "Graveyard" && l.KW?.includes("Flashback")) {
+          const gyCards = f.ValidCards
+            ? this.players
+                .flatMap((pl) => pl.Graveyard)
+                .filter((c) => matches(c, f.ValidCards, ctx, this))
+            : chosen;
+          for (const c of gyCards)
+            if (c.zone === "Graveyard") {
+              c.tempFlashback = true;
+              c.playUntil = Math.max(c.playUntil, me.stats.t);
+            }
+          break;
+        }
         if (l.KW?.includes("Protection from everything"))
           for (const p of players) {
             p.protEverything = true;
@@ -3733,6 +4074,7 @@ export class Game {
               a.TokenToughness ||
               l.AddTypes ||
               l.AddKeywords ||
+              l.SetCreatureTypes ||
               a.RemoveCardTypes ||
               a.RemoveCreatureTypes ||
               a.RemoveLandTypes ||
@@ -3751,6 +4093,10 @@ export class Game {
                   removeCreatureTypes: a.RemoveCreatureTypes === "True",
                   removeLandTypes: a.RemoveLandTypes === "True",
                 });
+              if (l.SetCreatureTypes)
+                types = stripTypes(types, d.creatureTypes, {
+                  removeCreatureTypes: true,
+                }).concat(l.SetCreatureTypes);
               if (l.AddTypes) types = types.concat(l.AddTypes);
               const keywords = l.AddKeywords
                 ? d.keywords.concat(l.AddKeywords)
@@ -3801,7 +4147,7 @@ export class Game {
                 power: 0,
                 toughness: 0,
                 keys: l.PumpKeywords,
-                expires: this.expiry(ctx, a.Duration),
+                expires: this.expiry(ctx, a.PumpDuration ?? a.Duration),
               });
             if (a.RememberTokens) ctx.remembered!.push(c);
           }
@@ -3946,6 +4292,12 @@ export class Game {
                   (x): x is Card => x instanceof Card && this.field.includes(x),
                 )
               : undefined;
+          if (
+            dest === "Battlefield" &&
+            a.Transformed === "True" &&
+            !(c.front ?? c.def).transform
+          )
+            continue;
           const next = this.move(
             c,
             dest,
@@ -3955,12 +4307,13 @@ export class Game {
             attachTo,
             false,
             blink,
-            a.WithCountersType || r.staticEffect
+            a.WithCountersType || r.staticEffect || a.Transformed === "True"
               ? {
                   effect: r.staticEffect,
                   counter: a.WithCountersType,
                   amount: num("WithCountersAmount"),
                   source: me,
+                  transformed: a.Transformed === "True",
                 }
               : undefined,
           );

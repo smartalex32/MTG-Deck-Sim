@@ -49,6 +49,9 @@ export function mulligan(g: Game, p: Seat) {
         g.seen(c);
       }
       p.stats.keep = p.Hand.length;
+      for (const c of p.Hand.slice())
+        if (c.def.openingHand && p.Hand.includes(c))
+          g.effect({ host: c, me: p }, c.def.openingHand);
       return;
     }
     p.Library.push(...hand);

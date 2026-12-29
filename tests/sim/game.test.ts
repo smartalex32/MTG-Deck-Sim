@@ -2272,3 +2272,178 @@ test("CantChangeLife, DiscardedAll, Buyback, and dynamic power/cmc thresholds wo
   const opts = g.legal({ host: big, me: p }, big.rules[0]);
   assert.ok(opts.includes(smallOpp) && !opts.includes(hugeOpp));
 });
+
+test("Delve, Dash, Rebound, Umbra armor, Bushido, and Evolve execute accurately", () => {
+  const { g, p, o, add } = setup();
+  // Delve exiles graveyard cards to pay generic mana
+  g.move(add(creature, p, "Hand"), "Graveyard");
+  g.move(add(creature, p, "Hand"), "Graveyard");
+  const delveSpell = add(
+    "Types:Sorcery\nManaCost:2 B\nK:Delve\nA:SP$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  p.pool.B = 1;
+  assert.ok(g.play(delveSpell));
+  g.priority();
+  assert.equal(p.life, 43);
+  assert.equal(p.Graveyard.length, 1);
+  assert.equal(p.Exile.length, 2);
+
+  // Dash grants haste and bounces at end step
+  const dasher = add(
+    "Types:Creature\nManaCost:2 R\nPT:2/2\nK:Dash:1 R",
+    p,
+    "Hand",
+  );
+  p.pool.R = 2;
+  assert.ok(g.play(dasher));
+  g.priority();
+  const onField = g.field.find((c) => c.def === dasher.def)!;
+  assert.ok(onField && onField.has("Haste"));
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  assert.ok(!g.field.includes(onField));
+  assert.ok(p.Hand.some((c) => c.def === dasher.def));
+
+  // Rebound exiles when cast from hand and recasts free on next upkeep
+  const reb = add(
+    "Types:Sorcery\nManaCost:0\nK:Rebound\nA:SP$ GainLife | LifeAmount$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(reb));
+  g.priority();
+  assert.equal(p.life, 45);
+  assert.ok(p.Exile.some((c) => c.def === reb.def));
+  g.active = p;
+  g.expire("start");
+  g.priority();
+  assert.equal(p.life, 47);
+  assert.ok(p.Graveyard.some((c) => c.def === reb.def));
+
+  // Umbra armor destroys Aura instead of enchanted creature
+  const bear = add("Types:Creature\nPT:2/2", p);
+  const aura = add(
+    "Types:Enchantment Aura\nK:Enchant:Creature\nK:Umbra armor",
+    p,
+  );
+  aura.attached = bear;
+  assert.equal(g.destroy(bear), false);
+  assert.ok(g.field.includes(bear));
+  assert.ok(!g.field.includes(aura));
+
+  // Evolve adds +1/+1 counter when larger creature enters
+  const evolver = add("Types:Creature\nPT:1/1\nK:Evolve", p);
+  add("Types:Creature\nPT:3/1", p);
+  g.priority();
+  assert.equal(evolver.counters.P1P1 ?? 0, 1);
+
+  // Bushido pumps when blocked
+  const samurai = add("Types:Creature\nPT:2/2\nK:Bushido:2", p);
+  const blocker = add("Types:Creature\nPT:1/1", o);
+  g.emit("AttackerBlocked", { card: samurai, player: p, targets: [blocker] });
+  g.priority();
+  assert.equal(samurai.power, 4);
+  assert.equal(samurai.toughness, 4);
+});
+
+test("Fog, WinsGame, CommitCrime, Exhaust, RemoveAnyCounter, and GainLife/Draw replacements work", () => {
+  const { g, p, o, add } = setup();
+  // GainLife replacement (double)
+  add(
+    "Types:Enchantment\nR:Event$ GainLife | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ Double\nSVar:Double:DB$ ReplaceEffect | VarName$ LifeGained | VarValue$ X\nSVar:X:ReplaceCount$LifeGained/Twice",
+    p,
+  );
+  g.gain(p, 3);
+  assert.equal(p.life, 46);
+
+  // Draw replacement (skip draw, gain 1 life -> doubled to 2)
+  add(
+    "Types:Enchantment\nR:Event$ Draw | ActiveZones$ Battlefield | ValidPlayer$ You | ReplaceWith$ LifeInstead\nSVar:LifeInstead:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+    p,
+  );
+  add(creature, p, "Library");
+  const handBefore = p.Hand.length;
+  g.draw(p, 1);
+  assert.equal(p.Hand.length, handBefore);
+  assert.equal(p.life, 48);
+
+  // CommitCrime & Exhaust & RemoveAnyCounter
+  add(
+    "Types:Enchantment\nT:Mode$ CommitCrime | TriggerZones$ Battlefield | ValidPlayer$ You | Execute$ CrimePing\nSVar:CrimePing:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 1",
+    p,
+  );
+  const targetBear = add("Types:Creature\nPT:2/2", o);
+  const exhauster = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Tap | Cost$ RemoveAnyCounter<1/Any/CARDNAME> | Exhaust$ True | ValidTgts$ Creature",
+    p,
+  );
+  exhauster.counters.P1P1 = 2;
+  assert.ok(g.play(exhauster, exhauster.rules[0]));
+  g.priority();
+  assert.equal(exhauster.counters.P1P1, 1);
+  assert.ok(targetBear.tapped);
+  assert.equal(o.life, 39);
+  // Exhaust prevents second activation on same object
+  assert.ok(!g.play(exhauster, exhauster.rules[0]));
+
+  // Fog prevents combat damage
+  const fogger = add("Types:Instant\nManaCost:0\nA:SP$ Fog", p, "Hand");
+  assert.ok(g.play(fogger));
+  g.priority();
+  const lifeBeforeFog = p.life;
+  g.hit(targetBear, p, 5, true);
+  assert.equal(p.life, lifeBeforeFog);
+
+  // WinsGame ends the game
+  const winSpell = add("Types:Sorcery\nManaCost:0\nA:SP$ WinsGame", p, "Hand");
+  assert.ok(g.play(winSpell));
+  g.priority();
+  assert.equal(o.lost, true);
+});
+
+test("Transformed ChangeZone moves only transformable cards and PumpZone=Graveyard grants Flashback", () => {
+  const { g, p, add } = setup();
+  // DFC transforms on ChangeZone Transformed$ True
+  g.move(
+    add(
+      "Types:Creature\nPT:1/1\nAlternateMode:DoubleFaced\nALTERNATE\nName:Backside\nTypes:Creature\nPT:4/4",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  );
+  const ret = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ ChangeZone | Origin$ Graveyard | Destination$ Battlefield | ValidTgts$ Creature.YouOwn | Transformed$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ret));
+  g.priority();
+  const fieldDfc = g.field.find((c) => c.def.name === "Backside");
+  assert.ok(fieldDfc && fieldDfc.power === 4);
+
+  // PumpZone=Graveyard grants Flashback
+  const gySpell = g.move(
+    add(
+      "Types:Instant\nManaCost:1\nA:SP$ GainLife | LifeAmount$ 2",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  const snap = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Pump | ValidTgts$ Instant.YouOwn | TgtZone$ Graveyard | PumpZone$ Graveyard | KW$ Flashback",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(snap));
+  g.priority();
+  assert.equal(gySpell.tempFlashback, true);
+  p.pool.C = 1;
+  assert.ok(g.play(gySpell));
+  g.priority();
+  assert.equal(p.life, 42);
+  assert.ok(p.Exile.some((c) => c.def === gySpell.def));
+});

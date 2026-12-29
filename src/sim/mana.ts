@@ -253,7 +253,11 @@ export function quote(
   const price =
     alternative ??
     ability?.price ??
-    (c.zone === "Graveyard" ? c.def.flashback : undefined) ??
+    (c.zone === "Graveyard"
+      ? c.tempFlashback
+        ? c.def.cost
+        : c.def.flashback
+      : undefined) ??
     c.def.rules.find((r) => r.args.SP && r.args.Cost)?.price ??
     c.def.cost;
   const baseLife =
@@ -288,7 +292,26 @@ export function quote(
     (c.counters[price.counter.name] ?? 0) + price.counter.delta < 0
   )
     return;
+  const effRemoveAny = price.removeAnyCounter ?? extra?.removeAnyCounter;
   const ctx = { host: c, me: p };
+  if (effRemoveAny) {
+    const cands = effRemoveAny.self
+      ? [c]
+      : b.field.filter(
+          (x) =>
+            x.ctrl === p &&
+            (!effRemoveAny.filter || matches(x, effRemoveAny.filter, ctx, b)),
+        );
+    const avail = cands.reduce(
+      (s, x) =>
+        s +
+        (effRemoveAny.name
+          ? (x.counters[effRemoveAny.name] ?? 0)
+          : Object.values(x.counters).reduce((a, v) => a + (v > 0 ? v : 0), 0)),
+      0,
+    );
+    if (avail < effRemoveAny.count) return;
+  }
   const helpers: Card[] = [];
   if (price.crew || price.tapOthers) {
     const candidates = b.field
@@ -503,6 +526,15 @@ export function quote(
     pips.push(...colorless);
   }
   generic = Math.max(0, generic);
+  const delve: Card[] = [];
+  if (!ability && !free && c.has("Delve") && generic > 0) {
+    const gyPool = p.Graveyard.filter(
+      (x) => x !== c && !exile.includes(x),
+    ).sort((a, b) => a.def.mv - b.def.mv);
+    const take = Math.min(generic, gyPool.length);
+    delve.push(...gyPool.slice(0, take));
+    generic -= take;
+  }
   const lifeX = !!(price.lifeX || extra?.lifeX);
   let totalLife = baseLife + extraLife;
   const available = manaCapacity(p.pool, pool) - generic - pips.length;
@@ -530,12 +562,14 @@ export function quote(
       price:
         totalLife !== price.life ||
         needEnergy !== (price.energy ?? 0) ||
-        effReturnSelf !== !!price.returnSelf
+        effReturnSelf !== !!price.returnSelf ||
+        effRemoveAny !== price.removeAnyCounter
           ? {
               ...price,
               life: totalLife,
               energy: needEnergy || undefined,
               returnSelf: effReturnSelf || undefined,
+              removeAnyCounter: effRemoveAny,
             }
           : price,
       x,
@@ -543,7 +577,7 @@ export function quote(
       returned,
       discard,
       helpers,
-      exile,
+      exile: delve.length ? exile.concat(delve) : exile,
     };
 }
 
