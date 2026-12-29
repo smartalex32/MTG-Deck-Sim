@@ -201,3 +201,137 @@ The final 5,000-game stress run (seed 20261230) completed without a crash, limit
 Both final older-deck runs completed all 9,200 games. Precons completed 17,988 of 18,000 with the Forge policy and 17,983 unrestricted. Replaying all 29 limit records showed hundreds of Scute Swarm copies. In 26 games the battlefield crossed 350 objects and in three the combined stack and pending count exceeded 500. All were excluded from win scoring. No final benchmark crashed.
 
 **Keep the current default.** The Forge-policy prototype reduced pair error against main on both sets and improved older-deck error substantially over round two. It regressed against round two on precons, and precon deck error now exceeds main by 0.29 points. The policy improves agreement with individual casting decisions without consistently improving win rates. Use this as an optional comparison alongside the existing engine. Prioritize remaining commander diagnostics, underplayed face-down spells and better handling of large token boards before a new independent evaluation. Neither development set establishes how the gains generalize.
+
+## Round four — coverage, scale and match insights
+
+This round used only the two development sets and the same Java records as round three. No hidden benchmark or private deck data informed the changes. The branch still leaves the table, its AI, saved games and the Matchups default alone.
+
+### Coverage and remaining work
+
+The same priority snapshot and definition of a diagnostic-free card give the following results. The compiler recognized 1,124 more fronts. The two targets of 80% weighted coverage and 65% of commanders remain unmet.
+
+| Measure | Round three | Round four |
+| --- | ---: | ---: |
+| Card fronts | 14,833 / 31,782 (46.67%) | 15,957 / 31,782 (50.21%) |
+| Potential commanders | 1,098 / 3,471 (31.63%) | 1,272 / 3,471 (36.65%) |
+| Popularity weight | 299,713,066 / 482,927,718 (62.06%) | 334,579,822 / 482,927,718 (69.28%) |
+| Precon cards | 1,541 / 2,520 | 1,669 / 2,520 |
+| Older deck cards | 569 / 776 | 601 / 776 |
+| Development commanders | 29 / 40 | 29 / 40 |
+
+There were no missing scripts. Precons have 839 partial and 12 unsupported entries, older decks 174 partial and one unsupported. The priority report now gives `pair`, `commanderPair` and `weightPair` alongside the sole-blocker counts. Each blocker on a two-diagnostic card gets the full weight of that card, so these columns overlap. Rank each column independently. For example, to reproduce the first two rows below, save the priority output to a local file.
+
+```sh
+node scripts/script-pool.mjs priority > /tmp/priority.json
+node -e 'const {ranked}=require("/tmp/priority.json"); for (const k of ["weightAlone","weightPair"]) console.log(k, ranked.sort((a,b)=>b[k]-a[k]).slice(0,5).map(x=>[x.name,x[k]]))'
+```
+
+| Ranking | Largest remaining blockers, descending |
+| --- | --- |
+| Popularity, sole blocker | PayLife variants 689,669 · Storm 635,079 · Cumulative upkeep 599,055 · AddSVar 553,799 · other movement replacement 535,133 |
+| Popularity, one other blocker | Effect 1,478,845 · ChangeTargets 1,157,081 · TapsForMana 1,069,452 · Num 1,026,224 · Static 940,627 |
+| Commander, sole blocker | Return cost, LibraryPosition and RestrictValid 9 each · DividedAsYouChoose, combined CantAttack/CantBlock, Firebending and Sneak 8 each |
+| Commander, one other blocker | Num 21 · ValidSA 16 · Effect 14 · Doctor's companion 13 · Triggers 10 |
+| Commander, any number of blockers | AffectedZone 98 · ValidSA 90 · Effect 63 · RememberObjects 43 · MayPlay 40 |
+| All fronts, sole blocker | DividedAsYouChoose 65 · Graveyard zone 58 · AddSVar 57 · RemoveCreatureTypes 51 · RestrictValid 46 |
+
+The new paths cover subsets of spell permissions and costs, delayed and remembered objects, sacrifices, triggered and conditional payments, draw and cast counts, distinct powers and names, transformation, copying, Manifest, Goad, Living Weapon, Dredge, Overload, creature and player predicates, generic choices, Connive, off-turn untaps and graveyard effects. Many variants still produce diagnostics, especially stack statics, cost filters and alternate faces. Forge 2.0.14 references include `CardFactoryUtil.java`, `SpellAbilityEffect.registerDelayedTrigger`, `TriggerDrawn.java`, `StaticAbilityPanharmonicon.java`, `StaticAbilityUntapOtherPlayer.java` and `ConniveEffect.java`. The compiler distinguishes display and AI-only inputs from rules parameters. Examples include `SacMessage` in `SacrificeEffect`, `AdditionalDescription` in `CharmEffect` and the `PowerUp` hint in `SpellAbility`. A recognized optional reveal with a valid match takes the reveal. AI target filters affect decisions separately from legality.
+
+The first 60-script review (seed 20270106) exposed an incorrect maximum mana value count and an overloaded negative pump treated as beneficial. A utility activation hidden behind a pump also exposed a timing gap. The next 60 newly diagnostic-free cards (seed 20270107 against the round-three snapshot) exposed **three confirmed rules errors**. Damage multipliers ignored combat, source and recipient restrictions, an active-player hand-size filter never matched, and tokens with a delayed sacrifice survived their creator's upkeep. All three have fixes and synthetic tests. This manual audit checks script interpretation against source. It cannot exclude undiscovered errors, prove AI choices or substitute for executing the same situations in Java.
+
+### Locating the precon regression
+
+The table shows mean absolute deck and matchup win-rate error in percentage points against the same 900 Java games. Rows use 200 games per pairing with balanced starts. The second block of 200 starts at seed 20,000,001 rather than 1. A dash means the second block was not run.
+
+| Revision | First deck / pair | Second deck / pair |
+| --- | ---: | ---: |
+| Round two `f71211f` | 5.88 / 12.21 | 5.67 / 12.46 |
+| Loader and counters `d0621cd`, all | 5.88 / 12.18 | — |
+| Same revision, forge | 6.15 / 12.17 | — |
+| Combat `8bb70e1` | 5.84 / 11.71 | 5.59 / 11.87 |
+| Broader rules `2abe996` | 6.21 / 11.96 | 6.26 / 12.20 |
+| Play permissions, stack, graveyard and choices `c62c888` | 7.50 / 12.22 | — |
+| Follow-up `5c3039c` | 7.44 / 12.28 | — |
+| Round three `c9a5b2c` | 7.44 / 12.28 | 7.57 / 12.83 |
+
+The largest jump was +1.29 deck points at `c62c888`. From `2abe996` through the end of round three the increase was +1.23 and +1.31 across the two seed blocks. Grand Larceny and Plunder the Graves contributed the largest increases in both blocks. These results point to a repeatable simulation change on this fixed sample. The commit includes both rules and AI decisions. This experiment cannot identify one responsible ability or determine how much of the measured penalty would survive more Java games. No deck-specific corrections were applied.
+
+### Match insights and browser loading
+
+`play(...).result` is assignable to the table simulator's `GameResult`. Its `perSeat` entries use the existing problem labels and sampling windows for land and color problems, flood, early pace, empty hands, held and repeatedly playable cards, idle turns and mana left over. Extra fields give opposing permanents removed, losses to removal, final life, creatures, power, lands, tokens and the elimination cause. The result distinguishes draws, turn limits and other safeguards. Benchmark JSONL remains unchanged. Color estimates use printed costs and available sources. Alternative payments, spell discounts and timing can change actual playability. Removal here counts direct destruction and opposing non-blink zone changes. Combat, damage-based removal and forced sacrifices are outside that count.
+
+Build the experimental static pack outside the checkout in an empty directory. The optional benchmark input needs both deck and pair files.
+
+```sh
+node scripts/script-pack.mjs /tmp/forge-static /path/to/input
+```
+
+The pack includes the available script tree, a superset of the Commander pool, including aliases, common type data and referenced tokens. A worker can call `loadDeckScripts(deckCopies, readText)` from `src/sim/pack.ts`, then pass the returned decks and token map to `play`. The caller provides the transport. The pack stores text in hashed JSON buckets and compiles on demand. It does not require shipping a complete name index. A browser-platform Rolldown build of both entry points resolved only local chunks, with no Node builtin or external runtime import.
+
+| Measurement | Files | Bytes | Gzip bytes | JSON parse and compile |
+| --- | ---: | ---: | ---: | ---: |
+| Full pack | 35,593 | 30,393,139 | 14,658,169 | — |
+| Median across 90 precon pairs | 161 | 134,064 | 66,355 | 5.24 ms |
+| 95th percentile | 172 | 149,888 | 72,224 | 10.33 ms |
+
+These are independently compressed files. The timer used in-memory strings on this Mac, excluding disk, transfer, decompression and cold worker startup. The high request count warrants batching and real browser measurement before use. No generated data is tracked or deployed.
+
+For distribution follow the [licensing record](../licensing.md). Preserve Card-Forge contributor notices and GPL v3 text for Forge 2.0.14 scripts and derived logic, identify modifications and dates, and provide corresponding sources including the exact scripts and build steps. Keep DeckLab's AGPL-3.0-or-later notice, license and source offer. Keep the Wizards ownership and unofficial fan content notices. This path does not include the separate Manabrew runtime.
+
+### Wide boards and combat
+
+I grouped the 42 development decks into equal thirds by card copies including commanders, breaking ties in input order. A token source here has a direct `TokenScript` reference or printed Myriad. Creature counts use the front type line. These are coarse deck features. They miss some indirect token engines and include spells that create tokens only incidentally. Values below are the mean across decks of simulated damage less Java damage through each seat's eighth turn, using decided games in which the seat reached that turn. Each column uses the Forge card-use policy unless marked otherwise.
+
+| Groups of 14 | Round three | Round four | Round four, all |
+| --- | ---: | ---: | ---: |
+| Token sources, 0–7 | +0.28 | +0.59 | +0.91 |
+| Token sources, 7–10 | -1.48 | -1.39 | -1.52 |
+| Token sources, 11–32 | -1.79 | -1.77 | -1.64 |
+| Creatures, 21–30 | -1.43 | -1.38 | -1.26 |
+| Creatures, 30–35 | -0.88 | -0.80 | -0.35 |
+| Creatures, 36–49 | -0.68 | -0.39 | -0.63 |
+| Power 5 or more, 0–3 | -1.35 | -1.35 | -1.11 |
+| Power 5 or more, 3–7 | -0.76 | -0.71 | -0.77 |
+| Power 5 or more, 8–23 | -0.88 | -0.51 | -0.35 |
+
+The high token group was 1.77 damage below Java on average, with a signed win-rate difference of +0.25 points. The high creature group was 0.39 damage below and 2.20 win points above. Large creatures use a front-face numeric power of at least five. These sets do not reproduce a general excess of 4–11 damage from token-heavy decks. The Java logs lack board snapshots, individual block choices and hand contents. They cannot establish whether a given answer was held or drawn. No blanket token or attack penalty was applied.
+
+A cast comparison did reveal a problem specific to timing. The simulator held positive team pumps until after blocks, leaving sorceries uncast. `PumpAllAi.checkApiLogic` and `ComputerUtilCard.shouldPumpCard` (lines 1444–1500) check whether a creature would attack before playing such a sorcery. The new policy forecasts attackers without assigning planeswalker targets and checks the affected creatures. Instant-speed combat tricks still wait for combat. Using spells with a leading PumpAll or a Pump defined on a creature group, casts by turn eight per decided game rose from 0.011 to 0.022 on precons (Java 0.018) and from 0.032 to 0.076 on older decks (Java 0.057). They now overshoot in both groups. The final Forge policy cast 0.107 and 0.029 spells per game whose leading effect was DestroyAll, DamageAll or ChangeZoneAll, against 0.117 and 0.047 in Java. These are coarse effect categories. Some mass changes are beneficial. The AI still uses a simplified net board value for sweepers and a limited search for gang blocks, chumps, removal and tricks.
+
+Landfall traces of the round-three limit records explain the exceptional boards. With one copy and 16 lands returning simultaneously, the script queued 16 additional copies, giving 17. Later separate entries yielded 34, 68, 136 and 272. In a separate game 32 ready copies reached 128 after two land entries. Only 32 could attack that turn. The next two simultaneous entries each saw 128, consistent with a total of 384 before losses. Token multiplication and summoning sickness in those cases matched the scripts. Attack taxes now check the defender, available mana and per-attacker cost before declaration, following `AiAttackController.doAssault`. They can keep a finite large board alive longer.
+
+### Final benchmarks
+
+Each script row uses 200 games per pair with balanced starts, including both card-use policies before and after. The before records are the round-three measurements. Main is the unchanged 100-game-per-pair baseline at `601891c`. Java supplied 10 or 20 games per pair. Figures use the same `report.py` conventions described above, including exclusion of records without winners. The two sets are development samples. Differences of a fraction of a point do not establish generalization. Timings exclude loading, compilation and output and include contention from concurrent work.
+
+#### 30 precons, 90 pairs
+
+| Run | Deck error | Pair error | Damage through turn 8 | Damage error | Seat turns | ms/game |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | — | — | 15.58 | — | 10.10 | — |
+| Main | 7.15 | 15.28 | 14.16 | 3.63 | 11.20 | — |
+| Round three, forge | 7.44 | 12.28 | 14.66 | 2.23 | 10.88 | 3.09 |
+| Round four, forge | 7.23 | 12.45 | 14.70 | 2.29 | 10.86 | 4.63 |
+| Round three, all | 6.90 | 12.28 | 14.75 | 2.35 | 10.88 | 3.21 |
+| Round four, all | 6.39 | 12.15 | 14.80 | 2.33 | 10.81 | 4.76 |
+
+#### 12 older decks, 46 pairs
+
+| Run | Deck error | Pair error | Damage through turn 8 | Damage error | Seat turns | ms/game |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | — | — | 18.78 | — | 9.15 | — |
+| Main | 4.76 | 10.11 | 18.73 | 2.07 | 8.88 | — |
+| Round three, forge | 4.12 | 8.49 | 17.60 | 2.99 | 9.22 | 2.53 |
+| Round four, forge | 4.46 | 8.66 | 17.98 | 2.60 | 9.10 | 3.36 |
+| Round three, all | 4.19 | 9.05 | 17.71 | 3.23 | 9.21 | 2.62 |
+| Round four, all | 3.88 | 8.54 | 18.12 | 2.90 | 9.09 | 3.46 |
+
+For precons the Forge policy cast a commander at least once in 80.5% of observations, first on turn 6.07 with 0.438 repeats per game. Java had 77.5%, 5.94 and 0.373. For older decks these figures were 77.1%, 5.39 and 0.227 against 79.0%, 5.25 and 0.270. The unrestricted policy reached 83.2%, 6.05 and 0.453 on precons and 77.8%, 5.37 and 0.231 on older decks.
+
+### Stress and limits
+
+All 5,000 randomized games at seed 20270105 completed, averaging 8.66 ms with invariant checks, with no crash, violated invariant or limit. Earlier passes exposed a missing flying counter on return, an ignored total mana-value ceiling for graveyard returns, an unsupported conditional counter applied unconditionally and an unsupported attack restriction applied too widely. The simulator now bounds cumulative work using field, pending and stack sizes, retaining a 12,000 action backstop. The raw ceilings increased from 350 battlefield objects and 500 queued items to 2,048 and 4,096, with a cumulative work budget of 8 million. This change accommodates finite bursts and contributes to the improved completion rate. It does not eliminate exponential boards.
+
+Every one of the 29 previous limit records completed on replay. Among 54,400 final benchmark games, 54,365 had a winner, 33 were completed draws, two hit the work limit and none crashed. Both were precon pair 3/10, seed 831496, once in each mode. An extra landfall trigger tripled the number of copies on early entries. An attack tax later restricted how many could attack. The final two entries on global turn 23 saw 620 then 1,240 copies. The budget stopped the game with 1,637 permanents and 879 queued items. Neither run earned win credit.
+
+**Recommendation — retain the existing default pending a fresh independent evaluation.** Both policies outperform main on matchup error in these two sets. The Forge policy improved precon deck error from 7.44 to 7.23, still above main's 7.15, and matchup error rose 0.17 points from round three on each set. The unrestricted mode did better here on win-rate errors but departs from the verified Forge action filter. The unseen-deck question remains open. Remaining commander gaps, timing differences, extreme board costs and actual browser loading need attention before a default switch.
