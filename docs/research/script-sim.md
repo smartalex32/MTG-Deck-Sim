@@ -335,3 +335,17 @@ All 5,000 randomized games at seed 20270105 completed, averaging 8.66 ms with in
 Every one of the 29 previous limit records completed on replay. Among 54,400 final benchmark games, 54,365 had a winner, 33 were completed draws, two hit the work limit and none crashed. Both were precon pair 3/10, seed 831496, once in each mode. An extra landfall trigger tripled the number of copies on early entries. An attack tax later restricted how many could attack. The final two entries on global turn 23 saw 620 then 1,240 copies. The budget stopped the game with 1,637 permanents and 879 queued items. Neither run earned win credit.
 
 **Recommendation — retain the existing default pending a fresh independent evaluation.** Both policies outperform main on matchup error in these two sets. The Forge policy improved precon deck error from 7.44 to 7.23, still above main's 7.15, and matchup error rose 0.17 points from round three on each set. The unrestricted mode did better here on win-rate errors but departs from the verified Forge action filter. The unseen-deck question remains open. Remaining commander gaps, timing differences, extreme board costs and actual browser loading need attention before a default switch.
+
+## Commander coverage round
+
+This round added mechanics by general mechanism, ranked over the whole script pool with commanders first. Commanders without a diagnostic rose from 36.65% to 60.24% (2,091 of 3,471) and all card fronts from 50.21% to 66.72% (21,206 of 31,782). Seven audits of 60 newly recognized cards each found 10, 8, 10, 7, 5, 5 and a few more errors. Their causes are fixed and described in the commits, but the last audit was not repeated, so expect several percent of recognized cards to still behave wrongly in some situation.
+
+Mean absolute matchup error against Java Forge, one-on-one, 100 games per pair, same pairs before and after:
+
+| Set | Pairs | Before | After |
+| --- | ---: | ---: | ---: |
+| 12 older decks | 46 | 8.66 | 8.38 |
+| 30 precons | 90 | 12.45 | 12.03 |
+| Decks not used for development | 253 | 14.64 | 13.64 |
+
+The gain is largest on unseen decks, which suggests it comes from coverage and not from fitting. A stress run of 2,000 random two-seat games had no crash and one turn limit. Games take roughly twice as long, 5 to 18 ms at low priority depending on the decks. The largest remaining single blockers are Suspend, `GainControl` parameters, Shadow, counter removal costs and Foretell.

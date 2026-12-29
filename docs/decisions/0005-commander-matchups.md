@@ -8,7 +8,7 @@ DeckLab's table simulator identifies effects through patterns in printed text. T
 
 On a held-out set of 24 decks and 72 matchups, the mean absolute difference from Java Forge's matchup win rate was 17.1 percentage points for the script simulator and 20.7 for the table simulator. The paired reduction was 3.6 points with a standard error of 1.5. This comparison was made after the [development rounds](../research/script-sim.md). It supports switching the tested format. It does not validate pods, other formats or play against humans.
 
-A single matchup can still be off by around 15 points or more. The sampling interval shown for a run describes variation between simulated games. It cannot account for missing rules or different decisions by the bots. In the development audit the compiler reported full support for 69.28% of Commander popularity weight and 36.65% of potential commanders. These percentages measure recognized instructions, not correct play.
+A single matchup can still be off by around 15 points or more. The sampling interval shown for a run describes variation between simulated games. It cannot account for missing rules or different decisions by the bots. When this was decided the compiler reported full support for 36.65% of potential commanders. A later round raised that to 60.24%. These percentages measure recognized instructions, not correct play.
 
 ## Decision
 
