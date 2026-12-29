@@ -9,11 +9,20 @@ import { findDeck, kindOf, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt } from "../shared/DeckPicker.tsx";
 import { Insights } from "./Insights.tsx";
 import { RateBar } from "./charts.tsx";
-import { comparableRuns, engineOf, finished, matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
+import { SIMULATOR_VERSION, evenRate, simulatorLabel, comparableRuns, engineOf, finished, matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
 
 const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result && finished(result) ? rateOf(result.decks[index].wins, finished(result)) : null);
-const simulator = (run: Run) => engineOf(run) === "script" ? "Duel simulator" : "Table simulator";
-const label = (run: Run) => { const { rate: share, games } = overall(run); return `${simulator(run)}, ${run.mode === "pod" ? "4 players" : "1v1"}, ${games ? percent(share) + " of " + games : "no finished"} games, ${dateTime(run.at)}`; };
+// Release gate: fill in the unseen four-player test error in percentage points.
+const POD_ERROR_POINTS: number | null = null;
+
+function estimate(run: Run) {
+  if (engineOf(run) !== "script" || run.simulatorVersion !== SIMULATOR_VERSION)
+    return "Results are estimates. Bots can miss plays.";
+  const points = run.mode === "pod" ? POD_ERROR_POINTS : 17.1;
+  if (points === null) return "Four-player estimates are still being checked against Forge.";
+  return `In tests, win rates differed from Forge by about ${Math.round(points)} percentage points on average. Individual results can differ more.`;
+}
+const label = (run: Run) => { const { rate: share, games } = overall(run); return `${simulatorLabel(run)}, ${run.mode === "pod" ? "4 players" : "1v1"}, ${games ? percent(share) + " of " + games : "no finished"} games, ${dateTime(run.at)}`; };
 
 /** Points gained or lost, and whether that is more than chance. */
 function change(now: Rate, before: Rate): string {
@@ -34,7 +43,7 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
   const fallback = run.matches.filter(m => m.fallback).map(m => m.opponents.map(o => o.name).join(", "));
   const against = comparable.find((item) => item.id === againstId);
   const total = overall(run);
-  const even = run.mode === "pod" ? 0.25 : 0.5;
+  const even = evenRate(run.mode);
   const advice = takeaway(run);
   // Only matchups both runs played, so the comparison is fair.
   const shared = (of: Run, other: Run) => overall({ ...of, matches: of.matches.filter((match) => match.result && finished(match.result) && other.matches.some((item) => item.result && finished(item.result) && matchKey(item) === matchKey(match))) });
@@ -50,8 +59,8 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
       </div>
       {against && total.games > 0 && <p className="small">{change(shared(run, against), shared(against, run))}</p>}
       {(!live || live.at >= 0) && <div className="ts-estimate small">
-        <p className="muted"><strong>{simulator(run)}</strong>. Results are estimates. A single matchup can be off by about 15 percentage points.</p>
-        {fallback.length > 0 && <p role="status">The duel simulator was unavailable. {live ? "Using" : "Used"} the table simulator against {fallback.join(", ")}.</p>}
+        <p className="muted"><strong>{simulatorLabel(run)}</strong>. {estimate(run)} The range shows how much results can vary between samples.</p>
+        {fallback.length > 0 && <p role="status">Card scripts were unavailable. {live ? "Using" : "Used"} the basic simulator against {fallback.join(", ")}.</p>}
         {run.separate && <p>Games from the other simulator are saved separately. Choose them under Result.</p>}
         {unfinished > 0 && <p role="status">{plural(unfinished, "game")} unfinished. Win rates exclude unfinished games.</p>}
         {run.partial && (run.partial.length
@@ -107,18 +116,19 @@ function Details({ run, deck }: { run: Run; deck: DeckInfo }) {
   const played = run.matches.filter((match) => match.result && finished(match.result));
   if (!played.length) return null;
   const script = engineOf(run) === "script";
+  const personalTurns = played.every(m => m.result?.averageOwnTurns != null);
   const vs = (match: Match) => match.opponents.map((opponent) => opponent.name).join(", ");
   return (
     <details className="ts-more" open>
       <summary>How your deck ran</summary>
       <div className="scroll">
         <table className="ts-table">
-          <thead><tr><th scope="col">Against</th><th scope="col">Won</th><th scope="col">Likely range</th><th scope="col">Rounds</th><th scope="col">Mulligans</th>{deck.commanders.length > 0 && <th scope="col">Commander turn</th>}<th scope="col">Lands on turn 4</th><th scope="col">Short on lands</th>{!script && <th scope="col">Wrong colors</th>}<th scope="col">Flooded</th><th scope="col">Damage dealt</th><th scope="col">Unfinished</th></tr></thead>
+          <thead><tr><th scope="col">Against</th><th scope="col">Won</th><th scope="col">Likely range</th><th scope="col">{personalTurns ? "Your turns" : "Rounds"}</th><th scope="col">Mulligans</th>{deck.commanders.length > 0 && <th scope="col">Commander turn</th>}<th scope="col">Lands on turn 4</th><th scope="col">Short on lands</th>{!script && <th scope="col">Wrong colors</th>}<th scope="col">Flooded</th><th scope="col">Damage dealt</th><th scope="col">Unfinished</th></tr></thead>
           <tbody>{played.map((match) => {
             const { decks: [own], ...result } = match.result!;
             const share = rate(match.result)!;
             return (
-              <tr key={matchKey(match)}><th scope="row">{vs(match)}</th><td>{own.wins} of {share.games}</td><td>{percent(share.low)} to {percent(share.high)}</td><td>{run.mode === "pod" && "~"}{one(result.averageTurns / (match.opponents.length + 1))}</td><td>{one(own.averages.mulligans)}</td>
+              <tr key={matchKey(match)}><th scope="row">{vs(match)}</th><td>{own.wins} of {share.games}</td><td>{percent(share.low)} to {percent(share.high)}</td><td>{personalTurns ? one(result.averageOwnTurns!) : <>{run.mode === "pod" && "~"}{one(result.averageTurns / (match.opponents.length + 1))}</>}</td><td>{one(own.averages.mulligans)}</td>
                 {deck.commanders.length > 0 && <td>{one(own.averages.commanderTurn)}</td>}<td>{one(own.averages.landsByTurn4)}</td><td>{percent(own.manaScrew)}</td>{!script && <td>{percent(own.colorScrew)}</td>}<td>{percent(own.flood)}</td><td>{Math.round(own.averages.damageDealt)}</td><td>{result.unfinished}</td></tr>
             );
           })}</tbody>

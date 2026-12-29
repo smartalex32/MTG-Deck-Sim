@@ -1,12 +1,18 @@
 // Finished matchup runs, kept per deck in this browser.
 import type { Simulator } from "./sim.ts";
+import type { ScriptSummary } from "./scriptMatch.ts";
+import { lossInsights } from "../../sim/insights.ts";
 import { percent } from "../../format.ts";
 import { outcomeTotals, wilson, type MatchSummary, type Metric, type OutcomeTotals, type Problem } from "../../game/simulate.ts";
 
+// Bump by hand when a release changes how games play or how results are counted.
+export const SIMULATOR_VERSION = 1;
+
 export type Mode = "duel" | "pod";
-export interface Match { readonly engine?: Simulator; readonly fallback?: boolean; readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: MatchSummary | null }
+export interface Match { readonly engine?: Simulator; readonly fallback?: boolean; readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: ScriptSummary | null }
 export interface Run {
-  /** Missing on runs made before the duel simulator was available. */
+  /** Absent on earlier results, distinct from the deck edit timestamp. */
+  readonly simulatorVersion?: number;
   readonly engine?: Simulator;
   readonly partial?: readonly string[];
   readonly separate?: boolean;
@@ -22,6 +28,11 @@ export interface Run {
 }
 
 export const engineOf = (run: Run): Simulator => run.engine ?? "table";
+export const evenRate = (mode: Mode) => mode === "pod" ? 0.25 : 0.5;
+export function simulatorLabel(run: Run) {
+  const name = engineOf(run) === "script" ? "Simulator" : "Basic simulator";
+  return run.simulatorVersion === SIMULATOR_VERSION ? name : name + " (older version)";
+}
 export const finished = (result: MatchSummary) => Math.max(0, result.games - (result.unfinished ?? 0));
 
 /** A failed opponent can switch simulators halfway through a list. Keep the
@@ -37,7 +48,7 @@ export function splitRuns(run: Run): Run[] {
 }
 
 export function comparableRuns(run: Run, other: Run) {
-  return other.id !== run.id && other.mode === run.mode && engineOf(other) === engineOf(run) &&
+  return other.id !== run.id && other.mode === run.mode && other.simulatorVersion === run.simulatorVersion && engineOf(other) === engineOf(run) &&
     other.matches.some(m => m.result && finished(m.result) && run.matches.some(n => n.result && finished(n.result) && matchKey(n) === matchKey(m)));
 }
 
@@ -121,6 +132,15 @@ export function reasons(won: OutcomeTotals, lost: OutcomeTotals): { why: Problem
     why: seen.filter((key) => extra(key) >= MARGIN).sort((a, b) => extra(b) - extra(a)),
     also: seen.filter((key) => extra(key) < MARGIN).sort((a, b) => inLosses(b) - inLosses(a)),
   };
+}
+
+/** Report the observed win rate only for frequent, measurable problems.
+ * The win/loss counts already exclude draws and games that never finished. */
+export function podReasons(won: OutcomeTotals, lost: OutcomeTotals) {
+  if (lost.games < ENOUGH) return null;
+  return lossInsights({ won, lost, baselineWinRate: evenRate("pod") })
+    .filter(row => row.problem !== "color" && row.problem !== "stuck" &&
+      row.games >= ENOUGH && row.shortfall > 0);
 }
 
 /** Pool actual games for each deck, including repeat opponents in different pods.

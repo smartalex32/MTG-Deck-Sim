@@ -1,6 +1,6 @@
 // Match the sampling windows and problem definitions in game/simulate.ts.
 // No imports of table state or executable dependencies on the table simulator.
-import type { GameResult, Problem, SeatStats } from "../game/simulate.ts";
+import type { GameResult, OutcomeTotals, Problem, SeatStats } from "../game/simulate.ts";
 import { costSize, manaCapacity, solve } from "../game/mana.ts";
 import type { Game } from "./game.ts";
 import type { Seat } from "./model.ts";
@@ -187,19 +187,35 @@ export function summarize(g: Game, status: string): SimResult {
 /** Observed win rate when each problem occurred, for a fixed seat.
  * Positive shortfalls mean wins were less common than the equal-seat rate.
  * These associations are descriptive. A single loss can have several flags. */
-export function lossInsights(results: readonly SimResult[], seat: number) {
+export function lossInsights(
+  ...input:
+    | [results: readonly SimResult[], seat: number]
+    | [totals: { won: OutcomeTotals; lost: OutcomeTotals; baselineWinRate: number }]
+) {
   const counts = new Map<
     Problem,
     { games: number; wins: number; expected: number }
   >();
-  for (const game of results) {
-    if (game.winners.length !== 1 || !game.perSeat[seat]) continue;
-    for (const problem of game.perSeat[seat].problems) {
-      const row = counts.get(problem) ?? { games: 0, wins: 0, expected: 0 };
-      row.games++;
-      row.wins += Number(game.winners[0] === seat);
-      row.expected += game.baselineWinRate;
-      counts.set(problem, row);
+  // Browser history retains per-problem win/loss counts, not individual games.
+  // Each run uses a single table size, including when pooling repeated opponents.
+  if (input.length === 1) {
+    const { won, lost, baselineWinRate } = input[0];
+    for (const problem of Object.keys(won.problems) as Problem[]) {
+      const wins = won.problems[problem];
+      const games = wins + lost.problems[problem];
+      if (games) counts.set(problem, { games, wins, expected: games * baselineWinRate });
+    }
+  } else {
+    const [results, seat] = input;
+    for (const game of results) {
+      if (game.winners.length !== 1 || !game.perSeat[seat]) continue;
+      for (const problem of game.perSeat[seat].problems) {
+        const row = counts.get(problem) ?? { games: 0, wins: 0, expected: 0 };
+        row.games++;
+        row.wins += Number(game.winners[0] === seat);
+        row.expected += game.baselineWinRate;
+        counts.set(problem, row);
+      }
     }
   }
   return [...counts]
