@@ -12,6 +12,7 @@ export interface Table
     GameState,
     "preset" | "rules" | "status" | "turn" | "active" | "phase" | "combatStep" | "blocksDone" | "defs" | "stack" | "resolved" | "decided" | "handled" | "permits" | "fromGrave"
   > {
+  readonly commandZoneCasts?: readonly number[];
   readonly players: readonly TablePlayer[];
   readonly cards: Readonly<Record<CardId, TableCard>>;
 }

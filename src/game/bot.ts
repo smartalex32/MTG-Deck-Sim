@@ -664,18 +664,26 @@ function stepsFor(view: GameView, seat: Seat, effect: Effect, source: Source): (
       const put = (cards: CardId[], to: "hand" | "battlefield" | "library" | "graveyard"): Action | null => (cards.length ? { type: "move", cards, to, ...(effect.tapped && to === "battlefield" && { tapped: true }) } : null);
       const first = effect.rest ? () => put(pick().slice(0, 1), effect.to) : () => (effect.to === "library" ? null : put(pick(), effect.to));
       return [
-        () => ({ type: "search", open: true }), first, ...(effect.rest ? [() => put(pick().slice(0, 1), "hand")] : []), () => ({ type: "shuffle" }),
+        () => ({ type: "search", open: true }),
+        ...(effect.reveal ? [(): Action | null => {
+          const cards = view.searching === seat ? pick() : [];
+          return cards.length ? { type: "reveal", cards, to: "all" } : null;
+        }] : []),
+        first, ...(effect.rest ? [() => put(pick().slice(0, 1), "hand")] : []), () => ({ type: "shuffle" }),
       ];
     }
     case "select": case "scry": case "surveil": return [
       () => (me.libraryCount ? { type: "lookTop", count: effect.n } : null),
+      ...(effect.kind === "select" && effect.reveal ? [(): Action | null =>
+        me.library?.length ? { type: "reveal", cards: [...me.library], to: "all" } : null] : []),
       () => {
         const seen = me.library ?? [];
         if (seen.length === 0) return null;
         if (effect.kind === "select") {
           const sorted = [...seen].sort((a, b) => findWorth(view, seat, view.cards[b]) - findWorth(view, seat, view.cards[a]));
-          const rest = sorted.slice(effect.take);
-          return { type: "arrange", top: [], hand: sorted.slice(0, effect.take), bottom: effect.rest === "bottom" ? rest : [], graveyard: effect.rest === "graveyard" ? rest : [] };
+          const hand = sorted.filter((id) => !effect.reveal || matchesFilter(view, seat, view.cards[id], effect.reveal, undefined, true)).slice(0, effect.take);
+          const rest = sorted.filter((id) => !hand.includes(id));
+          return { type: "arrange", top: [], hand, bottom: effect.rest === "bottom" ? rest : [], graveyard: effect.rest === "graveyard" ? rest : [] };
         }
         const lands = me.battlefield.filter((id) => isType(view, view.cards[id], "land")).length + hand().filter((c) => isType(view, c, "land")).length;
         const wanted = (id: CardId) => (isType(view, view.cards[id], "land") ? lands < 5 : lands >= 3 || (defOf(view, view.cards[id])?.cmc ?? 0) <= 3);

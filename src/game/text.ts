@@ -162,7 +162,7 @@ export function countPhrase(table: Table, seat: Seat, phrase: string, self?: Car
   if (phrase === "your life total") return table.players[seat].life;
   if (phrase === "experience counter you have" || phrase === "experience counters you have") return table.players[seat].counters.Experience ?? 0;
   if (/^times? you've cast (?:your|a) commander from the command zone this game$/.test(phrase)) {
-    return Object.values(table.cards).reduce((n, card) => n + (card.isCommander && card.owner === seat ? card.commanderCasts : 0), 0);
+    return table.commandZoneCasts?.[seat] ?? Object.values(table.cards).reduce((n, card) => n + (card.isCommander && card.owner === seat ? card.commanderCasts : 0), 0);
   }
   if (phrase === "color among permanents you control" || phrase === "colors among permanents you control") {
     return new Set(table.players[seat].battlefield.flatMap((id) => table.cards[id].phasedOut ? [] : colorsOf(table, table.cards[id]))).size;

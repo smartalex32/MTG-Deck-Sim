@@ -67,7 +67,10 @@ test("landcycling discards, searches only matching cards and shuffles without dr
   must(state, 0, action);
   assert.equal(cycle.zone, "graveyard");
   must(state, 0, { type: "resolve", item: state.stack[0].id });
-  for (let i = 0; i < 3; i++) must(state, 0, resolvedStep(viewFor(state, 0), 0)!);
+  for (let i = 0; i < 4; i++) {
+    must(state, 0, resolvedStep(viewFor(state, 0), 0)!);
+    assert.equal(!!viewFor(state, 1).cards[land.id], i === 1);
+  }
   assert.deepEqual(state.players[0].hand, [land.id]);
   assert.equal(state.searching, null);
   assert.match(refused(state, 0, action), /hand/);

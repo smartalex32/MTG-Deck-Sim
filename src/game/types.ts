@@ -441,6 +441,8 @@ export interface PlayerView extends Omit<PlayerState, "library" | "hand"> {
 }
 
 export interface GameView extends Omit<GameState, "players" | "cards" | "log" | "rng" | "requests" | "events" | "drew"> {
+  /** Public totals, even while a commander is in a hidden zone. */
+  readonly commandZoneCasts?: readonly number[];
   readonly viewer: Seat | null;
   readonly players: PlayerView[];
   /** Every card the viewer can see as an object. Hidden hand/library cards are not listed. */

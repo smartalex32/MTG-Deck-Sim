@@ -101,3 +101,21 @@ test("a bot creates every distinct token in a list through valid actions", () =>
   assert.deepEqual(state.players[0].battlefield.map((id) => effectivePT(state, state.cards[id])?.power), [1, 2, 3]);
   assert.equal(parseEffects("create a 1/1 green wolf creature token and a mystery token.").modes[0].effects.length, 0);
 });
+
+test("command zone casts remain public when a commander is hidden", () => {
+  const state = table();
+  let commander = put(state, 0, C.rhys, "hand", { isCommander: true, commanderCasts: 2 });
+  put(state, 0, C.drana, "command", { isCommander: true, commanderCasts: 1 });
+  const phrase = "times you've cast a commander from the command zone this game";
+  for (const to of ["library", "battlefield"] as const) {
+    for (const viewer of [0, 1, null]) {
+      const view = viewFor(state, viewer);
+      assert.equal(countPhrase(view, 0, phrase), 3);
+      if (viewer !== 0) assert.ok(!view.cards[commander.id] && !view.defs[commander.defId]);
+    }
+    if (to === "battlefield") must(state, 0, { type: "search", open: true });
+    must(state, 0, { type: "move", cards: [commander.id], to });
+    commander = Object.values(state.cards).find((c) => c.defId === commander.defId)!;
+  }
+  assert.equal(countPhrase(viewFor(state, 1), 0, phrase), 3);
+});

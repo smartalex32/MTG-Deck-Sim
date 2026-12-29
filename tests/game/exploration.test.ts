@@ -96,3 +96,27 @@ test("exile permissions expire on the actual next turn even with extra turns and
   assert.ok(refused(state, 0, { type: "exileTop", count: -1, untilNextTurn: true }));
   assert.equal(parseEffects("exile the top card of your library. you may cast it without paying its mana cost.").modes[0].effects.length, 0);
 });
+
+test("reveal selections take only matching cards, even when none qualify", () => {
+  for (const [text, lands, other] of [
+    ["You may put a creature or land card from among them into your hand. Put the rest into your graveyard.", 1, C.growth],
+    ["Put all land cards revealed this way into your hand and the rest into your graveyard.", 2, C.bear],
+    ["You may put an artifact card from among them into your hand. Put the rest into your graveyard.", 0, C.bear],
+  ] as const) {
+    const state = table("duel", { kinds: ["bot", "bot"] });
+    const spell = put(state, 0, card({ name: "Dig", type: "Sorcery", cost: "{0}", text: "Reveal the top three cards of your library. " + text }), "hand");
+    const top = [C.forest, other, C.plains].map((c) => put(state, 0, c, "library"));
+    const library = state.players[0].library;
+    library.unshift(...library.splice(-3));
+    must(state, 0, { type: "cast", card: spell.id });
+    must(state, 0, { type: "resolve", item: state.stack[0].id });
+    for (let i = 0; i < 3; i++) {
+      must(state, 0, resolvedStep(viewFor(state, 0), 0)!);
+      if (i < 2) assert.ok(top.every((c) => !!viewFor(state, 1).cards[c.id] === (i === 1)));
+    }
+    assert.equal(top.filter((c) => c.zone === "hand").length, lands);
+    assert.equal(top[1].zone, "graveyard");
+    assert.equal(top.filter((c) => c.zone === "graveyard").length, 3 - lands);
+  }
+  assert.deepEqual(parseEffects("reveal the top three cards of your library. put one into your hand and exile the rest.").modes[0].effects, []);
+});

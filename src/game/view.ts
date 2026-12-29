@@ -16,7 +16,9 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
   const cards: Record<CardId, CardView> = {};
   const defs: GameView["defs"] = {};
 
+  const commandZoneCasts = state.players.map(() => 0);
   const list = (card: GameCard, identified: boolean) => {
+    if (card.isCommander) commandZoneCasts[card.owner] += card.commanderCasts;
     if (identified) defs[card.defId] = state.defs[card.defId];
     if (identified && (card.revealedTo.length === 0 || card.owner === me)) cards[card.id] = card;
     else {
@@ -31,6 +33,10 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
     const inspecting = state.waiting?.find((item) => item.how === "inspect" && item.seat === me && item.player === player.seat);
     const seesHand = player.seat === me || partners.includes(player.seat);
     const visibleHand = seesHand ? hand : hand.filter((id) => inspecting?.privateHand?.includes(id) || shownTo(state.cards[id], me));
+    if (!seesHand) for (const id of hand) {
+      const card = state.cards[id];
+      if (card.isCommander && !visibleHand.includes(id)) commandZoneCasts[card.owner] += card.commanderCasts;
+    }
     for (const id of visibleHand) list(state.cards[id], true);
     for (const id of player.battlefield) {
       const card = state.cards[id];
@@ -50,6 +56,7 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
       for (const id of library) {
         const card = state.cards[id];
         if (card.revealedTo.length && shownTo(card, me)) seen.push(id);
+        else if (card.isCommander) commandZoneCasts[card.owner] += card.commanderCasts;
       }
       if (player.seat === me && seen.length > 0) ownLibrary = [...seen];
       for (const id of seen.sort()) list(state.cards[id], true);
@@ -82,7 +89,7 @@ export function viewFor(state: GameState, seat: Seat | null, { canUndo = false, 
       const { privateHand: _, ...publicItem } = item;
       return publicItem;
     }), handled: state.handled, delayed: state.delayed, permits: state.permits, fromGrave: state.fromGrave,
-    viewer: seat, players, cards, log, canUndo,
+    viewer: seat, commandZoneCasts, players, cards, log, canUndo,
     requests: seat === null ? [] : state.requests.filter((r) => r.from === seat || r.to === seat || state.players[r.to].delegate === seat || (seat === state.organizer && !state.players[r.to].connected)),
   };
 }

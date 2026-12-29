@@ -29,8 +29,8 @@ export type Effect =
   | { readonly kind: "pump"; readonly keywords?: readonly string[]; readonly power: number; readonly toughness: number; readonly on: "self" | "target" | "all"; readonly what: CardFilter | null }
   | { readonly kind: "token"; readonly who?: "controller"; readonly n: number; readonly tapped: boolean; readonly token: TokenSpec }
   /** `rest`: where any card after the first goes, for Cultivate. */
-  | { readonly kind: "search"; readonly pair?: "shared" | readonly [string, string]; readonly n: number; readonly phrase?: string; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library" | "graveyard"; readonly tapped: boolean; readonly rest: "hand" | null }
-  | { readonly kind: "select"; readonly n: number; readonly take: number; readonly rest: "bottom" | "graveyard" }
+  | { readonly kind: "search"; readonly reveal?: boolean; readonly pair?: "shared" | readonly [string, string]; readonly n: number; readonly phrase?: string; readonly what: CardFilter; readonly to: "hand" | "battlefield" | "library" | "graveyard"; readonly tapped: boolean; readonly rest: "hand" | null }
+  | { readonly kind: "select"; readonly reveal?: CardFilter; readonly n: number; readonly take: number; readonly rest: "bottom" | "graveyard" }
   | { readonly kind: "scry" | "surveil"; readonly n: number }
   /** "transform": leaves and comes back with its other side up, as the last chapter of some Sagas does. */
   | { readonly kind: "shuffle" | "proliferate" | "transform" }
@@ -244,6 +244,7 @@ function readSearch(sentence: string, x: number): Effect | null {
   if (!place && !/on top/.test(rest)) return null;
   return {
     kind: "search", n: readNumber(m[1], x), what, to: !place ? "library" : place[1] ? "battlefield" : "hand",
+    ...(/^reveal (?:it|them|that card|those cards), /.test(rest) && { reveal: true }),
     ...(/^put (?:it|them|that card|those cards) onto the battlefield(?: tapped)?, then shuffle$/.test(rest) && { phrase }),
     tapped: Boolean(place?.[2]), rest: /the other into your hand/.test(rest) ? "hand" : null,
   };
@@ -281,6 +282,7 @@ function readToken(description: string, abilities: string, x: number): TokenSpec
 const CONDITION = /^(?:if|when|whenever|for each|at the beginning|otherwise|unless|until)\b|\bif\b/;
 const SOMEBODY = /^(?:its|their|that|the|those|an?) (?:[a-z']+ )*?(?:controllers?|owners?|players?|opponents?)\b/;
 
+const REVEAL_SELECT = new RegExp(`^reveal the top ${N} cards of your library\\. (?:you may put an? ([a-z -]+ card) from among them into your hand\\. put the rest|put all ([a-z -]+ cards) revealed this way into your hand and the rest) (on the bottom of your library in any order|into your graveyard)\\.$`);
 const SELECT = new RegExp(`^look at the top ${N} cards of your library\\. put ${N} of (?:them|those cards) into your hand and the rest (on the bottom of your library in any order|into your graveyard)\\.$`);
 
 // Permission to play the exiled cards does not cast anything for the player.
@@ -301,6 +303,12 @@ function readMode(text: string, x: number): Mode {
       if (rest) effects.push({ kind: "extraLand" });
       return { effects, conditional, unknown };
     }
+  }
+  const revealed = text.match(REVEAL_SELECT);
+  if (revealed) {
+    const reveal = parseFilter(revealed[2] ?? revealed[3]);
+    const n = readNumber(revealed[1], x);
+    if (reveal && n) return { effects: [{ kind: "select", n, reveal, take: revealed[2] ? 1 : n, rest: revealed[4].startsWith("on") ? "bottom" : "graveyard" }], conditional, unknown };
   }
   const select = text.match(SELECT);
   if (select) return { effects: [{ kind: "select", n: readNumber(select[1], x), take: readNumber(select[2], x), rest: select[3].startsWith("on") ? "bottom" : "graveyard" }], conditional, unknown };
@@ -683,7 +691,7 @@ export function effectLabel(effect: Effect): string {
     case "pump": return `${effect.power < 0 ? "" : "+"}${effect.power}/${effect.toughness < 0 ? "" : "+"}${effect.toughness}${effect.keywords ? " and " + effect.keywords.join(" and ") : ""} until end of turn`;
     case "token": return `${effect.who ? "Its controller creates" : "Create"} ${plural(effect.n, `${effect.token.name} token`)}`;
     case "search": return "Search library";
-    case "select": return `Look at ${effect.n}, take ${effect.take}, rest to ${effect.rest}`;
+    case "select": return effect.reveal ? `Reveal ${effect.n} and choose matching cards` : `Look at ${effect.n}, take ${effect.take}, rest to ${effect.rest}`;
     case "scry": case "surveil": return `${capital(effect.kind)} ${effect.n}`;
     case "shuffle": return "Shuffle";
     case "proliferate": return "Proliferate";
