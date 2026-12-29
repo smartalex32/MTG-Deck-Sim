@@ -3005,3 +3005,128 @@ test("audit round 2: AsLongAsInPlay immediate expiry, Moved Exile ExiledWithSour
   g.phase = "Main2";
   assert.equal(g.play(archer, archer.rules[0]), false);
 });
+
+test("audit round 3: stack wasCastByYou, ResolvedThisTurn rootRule, CopySpellAbility AddTypes, Hand MayPlayLimit, dynamic Valid thresholds, card-level remembered, !IsRemembered, Clone target, one-shot Command Effect, DamagedBy", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Stack AffectedZone static with wasCastByYou grants Affinity during quote()
+  add("Types:Creature\nPT:4/4\nS:Mode$ Continuous | Affected$ Card.wasCastByYou | AffectedZone$ Stack | AddKeyword$ Affinity:Artifact", p);
+  for (let i = 0; i < 4; i++) add("Types:Artifact", p);
+  add("Types:Basic Land Forest", p);
+  const big = add("Name:BigBeast\nManaCost:4 G\nTypes:Creature Beast\nPT:5/5", p, "Hand");
+  assert.ok(g.play(big));
+  g.priority();
+
+  // ResolvedThisTurn counts root ability resolutions across SubAbility chains
+  add("Types:Basic Land Plains", p, "Library");
+  add("Types:Basic Land Plains", p, "Library");
+  add(
+    "Types:Creature\nPT:2/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Land.YouCtrl | TriggerZones$ Battlefield | Execute$ Dmg\nSVar:Dmg:DB$ DealDamage | Defined$ Player.Opponent | NumDmg$ 1 | SubAbility$ Dr\nSVar:Dr:DB$ Draw | ConditionCheckSVar$ Res | ConditionSVarCompare$ EQ2\nSVar:Res:Count$ResolvedThisTurn",
+    p,
+  );
+  const h0 = p.Hand.length;
+  add("Types:Basic Land Forest", p);
+  g.priority();
+  assert.equal(p.Hand.length, h0);
+  add("Types:Basic Land Forest", p);
+  g.priority();
+  assert.equal(p.Hand.length, h0 + 1);
+
+  // CopySpellAbility AddTypes makes copied creature spell an Artifact
+  add(
+    "Types:Creature\nPT:3/5\nT:Mode$ SpellCast | TriggerZones$ Battlefield | ValidCard$ Creature.Beast | ValidActivatingPlayer$ You | Execute$ Cp\nSVar:Cp:DB$ CopySpellAbility | Defined$ TriggeredSpellAbility | AddTypes$ Artifact",
+    p,
+  );
+  const beast2 = add("Name:Beast2\nManaCost:0\nTypes:Creature Beast\nPT:2/2", p, "Hand");
+  assert.ok(g.play(beast2));
+  g.priority();
+  g.state();
+  const b2s = g.field.filter((c) => c.def.name === "Beast2");
+  assert.equal(b2s.length, 2);
+  assert.ok(b2s.some((c) => c.is("Artifact")));
+
+  // Hand MayPlayLimit$ 1 is consumed after casting one free spell from hand
+  add(
+    "Types:Creature\nPT:5/7\nS:Mode$ Continuous | MayPlay$ True | MayPlayWithoutManaCost$ True | MayPlayLimit$ 1 | Affected$ Card.Instant+YouOwn | AffectedZone$ Hand | Condition$ PlayerTurn",
+    p,
+  );
+  const i1 = add("ManaCost:3 R\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  const i2 = add("ManaCost:3 R\nTypes:Instant\nA:SP$ GainLife | LifeAmount$ 1", p, "Hand");
+  assert.equal(g.play(i1), true);
+  assert.equal(g.play(i2), false);
+  g.priority();
+
+  // Dynamic Valid thresholds inside TriggeredCard$Valid SVar (powerGTY/toughnessGTZ)
+  const grower = add(
+    "Types:Creature\nPT:2/3\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other+YouCtrl+powerGTY | Execute$ Grow | TriggerZones$ Battlefield\nSVar:Grow:DB$ PutCounter | Defined$ Self | CounterType$ P1P1 | CounterNum$ 1 | ConditionCheckSVar$ X\nSVar:X:TriggeredCard$Valid Creature.powerGTY\nSVar:Y:Count$CardPower",
+    p,
+  );
+  add("Types:Creature\nPT:6/6", p);
+  g.priority();
+  assert.equal(grower.counters.P1P1, 1);
+
+  // Card-level remembered persists from ETB ChangeZone to LTB trigger
+  const mySwamp = add("Name:ExiledSwamp\nTypes:Basic Land Swamp", p);
+  const turtle = add(
+    "Types:Creature\nPT:2/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Ex\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Any | ValidCard$ Card.Self | Execute$ Ret\nSVar:Ex:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | ChangeType$ Swamp.YouCtrl | ChangeNum$ 1 | RememberChanged$ True\nSVar:Ret:DB$ ChangeZone | Defined$ Remembered | Origin$ Exile | Destination$ Battlefield | SubAbility$ Cln\nSVar:Cln:DB$ Cleanup | ClearRemembered$ True",
+    p,
+  );
+  g.priority();
+  assert.ok(!g.field.includes(mySwamp));
+  g.die([turtle]);
+  g.priority();
+  assert.ok(g.field.some((c) => c.def.name === "ExiledSwamp"));
+
+  // ChangeZoneAll !IsRemembered does not restrict source pool to remembered cards
+  const keepGuy = add("Name:KeepGuy\nTypes:Creature Goblin\nPT:1/1", o);
+  const exileGuy = add("Name:ExileGuy\nTypes:Creature Goblin\nPT:4/4", o);
+  const sweep = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ ChooseCard | Choices$ Goblin.OppCtrl+powerLE1 | RememberChosen$ True | SubAbility$ Ex\nSVar:Ex:DB$ ChangeZoneAll | Origin$ Battlefield | Destination$ Exile | ChangeType$ Goblin.!IsRemembered",
+    p,
+    "Hand",
+  );
+  g.effect({ host: sweep, me: p }, sweep.rules[0]);
+  assert.ok(g.field.includes(keepGuy) && !g.field.includes(exileGuy));
+
+  // Clone with both Choices and ValidTgts clones onto target creature until EOT
+  const smallTarget = add("Name:SmallElf\nTypes:Creature Elf\nPT:1/1", p);
+  const bigSource = add("Name:BigWurm\nManaCost:6 G\nTypes:Creature Wurm\nPT:7/7", o);
+  assert.ok(bigSource);
+  const cyto = add(
+    "ManaCost:0\nTypes:Instant\nA:SP$ Clone | Choices$ Wurm | ValidTgts$ Elf | Duration$ UntilEndOfTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(cyto));
+  g.priority();
+  g.state();
+  assert.equal(smallTarget.power, 7);
+  g.expire("cleanup");
+  g.state();
+  assert.equal(smallTarget.power, 1);
+
+  // One-shot Effect Draw replacement removes itself on ChangeZone Defined$ Self Origin$ Command Destination$ Exile
+  const words = add(
+    "Types:Enchantment\nA:AB$ Effect | Cost$ 0 | ReplacementEffects$ Rep\nSVar:Rep:Event$ Draw | ValidPlayer$ You | ReplaceWith$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 5 | SubAbility$ ExEff\nSVar:ExEff:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile",
+    p,
+  );
+  assert.ok(g.play(words, words.rules[0]));
+  g.priority();
+  const life0 = p.life, hand1 = p.Hand.length;
+  add("Types:Basic Land Plains", p, "Library");
+  g.draw(p, 2);
+  assert.equal(p.life, life0 + 5);
+  assert.equal(p.Hand.length, hand1 + 1);
+
+  // DamagedBy tracks sources that dealt damage this turn for Moved Exile replacement
+  const oracle = add(
+    "Types:Creature\nPT:2/2\nR:Event$ Moved | ValidLKI$ Creature.DamagedBy | Destination$ Graveyard | ReplaceWith$ Ex | ActiveZones$ Battlefield\nSVar:Ex:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Battlefield | Destination$ Exile",
+    p,
+  );
+  const victim = add("Name:Victim\nTypes:Creature\nPT:2/2", o);
+  g.hit(oracle, victim, 2, false);
+  g.state();
+  assert.ok(o.Exile.some((c) => c.def.name === "Victim"));
+});

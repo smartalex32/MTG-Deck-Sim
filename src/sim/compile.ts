@@ -624,6 +624,18 @@ export function compile(text: string): Script {
       )
         missing.add("valid scope " + prefix);
       block("count Valid" + (valid[1] ?? ""));
+      const parsedFilter = filter(body.slice(body.indexOf(" ") + 1));
+      for (const clause of parsedFilter)
+        for (const t of clause) {
+          const dyn = t.key.match(
+            /^(cmc|power|toughness)(GT|GE|LT|LE|EQ|NE)([A-Z])$/,
+          );
+          if (dyn && (dyn[3] === "X" || vars[dyn[3]])) {
+            t.op = dyn[2];
+            t.key = dyn[1];
+            t.threshold = amount(dyn[3], depth + 1);
+          }
+        }
       return {
         kind: "Valid",
         arg: aggregate,
@@ -635,7 +647,7 @@ export function compile(text: string): Script {
               : prefix === "TriggeredCard" || prefix === "TriggeredCardLKICopy"
                 ? "TriggeredCard"
                 : valid[1],
-        filter: filter(body.slice(body.indexOf(" ") + 1)),
+        filter: parsedFilter,
         op,
         by: by ? amount(by, depth + 1) : undefined,
       };

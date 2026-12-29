@@ -218,6 +218,7 @@ export class Game {
         c.regenerate = 0;
         c.shield = 0;
         c.saddled = false;
+        c.damagedBy.clear();
       }
     }
     if (step === "cleanup") for (const p of this.players) p.shield = 0;
@@ -413,6 +414,7 @@ export class Game {
         me: Seat,
         remembered?: Card[],
         rememberedPlayer?: Seat,
+        entry?: Continuous,
       ):
         | {
             host: Card;
@@ -420,6 +422,7 @@ export class Game {
             me: Seat;
             remembered?: Card[];
             rememberedPlayer?: Seat;
+            entry?: Continuous;
           }
         | undefined => {
         if (
@@ -450,7 +453,7 @@ export class Game {
           !matchesPlayer(p, r.args.ValidPlayer, ctx, this)
         )
           return;
-        return { host, r, me, remembered, rememberedPlayer };
+        return { host, r, me, remembered, rememberedPlayer, entry };
       };
       for (const host of this.field.slice())
         for (const r of host.rules)
@@ -465,6 +468,7 @@ export class Game {
           e.me ?? e.host.ctrl,
           e.remembered,
           e.rememberedPlayer,
+          e,
         );
         if (hit) return hit;
       }
@@ -484,6 +488,7 @@ export class Game {
               me: rep.me,
               remembered: rep.remembered,
               rememberedPlayer: rep.rememberedPlayer,
+              effectEntry: rep.entry,
               event: { player: p },
               replacedDraw: nextReplaced,
             },
@@ -727,6 +732,7 @@ export class Game {
         if (this.monarch === target) this.monarch = source.ctrl;
       }
     } else {
+      target.damagedBy.add(source);
       if (n > source.ctrl.maxSingleDamageThisTurn)
         source.ctrl.maxSingleDamageThisTurn = n;
       if (target.is("Planeswalker")) target.counters.LOYALTY -= n;
@@ -1647,10 +1653,13 @@ export class Game {
     return cards;
   }
   consumeGrant(p: Seat, c: Card) {
-    if (c.zone === "Hand" || c.zone === "Command" || c.zone === "Battlefield")
-      return;
+    if (c.zone === "Command" || c.zone === "Battlefield") return;
     const grant = this.mayPlayGrant(p, c);
-    if (grant && grant.r.nums.MayPlayLimit !== undefined)
+    if (
+      grant &&
+      grant.r.nums.MayPlayLimit !== undefined &&
+      (c.zone !== "Hand" || grant.r.lists.AffectedZone?.includes("Hand"))
+    )
       grant.host.usedCount.set(
         grant.r,
         (grant.host.usedCount.get(grant.r) ?? 0) + 1,
@@ -3300,7 +3309,9 @@ export class Game {
       case "Remembered":
         return ctx.rememberedPlayer
           ? [ctx.rememberedPlayer]
-          : (ctx.remembered ?? []);
+          : ctx.remembered?.length
+            ? ctx.remembered
+            : host.remembered;
       case "Imprinted":
         return host.imprinted.slice();
       case "ImprintedController":
@@ -3364,6 +3375,7 @@ export class Game {
   effect(ctx: Context, r: Rule) {
     this.budget();
     ctx.board = this;
+    ctx.rootRule ??= r;
     ctx.rule = r;
     if (!condition(this, ctx, r)) {
       // Condition applies to the current effect, not an independent follow-up.
@@ -3379,7 +3391,8 @@ export class Game {
         this.branch(ctx, r.next);
       return;
     }
-    ctx.host.resolvedCount.set(r, (ctx.host.resolvedCount.get(r) ?? 0) + 1);
+    if (r === ctx.rootRule)
+      ctx.host.resolvedCount.set(r, (ctx.host.resolvedCount.get(r) ?? 0) + 1);
     this.batch++;
     this.trace?.(
       "resolve " +
@@ -3621,24 +3634,33 @@ export class Game {
         break;
       }
       case "Clone": {
-        const source = f.Choices
-          ? this.field
-              .filter((x) => matches(x, f.Choices, ctx))
-              .sort((a, b) => b.def.mv - a.def.mv)[0]
-          : cards[0];
+        const cloneTarget =
+          f.Choices && (f.ValidTgts || a.Defined) ? cards[0] : host;
         if (
-          !source ||
-          source === host ||
-          (!this.field.includes(host) && r.kind !== "enter")
+          !cloneTarget ||
+          (!this.field.includes(cloneTarget) && r.kind !== "enter")
         )
           break;
+        const source = f.Choices
+          ? this.field
+              .filter((x) => x !== cloneTarget && matches(x, f.Choices, ctx))
+              .sort((x, y) =>
+                cloneTarget.ctrl === me
+                  ? y.def.mv - x.def.mv
+                  : x.def.mv - y.def.mv,
+              )[0]
+          : cards[0];
+        if (!source || source === cloneTarget) break;
         if (
           ["UntilEndOfTurn", "EndOfTurn", "EOT", "UntilYourNextTurn"].includes(
             a.Duration,
           )
         )
-          host.revert ??= { def: host.def, front: host.front };
-        host.front ??= host.def;
+          cloneTarget.revert ??= {
+            def: cloneTarget.def,
+            front: cloneTarget.front,
+          };
+        cloneTarget.front ??= cloneTarget.def;
         const modify =
           a.GainThisAbility ||
           a.RemoveCardTypes ||
@@ -3676,7 +3698,7 @@ export class Game {
             const resolved = (m & 31) | (m & 128 ? host.chosenColor : 0);
             colors = a.OverwriteColors === "True" ? resolved : colors | resolved;
           }
-          host.def = {
+          cloneTarget.def = {
             ...source.def,
             name: a.NewName ?? source.def.name,
             types,
@@ -3686,15 +3708,15 @@ export class Game {
               ? source.def.rules.concat(r)
               : source.def.rules,
           };
-        } else host.def = source.def;
-        host.rules = host.def.rules;
-        host.keys = host.def.keywords;
-        host.types = host.def.types;
-        host.colors = host.def.colors;
-        host.power = host.def.power;
-        host.toughness = host.def.toughness;
+        } else cloneTarget.def = source.def;
+        cloneTarget.rules = cloneTarget.def.rules;
+        cloneTarget.keys = cloneTarget.def.keywords;
+        cloneTarget.types = cloneTarget.def.types;
+        cloneTarget.colors = cloneTarget.def.colors;
+        cloneTarget.power = cloneTarget.def.power;
+        cloneTarget.toughness = cloneTarget.def.toughness;
         if (l.PumpKeywords)
-          host.buffs.push({
+          cloneTarget.buffs.push({
             power: 0,
             toughness: 0,
             keys: l.PumpKeywords,
@@ -5000,6 +5022,16 @@ export class Game {
       }
       case "ChangeZone":
       case "ChangeZoneAll": {
+        if (
+          op === "ChangeZone" &&
+          a.Defined === "Self" &&
+          a.Origin === "Command" &&
+          a.Destination === "Exile" &&
+          ctx.effectEntry
+        ) {
+          this.effects = this.effects.filter((e) => e !== ctx.effectEntry);
+          break;
+        }
         const dest = a.Destination as Zone;
         if (
           !["Library", "Battlefield", "Hand", "Exile", "Graveyard"].includes(
@@ -5041,7 +5073,9 @@ export class Game {
             return this.field;
           };
           const source =
-            a.ChangeType?.includes("IsRemembered") && ctx.remembered
+            a.ChangeType?.includes("IsRemembered") &&
+            !a.ChangeType.includes("!IsRemembered") &&
+            ctx.remembered
               ? ctx.remembered.filter(
                   (c) =>
                     origins.includes("Any") ||
@@ -5224,9 +5258,14 @@ export class Game {
         }
         if (a.ForgetChanged)
           ctx.remembered = ctx.remembered?.filter((c) => !list.includes(c));
-        if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
-        if (a.RememberChanged || a.RememberTargets) ctx.remembered = moved;
-        else if (a.RememberLKI) ctx.remembered = list;
+        if (a.ForgetOtherRemembered === "True") {
+          ctx.remembered = [];
+          host.remembered = [];
+        }
+        if (a.RememberChanged || a.RememberTargets) {
+          ctx.remembered = moved;
+          host.remembered = moved.slice();
+        } else if (a.RememberLKI) ctx.remembered = list;
         else if (
           dest === "Battlefield" &&
           a.Defined?.includes("Remembered") &&
@@ -5290,8 +5329,10 @@ export class Game {
             !a.ClearChosenCard &&
             !a.ClearChosenPlayer &&
             a.ClearRemembered !== "False")
-        )
+        ) {
           ctx.remembered = [];
+          host.remembered = [];
+        }
         break;
       case "Connive":
         for (const c of chosen) {
@@ -5480,7 +5521,19 @@ export class Game {
           if (!original) continue;
           for (let i = 0; i < num("Amount"); i++) {
             this.budget();
-            const copy = this.card(card.def, me, "Stack");
+            const copyDef =
+              l.AddTypes?.length || l.AddKeywords?.length || a.NonLegendary
+                ? {
+                    ...card.def,
+                    types: card.def.types
+                      .filter((t) => !a.NonLegendary || t !== "Legendary")
+                      .concat(l.AddTypes ?? []),
+                    keywords: l.AddKeywords?.length
+                      ? card.def.keywords.concat(l.AddKeywords)
+                      : card.def.keywords,
+                  }
+                : card.def;
+            const copy = this.card(copyDef, me, "Stack");
             copy.token = true;
             copy.x = card.x;
             const duplicate: Item = {

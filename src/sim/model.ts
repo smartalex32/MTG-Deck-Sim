@@ -204,6 +204,8 @@ export class Card {
   chosenColor = 0;
   chosenCards: Card[] = [];
   chosenPlayer?: Seat;
+  remembered: Card[] = [];
+  damagedBy = new Set<Card>();
   used = new Set<Rule>();
   exhausted = new Set<Rule>();
   resolvedCount = new Map<Rule, number>();
@@ -291,6 +293,8 @@ export interface Event {
 export interface Context {
   board?: Board;
   rule?: Rule;
+  rootRule?: Rule;
+  effectEntry?: Continuous;
   countered?: Map<Rule, import("./game.ts").Item>;
   parent?: (Card | Seat)[];
   kicked?: number;
@@ -704,7 +708,13 @@ export function matches(
           break;
         case "IsRemembered":
         case "IsTriggerRemembered":
-          ok = !!ctx.remembered?.includes(c);
+          ok = !!(
+            ctx.remembered?.includes(c) ||
+            (!ctx.remembered?.length && host.remembered.includes(c))
+          );
+          break;
+        case "DamagedBy":
+          ok = c.damagedBy.has(host);
           break;
         case "IsImprinted":
           ok = host.imprinted.includes(c);
@@ -940,9 +950,11 @@ export function amount(
     case "CastTotalManaSpent":
       n = ref.manaSpent;
       break;
-    case "ResolvedThisTurn":
-      n = ctx.rule ? (host.resolvedCount.get(ctx.rule) ?? 0) : 0;
+    case "ResolvedThisTurn": {
+      const targetRule = ctx.rootRule ?? ctx.rule;
+      n = targetRule ? (host.resolvedCount.get(targetRule) ?? 0) : 0;
       break;
+    }
     case "ThisTurnCast": {
       const cast = b.players
         .flatMap((p) => p.castThisTurn)

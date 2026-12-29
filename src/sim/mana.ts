@@ -29,27 +29,33 @@ export function colors(def: Script, p: Seat) {
 }
 function stackKeywords(b: Board, spell: Card): string[] {
   const out: string[] = [];
-  const check = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
-    if (
-      r.kind !== "static" ||
-      r.op !== "Continuous" ||
-      r.args.AffectedZone !== "Stack" ||
-      !r.lists.AddKeyword ||
-      r.blocked ||
-      r.level > host.level
-    )
-      return;
-    const ctx = { host, me, remembered };
-    if (
-      condition(b, ctx, r) &&
-      (!r.filters.Affected || matches(spell, r.filters.Affected, ctx))
-    )
-      out.push(...r.lists.AddKeyword);
-  };
-  for (const host of b.field)
-    for (const r of host.rules) check(host, r, host.ctrl);
-  for (const e of b.effects ?? [])
-    check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  const prevCastFrom = spell.castFrom;
+  if (!prevCastFrom) spell.castFrom = spell.zone;
+  try {
+    const check = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
+      if (
+        r.kind !== "static" ||
+        r.op !== "Continuous" ||
+        r.args.AffectedZone !== "Stack" ||
+        !r.lists.AddKeyword ||
+        r.blocked ||
+        r.level > host.level
+      )
+        return;
+      const ctx = { host, me, remembered };
+      if (
+        condition(b, ctx, r) &&
+        (!r.filters.Affected || matches(spell, r.filters.Affected, ctx))
+      )
+        out.push(...r.lists.AddKeyword);
+    };
+    for (const host of b.field)
+      for (const r of host.rules) check(host, r, host.ctrl);
+    for (const e of b.effects ?? [])
+      check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+  } finally {
+    spell.castFrom = prevCastFrom;
+  }
   return out;
 }
 export function sources(
