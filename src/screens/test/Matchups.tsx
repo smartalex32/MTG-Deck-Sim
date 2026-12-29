@@ -105,7 +105,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
         {mode === "pod" && chosen.length % POD > 0 && <p className="muted small ts-fill-note">Starter decks fill the empty seats.</p>}
       </section>
       <Results deck={deck} live={live} runs={runs} onRemove={(run) => { store(runs.filter((other) => other !== run)); toast("Result deleted", { action: { label: "Undo", run: () => store(runs) } }); }} />
-      <p className="muted small ts-caveat">A simple bot plays every deck and skips card text it can't read. Use the results to compare versions of your deck, not to predict real matches.</p>
+      {!runs.length && !live && <p className="muted small ts-caveat">Bots don't understand every card. Use the results to compare versions of your deck.</p>}
       {picking && <DeckPicker title="Choose opponents" multiple kind={kind} chosen={chosen.map((opponent) => opponent.id)} onPick={setChosen} onClose={() => setPicking(false)} />}
     </div>
   );

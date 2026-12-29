@@ -1,6 +1,6 @@
 // Finished matchup runs, kept per deck in this browser.
 import { percent } from "../../format.ts";
-import { wilson, type MatchSummary } from "../../game/simulate.ts";
+import { outcomeTotals, wilson, type MatchSummary, type Metric, type OutcomeTotals, type Problem } from "../../game/simulate.ts";
 
 export type Mode = "duel" | "pod";
 export interface Match { readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: MatchSummary | null }
@@ -69,3 +69,32 @@ export function takeaway(run: Run): string | null {
   return worst ? `${worst.text} in ${percent(worst.rate)} of games. ${worst.fix}` : null;
 }
 export const matchKey = (match: Match) => match.opponents.map((deck) => deck.id).sort().join("+");
+
+function addOutcome(total: OutcomeTotals, part: OutcomeTotals) {
+  total.games += part.games;
+  for (const key of Object.keys(total.problems) as Problem[]) total.problems[key] += part.problems[key];
+  for (const key of Object.keys(total.metrics) as Metric[]) {
+    total.metrics[key].sum += part.metrics[key].sum;
+    total.metrics[key].count += part.metrics[key].count;
+  }
+  for (const [name, count] of Object.entries(part.stuckCards)) total.stuckCards[name] = (total.stuckCards[name] ?? 0) + count;
+}
+
+/** Pool actual games for each deck, including repeat opponents in different pods.
+ * Keep the tested seat separate when a player chooses a mirror match. */
+export function insights(run: Run, mine: { id: string; name: string }) {
+  const decks = new Map<string, { name: string; won: OutcomeTotals; lost: OutcomeTotals }>();
+  for (const { opponents, result } of run.matches) {
+    if (!result?.games) continue;
+    [mine, ...opponents].forEach(({ id, name }, seat) => {
+      const outcomes = result.decks[seat]?.outcomes;
+      if (!outcomes) return;
+      const key = seat === 0 ? "mine" : "vs-" + id;
+      const deck = decks.get(key) ?? { name, won: outcomeTotals(), lost: outcomeTotals() };
+      addOutcome(deck.won, outcomes.won);
+      addOutcome(deck.lost, outcomes.lost);
+      decks.set(key, deck);
+    });
+  }
+  return decks;
+}

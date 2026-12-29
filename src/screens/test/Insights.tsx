@@ -1,0 +1,79 @@
+import { useState, type CSSProperties } from "react";
+import { percent, plural } from "../../format.ts";
+import type { Metric, OutcomeTotals, Problem } from "../../game/simulate.ts";
+import type { DeckInfo } from "../shared/decks.ts";
+import { insights, type Run } from "./history.ts";
+
+const labels: Record<Problem, string> = {
+  short: "Short on lands", flood: "Too many lands", color: "Missing a color",
+  empty: "Ran out of cards", slow: "Slow start", stuck: "Cards stuck in hand",
+};
+
+const rows: [Metric, string][] = [
+  ["castsByTurn3", "Spells cast by turn 3"],
+  ["missedLandDrops", "Land drops missed on turns 1–5"],
+  ["handByTurn5", "Cards in hand on turn 5"],
+  ["handByTurn8", "Cards in hand on turn 8"],
+  ["emptyTurn", "First turn out of cards"],
+  ["unspentMana", "Mana left on turns 3–8"],
+  ["idleTurns", "Turns without a land or spell from turn 4"],
+  ["damageByTurn5", "Damage by turn 5"],
+  ["damageByTurn8", "Damage by turn 8"],
+];
+
+function average(totals: OutcomeTotals, key: Metric) {
+  const { sum, count } = totals.metrics[key];
+  if (!count) return <><span aria-hidden>–</span><span className="sr-only">No data</span></>;
+  return key === "unspentMana" ? percent(sum / count) : (sum / count).toFixed(1);
+}
+
+const shareText = (share: number) => share > 0 && share < 0.005 ? "<1%" : percent(share);
+
+export function Insights({ run, deck }: { run: Run; deck: DeckInfo }) {
+  const [selected, setSelected] = useState("mine");
+  const decks = insights(run, deck);
+  const current = decks.get(selected) ?? decks.get("mine");
+  const caveat = <p className="muted small">Bots don't understand every card, so a deck can look weaker than it is.</p>;
+  if (!current) return caveat;
+  const { won, lost, name } = current;
+  const ranked = (Object.keys(labels) as Problem[]).filter((key) => lost.problems[key]).sort((a, b) => lost.problems[b] - lost.problems[a]);
+  const cards = [...new Set([...Object.keys(lost.stuckCards), ...Object.keys(won.stuckCards)])]
+    .map((card) => ({ card, count: (lost.stuckCards[card] ?? 0) + (won.stuckCards[card] ?? 0) }))
+    .sort((a, b) => b.count - a.count).slice(0, 3);
+  return (
+    <section className="ts-insights" aria-label={`Why ${name} loses`}>
+      <div className="ts-reasons">
+        <header>
+          <h2>Why it loses</h2>
+          <select className="input" aria-label="Deck for loss breakdown" value={selected} onChange={(event) => setSelected(event.target.value)}>
+            {[...decks].map(([id, item]) => <option key={id} value={id}>{item.name}{id !== "mine" && item.name === deck.name && " (opponent)"}</option>)}
+          </select>
+        </header>
+        {lost.games < 10 ? <p>Too few losses to tell. Play until this deck has at least 10 losses.</p>
+          : !ranked.length ? <p>No common problem stood out in {lost.games} losses.</p>
+          : <>
+            <p className="small muted">A loss can have more than one problem.</p>
+            <ul>{ranked.map((key) => {
+              const share = lost.problems[key] / lost.games;
+              return <li key={key}>
+                <span>{labels[key]} in <strong className="num">{shareText(share)}</strong> of losses
+                  {won.games > 0 && <span className="muted small num"> and {shareText(won.problems[key] / won.games)} of wins</span>}
+                </span>
+                <span className="ts-rate" aria-hidden><span className="ts-fill" style={{ "--to": share } as CSSProperties} /></span>
+              </li>;
+            })}</ul>
+          </>}
+        {cards.length > 0 && <div>
+          <h3>Cards the bots could not use</h3>
+          <p>{cards.map(({ card, count }) => `${card} (${plural(count, "game")})`).join(", ")}</p>
+          <p className="muted small">Bots had the mana two turns in a row but may have lacked a target. This excludes instants, cards with flash and legends already in play.</p>
+        </div>}
+        {caveat}
+      </div>
+      <table className="ts-table" aria-label={`Averages in wins and losses for ${name}`}>
+        <thead><tr><th scope="col">Average</th><th scope="col">Wins ({won.games})</th><th scope="col">Losses ({lost.games})</th></tr></thead>
+        <tbody>{rows.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{average(won, key)}</td><td>{average(lost, key)}</td></tr>)}</tbody>
+      </table>
+    </section>
+  );
+}
