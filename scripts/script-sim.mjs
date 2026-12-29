@@ -50,7 +50,9 @@ else if (mode === "play") {
   if (!["all", "forge"].includes(cardUse))
     throw Error("CARD_USE must be forge or all");
   const games = Number(process.argv[4] ?? 100);
-  const path = process.argv[5] ?? join(folder, "pairs.json");
+  const pods = join(folder, "pods.json");
+  const path =
+    process.argv[5] ?? (existsSync(pods) ? pods : join(folder, "pairs.json"));
   const pairs = existsSync(path)
     ? JSON.parse(read(path))
     : decks.flatMap((d, i) =>
@@ -61,14 +63,19 @@ else if (mode === "play") {
   if (
     !Number.isSafeInteger(Number(process.env.SEED ?? 1)) ||
     !pairs.length ||
-    pairs.some(
-      ([a, b]) =>
-        !Number.isInteger(a) ||
-        !Number.isInteger(b) ||
-        !decks[a] ||
-        !decks[b] ||
-        decks[a].commander !== decks[b].commander,
-    ) ||
+    pairs.some((row) => {
+      if (!Array.isArray(row) || ![2, 5].includes(row.length)) return true;
+      const seats = row.length === 5 ? row.slice(0, 4) : row;
+      return (
+        (row.length === 5 && !Number.isSafeInteger(row[4])) ||
+        seats.some(
+          (i) =>
+            !Number.isInteger(i) ||
+            !decks[i] ||
+            decks[i].commander !== decks[seats[0]].commander,
+        )
+      );
+    }) ||
     !Number.isInteger(games) ||
     games < 1 ||
     (process.argv[5] && !existsSync(path))
@@ -78,13 +85,17 @@ else if (mode === "play") {
     counts = new Map();
   let elapsed = 0,
     played = 0;
-  for (const [a, b] of pairs) {
+  for (const row of pairs) {
+    const pod = row.length === 5;
+    const p = row.slice(0, 4),
+      group = p.map((i) => decks[i]);
+    const base = Number(process.env.SEED ?? (pod ? 1 + row[4] * 31 : 1));
     for (let i = 0; i < games; i++) {
-      const seed = Number(process.env.SEED ?? 1) + i * 7919;
+      const seed = base + i * 7919;
       const start = performance.now();
       try {
-        const { record, misses } = play(
-          [decks[a], decks[b]],
+        const { record, misses, result } = play(
+          group,
           catalog.tokens,
           seed,
           process.env.TRACE ? console.error : undefined,
@@ -95,11 +106,34 @@ else if (mode === "play") {
         totals[record.status] = (totals[record.status] ?? 0) + 1;
         for (const [c, n] of misses) counts.set(c, (counts.get(c) ?? 0) + n);
         if (record.status !== "completed")
-          console.error(JSON.stringify({ a, b, seed, status: record.status }));
-        console.log(JSON.stringify(record));
+          console.error(JSON.stringify({ p, seed, status: record.status }));
+        console.log(
+          JSON.stringify(
+            pod
+              ? {
+                  seed: row[4],
+                  gameSeed: seed,
+                  p,
+                  names: group.map((d) => d.name),
+                  win: record.win,
+                  status: record.status,
+                  first: record.first,
+                  turns: result.turns,
+                  s: record.s.map(({ hand, ...stats }, i) => {
+                    const { board, eliminatedBy } = result.perSeat[i];
+                    return {
+                      ...stats,
+                      life: board.life,
+                      lost: eliminatedBy ? [result.turns, eliminatedBy] : null,
+                    };
+                  }),
+                }
+              : record,
+          ),
+        );
         played++;
       } catch (e) {
-        console.error("Failed at pair", a, b, "seed", seed);
+        console.error("Failed at seats", p, "seed", seed);
         throw e;
       }
     }

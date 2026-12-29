@@ -319,7 +319,11 @@ export class Game {
       if (combat && source.commander)
         target.damage.set(source.def, (target.damage.get(source.def) ?? 0) + n);
       if (combat && target !== source.ctrl) {
-        source.ctrl.stats.dmg.push([source.ctrl.stats.t, n]);
+        source.ctrl.stats.dmg.push(
+          this.players.length > 2
+            ? [source.ctrl.stats.t, n, target.id]
+            : [source.ctrl.stats.t, n],
+        );
         if (this.initiative === target) this.take(source.ctrl);
         if (this.monarch === target) this.monarch = source.ctrl;
       }

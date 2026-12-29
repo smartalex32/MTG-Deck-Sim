@@ -16,7 +16,7 @@ export interface Stats {
   t: number;
   land: number[];
   cast: [number, string][];
-  dmg: [number, number][];
+  dmg: [number, number, number?][];
   keep: number;
   hand: number[];
 }
