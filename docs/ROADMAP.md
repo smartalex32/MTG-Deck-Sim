@@ -16,7 +16,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 
 ## Next
 
-- Build the first pinned browser Forge release and test it on Cloudflare, Safari, Firefox and phones. Check memory use and compare more matchups with Java.
+- Test the browser Forge release on Cloudflare, Safari, Firefox and phones. Check memory use and compare more matchups with Java.
 - Try multiplayer across real networks and devices, and with Safari and Firefox as organizer. So far Chrome and simulated iPhone Safari have connected on one computer.
 - A relay server for networks that block direct connections. This needs a paid or self-hosted service.
 - More card text recognized at the table: more cost reductions, kicker, convoke, copying or redirecting spells, playing cards from other zones and similar.
