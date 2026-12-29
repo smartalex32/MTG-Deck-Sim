@@ -1696,3 +1696,22 @@ test("hand-size predicates use the active seat and tokens wait for their creator
     assert.equal(p.life, 41);
   }
 });
+test("sorcery team pumps need an eligible attacker before combat, while instants wait", async () => {
+  const { main } = await import("../../src/sim/ai.ts");
+  const { g, p, o, add } = setup();
+  const scout = add(creature);
+  add("Types:Planeswalker\nLoyalty:4", o);
+  const effect =
+    "\nManaCost:0\nA:SP$ PumpAll | ValidCards$ Creature.YouCtrl | NumAtt$ +2 | NumDef$ +1";
+  const early = add("Types:Sorcery" + effect, p, "Hand"),
+    instant = add("Types:Instant" + effect, p, "Hand");
+  main(g, p, true);
+  assert.ok(p.Hand.includes(early));
+  scout.sick = false;
+  main(g, p, false);
+  assert.ok(p.Hand.includes(early));
+  main(g, p, true);
+  assert.ok(!p.Hand.includes(early) && p.Hand.includes(instant));
+  assert.equal(scout.power, 4);
+  assert.equal(scout.walker, undefined);
+});

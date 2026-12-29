@@ -246,6 +246,30 @@ function worth(
     r?.op === "CopySpellAbility"
   )
     return false;
+  // PumpAllAi.checkApiLogic and ComputerUtilCard.shouldPumpCard:
+  // a sorcery needs a likely attacker now. Only instants can wait for blocks.
+  if (
+    before &&
+    c.is("Sorcery") &&
+    (r?.op === "PumpAll" || (r?.op === "Pump" && r.filters.Defined)) &&
+    r.args.IsCurse !== "True" &&
+    !r.filters.ValidTgts
+  ) {
+    const ctx = { host: c, me: p },
+      opponent = g.opponents(p).sort((a, b) => a.life - b.life)[0];
+    const bonus = amount(g, ctx, r.nums.NumAtt, 0);
+    if (!opponent || (bonus <= 0 && r.args.NumAtt !== "Double")) return false;
+    const defense = amount(g, ctx, r.nums.NumDef, 0);
+    return attackPlan(g, p, opponent, true).some(
+      (x) =>
+        x.toughness + defense > 0 &&
+        matches(
+          x,
+          r.filters.ValidCards ?? r.filters.Valid ?? r.filters.Defined,
+          ctx,
+        ),
+    );
+  }
   if (c.is("Instant") && r && removal(r) && !before) return false;
   if (
     r?.op === "DestroyAll" ||
@@ -575,6 +599,9 @@ function combatValue(c: Card) {
   );
 }
 export function attack(g: Game, p: Seat, o: Seat) {
+  return attackPlan(g, p, o, false);
+}
+function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
   const defenders = g.field.filter(
     (c) => c.ctrl === o && c.creature && !c.tapped,
@@ -719,6 +746,7 @@ export function attack(g: Game, p: Seat, o: Seat) {
       return true;
     return !exposure || attackers.length > defenders.length;
   });
+  if (forecast) return send;
   // AiAttackController prioritizes threatened ultimates unless the player dies.
   const walkers = g.field
     .filter((c) => c.ctrl === o && c.is("Planeswalker"))
