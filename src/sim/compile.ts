@@ -160,14 +160,14 @@ const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
   fx: "ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
-  on: "CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
+  on: "Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
-    "CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
+    "CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace: "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
   kw: "Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
-    "CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
+    "LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
   for (const name of words(names)) supported.add(family + " " + name);
 for (const kw of [
@@ -252,7 +252,7 @@ const numKeys = words(
   "PeekAmount BranchConditionSVar Amount NumCards NumDmg LifeAmount NumAtt NumDef AddPower AddToughness SetPower SetToughness ChangeNum TokenAmount TokenPower TokenToughness CounterNum DigNum ScryNum SurveilNum NumCycles Modifier Sides NumToMill CheckSVar ConditionCheckSVar MinCharmNum CharmNum NumTurns IgnoreLower NumCopies ClassLevel ActivationLimit ResolvedLimit Expression TargetMin TargetMax NumLimitEachTurn MinMana MayPlayLimit DividedAsYouChoose",
 );
 const listKeys = words(
-  "AddKWs ValidMode Origin Destination ExcludeDestination AddKeyword RemoveKeyword AddType RemoveType AddTypes AddKeywords PumpKeywords SetCreatureTypes KW Phase ValidResult TokenScript TriggerZones TargetType AffectedZone Phases ActivationPhases ConditionPhases",
+  "KWChoice AddKWs ValidMode Origin Destination ExcludeDestination AddKeyword RemoveKeyword AddType RemoveType AddTypes AddKeywords PumpKeywords SetCreatureTypes KW Phase ValidResult TokenScript TriggerZones TargetType AffectedZone Phases ActivationPhases ConditionPhases",
 );
 const meta = words(
   "Name ManaCost Types PT Colors Oracle DeckHints DeckHas DeckNeeds AI Picture Text Loyalty HandSizeModifier LifeModifier SetInfo",
@@ -601,6 +601,20 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
+    if (
+      prefix === "PlayerCountPropertyYou" &&
+      kind === "SacrificedThisTurn" &&
+      arg
+    ) {
+      block("count SacrificedThisTurn");
+      return {
+        kind: "SacrificedThisTurn",
+        arg: "PlayerCountPropertyYou",
+        filter: filter(arg),
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
+    }
     if (prefix === "Number") return Number.isFinite(+kind) ? +kind : 0;
     if (
       prefix === "ReplaceCount" &&
@@ -620,6 +634,8 @@ export function compile(text: string): Script {
       body &&
       prefix !== "Count" &&
       ![
+        "PlayerCountPropertyYou",
+        "TriggerObjectsAttackers",
         "Imprinted",
         "TriggerRemembered",
         "Targeted",
@@ -813,6 +829,13 @@ export function compile(text: string): Script {
     }
     if (op === "DelayedTrigger" && a.Mode === "Phase" && a.NextTurn === "True")
       allow("NextTurn");
+    if (op === "Animate" && a.staticAbilities) {
+      allow("staticAbilities");
+      for (const id of a.staticAbilities.split(",")) {
+        const st = ref(id.trim(), level);
+        if (st) (r.grants ??= []).push(st);
+      }
+    }
     if (op === "Animate" && a.Triggers) {
       allow("Triggers");
       for (const id of a.Triggers.split(",")) {
@@ -939,7 +962,7 @@ export function compile(text: string): Script {
     if (op === "Mana" && ["True", "!Permanent"].includes(a.AddsNoCounter))
       allow("AddsNoCounter");
     if (
-      op === "ChangeZone" &&
+      (op === "ChangeZone" || op === "ChangeZoneAll") &&
       a.WithCountersType &&
       !supportedCounters.has(normalizeCounter(a.WithCountersType))
     )
@@ -961,6 +984,7 @@ export function compile(text: string): Script {
         !a.Defined &&
         !a.ValidTgts &&
         !a.Valid?.includes("IsRemembered") &&
+        !a.Valid?.includes("ExiledWithSource") &&
         !(a.Valid && a.ValidZone === "Hand")
       ) {
         missing.add("play source");
@@ -1013,7 +1037,10 @@ export function compile(text: string): Script {
       op === "Continuous" &&
       a.MayPlay === "True" &&
       !a.MayPlayDontGrantZonePermissions &&
-      !a.RaiseCost &&
+      (!a.RaiseCost ||
+        (!a.MayPlayAltManaCost &&
+          !price(a.RaiseCost).invalid &&
+          !price(a.RaiseCost).x)) &&
       (!a.MayPlayPlayer ||
         ["You", "CardOwner", "Player"].includes(a.MayPlayPlayer)) &&
       (!a.MayPlayLimit || /^\d+$/.test(a.MayPlayLimit)) &&
@@ -1032,7 +1059,8 @@ export function compile(text: string): Script {
         a.AffectedZone === "Graveyard" ||
         a.AffectedZone === "Hand" ||
         (a.AffectedZone === "Exile" &&
-          (a.Affected?.includes("IsRemembered") ||
+          (a.Affected === "Card.Self" ||
+            a.Affected?.includes("IsRemembered") ||
             a.Affected?.includes("ExiledWithSource"))) ||
         (["Graveyard,Exile", "Exile,Graveyard", "Exile,Stack"].includes(
           a.AffectedZone,
@@ -1050,6 +1078,7 @@ export function compile(text: string): Script {
         "MayPlayLimit",
         "MayPlayPlayer",
         "MayPlayAltManaCost",
+        "RaiseCost",
       );
       if (a.ReplaceGraveyard === "Exile") allow("ReplaceGraveyard");
       if (
@@ -1057,7 +1086,11 @@ export function compile(text: string): Script {
         a.MayPlayAltManaCost !== "PayLife<ConvertedManaCost>"
       )
         r.price = price(a.MayPlayAltManaCost);
+      else if (a.RaiseCost) r.price = price(a.RaiseCost);
       if (["Player", "You", "True"].includes(a.MayLookAt)) allow("MayLookAt");
+    }
+    if (op === "CantTarget") {
+      allow("ValidTarget", "ValidSA", "SourceZone", "Activator", "AffectedZone");
     }
     if (a.MayPlay && !handled.has("MayPlay")) r.blocked = true;
     if (kind === "replace" && op === "Counter") {
@@ -1286,6 +1319,7 @@ export function compile(text: string): Script {
       if (a.NewController && definitions.has(a.NewController))
         allow("NewController");
       if (a.RememberControlled === "True") allow("RememberControlled");
+      if (a.AllValid) allow("AllValid");
     }
     if (op === "Cleanup") allow("ClearImprinted", "ClearChosenCard", "ClearChosenPlayer");
     if (op === "ChoosePlayer") {
@@ -1413,6 +1447,14 @@ export function compile(text: string): Script {
       allow("OpponentTurn");
     if (a.ConditionPlayerTurn === "True" || a.ConditionPlayerTurn === "False")
       allow("ConditionPlayerTurn");
+    if (a.TargetUnique === "True" && a.ValidTgts) allow("TargetUnique");
+    if ((op === "Pump" || op === "PumpAll") && a.KWChoice) allow("KWChoice");
+    if (
+      kind === "on" &&
+      a.TriggerController &&
+      definitions.has(a.TriggerController)
+    )
+      allow("TriggerController");
     if (a.Exhaust === "True" && a.AB) allow("Exhaust");
     if (a.TargetsForEachPlayer === "True") allow("TargetsForEachPlayer");
     if (
@@ -1421,22 +1463,45 @@ export function compile(text: string): Script {
       a.KW === "Flashback"
     )
       allow("PumpZone");
-    if (a.CheckDefinedPlayer && definitions.has(a.CheckDefinedPlayer))
-      allow("CheckDefinedPlayer");
-    if (a.ConditionPhases) {
-      const okP = a.ConditionPhases.split(",").every((p) =>
+    if (
+      a.CheckDefinedPlayer &&
+      (definitions.has(a.CheckDefinedPlayer) ||
         [
-          "Upkeep",
-          "Draw",
-          "Main1",
-          "BeginCombat",
-          "EndCombat",
-          "Main2",
-          "End of Turn",
-          "Combat",
-        ].includes(p.trim()),
+          "You.isMonarch",
+          "Opponent.isMonarch",
+          "You.hasInitiative",
+          "You.withMostLife",
+          "You.committedCrimeThisTurn",
+        ].includes(a.CheckDefinedPlayer) ||
+        /^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)\d+$/.test(
+          a.CheckDefinedPlayer,
+        ))
+    )
+      allow("CheckDefinedPlayer");
+    const phaseOrder = [
+      "Upkeep",
+      "Draw",
+      "Main1",
+      "BeginCombat",
+      "Declare Attackers",
+      "Declare Blockers",
+      "Combat Damage",
+      "EndCombat",
+      "Main2",
+      "End of Turn",
+    ];
+    const phaseOk = (p: string) => {
+      const s = p.trim();
+      if (s === "Combat" || phaseOrder.includes(s)) return true;
+      const m = s.match(/^(.+)->(.+)$/);
+      return (
+        !!m &&
+        phaseOrder.includes(m[1].trim()) &&
+        phaseOrder.includes(m[2].trim())
       );
-      if (okP) allow("ConditionPhases");
+    };
+    if (a.ConditionPhases) {
+      if (a.ConditionPhases.split(",").every(phaseOk)) allow("ConditionPhases");
       else r.blocked = true;
     }
     if (
@@ -1457,20 +1522,7 @@ export function compile(text: string): Script {
       allow("ValidToken", "OnlyFirst");
     if (a.ActivationPhases || a.ActivationFirstCombat || a.PlayerTurn) {
       const okPhases =
-        !a.ActivationPhases ||
-        a.ActivationPhases.split(",").every((p) =>
-          [
-            "Upkeep",
-            "Draw",
-            "Main1",
-            "BeginCombat",
-            "EndCombat",
-            "Main2",
-            "End of Turn",
-            "Combat",
-            "BeginCombat->EndCombat",
-          ].includes(p.trim()),
-        );
+        !a.ActivationPhases || a.ActivationPhases.split(",").every(phaseOk);
       if (okPhases) {
         allow("ActivationPhases", "ActivationFirstCombat", "PlayerTurn");
       } else r.blocked = true;
@@ -1670,6 +1722,7 @@ export function compile(text: string): Script {
             "RemoveLandTypes",
             "Colors",
             "AddColor",
+            "SetColor",
             "OverwriteColors",
             "AddAbility",
             "AddTrigger",
@@ -1875,8 +1928,19 @@ export function compile(text: string): Script {
     }
     if (op === "ChangeZone" || op === "ChangeZoneAll") {
       allow("NoReveal");
+      if (a.RandomOrder === "True" && a.Destination === "Library")
+        allow("RandomOrder");
       if (a.Transformed === "True" && a.Destination === "Battlefield")
         allow("Transformed");
+      if (
+        a.WithCountersType &&
+        supportedCounters.has(normalizeCounter(a.WithCountersType))
+      ) {
+        a.WithCountersType = normalizeCounter(a.WithCountersType);
+        allow("WithCountersType", "WithCountersAmount");
+        if (a.WithCountersAmount)
+          r.nums.WithCountersAmount = amount(a.WithCountersAmount);
+      }
       if (a.GainControl === "True" || a.GainControl === "False")
         allow("GainControl");
       if (a.AttachedTo && definitions.has(a.AttachedTo)) allow("AttachedTo");
@@ -2273,6 +2337,7 @@ export function compile(text: string): Script {
       a.EffectZone &&
       a.EffectZone !== "Battlefield" &&
       !(op === "Continuous" && a.EffectZone === "Graveyard") &&
+      !(op === "Continuous" && a.MayPlay === "True" && a.EffectZone === "Exile") &&
       op !== "ReduceCost" &&
       op !== "RaiseCost" &&
       op !== "CastWithFlash" &&
@@ -2369,7 +2434,7 @@ export function compile(text: string): Script {
     for (const k of listKeys)
       if (a[k]) r.lists[k] = a[k].split(/\s*(?:,| & )\s*/);
     for (const id of r.lists.TokenScript ?? []) tokens.add(id);
-    for (const key of ["KW", "AddKeyword", "RemoveKeyword", "AddKeywords", "PumpKeywords", "AddKWs"])
+    for (const key of ["KW", "KWChoice", "AddKeyword", "RemoveKeyword", "AddKeywords", "PumpKeywords", "AddKWs"])
       for (const kw of r.lists[key] ?? []) {
         if (kw.startsWith("Affinity:")) block("kw Affinity");
         else if (kw.startsWith("Ward:")) {
@@ -2405,6 +2470,10 @@ export function compile(text: string): Script {
               "cmcM21",
               "sharesCardTypeWith TriggeredCard",
               "ControlledBy TriggeredDefendingPlayer",
+              "ControlledBy TriggeredTarget",
+              "wasCastFromYourHandByYou",
+              "wasCastFromYourGraveyard",
+              "CastSa Spell.MayPlaySource",
               "ThisTurnEnteredFrom_Battlefield",
               "ThisTurnEnteredFrom_Graveyard",
               "ThisTurnEnteredFrom_Exile",

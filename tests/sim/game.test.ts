@@ -2544,3 +2544,96 @@ test("ChoosePlayer, ChooseCard, ChosenCard/ChosenPlayer definitions, and Chooser
   assert.ok(o.Hand.includes(cheap));
   assert.ok(o.Exile.some((c) => c.def === expensive.def));
 });
+
+test("Scry/RingTemptsYou triggers, CantTarget, KWChoice, AllValid GainControl, MayPlay RaiseCost, and PlayerCountPropertyYou work", () => {
+  const { g, p, o, add } = setup();
+  // on Scry + ScryNum
+  add(
+    "Types:Enchantment\nT:Mode$ Scry | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ X\nSVar:X:TriggerCount$ScryNum",
+    p,
+  );
+  add(creature, p, "Library");
+  add(creature, p, "Library");
+  const scrier = add("Types:Sorcery\nManaCost:0\nA:SP$ Scry | ScryNum$ 2", p, "Hand");
+  assert.ok(g.play(scrier));
+  g.priority();
+  assert.equal(p.life, 42);
+
+  // on RingTemptsYou
+  add(
+    "Types:Enchantment\nT:Mode$ RingTemptsYou | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ Ping\nSVar:Ping:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 2",
+    p,
+  );
+  const ring = add("Types:Sorcery\nManaCost:0\nA:SP$ RingTemptsYou", p, "Hand");
+  assert.ok(g.play(ring));
+  g.priority();
+  assert.equal(o.life, 38);
+
+  // CantTarget blocks opponent targeting protected creature
+  const prot = add("Types:Creature\nPT:2/2", p);
+  add(
+    "Types:Enchantment\nS:Mode$ CantTarget | ValidTarget$ Creature.YouCtrl | ValidSA$ Spell.OppCtrl",
+    p,
+  );
+  const bolt = add(
+    "Types:Instant\nManaCost:0\nA:SP$ DealDamage | ValidTgts$ Creature | NumDmg$ 3",
+    o,
+    "Hand",
+  );
+  assert.equal(g.legal({ host: bolt, me: o }, bolt.rules[0]).includes(prot), false);
+
+  // KWChoice picks highest-priority keyword
+  const skirmish = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Pump | Defined$ Valid Creature.YouCtrl | KWChoice$ Vigilance,Double Strike",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(skirmish));
+  g.priority();
+  assert.ok(prot.has("Double Strike"));
+
+  // GainControl AllValid steals all enchantments
+  const oppEnch = add("Types:Enchantment", o);
+  const thief = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainControl | AllValid$ Enchantment | NewController$ You",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(thief));
+  g.priority();
+  assert.equal(oppEnch.ctrl, p);
+
+  // MayPlay with RaiseCost (graveyard cast paying 3 life)
+  const gyCard = g.move(
+    add(
+      "Types:Creature\nManaCost:0\nPT:2/2\nS:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard | RaiseCost$ PayLife<3>",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  assert.ok(g.play(gyCard));
+  g.priority();
+  assert.equal(p.life, 39);
+  assert.ok(g.field.some((c) => c.def === gyCard.def));
+
+  // CheckDefinedPlayer You.isMonarch + PlayerCountPropertyYou$LifeLostThisTurn
+  g.monarch = p;
+  const monSpell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | CheckDefinedPlayer$ You.isMonarch | LifeAmount$ X\nSVar:X:PlayerCountPropertyYou$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(monSpell));
+  g.priority();
+  assert.equal(p.life, 42);
+  g.loseLife(p, 2, o);
+  const monSpell2 = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ GainLife | CheckDefinedPlayer$ You.isMonarch | LifeAmount$ X\nSVar:X:PlayerCountPropertyYou$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(monSpell2));
+  g.priority();
+  assert.equal(p.life, 45);
+});

@@ -48,6 +48,16 @@ export class Seat {
   tokensCreatedThisTurn = 0;
   damagedThisTurn = false;
   combatsThisTurn = 0;
+  discardedThisTurn = 0;
+  landsPlayedThisTurn = 0;
+  damageTakenThisTurn = 0;
+  damageToOppsThisTurn = 0;
+  maxSingleDamageThisTurn = 0;
+  committedCrimeThisTurn = false;
+  attackedThisCombat = false;
+  oppsAttackedThisCombat = new Set<Seat>();
+  oppsAttackedThisTurn = new Set<Seat>();
+  sacrificedThisTurn: Card[] = [];
   experience = 0;
   blessing = false;
   enduringStory = false;
@@ -141,6 +151,7 @@ export class Card {
   playFree = false;
   playWithFlash = false;
   playAltCost?: import("./compile.ts").Price;
+  mayPlayHost?: Card;
   usedCount = new Map<Rule, number>();
   attackHint = false;
   setBy?: Rule;
@@ -315,6 +326,7 @@ export interface Continuous {
 export interface Board {
   effects?: Continuous[];
   monarch?: Seat;
+  initiative?: Seat;
   phase?: string;
   players: Seat[];
   field: Card[];
@@ -504,7 +516,8 @@ export function matches(
             ].some((t) => refCard.is(t) && c.is(t));
           break;
         }
-        case "ControlledBy TriggeredDefendingPlayer": {
+        case "ControlledBy TriggeredDefendingPlayer":
+        case "ControlledBy TriggeredTarget": {
           const defPlayer =
             ctx.event?.victim instanceof Seat
               ? ctx.event.victim
@@ -512,6 +525,15 @@ export function matches(
           ok = !!defPlayer && c.ctrl === defPlayer;
           break;
         }
+        case "wasCastFromYourHandByYou":
+          ok = c.castFrom === "Hand" && c.ctrl === me;
+          break;
+        case "wasCastFromYourGraveyard":
+          ok = c.castFrom === "Graveyard" && c.owner === me;
+          break;
+        case "CastSa Spell.MayPlaySource":
+          ok = !!c.mayPlayHost && c.mayPlayHost === host;
+          break;
         case "ThisTurnEnteredFrom_Battlefield":
         case "ThisTurnEnteredFrom_Graveyard":
         case "ThisTurnEnteredFrom_Exile":
@@ -976,6 +998,61 @@ export function amount(
     case "LifeYouGainedThisTurn":
       n = me.gained;
       break;
+    case "LifeOppsLostThisTurn":
+      n = b.players
+        .filter((p) => p !== me)
+        .reduce((s, p) => s + p.lifeLostThisTurn, 0);
+      break;
+    case "CardsDiscardedThisTurn":
+      n =
+        a.arg === "PlayerCountPropertyYou"
+          ? me.discardedThisTurn
+          : b.players.reduce((s, p) => s + p.discardedThisTurn, 0);
+      break;
+    case "LifeLostThisTurn":
+      n = me.lifeLostThisTurn;
+      break;
+    case "LandsPlayed":
+      n = me.landsPlayedThisTurn;
+      break;
+    case "DamageThisTurn":
+      n = me.damageTakenThisTurn;
+      break;
+    case "DamageToOppsThisTurn":
+      n = me.damageToOppsThisTurn;
+      break;
+    case "OpponentsAttackedThisCombat":
+      n = me.oppsAttackedThisCombat.size;
+      break;
+    case "OpponentsAttackedThisTurn":
+      n = me.oppsAttackedThisTurn.size;
+      break;
+    case "HasPropertyBeenAttackedThisCombat":
+      n = me.attackedThisCombat ? 1 : 0;
+      break;
+    case "HasPropertyActive":
+      n = me === b.active ? 1 : 0;
+      break;
+    case "SacrificedThisTurn":
+      n = me.sacrificedThisTurn.filter((c) =>
+        matches(c, a.filter, ctx, b),
+      ).length;
+      break;
+    case "ScryNum":
+      n = event?.amount ?? 0;
+      break;
+    case "GreatestCardPower":
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? Math.max(0, ...(event?.changed ?? []).map((c) => c.power))
+          : 0;
+      break;
+    case "GreatestCardManaCost":
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? Math.max(0, ...(event?.changed ?? []).map((c) => c.def.mv))
+          : 0;
+      break;
     case "AttackersDeclared":
       n = me.attackersDeclared;
       break;
@@ -984,7 +1061,7 @@ export function amount(
       break;
     case "Amount":
       n =
-        a.arg === "TriggerCount"
+        a.arg === "TriggerCount" || a.arg === "TriggerObjectsAttackers"
           ? (event?.changed?.length ?? event?.amount ?? 0)
           : a.arg === "Imprinted"
             ? host.imprinted.length
@@ -1095,24 +1172,40 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     (r.args.OpponentTurn === "True") !== (ctx.me !== b.active)
   )
     return false;
+  const matchPhase = (spec: string, cur: string) => {
+    if (spec === cur) return true;
+    if (spec === "Combat")
+      return ["BeginCombat", "Combat", "EndCombat"].includes(cur);
+    const m = spec.match(/^(.+)->(.+)$/);
+    if (!m) return false;
+    const order = [
+      "Upkeep",
+      "Draw",
+      "Main1",
+      "BeginCombat",
+      "Declare Attackers",
+      "Declare Blockers",
+      "Combat Damage",
+      "EndCombat",
+      "Main2",
+      "End of Turn",
+    ];
+    const mapped = cur === "Combat" ? "Declare Attackers" : cur;
+    const lo = order.indexOf(m[1].trim()),
+      hi = order.indexOf(m[2].trim()),
+      at = order.indexOf(mapped);
+    return lo >= 0 && hi >= 0 && at >= lo && at <= hi;
+  };
   if (
     r.lists.ConditionPhases &&
     b.phase &&
-    !r.lists.ConditionPhases.some((ph) =>
-      ph === "Combat"
-        ? ["BeginCombat", "Combat", "EndCombat"].includes(b.phase!)
-        : ph === b.phase,
-    )
+    !r.lists.ConditionPhases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
   if (
     r.lists.ActivationPhases &&
     b.phase &&
-    !r.lists.ActivationPhases.some((ph) =>
-      ph === "BeginCombat->EndCombat" || ph === "Combat"
-        ? ["BeginCombat", "Combat", "EndCombat"].includes(b.phase!)
-        : ph === b.phase,
-    )
+    !r.lists.ActivationPhases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
   if (r.args.ActivationFirstCombat === "True" && b.active.combatsThisTurn > 1)
@@ -1152,17 +1245,35 @@ export function condition(b: Board, ctx: Context, r: Rule) {
   };
   let checkCtx = ctx;
   if (r.args.CheckDefinedPlayer) {
-    const defP =
-      r.args.CheckDefinedPlayer === "Targeted" && ctx.target instanceof Seat
-        ? ctx.target
-        : r.args.CheckDefinedPlayer === "TriggeredPlayer"
-          ? ctx.event?.player
-          : r.args.CheckDefinedPlayer === "ActivePlayer"
-            ? b.active
-            : r.args.CheckDefinedPlayer === "Opponent"
-              ? b.players.find((pl) => pl !== ctx.me && !pl.lost)
-              : undefined;
-    if (defP) checkCtx = { ...ctx, me: defP };
+    const cdp = r.args.CheckDefinedPlayer;
+    if (cdp === "You.isMonarch") {
+      if (b.monarch !== ctx.me) return false;
+    } else if (cdp === "Opponent.isMonarch") {
+      if (!b.monarch || b.monarch === ctx.me) return false;
+    } else if (cdp === "You.hasInitiative") {
+      if (b.initiative !== ctx.me) return false;
+    } else if (cdp === "You.withMostLife") {
+      if (b.players.some((pl) => !pl.lost && pl.life > ctx.me.life))
+        return false;
+    } else if (cdp === "You.committedCrimeThisTurn") {
+      if (!ctx.me.committedCrimeThisTurn) return false;
+    } else if (cdp.startsWith("You.damageDoneSingleSource ")) {
+      const m = cdp.match(/^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)(\d+)$/);
+      if (m && !compare(ctx.me.maxSingleDamageThisTurn, [m[1], +m[2]]))
+        return false;
+    } else {
+      const defP =
+        cdp === "Targeted" && ctx.target instanceof Seat
+          ? ctx.target
+          : cdp === "TriggeredPlayer"
+            ? ctx.event?.player
+            : cdp === "ActivePlayer"
+              ? b.active
+              : cdp === "Opponent"
+                ? b.players.find((pl) => pl !== ctx.me && !pl.lost)
+                : undefined;
+      if (defP) checkCtx = { ...ctx, me: defP };
+    }
   }
   if (
     n.CheckSVar !== undefined &&
@@ -1289,7 +1400,15 @@ export function matchesAbility(
       return true;
     }
     if (part.startsWith("Spell")) {
-      if (ability) return false;
+      if (ability && !ability.args.SP) return false;
+      return filter ? matches(c, filter, ctx) : true;
+    }
+    if (part.startsWith("Ability")) {
+      if (!ability || ability.args.SP) return false;
+      return filter ? matches(c, filter, ctx) : true;
+    }
+    if (part.startsWith("Triggered")) {
+      if (!ability || ability.args.SP || ability.args.AB) return false;
       return filter ? matches(c, filter, ctx) : true;
     }
     return false;
@@ -1482,7 +1601,9 @@ export function layers(b: Board) {
         c.keys = c.keys.filter((k) => !sl.RemoveKeyword.includes(k));
       if (sl.AddKeyword) c.keys = c.keys.concat(sl.AddKeyword);
       if (c.setBy.grants) c.rules = c.rules.concat(c.setBy.grants);
-      if (sa.Colors || sa.AddColor || sa.OverwriteColors === "True") {
+      if (sa.SetColor) {
+        c.colors = resolveColorMask(sa.SetColor, c);
+      } else if (sa.Colors || sa.AddColor || sa.OverwriteColors === "True") {
         const mask = resolveColorMask(sa.Colors ?? sa.AddColor, c);
         c.colors = sa.OverwriteColors === "True" ? mask : c.colors | mask;
       }
