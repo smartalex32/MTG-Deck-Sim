@@ -1718,6 +1718,7 @@ export class Game {
     let repShuffle = false;
     let repLibPos: number | undefined;
     let repExileHost: Card | undefined;
+    const repSubs: { ctx: Context; rule: Rule }[] = [];
     if (to !== "Battlefield" && to !== "Stack") {
       const applied = new Set<Rule>();
       for (let pass = 0; pass < 8; pass++) {
@@ -1759,6 +1760,7 @@ export class Game {
           applied.add(r);
           to = dest;
           if (dest === "Exile") repExileHost = host;
+          if (r.run.next) repSubs.push({ ctx: rctx, rule: r.run.next });
           if (dest === "Library") {
             if (r.run.args.Shuffle === "True") repShuffle = true;
             if (r.run.nums.LibraryPosition !== undefined)
@@ -1919,6 +1921,8 @@ export class Game {
         if (held.owner.Exile.includes(held)) this.move(held, "Battlefield");
       this.expire("leave");
     }
+    for (const sub of repSubs)
+      this.branch({ ...sub.ctx, replaced: after }, sub.rule);
     this.trace?.(c.def.name + " " + from + " -> " + after.zone);
     return after;
   }
@@ -2894,7 +2898,12 @@ export class Game {
     if (r?.op === "Mana" && !r.price.isLoyalty) {
       this.effect(item, r);
       if (r.price.tap)
-        this.emit("TapsForMana", { card: c, player: p, skipStaticMana: false });
+        this.emit("TapsForMana", {
+          card: c,
+          player: p,
+          skipStaticMana: false,
+          produced: r.produce[0],
+        });
     } else this.announce(item);
     this.trace?.(
       p.id +
@@ -3243,7 +3252,18 @@ export class Game {
           this.effect(item, rule);
         }
         if (spell) {
-          if (ok && host.buyback) this.move(host, "Hand");
+          const movedAlready =
+            !host.token &&
+            [
+              ...host.owner.Library,
+              ...host.owner.Exile,
+              ...host.owner.Hand,
+              ...host.owner.Graveyard,
+              ...this.field,
+            ].some((x) => x.physical === host.physical);
+          if (movedAlready) {
+            // Spell already moved itself (e.g. Ever After, Green Sun's Zenith).
+          } else if (ok && host.buyback) this.move(host, "Hand");
           else if (ok && host.has("Rebound") && host.castFrom === "Hand") {
             const ex = this.move(host, "Exile");
             if (ex) ex.rebound = true;
@@ -3930,6 +3950,27 @@ export class Game {
           }
         break;
       }
+      case "ManaReflected": {
+        const mask =
+          a.ReflectProperty === "Produced"
+            ? (event?.produced ?? 0)
+            : 0;
+        if (mask) {
+          for (const p of players) {
+            const color = MANA_KINDS.find(
+              (_, i) =>
+                (mask === 64
+                  ? p.deck.identity
+                  : mask === 128
+                    ? host.chosenColor
+                    : mask) &
+                (1 << i),
+            );
+            if (color) p.pool[color] += Math.max(0, num("Amount"));
+          }
+        }
+        break;
+      }
       case "Regenerate":
         for (const c of chosen) c.regenerate++;
         break;
@@ -4049,8 +4090,8 @@ export class Game {
         for (const c of chosen) {
           if (c.zone === "Stack") {
             const i = this.stack.findIndex((x) => x.spell && x.host === c);
-            if (i < 0) continue;
-            this.stack.splice(i, 1);
+            if (i < 0 && c !== host) continue;
+            if (i >= 0) this.stack.splice(i, 1);
           } else if (!this.field.includes(c)) continue;
           const ex = this.move(c, "Exile");
           if (ex && !ex.token && ex.zone === "Exile") {
@@ -5197,8 +5238,8 @@ export class Game {
             continue;
           if (c.zone === "Stack") {
             const i = this.stack.findIndex((x) => x.spell && x.host === c);
-            if (i < 0) continue;
-            this.stack.splice(i, 1);
+            if (i < 0 && c !== host) continue;
+            if (i >= 0) this.stack.splice(i, 1);
           }
           const follow = r.next?.op === "DelayedTrigger" ? r.next.run : r.next;
           const blink =

@@ -99,7 +99,12 @@ export function target(
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
-  if (r.op === "Attach" && r.args.TgtZone === "Graveyard")
+  if (
+    (r.op === "Attach" && r.args.TgtZone === "Graveyard") ||
+    (r.op === "ChangeZone" &&
+      r.args.Destination === "Battlefield" &&
+      r.args.GainControl === "True")
+  )
     return options
       .filter((x): x is Card => x instanceof Card)
       .sort((a, b) => value(b) - value(a))[0];

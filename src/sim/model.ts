@@ -1294,11 +1294,10 @@ export function matchPhase(spec: string, cur: string) {
 export function condition(b: Board, ctx: Context, r: Rule) {
   const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
-  if (
-    r.args.PlayerTurn &&
-    (r.args.PlayerTurn === "True") !== (ctx.me === b.active)
-  )
-    return false;
+  if (r.args.PlayerTurn) {
+    const wantOwn = r.args.PlayerTurn === "True" || r.args.PlayerTurn === "You";
+    if (wantOwn !== (ctx.me === b.active)) return false;
+  }
   if (
     r.args.ConditionPlayerTurn &&
     (r.args.ConditionPlayerTurn === "True") !== (ctx.me === b.active)
@@ -1307,6 +1306,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
   if (
     r.args.OpponentTurn &&
     (r.args.OpponentTurn === "True") !== (ctx.me !== b.active)
+  )
+    return false;
+  if (
+    r.lists.Phases &&
+    b.phase &&
+    !r.lists.Phases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
   if (

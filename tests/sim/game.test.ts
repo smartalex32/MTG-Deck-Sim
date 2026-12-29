@@ -3273,3 +3273,56 @@ test("audit round 5: RedSource color filter, granted static abilities across lay
   g.priority();
   assert.equal(p.pool.C, 2);
 });
+
+test("audit round 6: Moved replacement SubAbility, ManaReflected Produced, GainControl GY targeting, ReduceCost Phases/PlayerTurn You, resolving spell self-move", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // Moved Exile replacement runs SubAbility ImmediateTrigger (Valentin)
+  add(
+    "Types:Creature\nPT:1/1\nR:Event$ Moved | ActiveZones$ Battlefield | Origin$ Battlefield | Destination$ Graveyard | ValidLKI$ Creature.OppCtrl | ReplaceWith$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ All | Destination$ Exile | Defined$ ReplacedCard | SubAbility$ Imm\nSVar:Imm:DB$ ImmediateTrigger | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 3",
+    p,
+  );
+  const life0 = p.life;
+  const oppBear = add("Name:OppBear\nTypes:Creature Bear\nPT:2/2", o);
+  g.die([oppBear]);
+  g.priority();
+  assert.ok(o.Exile.some((c) => c.def.name === "OppBear"));
+  assert.equal(p.life, life0 + 3);
+
+  // Direct mana activation emits produced color for TapsForMana ManaReflected (Kinnan)
+  add(
+    "Types:Creature\nPT:2/2\nT:Mode$ TapsForMana | ValidCard$ Artifact | Activator$ You | Execute$ Ref | TriggerZones$ Battlefield | Static$ True\nSVar:Ref:DB$ ManaReflected | ColorOrType$ Type | ReflectProperty$ Produced | Defined$ You",
+    p,
+  );
+  const rock = add("Types:Artifact\nA:AB$ Mana | Cost$ T | Produced$ G", p);
+  assert.ok(g.play(rock, rock.rules[0]));
+  assert.equal(p.pool.G, 2);
+
+  // ReduceCost honors Phases$ End of Turn and PlayerTurn$ You (Closing Statement)
+  add("Types:Basic Land Plains", p);
+  const cs = add(
+    "ManaCost:2 W\nTypes:Instant\nS:Mode$ ReduceCost | ValidCard$ Card.Self | Type$ Spell | Amount$ 2 | Phases$ End of Turn | PlayerTurn$ You | EffectZone$ All\nA:SP$ GainLife | LifeAmount$ 1",
+    p,
+    "Hand",
+  );
+  p.pool.G = 0;
+  assert.equal(g.play(cs), false);
+  g.phase = "End of Turn";
+  assert.equal(g.play(cs), true);
+  g.priority();
+  g.phase = "Main1";
+
+  // Resolving spell moving itself from Stack to bottom of Library is not sent to Graveyard (Ever After)
+  add("Types:Basic Land Plains", p, "Library");
+  const selfTuck = add(
+    "Name:SelfTuck\nManaCost:0\nTypes:Sorcery\nA:SP$ GainLife | LifeAmount$ 1 | SubAbility$ Tuck\nSVar:Tuck:DB$ ChangeZone | Defined$ Parent | Origin$ Stack | Destination$ Library | LibraryPosition$ -1",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(selfTuck));
+  g.priority();
+  assert.equal(p.Library[0]?.def.name, "SelfTuck");
+  assert.ok(!p.Graveyard.some((c) => c.def.name === "SelfTuck"));
+});
