@@ -25,8 +25,10 @@ export function play(
   seed: number,
   trace?: (s: string) => void,
   checks = false,
+  cardUse: Game["cardUse"] = "forge",
 ) {
   const g = new Game(decks, tokens, seed);
+  g.cardUse = cardUse;
   if (checks) g.enableChecks();
   g.trace = trace;
   g.choose = (opts, r, ctx) => target(g, opts, r, ctx);

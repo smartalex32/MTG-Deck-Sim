@@ -7,6 +7,10 @@ import { colors, quote } from "./mana.ts";
 import type { Game, Item } from "./game.ts";
 import type { Rule } from "./compile.ts";
 
+// AiController.chooseSpellAbilityToPlay filters the ordinary action list.
+// Land drops, counters and casts during PlayEffect resolution use other paths.
+const allowed = (g: Game, c: Card) =>
+  g.cardUse === "all" || !(c.front ?? c.def).removedFromAI;
 export function mulligan(g: Game, p: Seat) {
   let bottom = 0;
   for (;;) {
@@ -86,6 +90,8 @@ export function target(
     removal(r) ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
+  if (r.op === "Counter")
+    return options.find((t) => t instanceof Card && t.ctrl !== ctx.me);
   if (r.op === "CopySpellAbility")
     return (
       options.find((x) => x instanceof Card && x.ctrl === ctx.me) ?? options[0]
@@ -156,7 +162,8 @@ export function cycleAtEnd(g: Game, p: Seat) {
     (x) => x.ctrl === p && x.is("Land") && colors(x.def, p),
   ).length;
   for (const c of p.Hand.slice()) {
-    if (!c.def.cycle || p.lost || !p.Hand.includes(c)) continue;
+    if (!allowed(g, c) || !c.def.cycle || p.lost || !p.Hand.includes(c))
+      continue;
     const inHand = p.Hand.filter((x) => x.is("Land")).length,
       spells = p.Hand.filter((x) => !x.is("Land"));
     const highest = Math.max(6, ...spells.map((x) => x.def.mv));
@@ -215,6 +222,7 @@ function worth(
   before: boolean,
 ) {
   if (
+    !allowed(g, c) ||
     c.is("Land") ||
     (c.is("Legendary") && g.field.some((x) => x.ctrl === p && x.def === c.def))
   )
@@ -282,7 +290,7 @@ export function main(g: Game, p: Seat, before: boolean) {
       (c.creature ? 1 : 0);
     options.sort((a, b) => score(b) - score(a));
     // An Adventure can provide value before committing the permanent.
-    const alt = p.Hand.filter((c) => c.def.otherFace).sort(
+    const alt = p.Hand.filter((c) => allowed(g, c) && c.def.otherFace).sort(
       (a, b) => b.def.otherFace!.mv - a.def.otherFace!.mv,
     );
     if (
@@ -305,8 +313,12 @@ export function main(g: Game, p: Seat, before: boolean) {
         return g.playOther(c);
       }) ||
       options.some((c) => g.play(c)) ||
-      (!before && p.Hand.some((c) => c.def.morph && g.playOther(c, true))) ||
-      (before && p.Graveyard.some((c) => c.def.unearth && g.unearth(c)))
+      (!before &&
+        p.Hand.some(
+          (c) => allowed(g, c) && c.def.morph && g.playOther(c, true),
+        )) ||
+      (before &&
+        p.Graveyard.some((c) => allowed(g, c) && c.def.unearth && g.unearth(c)))
     ) {
       g.priority();
       continue;
@@ -316,7 +328,7 @@ export function main(g: Game, p: Seat, before: boolean) {
       (c) => c.rules.some((r) => r.args.AB && r.args.ActivationZone === c.zone),
     );
     for (const c of [...g.field, ...extras]) {
-      if (c.ctrl !== p) continue;
+      if (c.ctrl !== p || !allowed(g, c)) continue;
       if (c.front?.morph && g.turnUp(c)) {
         used = true;
         break;
@@ -422,7 +434,12 @@ export function response(g: Game, item: Item) {
     !item.host.token
   ) {
     for (const c of item.me.Hand)
-      if (c.is("Instant") && spell(c)?.op === "CopySpellAbility" && g.play(c))
+      if (
+        allowed(g, c) &&
+        c.is("Instant") &&
+        spell(c)?.op === "CopySpellAbility" &&
+        g.play(c)
+      )
         return true;
   }
   for (const p of g.opponents(item.me)) {
@@ -430,6 +447,7 @@ export function response(g: Game, item: Item) {
       item.rule?.op === "Destroy" &&
       item.target instanceof Card &&
       item.target.ctrl === p &&
+      allowed(g, item.target) &&
       !item.target.regenerate &&
       !item.rule.args.NoRegen
     ) {
@@ -447,7 +465,9 @@ export function response(g: Game, item: Item) {
       if (!c.is("Instant")) continue;
       const r = spell(c);
       if (!r || r.blocked) continue;
-      if (r.op === "Counter" && item.spell && g.play(c)) return true;
+      if (r.op === "Counter" && g.stackTargets(r).includes(item) && g.play(c))
+        return true;
+      if (!allowed(g, c)) continue;
       if (
         item.target instanceof Card &&
         item.target.ctrl === p &&
@@ -671,7 +691,8 @@ export function block(g: Game, defender: Seat) {
 }
 export function tricks(g: Game, p: Seat) {
   for (const c of g.field.slice()) {
-    if (c.ctrl !== p || (!c.attacking && !c.blocking)) continue;
+    if (!allowed(g, c) || c.ctrl !== p || (!c.attacking && !c.blocking))
+      continue;
     const foe = c.blocking ?? g.field.find((b) => b.blocking === c);
     if (!foe || !kills(foe, c)) continue;
     for (const r of c.rules) {
@@ -690,6 +711,7 @@ export function tricks(g: Game, p: Seat) {
     }
   }
   for (const c of p.Hand.slice()) {
+    if (!allowed(g, c)) continue;
     const r = spell(c);
     if (!c.is("Instant") || !r || r.blocked) continue;
     if (r.op === "PreventDamage") {
@@ -712,6 +734,7 @@ export function tricks(g: Game, p: Seat) {
 }
 export function afterAttack(g: Game, p: Seat) {
   for (const c of p.Hand.slice()) {
+    if (!allowed(g, c)) continue;
     const r = spell(c);
     if ((r?.op === "AddPhase" || r?.next?.op === "AddPhase") && g.play(c))
       g.priority();

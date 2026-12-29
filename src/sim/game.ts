@@ -29,6 +29,7 @@ export interface Item extends Context {
 }
 export class Limit extends Error {}
 export class Game {
+  cardUse: "forge" | "all" = "forge";
   players: Seat[];
   field: Card[] = [];
   active: Seat;
@@ -576,23 +577,38 @@ export class Game {
       this.die(dead);
     }
   }
+  stackTargets(r: Rule) {
+    const types = r.lists.TargetType ?? ["Spell"];
+    return this.stack
+      .filter((i) =>
+        types.includes(
+          i.spell
+            ? "Spell"
+            : i.rule?.args.AB && !i.trigger
+              ? "Activated"
+              : "Triggered",
+        ),
+      )
+      .reverse();
+  }
   legal(ctx: Context, r: Rule) {
     const options: (Card | Seat)[] =
       r.op === "Counter" || r.op === "CopySpellAbility"
-        ? this.stack.filter((i) => i.spell).map((i) => i.host)
+        ? this.stackTargets(r).map((i) => i.host)
         : r.args.Origin === "Graveyard" || r.args.TgtZone === "Graveyard"
           ? this.players.flatMap((p) => p.Graveyard)
           : [...this.field, ...this.players.filter((p) => !p.lost)];
     return options.filter(
       (t) =>
         matches(t, r.filters.ValidTgts, ctx) &&
-        (!(t instanceof Seat) ||
-          (!t.shroud && (!t.hexproof || t === ctx.me))) &&
-        (!(t instanceof Card) ||
-          t.zone !== "Battlefield" ||
-          (!t.protectsFrom(ctx.host) &&
-            !t.has("Shroud") &&
-            (t.ctrl === ctx.me || !t.has("Hexproof")))),
+        (r.op === "Counter" ||
+          ((!(t instanceof Seat) ||
+            (!t.shroud && (!t.hexproof || t === ctx.me))) &&
+            (!(t instanceof Card) ||
+              t.zone !== "Battlefield" ||
+              (!t.protectsFrom(ctx.host) &&
+                !t.has("Shroud") &&
+                (t.ctrl === ctx.me || !t.has("Hexproof")))))),
     );
   }
   aim(item: Item, entwine = false): boolean {
@@ -642,6 +658,10 @@ export class Game {
       }
       if (picked.length < min) return false;
       (item.announced ??= new Map()).set(part, picked);
+      if (part.op === "Counter") {
+        const entry = this.stackTargets(part).find((i) => i.host === picked[0]);
+        if (entry) (item.countered ??= new Map()).set(part, entry);
+      }
       if (part === r) {
         item.targets = picked;
         item.target = picked[0];
@@ -656,7 +676,12 @@ export class Game {
       for (const [r, targets] of x.announced ?? []) {
         total += targets.length;
         const options = this.legal(x, r),
-          remaining = targets.filter((t) => options.includes(t));
+          remaining = targets.filter(
+            (t) =>
+              options.includes(t) &&
+              (!x.countered?.has(r) ||
+                this.stack.includes(x.countered.get(r)!)),
+          );
         legal += remaining.length;
         x.announced!.set(r, remaining);
         if (targets === x.targets) {
@@ -734,8 +759,9 @@ export class Game {
     this.stack.push(item);
     const targets = new Set<Card | Seat>();
     for (const ctx of [item, ...(item.modes ?? []).map((m) => m.ctx)])
-      for (const group of ctx.announced?.values() ?? [])
-        for (const t of group) targets.add(t);
+      for (const [part, group] of ctx.announced ?? [])
+        if (part.op !== "Counter" || ctx.countered?.get(part)?.spell)
+          for (const t of group) targets.add(t);
     if (item.spell)
       this.emit(
         "SpellCast",
@@ -1720,11 +1746,12 @@ export class Game {
         break;
       }
       case "Counter": {
-        const index = this.stack.findIndex(
-          (i) => i.host === ctx.target && i.spell,
-        );
-        if (index >= 0)
-          this.move(this.stack.splice(index, 1)[0].host, "Graveyard");
+        const entry = ctx.countered?.get(r);
+        const index = entry ? this.stack.indexOf(entry) : -1;
+        if (index >= 0) {
+          const [removed] = this.stack.splice(index, 1);
+          if (removed.spell) this.move(removed.host, "Graveyard");
+        }
         break;
       }
       case "Charm": {

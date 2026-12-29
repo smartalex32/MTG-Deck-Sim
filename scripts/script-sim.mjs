@@ -42,6 +42,9 @@ if (mode === "coverage") console.log(JSON.stringify(coverage(decks)));
 else if (mode === "play") {
   const { play } = await import("../src/sim/play.ts");
   for (const id of ["r_1_1_goblin", "c_a_treasure_sac"]) catalog.get(id, true);
+  const cardUse = process.env.CARD_USE ?? "forge";
+  if (!["all", "forge"].includes(cardUse))
+    throw Error("CARD_USE must be forge or all");
   const games = Number(process.argv[4] ?? 100);
   const path = process.argv[5] ?? join(folder, "pairs.json");
   const pairs = existsSync(path)
@@ -81,6 +84,8 @@ else if (mode === "play") {
           catalog.tokens,
           seed,
           process.env.TRACE ? console.error : undefined,
+          false,
+          cardUse,
         );
         elapsed += performance.now() - start;
         totals[record.status] = (totals[record.status] ?? 0) + 1;

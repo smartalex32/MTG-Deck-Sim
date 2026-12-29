@@ -78,6 +78,7 @@ export interface Rule {
   comparisons: Record<string, [string, number]>;
 }
 export interface Script {
+  removedFromAI: boolean;
   name: string;
   landFace?: Script;
   otherFace?: Script;
@@ -183,7 +184,7 @@ const numKeys = words(
   "Amount NumCards NumDmg LifeAmount NumAtt NumDef AddPower AddToughness SetPower SetToughness ChangeNum TokenAmount TokenPower TokenToughness CounterNum DigNum ScryNum SurveilNum NumCycles Modifier Sides NumToMill CheckSVar ConditionCheckSVar MinCharmNum CharmNum NumTurns IgnoreLower NumCopies ClassLevel ActivationLimit ResolvedLimit Expression TargetMin TargetMax",
 );
 const listKeys = words(
-  "Origin Destination AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult TokenScript TriggerZones",
+  "Origin Destination AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult TokenScript TriggerZones TargetType",
 );
 const meta = words(
   "Name ManaCost Types PT Colors Oracle DeckHints DeckHas DeckNeeds AI Picture Text Loyalty HandSizeModifier LifeModifier SetInfo",
@@ -876,7 +877,16 @@ export function compile(text: string): Script {
       r.produce = combo ? [masks.reduce((n, b) => n | b, 0)] : masks;
     }
     if (a.StaticEffect) r.staticEffect = ref(a.StaticEffect, level);
-    if (a.TargetType && a.TargetType !== "Spell") {
+    if (
+      a.TargetType &&
+      a.TargetType !== "Spell" &&
+      !(
+        op === "Counter" &&
+        r.lists.TargetType.every((k) =>
+          ["Spell", "Activated", "Triggered"].includes(k),
+        )
+      )
+    ) {
       missing.add("target " + a.TargetType);
       r.blocked = true;
     }
@@ -1287,6 +1297,7 @@ export function compile(text: string): Script {
     : cost.mana.pips.reduce((n, p) => n | p.mask, 0) & 31;
   if (!data.Name || !data.Types) missing.add("script missing");
   return {
+    removedFromAI: /^AI:RemoveDeck:All[ \t]*$/im.test(text),
     name: data.Name ?? "?",
     wards,
     protection,

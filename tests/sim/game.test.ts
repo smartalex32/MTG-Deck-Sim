@@ -1010,3 +1010,41 @@ test("outlaw affinity counts the grouped types and attached means attached to th
   assert.equal(other.power, 3);
   assert.ok(g.play(spell));
 });
+
+test("Forge filters voluntary actions, not free casts, lands or early counters", async () => {
+  const { main, land, response, target } = await import("../../src/sim/ai.ts");
+  const { g, p, o, add } = setup();
+  const flag = "\nAI:RemoveDeck:All";
+  const hidden = add(creature + "\nManaCost:0" + flag, p, "Hand");
+  const free = add(creature + "\nManaCost:4" + flag, p, "Hand");
+  const random = add(
+    creature + "\nManaCost:0\nAI:RemoveDeck:Random",
+    p,
+    "Hand",
+  );
+  const drop = add("Types:Land" + flag, p, "Hand");
+  assert.equal(land(g, p), drop);
+  main(g, p, false);
+  assert.ok(!p.Hand.includes(random) && p.Hand.includes(hidden));
+  assert.ok(g.play(free, undefined, true));
+  g.priority();
+  const source = add(
+    "Types:Artifact\nA:AB$ GainLife | Cost$ 0 | LifeAmount$ 3 | Defined$ You",
+    o,
+  );
+  const answer = add(
+    "Types:Instant\nManaCost:0\nA:SP$ Counter | ValidTgts$ Card | TargetType$ Activated,Triggered" +
+      flag,
+    p,
+    "Hand",
+  );
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  g.respond = (item) => response(g, item);
+  g.play(source, source.rules[0]);
+  g.priority();
+  assert.ok(!p.Hand.includes(answer) && g.field.includes(source));
+  assert.equal(o.life, 40);
+  g.cardUse = "all";
+  main(g, p, false);
+  assert.ok(!p.Hand.includes(hidden));
+});

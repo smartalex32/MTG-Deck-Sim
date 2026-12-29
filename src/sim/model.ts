@@ -176,6 +176,7 @@ export interface Event {
   after?: Card;
 }
 export interface Context {
+  countered?: Map<Rule, import("./game.ts").Item>;
   parent?: (Card | Seat)[];
   sacrificed?: Card;
   host: Card;
