@@ -64,6 +64,7 @@ export function value(c: Card) {
 const removal = (r: Rule) =>
   [
     "Destroy",
+    "Fight",
     "GainControl",
     "DealDamage",
     "Tap",
@@ -303,14 +304,23 @@ export function main(g: Game, p: Seat, before: boolean) {
           return false;
         return g.playOther(c);
       }) ||
-      options.some((c) => g.play(c))
+      options.some((c) => g.play(c)) ||
+      (!before && p.Hand.some((c) => c.def.morph && g.playOther(c, true))) ||
+      (before && p.Graveyard.some((c) => c.def.unearth && g.unearth(c)))
     ) {
       g.priority();
       continue;
     }
     let used = false;
-    for (const c of g.field) {
+    const extras = [...p.Hand, ...p.Graveyard, ...p.Command, ...p.Exile].filter(
+      (c) => c.rules.some((r) => r.args.AB && r.args.ActivationZone === c.zone),
+    );
+    for (const c of [...g.field, ...extras]) {
       if (c.ctrl !== p) continue;
+      if (c.front?.morph && g.turnUp(c)) {
+        used = true;
+        break;
+      }
       const loyalty = c.is("Planeswalker");
       const abilities = loyalty
         ? c.rules.slice().sort((a, b) => {
@@ -329,9 +339,21 @@ export function main(g: Game, p: Seat, before: boolean) {
         if (
           !r.args.AB ||
           r.blocked ||
-          c.used.has(r) ||
+          (c.zone === "Battlefield" && c.used.has(r)) ||
           g.activated.get(r)?.has(c.physical) ||
-          (r.op === "Mana" && !r.price.isLoyalty) ||
+          (r.op === "Mana" &&
+            !r.price.isLoyalty &&
+            !(
+              r.manualMana &&
+              options.some(
+                (x) =>
+                  x.def.cost.mana.pips.some((pip) =>
+                    r.produce.some((unit) => unit & pip.mask),
+                  ) ||
+                  amount(g, { host: c, me: p }, r.nums.Amount, 1) >
+                    r.price.mana.generic,
+              )
+            )) ||
           r.op === "ManaReflected" ||
           r.op === "Counter"
         )
@@ -535,7 +557,8 @@ export function attack(g: Game, p: Seat, o: Seat) {
   }
   const send = attackers.filter((c) => {
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
-    const trigger = c.rules.some((r) => r.op === "Attacks" && !r.blocked);
+    const trigger =
+      c.attackHint || c.rules.some((r) => r.op === "Attacks" && !r.blocked);
     if (!power(c) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;

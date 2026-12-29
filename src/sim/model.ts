@@ -20,6 +20,8 @@ export interface Stats {
   hand: number[];
 }
 export class Seat {
+  hexproof = false;
+  shroud = false;
   id: number;
   deck: Deck;
   shield = 0;
@@ -78,13 +80,22 @@ export class Card {
 
   castFrom?: Zone;
   finality = false;
+  unearth = false;
+  exiled: Card[] = [];
+  attackHint = false;
   setBy?: Rule;
   damageToughness = false;
   ignoreDefender = false;
   get strength() {
     return this.damageToughness ? this.toughness : this.power;
   }
-  protectsFrom(c: Card) {
+  protectsFrom(c: Card): boolean {
+    if (
+      this.def.protection?.some((f) =>
+        matches(c, f, { host: this, me: this.ctrl }),
+      )
+    )
+      return true;
     return !!(
       c.def.colors &
       ((this.has("Protection from white") ? 1 : 0) |
@@ -96,7 +107,9 @@ export class Card {
   }
   token = false;
   tapped = false;
+  skipUntap = false;
   sick = true;
+  enteredThisTurn = false;
   damage = 0;
   deadly = false;
   counters: Record<string, number> = {};
@@ -150,6 +163,7 @@ export class Card {
   }
 }
 export interface Event {
+  targets?: (Card | Seat)[];
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
@@ -162,6 +176,8 @@ export interface Event {
   after?: Card;
 }
 export interface Context {
+  parent?: (Card | Seat)[];
+  sacrificed?: Card;
   host: Card;
   me: Seat;
   event?: Event;
@@ -230,6 +246,16 @@ export function matches(
         );
       let ok: boolean;
       switch (key) {
+        case "ThisTurnEntered":
+          ok = c.enteredThisTurn;
+          break;
+        case "Outlaw":
+          ok =
+            (c.creature || c.is("Kindred")) &&
+            ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"].some((k) =>
+              c.is(k),
+            );
+          break;
         case "Historic":
           ok = c.is("Artifact") || c.is("Legendary") || c.is("Saga");
           break;
@@ -238,6 +264,9 @@ export function matches(
           break;
         case "Any":
           ok = c.creature || c.is("Planeswalker") || c.is("Battle");
+          break;
+        case "SpellAbility":
+          ok = true;
           break;
         case "Spell":
           ok = c.zone !== "Battlefield";
@@ -305,7 +334,7 @@ export function matches(
           ok = host.attached === c;
           break;
         case "Attached":
-          ok = c.attached === (ctx.affected ?? host);
+          ok = c.attached === host;
           break;
         case "ChosenType":
           ok = c.is(host.chosen);
@@ -373,13 +402,15 @@ export function amount(
   const { host, me, event, target } = ctx;
   if (a.arg === "Targeted" && !target) return 0;
   const ref =
-    a.arg === "Targeted" && target instanceof Card
-      ? target
-      : a.arg === "TriggeredCard" ||
-          a.arg === "TriggeredCardLKICopy" ||
-          a.arg === "TriggeredAttackerLKICopy"
-        ? (event?.card ?? host)
-        : host;
+    a.arg === "Sacrificed"
+      ? (ctx.sacrificed ?? host)
+      : a.arg === "Targeted" && target instanceof Card
+        ? target
+        : a.arg === "TriggeredCard" ||
+            a.arg === "TriggeredCardLKICopy" ||
+            a.arg === "TriggeredAttackerLKICopy"
+          ? (event?.card ?? host)
+          : host;
   let n = 0;
   switch (a.kind) {
     case "negate":
@@ -567,9 +598,11 @@ export function condition(b: Board, ctx: Context, r: Rule) {
 }
 // Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
 export function layers(b: Board) {
+  for (const p of b.players) p.hexproof = p.shroud = false;
   const effects: Continuous[] = [];
   for (const c of b.field) {
     c.ctrl = c.base;
+    c.attackHint = false;
     c.cantAttack = c.cantBlock = false;
     c.blockedBy.length = 0;
     c.rules = c.def.rules;
@@ -605,7 +638,7 @@ export function layers(b: Board) {
           : layer === 1
             ? l.AddType || l.RemoveType
             : layer === 2
-              ? l.AddKeyword || l.RemoveKeyword || r.grants
+              ? l.AddKeyword || l.RemoveKeyword || r.grants || r.attackHint
               : layer === 3
                 ? a.SetPower || a.SetToughness
                 : a.AddPower || a.AddToughness)
@@ -613,6 +646,14 @@ export function layers(b: Board) {
         continue;
       const ctx = { host, me: me ?? host.ctrl, remembered };
       if (!condition(b, ctx, r)) continue;
+      if (layer === 2 && f.Affected && (l.AddKeyword || l.RemoveKeyword))
+        for (const p of b.players) {
+          if (!matches(p, f.Affected, ctx)) continue;
+          if (l.AddKeyword?.includes("Hexproof")) p.hexproof = true;
+          if (l.RemoveKeyword?.includes("Hexproof")) p.hexproof = false;
+          if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
+          if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
+        }
       for (const c of b.field) {
         if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
         const local = { ...ctx, affected: c };
@@ -624,6 +665,7 @@ export function layers(b: Board) {
               t === "ChosenType" ? host.chosen : t,
             ),
           ];
+        if (layer === 2 && r.attackHint) c.attackHint = true;
         if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
         if (layer === 2)
           c.keys = [
@@ -663,6 +705,8 @@ export function layers(b: Board) {
           if (v.keys.length) c.keys = c.keys.concat(v.keys);
   }
   for (const c of b.field) {
+    c.cantAttack ||= c.has("HIDDEN CARDNAME can't attack.");
+    c.cantBlock ||= c.has("HIDDEN CARDNAME can't block.");
     const delta = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
     c.power += delta;
     c.toughness += delta;

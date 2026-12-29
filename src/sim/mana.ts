@@ -50,6 +50,8 @@ export function sources(b: Board, p: Seat, spell?: Card, exclude?: Card) {
         (r.op !== "Mana" && r.op !== "ManaReflected") ||
         !r.args.AB ||
         r.price.isLoyalty ||
+        r.manualMana ||
+        (r.args.ActivationZone && r.args.ActivationZone !== "Battlefield") ||
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
         !condition(b, ctx, r)
@@ -170,6 +172,15 @@ export function quote(
         .slice(0, price.sacrifice.count)
     : [];
   if (price.sacrifice && victims.length !== price.sacrifice.count) return;
+  const exile = price.exile
+    ? p.Graveyard.filter(
+        (x) => matches(x, price.exile!.filter, ctx) && (!!ability || x !== c),
+      )
+        .sort((a, b) => a.def.mv - b.def.mv)
+        .slice(0, price.exile.count)
+    : [];
+  if (price.exile && exile.length !== price.exile.count) return;
+  if (price.discardSelf && !p.Hand.includes(c)) return;
   const discard = price.discard
     ? p.Hand.filter((x) => x !== c && matches(x, price.discard!.filter, ctx))
         .sort((a, b) => b.def.mv - a.def.mv)
@@ -198,7 +209,7 @@ export function quote(
   let generic =
     (free ? 0 : price.mana.generic) +
     (extra?.mana.generic ?? 0) +
-    (c.zone === "Command" ? 2 * c.casts : 0);
+    (!ability && c.zone === "Command" ? 2 * c.casts : 0);
   if (!ability)
     for (const f of c.def.affinity ?? [])
       generic -= b.field.filter(
@@ -228,7 +239,7 @@ export function quote(
     { generic: generic + price.x * x, pips },
     pool,
   );
-  if (pay) return { pay, price, x, victims, discard, helpers };
+  if (pay) return { pay, price, x, victims, discard, helpers, exile };
 }
 
 export function sacrificeCost(x: Card, host: Card) {

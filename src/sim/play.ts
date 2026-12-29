@@ -71,10 +71,14 @@ export function play(
         ),
       );
       for (const c of g.field) {
+        c.enteredThisTurn = false;
         c.attacks = 0;
         c.used.clear();
         if (c.ctrl === p) {
-          if (!skipUntap) c.tapped = false;
+          if (!skipUntap) {
+            if (!c.skipUntap) c.tapped = false;
+            c.skipUntap = false;
+          }
           c.sick = false;
         }
       }

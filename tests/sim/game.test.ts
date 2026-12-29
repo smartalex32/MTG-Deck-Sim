@@ -836,3 +836,177 @@ test("untap and tap batches respect the acting player and the pre-effect tapped 
   g.effect({ me: o, host: c, event: { player: p } }, effect.rules[0]);
   assert.ok(!a.tapped && b.tapped && !c.tapped);
 });
+
+test("ward taxes the targeting item and spell cast restrictions see all announced targets", () => {
+  const { g, p, o, add } = setup();
+  const creatureWithWard = add(
+    creature +
+      "\nK:Ward:1\nT:Mode$ BecomesTarget | ValidTarget$ Card.Self | Execute$ Gift\nSVar:Gift:DB$ GainLife | LifeAmount$ 1",
+    o,
+  );
+  add(
+    "Types:Enchantment\nT:Mode$ SpellCast | TargetsValid$ Creature.OppCtrl | Execute$ Gain\nSVar:Gain:DB$ GainLife | LifeAmount$ 2",
+  );
+  const remove = () =>
+    add(
+      "Types:Instant\nManaCost:0\nA:SP$ Destroy | ValidTgts$ Creature",
+      p,
+      "Hand",
+    );
+  assert.ok(g.play(remove()));
+  g.priority();
+  assert.ok(g.field.includes(creatureWithWard));
+  assert.equal(p.life, 42);
+  assert.equal(o.life, 41);
+  p.pool.C = 1;
+  assert.ok(g.play(remove()));
+  g.priority();
+  assert.equal(p.pool.C, 0);
+  assert.ok(!g.field.includes(creatureWithWard));
+});
+test("a face-down card costs three, exposes a blank body, then turns up without reentering", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    "Types:Creature Wizard\nPT:4/4\nManaCost:5\nK:Megamorph:U\nT:Mode$ TurnFaceUp | ValidCard$ Card.Self | Execute$ Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ 3",
+    p,
+    "Hand",
+  );
+  p.pool.C = 3;
+  assert.ok(g.playOther(c, true));
+  g.priority();
+  const masked = g.field[0];
+  assert.equal(masked.power, 2);
+  assert.ok(!masked.is("Wizard"));
+  assert.ok(!g.turnUp(masked));
+  p.pool.U = 1;
+  assert.ok(g.turnUp(masked));
+  g.priority();
+  assert.equal(masked.physical, c.physical);
+  assert.equal(p.life, 43);
+  assert.equal(masked.power, 5);
+});
+test("mana abilities pay other costs immediately, sacrifice triggers read the victim and attack alone grants exalted", () => {
+  const { g, p, add } = setup();
+  const host = add(
+    "Types:Artifact\nA:AB$ Mana | Cost$ Sac<1/Creature> | Produced$ B | Amount$ X\nSVar:X:Sacrificed$CardPower\nT:Mode$ Sacrificed | ValidCard$ Creature.YouCtrl | Execute$ Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ 1\nK:Exalted",
+  );
+  add(creature);
+  assert.ok(g.play(host, host.rules[0]));
+  assert.equal(p.pool.B, 2);
+  assert.equal(g.stack.length, 0);
+  g.priority();
+  assert.equal(p.life, 41);
+  const attacker = add(creature + "\nK:Haste");
+  declare(g, [attacker], g.players[1]);
+  assert.equal(attacker.power, 3);
+});
+test("fight uses the previously announced creature and both deal damage", () => {
+  const { g, p, o, add } = setup();
+  const own = add("Types:Creature\nPT:4/3"),
+    foe = add(creature, o);
+  const spell = add(
+    "Types:Sorcery\nManaCost:0\nA:SP$ Pump | ValidTgts$ Creature.YouCtrl | SubAbility$ Clash\nSVar:Clash:DB$ Fight | Defined$ ParentTarget | ValidTgts$ Creature.OppCtrl",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(spell));
+  g.priority();
+  assert.equal(own.damage, 2);
+  assert.ok(!g.field.includes(foe));
+});
+test("a temporary exile returns only the linked object when the source leaves", () => {
+  const { g, o, add } = setup();
+  const old = add(creature, o);
+  const source = add(
+    "Types:Enchantment\nT:Mode$ ChangesZone | ValidCard$ Card.Self | Destination$ Battlefield | Execute$ Hold\nSVar:Hold:DB$ ChangeZone | Origin$ Battlefield | Destination$ Exile | Duration$ UntilHostLeavesPlay | ValidTgts$ Creature",
+  );
+  g.priority();
+  assert.equal(o.Exile[0].def, old.def);
+  g.die([source]);
+  g.priority();
+  assert.equal(o.Exile.length, 0);
+  assert.equal(g.field[0].physical, old.physical);
+  assert.notEqual(g.field[0].id, old.id);
+});
+test("activation zones and costs can discard or exile the source, unearth replaces a bounce", () => {
+  const { g, p, add } = setup();
+  const c = add(
+    "Types:Creature\nManaCost:4\nPT:3/3\nK:Unearth:B\nA:AB$ GainLife | ActivationZone$ Hand | Cost$ Discard<1/CARDNAME> | LifeAmount$ 2",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(c, c.rules[0]));
+  g.priority();
+  assert.equal(p.life, 42);
+  const buried = p.Graveyard[0];
+  assert.ok(!g.play(buried, buried.rules[0]));
+  p.pool.B = 1;
+  assert.ok(g.unearth(buried));
+  g.priority();
+  assert.ok(g.field[0].ready);
+  g.move(g.field[0], "Hand");
+  assert.equal(p.Exile.length, 1);
+  const d = add(
+    "Types:Creature\nPT:2/2\nA:AB$ GainLife | ActivationZone$ Graveyard | Cost$ ExileFromGrave<1/CARDNAME> | LifeAmount$ 2",
+    p,
+    "Hand",
+  );
+  const next = g.move(d, "Graveyard")!;
+  assert.ok(g.play(next, next.rules[0]));
+  g.priority();
+  assert.equal(p.Exile.length, 2);
+});
+
+test("continuous player protection stops opposing targets but does not protect permanents", () => {
+  const { g, p, o, add } = setup();
+  const host = add(
+    creature + "\nS:Mode$ Continuous | Affected$ You | AddKeyword$ Hexproof",
+  );
+  g.priority();
+  const r = compile(
+    "Name:Ping\nTypes:Instant\nManaCost:0\nA:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1",
+  ).rules[0];
+  const options = g.legal({ host, me: o }, r);
+  assert.ok(!options.includes(p) && options.includes(host));
+  g.die([host]);
+  g.priority();
+  assert.ok(g.legal({ host, me: o }, r).includes(p));
+});
+test("library searches shuffle before positioning and keep the chosen physical card", () => {
+  const { g, p, add } = setup();
+  const selected = add(creature, p, "Library");
+  add("Types:Land", p, "Library");
+  const search = add(
+    "Types:Instant\nManaCost:0\nA:SP$ ChangeZone | Origin$ Library | Destination$ Library | ChangeType$ Creature | LibraryPosition$ 0 | SubAbility$ Draw\nSVar:Draw:DB$ Draw",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(search));
+  g.priority();
+  assert.equal(p.Hand[0], selected);
+});
+test("a new arrival receives the entry trigger before it checks the event", () => {
+  const { g, p, add } = setup();
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddTrigger$ Entry\nSVar:Entry:Mode$ ChangesZone | Destination$ Battlefield | ValidCard$ Card.Self+ThisTurnEntered | Execute$ Bonus\nSVar:Bonus:DB$ GainLife | LifeAmount$ 3",
+  );
+  add(creature);
+  g.priority();
+  assert.equal(p.life, 43);
+});
+test("outlaw affinity counts the grouped types and attached means attached to the source", () => {
+  const { g, p, add } = setup();
+  const source = add(
+    "Types:Creature Pirate\nPT:1/1\nS:Mode$ Continuous | Affected$ Creature.Other | AddPower$ X\nSVar:X:Count$Valid Equipment.Attached",
+  );
+  add("Types:Artifact Equipment").attached = source;
+  const other = add(creature);
+  const spell = add(
+    "Types:Instant\nManaCost:1\nK:Affinity:Outlaw\nA:SP$ GainLife",
+    p,
+    "Hand",
+  );
+  g.priority();
+  assert.equal(other.power, 3);
+  assert.ok(g.play(spell));
+});
