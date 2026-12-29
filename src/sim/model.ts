@@ -88,6 +88,9 @@ export class Card {
   manifested = false;
   revert?: { def: Script; front?: Script };
   goadedBy?: Seat;
+  goaders?: Set<Seat>;
+  staticGoaders?: Set<Seat>;
+  chosenPlayer?: Seat;
   goadSource?: Seat;
   manaSpent = 0;
   mainCast = false;
@@ -211,6 +214,8 @@ export interface Event {
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
+  defenders?: (Seat | Card)[];
+  defendingPlayer?: Seat;
   amount?: number;
   origin?: Zone;
   destination?: Zone;
@@ -224,6 +229,7 @@ export interface Context {
   parent?: (Card | Seat)[];
   kicked?: number;
   rememberedPlayer?: Seat;
+  rememberedPlayers?: Seat[];
   sacrificed?: Card;
   host: Card;
   me: Seat;
@@ -288,11 +294,21 @@ export function matches(
           !not &&
           (key === "Player" ||
             key === "Any" ||
-            (key === "Opponent" && c !== me) ||
+            ((key === "Opponent" || key === "Other") && c !== me) ||
+            (key === "DefendingPlayer" &&
+              c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
+            (key === "ChosenPlayer" && c === host.chosenPlayer) ||
+            (key === "ActivePlayer" && c.active) ||
             (key === "You" && c === me))
         );
       let ok: boolean;
       switch (key) {
+        case "DefendingPlayerCtrl":
+          ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
+          break;
+        case "ChosenPlayerCtrl":
+          ok = c.ctrl === host.chosenPlayer;
+          break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
           break;
@@ -825,6 +841,7 @@ export function layers(b: Board) {
   const effects: Continuous[] = [];
   for (const c of b.field) {
     c.goadSource = undefined;
+    c.staticGoaders?.clear();
     c.ctrl = c.control?.at(-1) ?? c.base;
     c.attackHint = false;
     c.cantAttack = false;
@@ -935,7 +952,10 @@ export function layers(b: Board) {
               t === "ChosenType" ? host.chosen : t,
             ),
           ];
-        if (layer === 2 && a.Goad) c.goadSource = ctx.me;
+        if (layer === 2 && a.Goad) {
+          c.goadSource = ctx.me;
+          (c.staticGoaders ??= new Set()).add(ctx.me);
+        }
         if (layer === 2 && r.attackHint) c.attackHint = true;
         if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
         if (layer === 2)

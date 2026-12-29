@@ -7,7 +7,12 @@ import type { Rule } from "./compile.ts";
 
 // AiAttackController.doAssault budgets attack costs before committing.
 // Attackers used to pay one tax must not be available to attack or pay twice.
-function payToAttack(g: Game, requested: Card[], defender: Seat) {
+function payToAttack(
+  g: Game,
+  requested: Card[],
+  defender: Seat,
+  reserved: Set<string>,
+) {
   const taxes: { host: Card; r: Rule }[] = [];
   for (const host of g.field)
     if (host.ctrl === defender)
@@ -18,8 +23,7 @@ function payToAttack(g: Game, requested: Card[], defender: Seat) {
         )
           taxes.push({ host, r });
   if (!taxes.length) return requested;
-  const reserved = new Set(requested.map((a) => a.id)),
-    result: Card[] = [];
+  const result: Card[] = [];
   for (const a of requested.slice().sort((a, b) => b.strength - a.strength)) {
     if (!canAttack(a) || a.ctrl !== g.active) continue;
     let cost = 0;
@@ -97,37 +101,84 @@ export const first = (c: Card) =>
 export const lethal = (a: Card, b: Card) =>
   a.has("Deathtouch") ? 1 : Math.max(0, b.toughness - b.damage);
 
-export function declare(g: Game, attackers: Card[], defender: Seat) {
-  for (const c of payToAttack(g, attackers, defender)) {
-    if (c.ctrl !== g.active || !canAttack(c) || !g.field.includes(c)) continue;
-    c.attacking = defender;
-    c.attacks++;
-    if (c.has("Decayed")) c.expires = "Decay";
-    if (!c.has("Vigilance")) {
-      c.tapped = true;
-      g.emit("Taps", { card: c, player: c.ctrl });
+// Goad imposes one additional requirement per goading player. Satisfy
+// the most possible, preferring the designated player, then lowest life
+// (Forge AttackRequirement and AiAttackController.declareAttackers).
+export function goadDefender(g: Game, c: Card, preferred: Seat) {
+  const opponents = g.opponents(c.ctrl);
+  const alternatives = opponents.filter(
+    (p) =>
+      p !== c.goadedBy &&
+      p !== c.goadSource &&
+      !c.goaders?.has(p) &&
+      !c.staticGoaders?.has(p),
+  );
+  const choices = alternatives.length ? alternatives : opponents;
+  return choices.includes(preferred)
+    ? preferred
+    : choices.sort((a, b) => a.life - b.life)[0];
+}
+export function declare(
+  g: Game,
+  attackers: Card[],
+  defender: Seat,
+  assignments?: ReadonlyMap<Card, Seat>,
+) {
+  const groups = new Map<Seat, Card[]>();
+  const reserved = new Set(attackers.map((c) => c.id));
+  for (const c of attackers) {
+    let player = c.walker?.ctrl ?? assignments?.get(c) ?? defender;
+    if (g.players.length > 2 && (c.goadedBy || c.goadSource)) {
+      player = goadDefender(g, c, player);
+      c.walker = undefined;
     }
+    if (!player || player.lost || player === c.ctrl) continue;
+    if (!groups.has(player)) groups.set(player, []);
+    groups.get(player)!.push(c);
   }
+  for (const [player, group] of groups)
+    for (const c of payToAttack(g, group, player, reserved)) {
+      if (c.ctrl !== g.active || !canAttack(c) || !g.field.includes(c))
+        continue;
+      c.attacking = player;
+      c.attacks++;
+      if (c.has("Decayed")) c.expires = "Decay";
+      if (!c.has("Vigilance")) {
+        c.tapped = true;
+        g.emit("Taps", { card: c, player: c.ctrl });
+      }
+    }
   const declared = g.field.filter((c) => c.attacking);
   g.active.attackersDeclared += declared.length;
-  if (declared.length)
-    g.emit("AttackersDeclared", { player: g.active, victim: defender });
-  for (const c of declared) {
+  if (!declared.length) {
+    g.priority();
+    return;
+  }
+  const defenders = [...new Set(declared.map((c) => c.walker ?? c.attacking!))];
+  g.emit("AttackersDeclared", {
+    player: g.active,
+    victim: defenders[0],
+    defenders,
+  });
+  for (const c of declared)
     g.emit("Attacks", {
       card: c,
       player: g.active,
-      victim: c.walker ?? defender,
+      victim: c.walker ?? c.attacking,
+      defendingPlayer: c.attacking,
+      defenders,
     });
+  // Copies enter attacking. They were never declared and cannot affect Alone.
+  for (const c of declared)
     if (c.has("Myriad"))
       for (const other of g.opponents(c.ctrl)) {
-        if (other === defender) continue;
+        if (other === c.attacking) continue;
         const copy = g.card(c.def, c.ctrl, "Battlefield");
         copy.attacking = other;
         copy.token = copy.tapped = true;
         copy.expires = "ExileCombat";
         g.enter(copy);
       }
-  }
   g.priority();
 }
 export function damage(g: Game, blocked: Set<Card>) {

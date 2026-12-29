@@ -146,3 +146,112 @@ test("APNAP places triggers in turn order and resolves in reverse, skipping an e
   g.priority();
   assert.deepEqual(order, [1, 0, 2]);
 });
+
+import { declare, damage, endCombat } from "../../src/sim/combat.ts";
+import { block } from "../../src/sim/ai.ts";
+test("split attacks use their own defending player, attack triggers, blockers and Myriad copies", () => {
+  const { g, a, b, c, d, add } = pod();
+  const one = add(
+    a,
+    compile(
+      "Name:Scout\nTypes:Creature\nPT:2/2\nK:Myriad\nT:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Hit\nSVar:Hit:DB$ LoseLife | Defined$ TriggeredDefendingPlayer | LifeAmount$ 2",
+    ),
+  );
+  const two = add(a),
+    three = add(a);
+  const walker = add(c, compile("Name:Guard\nTypes:Planeswalker\nLoyalty:5"));
+  walker.counters.LOYALTY = 5;
+  two.walker = walker;
+  const guard = add(b, compile("Name:Wall\nTypes:Creature\nPT:3/4"));
+  declare(g, [one, two, three], b, new Map([[three, d]]));
+  assert.equal(b.life, 38);
+  assert.equal(a.attackersDeclared, 3);
+  assert.deepEqual(
+    g.field.filter((x) => x.token).map((x) => x.attacking?.id),
+    [2, 3],
+  );
+  const blocked = new Set([b, c, d].flatMap((p) => [...block(g, p)]));
+  assert.equal(guard.blocking, one);
+  damage(g, blocked);
+  assert.equal(walker.counters.LOYALTY, 3);
+  assert.deepEqual([b.life, c.life, d.life], [38, 38, 36]);
+  assert.deepEqual(
+    a.stats.dmg.map((x) => x[2]),
+    [3, 2, 3],
+  );
+  endCombat(g);
+  assert.ok(!g.field.some((x) => x.token));
+});
+test("multiple goads avoid both sources until their own turns", () => {
+  const { g, a, b, c, d, add } = pod();
+  const attack = add(a);
+  for (const me of [b, c])
+    g.effect(
+      { me, host: add(me), target: attack },
+      effect("Goad | ValidTgts$ Creature"),
+    );
+  declare(g, [attack], b);
+  assert.equal(attack.attacking, d);
+  endCombat(g);
+  g.active = b;
+  g.expire("start");
+  assert.equal(attack.goadedBy, c);
+  g.active = c;
+  g.expire("start");
+  assert.equal(attack.goadedBy, undefined);
+});
+test("each opponent excludes departed players, targeted opponents respect hexproof, all-player damage is simultaneous", () => {
+  const { g, a, b, c, d, add } = pod();
+  const ctx = { host: add(a), me: a };
+  b.life = 0;
+  g.priority();
+  c.hexproof = true;
+  assert.deepEqual(
+    g.legal(
+      ctx,
+      effect("LoseLife | ValidTgts$ Player.Opponent | LifeAmount$ 2"),
+    ),
+    [d],
+  );
+  g.effect(ctx, effect("LoseLife | Defined$ Opponent | LifeAmount$ 3"));
+  g.effect(ctx, effect("DamageAll | ValidPlayers$ Opponent | NumDmg$ 2"));
+  assert.deepEqual(
+    g.players.map((p) => p.life),
+    [40, 0, 35, 35],
+  );
+  g.effect(ctx, effect("DamageAll | ValidPlayers$ Player | NumDmg$ 50"));
+  g.priority();
+  assert.equal(summarize(g, "completed").reason, "draw");
+});
+test("an exiled spell is on the stack before sacrificing its jailer", () => {
+  const { g, a, b, add } = pod();
+  const jailer = add(a);
+  const spell = g.card(
+    compile(
+      "Name:Escape\nTypes:Creature\nPT:1/1\nManaCost:0\nA:SP$ PermanentCreature | Cost$ 0 Sac<1/Creature>",
+    ),
+    b,
+    "Exile",
+  );
+  spell.permission = g.expiry({ host: jailer, me: a }, "UntilHostLeavesPlay");
+  spell.playUntil = Infinity;
+  b.Exile.push(spell);
+  jailer.exiled.push(spell);
+  assert.ok(g.play(spell));
+  assert.equal(g.field.length, 0);
+  g.priority();
+  assert.equal(g.field[0].ctrl, a);
+  assert.equal(g.field[0].owner, b);
+});
+test("a lethal hit cannot give the departed defender a new token", () => {
+  const { g, a, b, add } = pod();
+  g.tokens.set("bear", bear);
+  const host = add(a);
+  b.life = 0;
+  g.priority();
+  g.effect(
+    { host, me: a, event: { victim: b } },
+    effect("Token | TokenOwner$ TriggeredTarget | TokenScript$ bear"),
+  );
+  assert.equal(g.field.length, 1);
+});

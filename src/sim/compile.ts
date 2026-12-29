@@ -133,7 +133,7 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "Vote ChoosePlayer Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantBlockBy Continuous ReduceCost CombatDamageToughness CanAttackDefender",
@@ -165,7 +165,7 @@ CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc Ultimate NoRe
 );
 const definitions = new Set(
   words(
-    "TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "ChosenPlayer DefendingPlayer TriggeredDefender TriggeredAttackedTarget TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -574,6 +574,8 @@ export function compile(text: string): Script {
     // SpellAbility.isPowerUp exposes a classification to ability filters.
     // AdditionalDescription and ConditionDescription are text for prompts.
     allow("PowerUp", "AdditionalDescription");
+    if (a.ValidPlayer === "Player.Opponent") a.ValidPlayer = "Opponent";
+    if (a.ValidPlayers === "Player.Opponent") a.ValidPlayers = "Opponent";
     if (a.ValidActivatingPlayer === "Player.Opponent")
       a.ValidActivatingPlayer = "Opponent";
     if (op === "Drawn" && a.Number && /^\d+$/.test(a.Number)) {
@@ -593,6 +595,33 @@ export function compile(text: string): Script {
       r.blocked = true;
     if (op === "SpellCast" && a.ValidSA === "Spell.ManaSpent EQ0")
       allow("ValidSA");
+    if (op === "ChoosePlayer") {
+      allow(
+        "ChoiceTitle",
+        "Random",
+        "RememberChosen",
+        "ChooseSubAbility",
+        "CantChooseSubAbility",
+      );
+      if (a.Choices && !definitions.has(a.Choices)) r.blocked = true;
+      r.yes = ref(a.ChooseSubAbility, level);
+      r.no = ref(a.CantChooseSubAbility, level);
+    }
+    if (op === "Vote") {
+      allow(
+        "EachVote",
+        "VoteCard",
+        "VotePlayer",
+        "VoteSubAbility",
+        "VoteTiedAbility",
+        "VoteMessage",
+      );
+      if (a.VoteCard) r.filters.VoteCard = filter(a.VoteCard);
+      if (a.StoreVoteNum || (a.Zone && a.Zone !== "Battlefield"))
+        r.blocked = true;
+      r.yes = ref(a.VoteSubAbility, level);
+      r.no = ref(a.VoteTiedAbility, level);
+    }
     if (op === "GenericChoice" && a.Choices) allow("Choices", "ChoiceTitle");
     if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
       allow("MayChooseTarget");
@@ -981,7 +1010,9 @@ export function compile(text: string): Script {
           )
         )
           allow("AttackingPlayer");
-        allow("ValidAttackers");
+        allow("ValidAttackers", "AttackedTarget");
+        if (a.AttackedTarget)
+          r.filters.AttackedTarget = filter(a.AttackedTarget);
       }
     }
     if (
@@ -1416,7 +1447,7 @@ export function compile(text: string): Script {
       !(op === "SpellCast" && a.TriggerZones === "Stack")
     )
       r.blocked = true;
-    if (a.TokenOwner && !["You", "TargetedController"].includes(a.TokenOwner))
+    if (a.TokenOwner && !definitions.has(a.TokenOwner))
       missing.add("owner " + a.TokenOwner);
     if (
       a.CounterType &&
@@ -1657,12 +1688,13 @@ export function compile(text: string): Script {
     if (
       a.ValidPlayers &&
       a.ValidPlayers !== "Opponent" &&
+      a.ValidPlayers !== "You" &&
       a.ValidPlayers !== "Player"
     )
       missing.add("players " + a.ValidPlayers);
 
-    if (a.Attacked && a.Attacked !== "Opponent")
-      missing.add("attacked " + a.Attacked);
+    if (a.Attacked) r.filters.Attacked = filter(a.Attacked);
+    if (op === "Attacks") allow("AttackDifferentPlayers");
     if (
       a.TargetType === "Spell" &&
       !["Counter", "CopySpellAbility"].includes(op)
@@ -1736,7 +1768,10 @@ export function compile(text: string): Script {
     if (
       (a.Populate && op !== "CopyPermanent") ||
       a.NumCopies ||
-      (a.Choices && !["Charm", "GenericChoice", "Clone"].includes(op)) ||
+      (a.Choices &&
+        !["Charm", "GenericChoice", "Clone", "Vote", "ChoosePlayer"].includes(
+          op,
+        )) ||
       (a.RepeatSubAbility && op !== "RepeatEach")
     )
       missing.add("choice " + op);
@@ -1770,7 +1805,7 @@ export function compile(text: string): Script {
         r.blocked = true;
       }
     }
-    for (const id of (["Charm", "GenericChoice"].includes(op)
+    for (const id of (["Charm", "GenericChoice", "Vote"].includes(op)
       ? a.Choices?.split(",")
       : []) ?? []) {
       const child = ref(id.trim(), level);
