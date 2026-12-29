@@ -15,8 +15,7 @@ let version = 0;
 async function findPicture(def: CardDef): Promise<CardFace | undefined> {
   const id = def.id.replace(/^token:/, "").replace(/:\d+$/, "");
   if (isPrintingId(id)) {
-    await cardStore.ensure([id]);
-    return cardStore.get(id)?.faces[0];
+    return (await cardStore.tokenCards([id]))[0]?.faces[0];
   }
   const { name, power, toughness } = def.faces[0];
   const { cards } = await searchCards(`t:token !"${name.replaceAll('"', "")}"`, { unique: "art" });

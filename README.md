@@ -29,6 +29,7 @@ Node 22 or newer.
 
 ```sh
 npm ci
+npm run cards:update  # optional local card data
 npm run dev      # development server
 npm test         # all tests
 npm run build    # static site in dist/
@@ -39,6 +40,14 @@ npm run serve    # build, then serve only the result
 To let other devices or people in, for example over Tailscale, share `npm run serve -- --port <port>`, not the development server: that one hands out the project's files. The preview server supports link import and local Java Forge, one Java run at a time with at most three more waiting. It has no login, so share it only on a private network.
 
 Add `?net=local` before the `#` to play several seats in tabs of one browser, without a network.
+
+### Card data
+
+Run `npm run cards:update` before development or a production build to include the card catalog. It streams about 88 MB from [Scryfall bulk data](https://scryfall.com/docs/api/bulk-data) and writes about 7 MB to the ignored `public/card-data/` folder. Run it again to update prices and cards. A failed update leaves the last catalog usable. Without a catalog the app uses Scryfall directly.
+
+The first lookup loads the catalog in a worker. Starter decks, names, deck imports, most filters, token searches and play can then work without the Scryfall API. Pictures still come from Scryfall. Set searches, advanced expressions and other printings need a connection. If a saved printing is unavailable, the deck can use another copy until the original loads again. Searches can match the price or rarity of another printing. The builder shows the bundled printing and its own price.
+
+**Hosting.** Serve the entire `dist/` folder, including the manifest and the hashed `.part` file, over HTTPS. Serve the file as ordinary bytes. The worker verifies and decompresses it. Revalidate the manifest and cache the hashed file long term, as in [the Cloudflare headers](public/_headers). [GitHub Pages](.github/workflows/deploy-pages.yml) refreshes the catalog after tests on each deployment and every Monday. Other hosts need to run the update before building. See [Scryfall attribution and terms](docs/licensing.md#card-data-and-images).
 
 ### Forge
 
@@ -67,7 +76,9 @@ npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtur
 | Folder | Holds |
 | --- | --- |
 | `src/app` | Shell, routes, settings, the open room |
-| `src/cards` | Scryfall client, card cache, card roles |
+| `src/cards` | Card store, local catalog worker, query parser, Scryfall client and card roles |
+| `src/download.ts` | Verified, cached assets for card data and Forge |
+| `scripts/cards` | Bulk card and tag importer, compressed catalog build |
 | `src/deck` | Deck model, library, import, export, statistics |
 | `src/game` | The game engine, bots and simulation. Pure: no browser code |
 | `src/net` | Rooms, peer connections, saved games |
@@ -82,6 +93,6 @@ npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtur
 
 ## Documentation
 
-[Product](PRODUCT.md) · [Design rules](DESIGN.md) · [Glossary](GLOSSARY.md) · [Roadmap](docs/ROADMAP.md) · Decisions: [Forge as an external process](docs/decisions/0001-forge-process-integration.md), [Peer-to-peer play](docs/adr/0002-peer-to-peer-play.md), [Browser Forge](docs/adr/0003-browser-forge.md) · [Forge licensing](docs/licensing.md) · [Agent guidance](AGENTS.md)
+[Product](PRODUCT.md) · [Design rules](DESIGN.md) · [Glossary](GLOSSARY.md) · [Roadmap](docs/ROADMAP.md) · Decisions: [Forge as an external process](docs/decisions/0001-forge-process-integration.md), [Peer-to-peer play](docs/adr/0002-peer-to-peer-play.md), [Browser Forge](docs/adr/0003-browser-forge.md) · [Local card data](docs/adr/0004-card-data.md) · [Licensing](docs/licensing.md) · [Agent guidance](AGENTS.md)
 
 DeckLab is [AGPL-3.0-or-later](LICENSE). DeckLab is unofficial fan content and is not affiliated with Wizards of the Coast. Card data and images come from [Scryfall](https://scryfall.com).

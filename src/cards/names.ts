@@ -1,3 +1,12 @@
+import type { CardRef } from "./scryfall.ts";
+import type { CardData } from "./types.ts";
+
+/** Not a card a deck can hold, though Scryfall also finds these by name ("Knight", "Treasure"). */
+export const isExtra = (card: Pick<CardData, "layout">) => /^(token|double_faced_token|emblem|art_series)$/.test(card.layout);
+
+export const isPrinting = (ref: CardRef, card: CardData) =>
+  !ref.set || (card.set === ref.set.toLowerCase() && (!ref.collectorNumber || card.collectorNumber.toLowerCase() === ref.collectorNumber.toLowerCase()));
+
 /** Comparable form of a card name: ignores case, accents, spacing and curly quotes. */
 export function nameKey(name: string): string {
   return name

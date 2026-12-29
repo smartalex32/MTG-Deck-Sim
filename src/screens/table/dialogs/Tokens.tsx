@@ -30,8 +30,8 @@ function useDeckTokens(): readonly CardData[] | null {
         ...Object.values(view.cards).filter((card) => card.owner === me && card.defId).flatMap((card) => view.defs[card.defId!].tokens),
       ].filter((token) => token.typeLine.startsWith("Token"));
       const ids = [...new Map(related.map((token) => [`${token.name}|${token.typeLine}`, token.id])).values()];
-      await cardStore.ensure(ids);
-      if (live) setTokens(ids.flatMap((id) => cardStore.get(id) ?? []));
+      const cards = await cardStore.tokenCards(ids);
+      if (live) setTokens(cards);
     })();
     return () => { live = false; };
     // Read once per opening: the deck does not change during a game.
