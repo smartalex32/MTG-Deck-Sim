@@ -413,7 +413,18 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       n = me.drawsThisTurn;
       break;
     case "HasPropertyLostLifeThisTurn":
-      n = me.lifeLostThisTurn > 0 ? 1 : 0;
+      n =
+        a.arg === "PlayerCountOpponents"
+          ? (ctx.board?.players.filter(
+              (p) => p !== me && !p.lost && p.lifeLostThisTurn > 0,
+            ).length ?? 0)
+          : a.arg === "PlayerCountPlayers"
+            ? (ctx.board?.players.filter(
+                (p) => !p.lost && p.lifeLostThisTurn > 0,
+              ).length ?? 0)
+            : me.lifeLostThisTurn > 0
+              ? 1
+              : 0;
       break;
     case "LifeYouGainedThisTurn":
       n = me.gained;
@@ -799,13 +810,20 @@ export function matches(
             ]);
           break;
         case "White":
+        case "WhiteSource":
         case "Blue":
+        case "BlueSource":
         case "Black":
+        case "BlackSource":
         case "Red":
+        case "RedSource":
         case "Green":
+        case "GreenSource":
           ok = !!(
             c.colors &
-            { White: 1, Blue: 2, Black: 4, Red: 8, Green: 16 }[key]
+            ({ White: 1, Blue: 2, Black: 4, Red: 8, Green: 16 }[
+              key.replace("Source", "")
+            ] ?? 0)
           );
           break;
         case "Colorless":
@@ -1077,7 +1095,15 @@ export function amount(
       n = me.drawsThisTurn;
       break;
     case "HasPropertyLostLifeThisTurn":
-      n = me.lifeLostThisTurn > 0 ? 1 : 0;
+      n =
+        a.arg === "PlayerCountOpponents"
+          ? b.players.filter((p) => p !== me && !p.lost && p.lifeLostThisTurn > 0)
+              .length
+          : a.arg === "PlayerCountPlayers"
+            ? b.players.filter((p) => !p.lost && p.lifeLostThisTurn > 0).length
+            : me.lifeLostThisTurn > 0
+              ? 1
+              : 0;
       break;
     case "LifeYouGainedThisTurn":
       n = me.gained;
@@ -1737,8 +1763,10 @@ export function layers(b: Board) {
     }
   }
   if (b.effects) effects.push(...b.effects);
+  const grantedStatics = new Set<string>();
   for (let layer = 0; layer < 5; layer++) {
-    for (const { host, r, me, remembered } of effects) {
+    for (let ei = 0; ei < effects.length; ei++) {
+      const { host, r, me, remembered } = effects[ei];
       if (
         r.kind !== "static" ||
         r.op !== "Continuous" ||
@@ -1860,7 +1888,17 @@ export function layers(b: Board) {
         }
         if (layer === 2 && a.Goad) c.goadSource = ctx.me;
         if (layer === 2 && r.attackHint) c.attackHint = true;
-        if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
+        if (layer === 2 && r.grants) {
+          c.rules = c.rules.concat(r.grants);
+          for (const gr of r.grants)
+            if (gr.kind === "static" && gr.op === "Continuous" && !gr.blocked) {
+              const gk = `${c.id}:${r.grants.indexOf(gr)}:${gr.op}`;
+              if (!grantedStatics.has(gk)) {
+                grantedStatics.add(gk);
+                effects.push({ host: c, r: gr });
+              }
+            }
+        }
         if (layer === 2)
           c.keys = [
             ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
@@ -1933,7 +1971,17 @@ export function layers(b: Board) {
           if (v.removeAllAbilities) {
             c.rules = v.grants ? v.grants.slice() : [];
             c.keys = [];
+          } else if (v.grants) {
+            c.rules = c.rules.concat(v.grants);
           }
+          if (v.grants)
+            for (const gr of v.grants)
+              if (
+                gr.kind === "static" &&
+                gr.op === "Continuous" &&
+                !gr.blocked
+              )
+                effects.push({ host: c, r: gr });
           if (v.keys.length) c.keys = c.keys.concat(v.keys);
         }
   }

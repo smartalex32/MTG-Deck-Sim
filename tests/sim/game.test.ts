@@ -3213,3 +3213,63 @@ test("audit round 4: self Discarded trigger, AffectedX Other host, AtEOT Hand, m
   g.state();
   assert.equal(smallO.ctrl, p);
 });
+
+test("audit round 5: RedSource color filter, granted static abilities across layers, ParentTarget in multi-step branch, PlayerCountOpponents HasPropertyLostLifeThisTurn", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+
+  // RedSource matches red damage sources
+  add(
+    "Types:Creature\nPT:2/4\nR:Event$ DamageDone | ActiveZones$ Battlefield | ValidSource$ Card.RedSource+YouCtrl | ValidTarget$ Player.Opponent | ReplaceWith$ Plus2\nSVar:Plus2:DB$ ReplaceEffect | VarName$ DamageAmount | VarValue$ X\nSVar:X:ReplaceCount$DamageAmount/Plus.2",
+    p,
+  );
+  const redSrc = add("ManaCost:R\nTypes:Creature\nPT:1/1", p);
+  const life0 = o.life;
+  g.hit(redSrc, o, 3);
+  assert.equal(o.life, life0 - 5);
+
+  // AddStaticAbility & Animate staticAbilities$ execute in Layers 2-4
+  const statHost = add(
+    "Types:Artifact\nS:Mode$ Continuous | Affected$ Card.Self+counters_GE1_CHARGE | AddStaticAbility$ St\nSVar:St:Mode$ Continuous | Affected$ Creature.YouCtrl+Other+tapped | AddKeyword$ Indestructible",
+    p,
+  );
+  statHost.counters.CHARGE = 1;
+  redSrc.tapped = true;
+  g.state();
+  assert.ok(redSrc.has("Indestructible"));
+
+  const tomb = add(
+    "Types:Land\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Types$ Creature | staticAbilities$ St\nSVar:St:Mode$ Continuous | Affected$ Card.Self | EffectZone$ Battlefield | SetPower$ X | SetToughness$ X\nSVar:X:Count$ValidGraveyard Creature.YouOwn",
+    p,
+  );
+  g.move(add("Types:Creature\nPT:1/1", p, "Hand"), "Graveyard");
+  g.move(add("Types:Creature\nPT:1/1", p, "Hand"), "Graveyard");
+  assert.ok(g.play(tomb, tomb.rules[0]));
+  g.priority();
+  g.state();
+  assert.equal(tomb.power, 2);
+
+  // branch() refreshes parent to immediate parent's targets for non-targeting SubAbility
+  add("Types:Artifact", o);
+  const pumpTgt = add("Types:Creature Bear\nPT:2/2", p);
+  const chain = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Destroy | ValidTgts$ Artifact.OppCtrl | SubAbility$ P2\nSVar:P2:DB$ PutCounter | ValidTgts$ Bear.YouCtrl | CounterType$ P1P1 | CounterNum$ 1 | SubAbility$ P3\nSVar:P3:DB$ Pump | KW$ Trample | Defined$ ParentTarget",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(chain));
+  g.priority();
+  g.state();
+  assert.ok(pumpTgt.has("Trample"));
+
+  // PlayerCountOpponents$HasPropertyLostLifeThisTurn counts opponents who lost life this turn
+  add(
+    "Types:Creature\nPT:2/2\nT:Mode$ Phase | Phase$ Main2 | TriggerZones$ Battlefield | Execute$ M\nSVar:M:DB$ Mana | Produced$ C | Amount$ X | Defined$ TriggeredPlayer\nSVar:X:PlayerCountOpponents$HasPropertyLostLifeThisTurn/Twice",
+    p,
+  );
+  g.phase = "Main2";
+  g.emit("Phase", { player: p, phase: "Main2" });
+  g.priority();
+  assert.equal(p.pool.C, 2);
+});

@@ -5652,7 +5652,7 @@ export class Game {
       return true;
     }
     if (!rule.filters.ValidTgts) {
-      this.effect(ctx, rule);
+      this.effect(ctx.targets ? { ...ctx, parent: ctx.targets } : ctx, rule);
       return true;
     }
     const next = { ...ctx, rule };
