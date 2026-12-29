@@ -1,6 +1,6 @@
 import { Swords, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { dateTime, percent } from "../../format.ts";
+import { dateTime, percent, plural } from "../../format.ts";
 import type { MatchSummary } from "../../game/simulate.ts";
 import { Button, IconButton } from "../../ui/index.tsx";
 import { useStarting } from "../play/Starting.tsx";
@@ -9,10 +9,11 @@ import { findDeck, kindOf, type DeckInfo } from "../shared/decks.ts";
 import { DeckArt } from "../shared/DeckPicker.tsx";
 import { Insights } from "./Insights.tsx";
 import { RateBar } from "./charts.tsx";
-import { matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
+import { comparableRuns, engineOf, finished, matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
 
-const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result?.games ? rateOf(result.decks[index].wins, result.games) : null);
-const label = (run: Run) => { const { rate: share, games } = overall(run); return `${run.mode === "pod" ? "4 players" : "1v1"}, ${percent(share)} of ${games} games, ${dateTime(run.at)}`; };
+const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result && finished(result) ? rateOf(result.decks[index].wins, finished(result)) : null);
+const simulator = (run: Run) => engineOf(run) === "script" ? "Duel simulator" : "Table simulator";
+const label = (run: Run) => { const { rate: share, games } = overall(run); return `${simulator(run)}, ${run.mode === "pod" ? "4 players" : "1v1"}, ${games ? percent(share) + " of " + games : "no finished"} games, ${dateTime(run.at)}`; };
 
 /** Points gained or lost, and whether that is more than chance. */
 function change(now: Rate, before: Rate): string {
@@ -28,13 +29,15 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
 
   const run = live?.run ?? runs.find((item) => item.id === shownId) ?? runs[0];
   if (!run) return <div className="empty ts-none"><p>Play some games to see how often this deck wins and where it stumbles.</p></div>;
-  const comparable = runs.filter((other) => other.id !== run.id && other.mode === run.mode && other.matches.some((match) => run.matches.some((mine) => matchKey(mine) === matchKey(match))));
+  const comparable = runs.filter(other => comparableRuns(run, other));
+  const unfinished = run.matches.reduce((sum, match) => sum + (match.result?.unfinished ?? 0), 0);
+  const fallback = run.matches.filter(m => m.fallback).map(m => m.opponents.map(o => o.name).join(", "));
   const against = comparable.find((item) => item.id === againstId);
   const total = overall(run);
   const even = run.mode === "pod" ? 0.25 : 0.5;
   const advice = takeaway(run);
   // Only matchups both runs played, so the comparison is fair.
-  const shared = (of: Run, other: Run) => overall({ ...of, matches: of.matches.filter((match) => match.result && other.matches.some((item) => matchKey(item) === matchKey(match))) });
+  const shared = (of: Run, other: Run) => overall({ ...of, matches: of.matches.filter((match) => match.result && finished(match.result) && other.matches.some((item) => item.result && finished(item.result) && matchKey(item) === matchKey(match))) });
 
   return (
     <section className="ts-results" aria-label="Results">
@@ -46,6 +49,16 @@ export function Results({ deck, live, runs, onRemove }: { deck: DeckInfo; live: 
         {!live && <IconButton label="Delete this result" onClick={() => onRemove(run)}><Trash2 /></IconButton>}
       </div>
       {against && total.games > 0 && <p className="small">{change(shared(run, against), shared(against, run))}</p>}
+      {(!live || live.at >= 0) && <div className="ts-estimate small">
+        <p className="muted"><strong>{simulator(run)}</strong>. Results are estimates. A single matchup can be off by about 15 percentage points.</p>
+        {fallback.length > 0 && <p role="status">The duel simulator was unavailable. {live ? "Using" : "Used"} the table simulator against {fallback.join(", ")}.</p>}
+        {run.separate && <p>Games from the other simulator are saved separately. Choose them under Result.</p>}
+        {unfinished > 0 && <p role="status">{plural(unfinished, "game")} unfinished. Win rates exclude unfinished games.</p>}
+        {run.partial && (run.partial.length
+          ? <details className="ts-more"><summary>The simulator only partly understands {plural(run.partial.length, "card")} in your deck.</summary>
+            <ul>{run.partial.map(name => <li key={name}>{name}</li>)}</ul></details>
+          : <p className="muted">No cards flagged in this deck.</p>)}
+      </div>}
       {advice && <p>{advice}</p>}
       {!live && deck.updatedAt && run.version && deck.updatedAt > run.version && <p className="ts-stale small">You changed this deck after these games.</p>}
       <ul className="ts-rows">
@@ -91,20 +104,22 @@ function Bar({ id, name, rate: value, even, earlier, quiet }: { id: string; name
 const one = (value: number | null) => (value === null ? "–" : value.toFixed(1));
 
 function Details({ run, deck }: { run: Run; deck: DeckInfo }) {
-  const played = run.matches.filter((match) => match.result?.games);
+  const played = run.matches.filter((match) => match.result && finished(match.result));
   if (!played.length) return null;
+  const script = engineOf(run) === "script";
   const vs = (match: Match) => match.opponents.map((opponent) => opponent.name).join(", ");
   return (
     <details className="ts-more" open>
       <summary>How your deck ran</summary>
       <div className="scroll">
         <table className="ts-table">
-          <thead><tr><th scope="col">Against</th><th scope="col">Won</th><th scope="col">Likely range</th><th scope="col">Rounds</th><th scope="col">Mulligans</th>{deck.commanders.length > 0 && <th scope="col">Commander turn</th>}<th scope="col">Lands on turn 4</th><th scope="col">Short on lands</th><th scope="col">Wrong colors</th><th scope="col">Flooded</th><th scope="col">Damage dealt</th><th scope="col">Unfinished</th></tr></thead>
+          <thead><tr><th scope="col">Against</th><th scope="col">Won</th><th scope="col">Likely range</th><th scope="col">Rounds</th><th scope="col">Mulligans</th>{deck.commanders.length > 0 && <th scope="col">Commander turn</th>}<th scope="col">Lands on turn 4</th><th scope="col">Short on lands</th>{!script && <th scope="col">Wrong colors</th>}<th scope="col">Flooded</th><th scope="col">Damage dealt</th><th scope="col">Unfinished</th></tr></thead>
           <tbody>{played.map((match) => {
             const { decks: [own], ...result } = match.result!;
+            const share = rate(match.result)!;
             return (
-              <tr key={matchKey(match)}><th scope="row">{vs(match)}</th><td>{own.wins} of {result.games}</td><td>{percent(own.interval[0])} to {percent(own.interval[1])}</td><td>{run.mode === "pod" && "~"}{one(result.averageTurns / (match.opponents.length + 1))}</td><td>{one(own.averages.mulligans)}</td>
-                {deck.commanders.length > 0 && <td>{one(own.averages.commanderTurn)}</td>}<td>{one(own.averages.landsByTurn4)}</td><td>{percent(own.manaScrew)}</td><td>{percent(own.colorScrew)}</td><td>{percent(own.flood)}</td><td>{Math.round(own.averages.damageDealt)}</td><td>{result.draws + result.unfinished}</td></tr>
+              <tr key={matchKey(match)}><th scope="row">{vs(match)}</th><td>{own.wins} of {share.games}</td><td>{percent(share.low)} to {percent(share.high)}</td><td>{run.mode === "pod" && "~"}{one(result.averageTurns / (match.opponents.length + 1))}</td><td>{one(own.averages.mulligans)}</td>
+                {deck.commanders.length > 0 && <td>{one(own.averages.commanderTurn)}</td>}<td>{one(own.averages.landsByTurn4)}</td><td>{percent(own.manaScrew)}</td>{!script && <td>{percent(own.colorScrew)}</td>}<td>{percent(own.flood)}</td><td>{Math.round(own.averages.damageDealt)}</td><td>{result.unfinished}</td></tr>
             );
           })}</tbody>
         </table>

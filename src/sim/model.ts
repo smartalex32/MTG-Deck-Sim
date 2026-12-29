@@ -1,0 +1,1000 @@
+// Simplified Forge 2.0.14 game objects and validity expressions (GPL-3.0).
+import { Observations } from "./insights.ts";
+import type { Script, Rule, Filter, Amount } from "./compile.ts";
+import type { Deck } from "./deck.ts";
+import { emptyPool } from "../game/mana.ts";
+
+export type Zone =
+  | "Library"
+  | "Hand"
+  | "Battlefield"
+  | "Command"
+  | "Graveyard"
+  | "Exile"
+  | "Stack";
+export interface Stats {
+  t: number;
+  land: number[];
+  cast: [number, string][];
+  dmg: [number, number][];
+  keep: number;
+  hand: number[];
+}
+export class Seat {
+  active = false;
+  observations = new Observations();
+  hexproof = false;
+  shroud = false;
+  id: number;
+  deck: Deck;
+  shield = 0;
+  life: number;
+  pool = emptyPool();
+  Library: Card[] = [];
+  Hand: Card[] = [];
+  Command: Card[] = [];
+  Graveyard: Card[] = [];
+  Exile: Card[] = [];
+  damage = new Map<Script, number>();
+  lost = false;
+  gained = 0;
+  experience = 0;
+  blessing = false;
+  transitions: Event[] = [];
+  lastTurnCasts = 0;
+  commandCasts = 0;
+  attackersDeclared = 0;
+  drawsThisTurn = 0;
+  castThisTurn: Card[] = [];
+  get available() {
+    return this.Hand.concat(
+      this.Exile.filter(
+        (c) =>
+          (!c.permission || c.permission.me === this) &&
+          c.playUntil >= this.stats.t,
+      ),
+      this.Graveyard.filter(
+        (c) => !!c.def.flashback || c.playUntil >= this.stats.t,
+      ),
+    );
+  }
+  rooms = 0;
+  underground = false;
+  completed = 0;
+  stats: Stats = { t: 0, land: [], cast: [], dmg: [], keep: 7, hand: [] };
+  constructor(id: number, deck: Deck) {
+    this.id = id;
+    this.deck = deck;
+    this.life = deck.commander ? 40 : 20;
+  }
+}
+export class Card {
+  id: string;
+  physical: number;
+  def: Script;
+  owner: Seat;
+  base: Seat;
+  ctrl: Seat;
+  zone: Zone;
+  commander = false;
+  kicked = 0;
+  evoked = false;
+  turnedUp = false;
+  uncounterable = false;
+  manifested = false;
+  revert?: { def: Script; front?: Script };
+  goadedBy?: Seat;
+  goadSource?: Seat;
+  manaSpent = 0;
+  mainCast = false;
+  equipped = false;
+  enchanted = false;
+  modified = false;
+  casts = 0;
+  playUntil = -1;
+  front?: Script;
+  rules: Rule[];
+  regenerate = 0;
+  cantBlock = false;
+  cantAttack = false;
+  blockedBy: { filter?: Filter; ctx: Context }[] = [];
+  flashback = false;
+  adventure = false;
+  shield = 0;
+  permission?: Expiry;
+
+  castFrom?: Zone;
+  finality = false;
+  unearth = false;
+  exiled: Card[] = [];
+  hidden?: Card;
+  linked: Card[] = [];
+  ignoreColors = false;
+  attackHint = false;
+  setBy?: Rule;
+  damageToughness = false;
+  ignoreDefender = false;
+  get strength() {
+    return this.damageToughness ? this.toughness : this.power;
+  }
+  protectsFrom(c: Card): boolean {
+    if (
+      this.def.protection?.some((f) =>
+        matches(c, f, { host: this, me: this.ctrl }),
+      )
+    )
+      return true;
+    return !!(
+      c.def.colors &
+      ((this.has("Protection from white") ? 1 : 0) |
+        (this.has("Protection from blue") ? 2 : 0) |
+        (this.has("Protection from black") ? 4 : 0) |
+        (this.has("Protection from red") ? 8 : 0) |
+        (this.has("Protection from green") ? 16 : 0))
+    );
+  }
+  token = false;
+  tapped = false;
+  skipUntap = false;
+  sick = true;
+  enteredThisTurn = false;
+  damage = 0;
+  deadly = false;
+  counters: Record<string, number> = {};
+  level = 1;
+  x = 0;
+  attached?: Card;
+  attacking?: Seat;
+  walker?: Card;
+  blocking?: Card;
+  attacks = 0;
+  expires?: string;
+  upkeepSacrifice?: Seat;
+  chosen = "";
+  chosenColor = 0;
+  used = new Set<Rule>();
+  power: number;
+  toughness: number;
+  types: string[];
+  keys: string[];
+  buffs: {
+    grants?: Rule[];
+    power: number;
+    toughness: number;
+    keys: string[];
+    types?: string[];
+    setPower?: number;
+    setToughness?: number;
+    expires?: Expiry;
+  }[] = [];
+  constructor(id: number, def: Script, owner: Seat, zone: Zone) {
+    this.id = String(id);
+    this.physical = id;
+    this.def = def;
+    this.rules = def.rules;
+    this.owner = this.ctrl = this.base = owner;
+    this.zone = zone;
+    if (def.loyalty) this.counters.LOYALTY = def.loyalty;
+    this.types = def.types;
+    this.keys = def.keywords;
+    this.power = def.power;
+    this.toughness = def.toughness;
+  }
+  is(type: string) {
+    return (
+      this.types.includes(type) ||
+      !!(this.def.creatureTypes?.has(type) && this.has("Changeling"))
+    );
+  }
+  has(keyword: string) {
+    return this.keys.includes(keyword);
+  }
+  get creature() {
+    return this.is("Creature");
+  }
+  get ready() {
+    return !this.tapped && (!this.creature || !this.sick || this.has("Haste"));
+  }
+}
+export interface Event {
+  targets?: (Card | Seat)[];
+  batch?: number;
+  counter?: string;
+  counterPath?: Set<Card>;
+  sourcePlayer?: Seat;
+  cast?: Card[];
+  changed?: Card[];
+  card?: Card;
+  player?: Seat;
+  victim?: Seat | Card;
+  amount?: number;
+  origin?: Zone;
+  destination?: Zone;
+  combat?: boolean;
+  phase?: string;
+  highest?: number;
+  after?: Card;
+}
+export interface Context {
+  countered?: Map<Rule, import("./game.ts").Item>;
+  parent?: (Card | Seat)[];
+  kicked?: number;
+  rememberedPlayer?: Seat;
+  sacrificed?: Card;
+  host: Card;
+  me: Seat;
+  event?: Event;
+  target?: Card | Seat;
+  targets?: (Card | Seat)[];
+  modes?: { rule: Rule; ctx: Context }[];
+  announced?: Map<Rule, (Seat | Card)[]>;
+  remembered?: Card[];
+  vars?: Record<string, number>;
+  x?: number;
+  affected?: Card;
+}
+export interface Expiry {
+  duration?: string;
+  host: Card;
+  me: Seat;
+  turn: number;
+}
+export interface Continuous {
+  forget?: string;
+  exileOnMove?: boolean;
+  host: Card;
+  r: Rule;
+  me?: Seat;
+  remembered?: Card[];
+  expires?: Expiry;
+}
+export interface Board {
+  effects?: Continuous[];
+  players: Seat[];
+  field: Card[];
+  active: Seat;
+}
+export function compare(n: number, [op, v]: [string, number] = ["GE", 1]) {
+  switch (op) {
+    case "GE":
+      return n >= v;
+    case "GT":
+      return n > v;
+    case "LE":
+      return n <= v;
+    case "LT":
+      return n < v;
+    case "NE":
+      return n !== v;
+    default:
+      return n === v;
+  }
+}
+export function matches(
+  c: Card | Seat,
+  f: Filter | undefined,
+  ctx: Context,
+): boolean {
+  if (!f) return true;
+  const { me, host } = ctx;
+  return f.some((group) =>
+    group.every(({ key, not, op, value, counter, threshold }) => {
+      if (c instanceof Seat)
+        return (
+          !not &&
+          (key === "Player" ||
+            key === "Any" ||
+            (key === "Opponent" && c !== me) ||
+            (key === "You" && c === me))
+        );
+      let ok: boolean;
+      switch (key) {
+        case "ActivePlayerCtrl":
+          ok = c.ctrl.active;
+          break;
+        case "RememberedPlayerCtrl":
+          ok = c.ctrl === ctx.rememberedPlayer;
+          break;
+        case "wasCastByYou":
+          ok = !!c.castFrom && c.ctrl === me;
+          break;
+        case "hasABasicLandType":
+          ok = ["Plains", "Island", "Swamp", "Mountain", "Forest"].some((k) =>
+            c.is(k),
+          );
+          break;
+        case "sharesCreatureTypeWith Commander":
+          ok = me.deck.commanders.some((d) =>
+            d.types.some(
+              (k) =>
+                ![
+                  "Creature",
+                  "Legendary",
+                  "Artifact",
+                  "Enchantment",
+                  "Snow",
+                  "Planeswalker",
+                  "Land",
+                  "Kindred",
+                ].includes(k) && c.is(k),
+            ),
+          );
+          break;
+        case "IsGoaded":
+          ok = !!(c.goadedBy || c.goadSource);
+          break;
+        case "kicked":
+          ok = c.kicked > 0;
+          break;
+        case "TopLibrary":
+          ok = c.zone === "Library" && c.owner.Library.at(-1) === c;
+          break;
+        case "inZoneStack":
+          ok = c.zone === "Stack";
+          break;
+        case "TriggeredCards":
+          ok = !!ctx.event?.changed?.includes(c);
+          break;
+        case "StrictlySelf":
+          ok = c === host;
+          break;
+        case "enchanted":
+          ok = c.enchanted;
+          break;
+        case "equipped":
+          ok = c.equipped;
+          break;
+        case "modified":
+          ok = c.modified || Object.values(c.counters).some((n) => n > 0);
+          break;
+        case "faceDown":
+          ok = c.manifested || !!c.front?.morph;
+          break;
+        case "turnedFaceUpThisTurn":
+          ok = c.turnedUp;
+          break;
+        case "withoutDecayed":
+          ok = !c.has("Decayed");
+          break;
+        case "ThisTurnEntered":
+          ok = c.enteredThisTurn;
+          break;
+        case "Outlaw":
+          ok =
+            (c.creature || c.is("Kindred")) &&
+            ["Assassin", "Mercenary", "Pirate", "Rogue", "Warlock"].some((k) =>
+              c.is(k),
+            );
+          break;
+        case "Historic":
+          ok = c.is("Artifact") || c.is("Legendary") || c.is("Saga");
+          break;
+        case "AdventureCard":
+          ok = c.def.mode === "Adventure";
+          break;
+        case "Any":
+          ok = c.creature || c.is("Planeswalker") || c.is("Battle");
+          break;
+        case "SpellAbility":
+          ok = true;
+          break;
+        case "Spell":
+          ok = c.zone !== "Battlefield";
+          break;
+        case "HasCounters":
+          ok = Object.values(c.counters).some((n) => n > 0);
+          break;
+        case "withDevoid":
+          ok = c.has("Devoid");
+          break;
+        case "Card":
+          ok = true;
+          break;
+        case "inZoneBattlefield":
+          ok = c.zone === "Battlefield";
+          break;
+        case "inZoneGraveyard":
+          ok = c.zone === "Graveyard";
+          break;
+        case "attackedThisTurn":
+          ok = c.attacks > 0;
+          break;
+        case "wasCastFromExile":
+          ok = c.castFrom === "Exile";
+          break;
+        case "TargetedPlayerCtrl":
+          ok = c.ctrl === ctx.target;
+          break;
+        case "withDefender":
+          ok = c.has("Defender");
+          break;
+        case "Permanent":
+          ok = !c.is("Instant") && !c.is("Sorcery");
+          break;
+        case "YourTeamCtrl":
+        case "YouCtrl":
+          ok = c.ctrl === me;
+          break;
+        case "OppCtrl":
+        case "YouDontCtrl":
+          ok = c.ctrl !== me;
+          break;
+        case "YouOwn":
+          ok = c.owner === me;
+          break;
+        case "OppOwn":
+        case "YouDontOwn":
+          ok = c.owner !== me;
+          break;
+        case "Self":
+          ok = c === host;
+          break;
+        case "Other":
+        case "StrictlyOther":
+          ok = c !== host;
+          break;
+        case "IsCommander":
+          ok = c.commander;
+          break;
+        case "IsRemembered":
+          ok = !!ctx.remembered?.includes(c);
+          break;
+        case "EquippedBy":
+        case "AttachedBy":
+        case "EnchantedBy":
+          ok = host.attached === c;
+          break;
+        case "Attached":
+          ok = c.attached === host;
+          break;
+        case "ChosenColor":
+          ok = !!(host.chosenColor & c.def.colors);
+          break;
+        case "ChosenType":
+          ok = c.is(host.chosen);
+          break;
+        case "token":
+          ok = c.token;
+          break;
+        case "attacking":
+          ok = !!c.attacking;
+          break;
+        case "blocking":
+          ok = !!c.blocking;
+          break;
+        case "tapped":
+          ok = c.tapped;
+          break;
+        case "untapped":
+          ok = !c.tapped;
+          break;
+        case "withoutFlying":
+          ok = !c.has("Flying");
+          break;
+        case "withFlying":
+          ok = c.has("Flying");
+          break;
+        case "counters":
+          ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
+          break;
+        case "power":
+        case "toughness":
+        case "cmc":
+          ok =
+            !!op &&
+            compare(key === "cmc" ? c.def.mv : c[key], [
+              op,
+              threshold === undefined
+                ? value!
+                : typeof threshold === "number"
+                  ? threshold
+                  : threshold.kind === "YourCountersExperience"
+                    ? me.experience
+                    : (ctx.x ?? host.x),
+            ]);
+          break;
+        case "White":
+        case "Blue":
+        case "Black":
+        case "Red":
+        case "Green":
+          ok = !!(
+            c.def.colors &
+            { White: 1, Blue: 2, Black: 4, Red: 8, Green: 16 }[key]
+          );
+          break;
+        case "Colorless":
+          ok = c.def.colors === 0;
+          break;
+        case "MultiColor":
+          ok = !!(c.def.colors & (c.def.colors - 1));
+          break;
+        default:
+          ok = c.is(key);
+      }
+      return ok !== not;
+    }),
+  );
+}
+export function amount(
+  b: Board,
+  ctx: Context,
+  a: Amount | undefined,
+  fallback = 0,
+): number {
+  if (a === undefined) return fallback;
+  if (typeof a === "number") return a;
+  const { host, me, event, target } = ctx;
+  if (a.arg === "Targeted" && !target) return 0;
+  const ref =
+    a.arg === "Sacrificed"
+      ? (ctx.sacrificed ?? host)
+      : ["Remembered", "RememberedLKI"].includes(a.arg)
+        ? (ctx.remembered?.[0] ?? host)
+        : a.arg === "Targeted" && target instanceof Card
+          ? target
+          : a.arg === "TriggeredCard" ||
+              a.arg === "TriggeredCardLKICopy" ||
+              a.arg === "TriggeredAttackerLKICopy"
+            ? (event?.card ?? host)
+            : host;
+  let n = 0;
+  switch (a.kind) {
+    case "Compare":
+      return compare(amount(b, ctx, a.by), [a.arg, a.value!])
+        ? a.yes!
+        : a.otherwise!;
+    case "CardsInHand":
+      n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
+        .Hand.length;
+      break;
+    case "negate":
+      return -amount(b, ctx, a.by);
+    case "CardNumColors":
+      for (let mask = ref.def.colors; mask; mask &= mask - 1) n++;
+      break;
+    case "TimesKicked":
+      n = host.kicked;
+      break;
+    case "Kicked":
+      return (ctx.kicked ?? host.kicked)
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
+    case "IfCastInOwnMainPhase":
+      return host.mainCast ||
+        (host.zone !== "Stack" &&
+          b.active === me &&
+          ["Main1", "Main2"].includes(
+            (b as Board & { phase?: string }).phase ?? "",
+          ))
+        ? amount(b, ctx, a.by)
+        : (a.otherwise ?? 0);
+    case "Domain":
+      n = ["Plains", "Island", "Swamp", "Mountain", "Forest"].filter((t) =>
+        b.field.some((c) => c.ctrl === me && c.is("Land") && c.is(t)),
+      ).length;
+      break;
+    case "Devotion":
+    case "DevotionDual":
+      for (const c of b.field)
+        if (c.ctrl === me)
+          for (const pip of c.def.cost.mana.pips)
+            if (pip.mask & (a.mask ?? 0)) n++;
+      break;
+    case "ThisTurnEntered":
+      for (const p of b.players)
+        for (const e of p.transitions)
+          if (
+            e.destination === a.zone &&
+            (!a.from || e.origin === a.from) &&
+            e.card &&
+            matches(e.card, a.filter, ctx)
+          )
+            n++;
+      break;
+    case "YourCountersExperience":
+      n = me.experience;
+      break;
+    case "ThisTurnCast": {
+      const cast = b.players
+        .flatMap((p) => p.castThisTurn)
+        .filter((c) => matches(c, a.filter, ctx));
+      n =
+        a.arg === "DifferentCardNames"
+          ? new Set(cast.map((c) => c.def.name)).size
+          : a.arg === "DifferentCardPower"
+            ? new Set(cast.map((c) => c.power)).size
+            : a.arg === "GreatestCardManaCost"
+              ? Math.max(0, ...cast.map((c) => c.def.mv))
+              : cast.length;
+      break;
+    }
+    case "Valid": {
+      const cards =
+        a.zone === "Cast"
+          ? (event?.cast ?? [])
+          : a.zone === "TriggeredCard"
+            ? event?.card
+              ? [event.card]
+              : []
+            : a.zone === "Remembered"
+              ? (ctx.remembered ?? [])
+              : a.zone === "Graveyard"
+                ? b.players.flatMap((p) => p.Graveyard)
+                : a.zone === "Hand"
+                  ? b.players.flatMap((p) => p.Hand)
+                  : b.field;
+      const valid = cards.filter((c) => matches(c, a.filter, ctx));
+      n =
+        a.arg === "DifferentCardNames"
+          ? new Set(valid.map((c) => c.def.name)).size
+          : a.arg === "DifferentCardPower"
+            ? new Set(valid.map((c) => c.power)).size
+            : a.arg === "GreatestCardManaCost"
+              ? Math.max(0, ...valid.map((c) => c.def.mv))
+              : a.arg === "GreatestCardPower"
+                ? Math.max(0, ...valid.map((c) => c.power))
+                : a.arg === "CardPower"
+                  ? valid.reduce((x, c) => x + c.power, 0)
+                  : valid.length;
+      break;
+    }
+    case "CardManaCost":
+      n = ref.def.mv;
+      break;
+    case "TotalCommanderCastFromCommandZone":
+      n = me.commandCasts;
+      break;
+    case "UrzaLands":
+      n = ["Mine", "Power-Plant", "Tower"].every((t) =>
+        b.field.some((c) => c.ctrl === me && c.is("Urza's") && c.is(t)),
+      )
+        ? amount(b, ctx, a.by, 2)
+        : (a.otherwise ?? 1);
+      break;
+    case "CardPower":
+      n = ref.power;
+      break;
+    case "CardToughness":
+      n = ref.toughness;
+      break;
+    case "CardCounters":
+      n =
+        a.arg === "ALL"
+          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
+          : (host.counters[a.arg] ?? 0);
+      break;
+    case "YourLifeTotal":
+      n = me.life;
+      break;
+    case "YourStartingLife":
+      n = me.deck.commander ? 40 : 20;
+      break;
+    case "LifeYouGainedThisTurn":
+      n = me.gained;
+      break;
+    case "AttackersDeclared":
+      n = me.attackersDeclared;
+      break;
+    case "xPaid":
+      n = ctx.x ?? host.x;
+      break;
+    case "Amount":
+      n =
+        a.arg === "TriggerCount"
+          ? (event?.changed?.length ?? event?.amount ?? 0)
+          : a.arg === "PlayerCountOpponents"
+            ? b.players.filter((p) => p !== me && !p.lost).length
+            : (ctx.remembered?.length ?? 0);
+      break;
+    case "DamageAmount":
+    case "LifeAmount":
+      n = event?.amount ?? 0;
+      break;
+    case "variable":
+      n = ctx.vars?.[a.arg] ?? 0;
+  }
+  const y = a.by === undefined ? 0 : amount(b, ctx, a.by);
+  switch (a.op) {
+    case "Plus":
+      return n + y;
+    case "Minus":
+      return n - y;
+    case "Times":
+      return n * y;
+    case "DivideDown":
+      return y ? Math.floor(n / y) : 0;
+    case "DivideUp":
+      return y ? Math.ceil(n / y) : 0;
+    default:
+      return n;
+  }
+}
+function presentCards(b: Board, zone?: string) {
+  switch (zone) {
+    case "Hand":
+    case "Graveyard":
+    case "Exile":
+    case "Command":
+      return b.players.flatMap((p) => p[zone]);
+    default:
+      return b.field;
+  }
+}
+export function condition(b: Board, ctx: Context, r: Rule) {
+  const { filters: f, nums: n, comparisons: c } = r;
+  if (r.blocked) return false;
+  if (
+    r.args.PlayerTurn &&
+    (r.args.PlayerTurn === "True") !== (ctx.me === b.active)
+  )
+    return false;
+  for (const key of [r.args.Condition, r.args.Activation]) {
+    if (!key) continue;
+    const p = ctx.me;
+    switch (key) {
+      case "Kicked":
+        if (!ctx.host.kicked) return false;
+        break;
+      case "NotKicked":
+        if (ctx.host.kicked) return false;
+        break;
+      case "Blessing":
+        if (!p.blessing) return false;
+        break;
+      case "PlayerTurn":
+        if (p !== b.active) return false;
+        break;
+      case "NotPlayerTurn":
+        if (p === b.active) return false;
+        break;
+      case "Threshold":
+        if (p.Graveyard.length < 7) return false;
+        break;
+      case "Hellbent":
+        if (p.Hand.length) return false;
+        break;
+      case "Metalcraft":
+        if (b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length < 3)
+          return false;
+        break;
+      case "Delirium":
+        if (
+          [
+            "Artifact",
+            "Battle",
+            "Creature",
+            "Enchantment",
+            "Instant",
+            "Kindred",
+            "Land",
+            "Planeswalker",
+            "Sorcery",
+          ].filter((k) => p.Graveyard.some((c) => c.is(k))).length < 4
+        )
+          return false;
+        break;
+    }
+  }
+  if (
+    n.CheckSVar !== undefined &&
+    !compare(amount(b, ctx, n.CheckSVar), c.SVarCompare)
+  )
+    return false;
+  if (
+    n.ConditionCheckSVar !== undefined &&
+    !compare(amount(b, ctx, n.ConditionCheckSVar), c.ConditionSVarCompare)
+  )
+    return false;
+  if (
+    f.IsPresent &&
+    !compare(
+      presentCards(b, r.args.PresentZone).filter((x) =>
+        matches(x, f.IsPresent, ctx),
+      ).length,
+      c.PresentCompare,
+    )
+  )
+    return false;
+  if (
+    f.ConditionPresent &&
+    !compare(
+      (r.args.ConditionDefined === "Remembered"
+        ? (ctx.remembered ?? [])
+        : r.args.ConditionDefined === "Targeted"
+          ? ctx.target
+            ? [ctx.target]
+            : []
+          : r.args.ConditionDefined === "Self"
+            ? [ctx.host]
+            : presentCards(b, r.args.ConditionPresentZone)
+      ).filter((x) => matches(x, f.ConditionPresent, ctx)).length,
+      c.ConditionCompare,
+    )
+  )
+    return false;
+  return true;
+}
+// Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
+export function layers(b: Board) {
+  for (const p of b.players) p.hexproof = p.shroud = false;
+  const effects: Continuous[] = [];
+  for (const c of b.field) {
+    c.goadSource = undefined;
+    c.ctrl = c.base;
+    c.attackHint = false;
+    c.cantAttack = false;
+    c.cantBlock = c.has("Decayed");
+    c.equipped = false;
+    c.enchanted = false;
+    c.modified = false;
+    c.blockedBy.length = 0;
+    c.rules = c.def.rules;
+    for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
+    c.damageToughness = c.ignoreDefender = false;
+    c.keys = c.def.keywords;
+    for (const [key, n] of Object.entries(c.counters))
+      if (
+        n > 0 &&
+        [
+          "Flying",
+          "Vigilance",
+          "Deathtouch",
+          "Haste",
+          "Lifelink",
+          "First Strike",
+          "Trample",
+          "Reach",
+        ].includes(key)
+      )
+        c.keys = c.keys.concat(key);
+    c.types = c.setBy?.lists.AddType
+      ? c.def.types.concat(c.setBy.lists.AddType)
+      : c.def.types;
+    if (c.setBy?.lists.AddKeyword)
+      c.keys = c.keys.concat(c.setBy.lists.AddKeyword);
+    c.power = c.def.power;
+    c.toughness = c.def.toughness;
+    for (const r of c.def.rules)
+      if (
+        r.kind === "static" &&
+        r.args.EffectZone !== "Graveyard" &&
+        [
+          "Continuous",
+          "CombatDamageToughness",
+          "CanAttackDefender",
+          "CantBlock",
+          "CantAttack",
+          "CantBlockBy",
+        ].includes(r.op) &&
+        r.level <= c.level &&
+        !r.blocked
+      )
+        effects.push({ host: c, r });
+  }
+  for (const p of b.players)
+    for (const host of p.Graveyard)
+      for (const r of host.rules)
+        if (
+          r.kind === "static" &&
+          r.op === "Continuous" &&
+          r.args.EffectZone === "Graveyard" &&
+          !r.blocked
+        )
+          effects.push({ host, r });
+  for (const c of b.field) {
+    if (c.attached && c.is("Aura")) c.attached.enchanted = true;
+    if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
+      c.attached.modified = true;
+      if (c.is("Equipment")) c.attached.equipped = true;
+    }
+  }
+  if (b.effects) effects.push(...b.effects);
+  for (let layer = 0; layer < 5; layer++) {
+    for (const { host, r, me, remembered } of effects) {
+      if (r.op !== "Continuous" || r.args.AffectedZone === "Stack") continue;
+      const { lists: l, nums: n, filters: f, args: a } = r;
+      if (
+        !(layer === 0
+          ? a.GainControl
+          : layer === 1
+            ? l.AddType || l.RemoveType
+            : layer === 2
+              ? l.AddKeyword ||
+                l.RemoveKeyword ||
+                r.grants ||
+                r.attackHint ||
+                a.Goad
+              : layer === 3
+                ? a.SetPower || a.SetToughness
+                : a.AddPower || a.AddToughness)
+      )
+        continue;
+      const ctx = { host, me: me ?? host.ctrl, remembered };
+      if (!condition(b, ctx, r)) continue;
+      if (layer === 2 && f.Affected && (l.AddKeyword || l.RemoveKeyword))
+        for (const p of b.players) {
+          if (!matches(p, f.Affected, ctx)) continue;
+          if (l.AddKeyword?.includes("Hexproof")) p.hexproof = true;
+          if (l.RemoveKeyword?.includes("Hexproof")) p.hexproof = false;
+          if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
+          if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
+        }
+      for (const c of b.field) {
+        if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
+        const local = { ...ctx, affected: c };
+        if (layer === 0) c.ctrl = ctx.me;
+        if (layer === 1)
+          c.types = [
+            ...c.types.filter((k) => !l.RemoveType?.includes(k)),
+            ...(l.AddType ?? []).map((t) =>
+              t === "ChosenType" ? host.chosen : t,
+            ),
+          ];
+        if (layer === 2 && a.Goad) c.goadSource = ctx.me;
+        if (layer === 2 && r.attackHint) c.attackHint = true;
+        if (layer === 2 && r.grants) c.rules = c.rules.concat(r.grants);
+        if (layer === 2)
+          c.keys = [
+            ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
+            ...(l.AddKeyword ?? []),
+          ];
+        if (layer === 3) {
+          c.power = amount(b, local, n.SetPower, c.power);
+          c.toughness = amount(b, local, n.SetToughness, c.toughness);
+        }
+        if (layer === 4) {
+          c.power += amount(b, local, n.AddPower);
+          c.toughness += amount(b, local, n.AddToughness);
+        }
+      }
+    }
+    if (layer === 3)
+      for (const c of b.field)
+        if (c.setBy) {
+          const ctx = { host: c, me: c.ctrl };
+          c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+          c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
+        }
+    if (layer === 1)
+      for (const c of b.field)
+        for (const buff of c.buffs)
+          if (buff.types) c.types = c.types.concat(buff.types);
+    if (layer === 3)
+      for (const c of b.field)
+        for (const buff of c.buffs) {
+          c.power = buff.setPower ?? c.power;
+          c.toughness = buff.setToughness ?? c.toughness;
+        }
+    if (layer === 2)
+      for (const c of b.field)
+        for (const v of c.buffs)
+          if (v.keys.length) c.keys = c.keys.concat(v.keys);
+  }
+  for (const c of b.field) {
+    c.cantAttack ||= c.has("HIDDEN CARDNAME can't attack.");
+    c.cantBlock ||= c.has("HIDDEN CARDNAME can't block.");
+    const delta = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
+    c.power += delta;
+    c.toughness += delta;
+    for (const v of c.buffs) {
+      c.power += v.power;
+      c.toughness += v.toughness;
+    }
+  }
+  for (const { host, r, me, remembered } of effects) {
+    if (r.op === "Continuous") continue;
+    const ctx = { host, me: me ?? host.ctrl, remembered };
+    if (!condition(b, ctx, r)) continue;
+    for (const c of b.field) {
+      if (!matches(c, r.filters.ValidAttacker ?? r.filters.ValidCard, ctx))
+        continue;
+      if (r.op === "CantBlockBy")
+        c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
+      if (r.op === "CantBlock") c.cantBlock = true;
+      if (r.op === "CantAttack") c.cantAttack = true;
+      if (r.op === "CombatDamageToughness") c.damageToughness = true;
+      if (r.op === "CanAttackDefender") c.ignoreDefender = true;
+    }
+  }
+}

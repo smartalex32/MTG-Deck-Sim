@@ -7,3 +7,4 @@ runs/
 .DS_Store
 /public/forge-web/
 /public/card-data/
+/public/card-scripts/

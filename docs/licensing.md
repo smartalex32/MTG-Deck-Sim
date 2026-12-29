@@ -8,6 +8,12 @@ Card data, tags and images come from [Scryfall](https://scryfall.com). Follow [S
 
 Magic names, rules text, symbols and artwork belong to Wizards of the Coast and their respective owners. DeckLab’s software license grants no rights to them. DeckLab is unofficial fan content.
 
+## Commander matchup scripts
+
+The optional Matchups pack uses the card and token scripts, creature types and Commander pool metadata from [Forge 2.0.14](https://github.com/Card-Forge/forge/tree/forge-2.0.14) by Card-Forge contributors, under GPL version 3. DeckLab adapts parts of Forge's rules and AI in TypeScript. Keep the attribution in the source. The Wizards of the Coast notice above applies here too.
+
+The [packer](../scripts/script-pack.mjs) selects Commander scripts and their token dependencies, removes display metadata and groups the remaining text into hashed files. The pack includes `card-scripts/GPL-3.0.txt` and `card-scripts/NOTICE.txt` with the contributors, changes, date and upstream source link. Distribute both with the manifest and shards. Preserve the corresponding Forge release sources and the DeckLab revision used to make the pack, including the [build instructions](../README.md#commander-matchup-scripts). Keep links and modification dates current if the inputs or transformation change.
+
 ## Browser distribution
 
 A browser build with Forge sends executable code and card scripts to players. The [browser decision](adr/0003-browser-forge.md) covers this distribution.

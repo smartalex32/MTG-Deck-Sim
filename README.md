@@ -12,7 +12,9 @@ Build Magic: The Gathering decks, play them against bots or friends, and measure
 
 **Play.** Duels, 2 to 6 player Commander, Two- and Three-Headed Giant, and five-player Pinnacle, with any mix of friends and bots. Not sure what to do? The light bulb says what a sensible player would do now and why, from the opening hand on. The table handles common triggers for casts, arrivals, deaths, draws, life changes and cards leaving the graveyard. It asks you to choose targets, creature types and how to pay common extra costs, including sacrifices, discards and life. Bots weigh commander damage when attacking or holding back blockers. They can spend creature tokens with a simple sacrifice-for-mana ability, counter spells and protect creatures in response to removal or combat. The table tracks extra land plays, conditional tapped lands, landcycling, common discounts, experience counters and some abilities that count spells cast this turn. It handles Ravenous and effects that let defenders attack or use toughness for combat damage. Bots can explore, populate, use outlast and choose from some groups of revealed cards. People make those choices by hand. Cards that let you play from your graveyard or from exile put those cards next to your hand. It pays mana, moves cards, tracks turns, combat, counters and commander damage, and offers buttons for common card text. You decide everything else by hand: DeckLab is not a full rules engine.
 
-**Test.** Run hundreds of bot games between your decks for win rates and opening-hand statistics. In **Test → Matchups**, choose any deck under **Why it loses** to compare wins and losses. After 10 losses it lists the problems that come up more in losses than in wins. Bots can miss a play or lack a target, so check the cards they left in hand before changing the deck. On sites with browser Forge installed, **Test → Forge** runs two decks under full rules in this tab. GitHub Pages can open saved reports but lacks the headers needed to run Forge.
+**Test.** Run hundreds of bot games between your decks for win rates and opening-hand statistics. **Test → Matchups** starts with one-on-one games and remembers your choice. Commander duels use the duel simulator when its [script pack](#commander-matchup-scripts) is available. Four-player pods and 60-card games use the table simulator. If a duel has to switch to the table simulator, the result says so. Each simulator has separate results. A single matchup estimate can be off by about 15 percentage points. Expand the list of partly understood cards before making changes.
+
+Under **Why it loses**, choose a deck to compare wins and losses. After 10 losses it lists problems that come up more in losses than in wins. Unfinished games do not count toward the duel win rate or these comparisons. Bots can miss a play or lack a target. On sites with browser Forge installed, **Test → Forge** runs two decks under full rules in this tab. GitHub Pages can open saved reports but lacks the headers needed to run Forge.
 
 ## Playing with friends
 
@@ -51,6 +53,27 @@ The first lookup loads the catalog in a worker. Starter decks, names, deck impor
 
 **Hosting.** Serve the entire `dist/` folder, including the manifest and the hashed `.part` file, over HTTPS. Serve the file as ordinary bytes. The worker verifies and decompresses it. Revalidate the manifest and cache the hashed file long term, as in [the Cloudflare headers](public/_headers). [GitHub Pages](.github/workflows/deploy-pages.yml) refreshes the catalog after tests on each deployment and every Monday. Other hosts need to run the update before building. See [Scryfall attribution and terms](docs/licensing.md#card-data-and-images).
 
+### Commander matchup scripts
+
+To include the duel simulator data in a static build, use Node 22.6 or newer. The packer needs Forge 2.0.14 and its extracted card scripts. For a fresh checkout on macOS or Linux, prepare these once.
+
+```sh
+./scripts/setup-forge.sh
+unzip -q .tools/forge-2.0.14/res/cardsfolder/cardsfolder.zip -d .tools/forge-scripts
+```
+
+If both directories already exist, skip setup. Set `FORGE_TOOLS` to their parent directory to reuse a local installation from another checkout. Build the release from the checkout that has the desired card catalog.
+
+```sh
+npm ci
+npm run scripts:pack
+npx tsc --noEmit
+npm test
+npm run build
+```
+
+Serve all of `dist/` over HTTPS. The packer replaces old hashed folders in the ignored `public/card-scripts/` directory. Revalidate its manifest and cache hashed files as in [the headers](public/_headers). Include the [notices and source](docs/licensing.md#commander-matchup-scripts). Builds without this step in a clean checkout still work and use the table simulator. No Java runtime or browser Forge installation is needed to play these games. See [the decision and measurements](docs/decisions/0005-commander-matchups.md).
+
 ### Forge
 
 **Browser.** The first matchup downloads about 24 MB. DeckLab checks the files and caches them if browser storage is available. Leave the Forge screen open. Stop keeps the games that finished. This can take several gigabytes of memory, so a desktop is best. Chrome may hold on to some of it until you close the tab. When both engines are available, Browser is selected by default.
@@ -82,7 +105,8 @@ npm run simulate -- --primary fixtures/mono-green-landfall.dck --opponent fixtur
 | `src/download.ts` | Verified, cached assets for card data and Forge |
 | `scripts/cards` | Bulk card and tag importer, compressed catalog build |
 | `src/deck` | Deck model, library, import, export, statistics |
-| `src/game` | The game engine, bots and simulation. Pure: no browser code |
+| `src/game` | Table rules, bots and table simulation |
+| `src/sim` | Commander duel script compiler, simulator, pack loader and worker |
 | `src/net` | Rooms, peer connections, saved games |
 | `src/screens` | One folder per screen, plus `shared` |
 | `src/ui` | Design tokens and shared controls |
