@@ -1869,3 +1869,45 @@ SVar:NeedsToPlay:Creature.!token+OppCtrl`);
   const castChalice = g.field.find((c) => c.def === chalice);
   assert.equal(castChalice?.counters.CHARGE, 2);
 });
+
+test("pods preflight mandatory targeted entry triggers before casting permanents", () => {
+  const { g, a, b, add } = pod();
+  const clasp = compile(`Name:Clasp
+ManaCost:2
+Types:Artifact
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Trig
+SVar:Trig:DB$ PutCounter | ValidTgts$ Creature | CounterType$ M1M1 | CounterNum$ 1 | IsCurse$ True`);
+  const witness = compile(`Name:Witness
+ManaCost:2 W
+Types:Creature Snake
+PT:1/3
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Trig
+SVar:Trig:DB$ ChangeZone | Origin$ Graveyard | Destination$ Hand | ValidTgts$ Card.YouCtrl`);
+  const daredevil = compile(`Name:Daredevil
+ManaCost:1 W
+Types:Creature Human Pirate
+PT:2/1
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Trig
+SVar:Trig:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Instant.OppOwn,Sorcery.OppOwn`);
+  const bolt = compile(`Name:Bolt\nManaCost:W\nTypes:Instant\nA:SP$ DealDamage | ValidTgts$ Any | NumDmg$ 1`);
+  a.Hand = [clasp, witness, daredevil].map((d) => g.card(d, a, "Hand"));
+  for (let i = 0; i < 4; i++) add(a, land);
+  main(g, a, false);
+  // Empty board and graveyards: all three mandatory targeted ETBs wait.
+  assert.equal(a.Hand.length, 3);
+  // Supplying a target for each unlocks all three.
+  add(b, bear);
+  a.Graveyard.push(g.card(bear, a, "Graveyard"));
+  b.Graveyard.push(g.card(bolt, b, "Graveyard"));
+  main(g, a, false);
+  for (const c of g.field) c.tapped = false;
+  main(g, a, false);
+  // Witness returns bear to hand, leaving only bear in hand.
+  assert.deepEqual(
+    a.Hand.map((c) => c.def.name),
+    ["Bear"],
+  );
+  assert.ok(g.field.some((c) => c.def === clasp));
+  assert.ok(g.field.some((c) => c.def === witness));
+  assert.ok(g.field.some((c) => c.def === daredevil));
+});

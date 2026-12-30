@@ -159,7 +159,13 @@ export function target(
     removal(r) ||
     markHarmful ||
     (pod &&
-      (r.op === "Goad" || r.op === "DestroyAll" || r.op === "DamageAll")) ||
+      (r.op === "Goad" ||
+        r.op === "DestroyAll" ||
+        r.op === "DamageAll" ||
+        (r.op === "ChangeZone" &&
+          r.args.Origin === "Graveyard" &&
+          r.args.Destination === "Exile" &&
+          !r.args.AITgtOwnCards))) ||
     r.op === "Reveal" ||
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
     (r.op === "Attach" &&
@@ -746,34 +752,75 @@ function worth(
       }
     }
   }
-  // AiController.checkETBEffectsPreparedCard asks ChangeZoneAi to
-  // evaluate mandatory entry triggers as optional. Its exile search
-  // keeps opponents' cards only, even for "up to one". With minimum
-  // zero the emergency exception for insufficient targets cannot apply.
-  if (
-    g.players.length > 2 &&
-    g.cardUse === "forge" &&
-    c.rules.some((trigger) => {
+  // AiController.checkETBEffectsPreparedCard evaluates mandatory entry
+  // triggers as optional (doTrigger(exSA, false)) while the spell is still
+  // in hand. Refuse permanents whose targeted entry ability lacks an AI
+  // target, except creatures whose empty trigger fizzles in danger or BadETB.
+  if (g.players.length > 2 && g.cardUse === "forge") {
+    const reqCtx = { host: c, me: p };
+    const canKick = Boolean(
+      c.def.kicker && quote(g, p, c, undefined, c.def.kicker),
+    );
+    for (const trigger of c.rules) {
+      if (
+        trigger.kind !== "on" ||
+        trigger.op !== "ChangesZone" ||
+        trigger.args.Destination !== "Battlefield" ||
+        !trigger.args.ValidCard?.includes("Self") ||
+        trigger.args.OptionalDecider
+      )
+        continue;
+      const vc = trigger.args.ValidCard;
+      if (vc.includes("!kicked")) {
+        if (canKick) continue;
+      } else if (vc.includes("kicked") && !canKick) {
+        continue;
+      }
+      if (trigger.hasCondition && !condition(g, reqCtx, trigger)) continue;
       const effect = trigger.run;
-      return (
-        trigger.op === "ChangesZone" &&
-        trigger.args.Destination === "Battlefield" &&
-        trigger.args.ValidCard === "Card.Self" &&
-        !trigger.args.OptionalDecider &&
-        !trigger.hasCondition &&
-        effect?.op === "ChangeZone" &&
+      if (!effect || effect.args.AB || effect.blocked || !effect.filters.ValidTgts)
+        continue;
+      if (
+        effect.op === "ChangeZone" &&
         effect.args.Origin === "Graveyard" &&
         effect.args.Destination === "Exile" &&
         !effect.args.AITgtOwnCards &&
-        effect.nums.TargetMin === 0 &&
-        effect.filters.ValidTgts &&
-        !g
-          .legal({ host: c, me: p }, effect)
-          .some((option) => option instanceof Card && option.ctrl !== p)
-      );
-    })
-  )
-    return false;
+        effect.nums.TargetMin === 0
+      ) {
+        if (
+          !g
+            .legal(reqCtx, effect)
+            .some((option) => option instanceof Card && option.ctrl !== p)
+        )
+          return false;
+        continue;
+      }
+      if (
+        effect.nums.TargetMin !== 0 &&
+        [
+          "ChangeZone",
+          "Destroy",
+          "PutCounter",
+          "Pump",
+          "DealDamage",
+          "Tap",
+          "GainControl",
+        ].includes(effect.op)
+      ) {
+        const legal = g.legal(reqCtx, effect);
+        if (!target(g, legal, effect, reqCtx)) {
+          if (
+            c.creature &&
+            !legal.length &&
+            (trigger.args.AILogic === "BadETB" ||
+              g.opponents(p).some((o) => dangerLife(p, incoming(g, p, o))))
+          )
+            continue;
+          return false;
+        }
+      }
+    }
+  }
   if (
     r?.op === "Counter" ||
     r?.op === "ChangeTargets" ||
