@@ -219,7 +219,7 @@ export function play(
                 .join(", "),
           );
           for (const x of decks.length > 2 ? g.order() : living())
-            if (!x.lost) tricks(g, x);
+            if (!x.lost) tricks(g, x, blocked);
           damage(g, blocked);
         }
         combat?.end(g);

@@ -6,6 +6,7 @@ import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
+  tricks,
   mulligan,
   main,
   land as chooseLand,
@@ -1088,4 +1089,19 @@ test("a walker can add different numbers of counters by recipient color before c
   main(g, a, true);
   assert.deepEqual([first.power, second.power, enemy.power], [3, 5, 2]);
   assert.equal(walker.counters.LOYALTY, 2);
+});
+
+test("an unblocked attacker spends mana on repeatable firebreathing", () => {
+  const body = compile(
+    "Name:Dragon\nTypes:Creature Dragon\nPT:6/6\nManaCost:4 W W\n" +
+      "A:AB$ Pump | Cost$ W | Defined$ Self | NumAtt$ +1",
+  );
+  const { g, a, b, add } = pod();
+  const stopped = add(a, body);
+  const through = add(a, body);
+  for (let i = 0; i < 3; i++) add(a, land);
+  declare(g, [stopped, through], b);
+  tricks(g, a, new Set([stopped]));
+  assert.equal(stopped.power, 6);
+  assert.equal(through.power, 9);
 });

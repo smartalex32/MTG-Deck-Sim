@@ -10,7 +10,8 @@ import {
   type Context,
 } from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
-import { colors, quote } from "./mana.ts";
+import { manaCapacity } from "../game/mana.ts";
+import { colors, quote, sources } from "./mana.ts";
 import type { Game, Item } from "./game.ts";
 import type { Rule } from "./compile.ts";
 
@@ -1489,7 +1490,43 @@ export function block(g: Game, defender: Seat) {
   }
   return blocked;
 }
-export function tricks(g: Game, p: Seat) {
+// ComputerUtilCard.shouldPumpCard values extra unblocked damage from a
+// self-pump by its power gain per mana. Reconsider after each resolution.
+function pumpUnblocked(g: Game, p: Seat, c: Card, blocked: Set<Card>) {
+  for (const r of c.rules) {
+    if (
+      !r.args.AB ||
+      r.op !== "Pump" ||
+      r.args.Defined !== "Self" ||
+      r.blocked ||
+      r.args.SorcerySpeed ||
+      r.next ||
+      !r.nums.NumAtt ||
+      !/^[0-9WUBRGC ]+$/.test(r.args.Cost)
+    )
+      continue;
+    const cost = r.price.mana.generic + r.price.mana.pips.length;
+    if (!cost) continue;
+    // Even a cost reducer making this free must not create an endless loop.
+    let budget = manaCapacity(p.pool, sources(g, p));
+    while (budget-- > 0 && c.attacking && c.ctrl === p && !p.lost) {
+      const bonus = amount(g, { host: c, me: p }, r.nums.NumAtt);
+      if (bonus <= 0) break;
+      const gain = bonus * (c.has("Double Strike") ? 2 : 1);
+      if (gain * bonus < cost) {
+        const face = g.field.reduce(
+          (n, x) => n + (x.attacking === c.attacking && !blocked.has(x) ? power(x) : 0),
+          0,
+        );
+        if (face + gain < c.attacking.life && g.random(cost) >= gain * bonus)
+          break;
+      }
+      if (!g.play(c, r)) break;
+      g.priority();
+    }
+  }
+}
+export function tricks(g: Game, p: Seat, blocked: Set<Card>) {
   for (const c of g.field.slice()) {
     if (c.ctrl !== p || !allowed(g, c)) continue;
     for (const r of c.rules)
@@ -1506,6 +1543,8 @@ export function tricks(g: Game, p: Seat) {
     if (!allowed(g, c) || c.ctrl !== p || (!c.attacking && !c.blocking))
       continue;
     const foe = c.blocking ?? g.field.find((b) => b.blocking === c);
+    if (g.players.length > 2 && c.attacking && !blocked.has(c))
+      pumpUnblocked(g, p, c, blocked);
     if (!foe || !kills(foe, c)) continue;
     for (const r of c.rules) {
       if (
