@@ -1151,6 +1151,10 @@ export function compile(text: string): Script {
     if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
     if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
     if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
+    if (op === "PutCounter" && a.CounterNumPerDefined) {
+      allow("CounterNumPerDefined");
+      r.nums.CounterNumPerDefined = amount(a.CounterNumPerDefined);
+    }
     if (op === "ChangeTargets") allow("Optional");
     if ((op === "DealDamage" || op === "PutCounter") && a.DividedAsYouChoose)
       allow("DividedAsYouChoose");

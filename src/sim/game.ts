@@ -5561,8 +5561,11 @@ export class Game {
         } else
           for (const c of chosen) {
             if (a.Adapt === "True" && (c.counters.P1P1 ?? 0) > 0) continue;
-            const addAmt =
-              a.StationPower === "True"
+            // CountersPutEffect evaluates this SVar with the recipient
+            // as the reference card, once for each defined permanent.
+            const addAmt = a.CounterNumPerDefined
+              ? amount(this, { ...ctx, host: c }, r.nums.CounterNumPerDefined)
+              : a.StationPower === "True"
                 ? Math.max(0, ctx.tappedHelper?.power ?? 0)
                 : n;
             if (a.CounterType === "LORE") this.lore(c, addAmt);

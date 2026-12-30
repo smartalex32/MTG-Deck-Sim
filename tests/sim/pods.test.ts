@@ -1075,3 +1075,17 @@ test("an unused haste equipment makes a creature worth casting in main one", () 
   main(g, a, true);
   assert.equal(a.Hand.length, 0);
 });
+
+test("a walker can add different numbers of counters by recipient color before combat", () => {
+  const { g, a, b, add } = pod();
+  const walker = add(a, compile(
+    "Name:Artist\nTypes:Planeswalker\nManaCost:W U B R G\nLoyalty:5\nA:AB$ PutCounter | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | Defined$ Targeted | CounterType$ P1P1 | CounterNumPerDefined$ X | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2\nSVar:X:Count$CardNumColors",
+  ));
+  const first = add();
+  const second = add(a, compile("Name:Drake\nManaCost:W U R\nTypes:Creature\nPT:2/2"));
+  const enemy = add(b);
+  assert.deepEqual(walker.def.missing, []);
+  main(g, a, true);
+  assert.deepEqual([first.power, second.power, enemy.power], [3, 5, 2]);
+  assert.equal(walker.counters.LOYALTY, 2);
+});

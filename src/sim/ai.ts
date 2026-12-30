@@ -729,7 +729,13 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "CopySpellAbility" ||
           (r.price.crew && (!before || c.creature || c.sick)) ||
           (r.op === "Animate" && !before && !loyalty) ||
-          (before && loyalty && !removal(r) && r.op !== "Mana") ||
+          // CountersPutAi allows +1/+1 counters before combat. Spend
+          // loyalty on a useful attack before considering main-two plays.
+          (before && loyalty && !removal(r) && r.op !== "Mana" &&
+            !(g.players.length > 2 && r.op === "PutCounter" &&
+              r.args.CounterType === "P1P1" && r.filters.ValidTgts &&
+              g.field.some((x) => x.ctrl === p && canAttack(x) &&
+                matches(x, r.filters.ValidTgts, { host: c, me: p }, g)))) ||
           r.op === "Pump" ||
           r.op === "PumpAll"
         )
