@@ -151,6 +151,7 @@ export class Card {
   equipped = false;
   enchanted = false;
   modified = false;
+  monstrous = false;
   casts = 0;
   playUntil = -1;
   front?: Script;
@@ -878,6 +879,9 @@ export function matches(
           break;
         case "modified":
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
+          break;
+        case "isMonstrous":
+          ok = c.monstrous;
           break;
         case "faceDown":
           ok = c.manifested || !!c.front?.morph;

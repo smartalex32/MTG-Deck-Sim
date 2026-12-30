@@ -4122,3 +4122,27 @@ SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1`,
   assert.equal(g.field.find((c) => c.def.name === "Boon")!.attachedPlayer, p);
   void o;
 });
+
+test("Monstrosity adds +1/+1 counters once, emits BecomeMonstrous, and is skipped by AI once monstrous", () => {
+  const { g, p, add } = setup();
+  g.phase = "Main2";
+  const dragon = add(`Name:Monstrous Dragon
+ManaCost:4 W W
+Types:Creature Dragon
+PT:5/5
+T:Mode$ BecomeMonstrous | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ Draw
+SVar:Draw:DB$ Draw | NumCards$ 1
+A:AB$ PutCounter | Cost$ 2 | Monstrosity$ 3`);
+  assert.deepEqual(dragon.def.missing, []);
+  add("Types:Land", p, "Library");
+  p.pool.C = 4;
+  main(g, p, false);
+  assert.equal(dragon.monstrous, true);
+  assert.equal(dragon.counters.P1P1, 3);
+  assert.equal(p.Hand.length, 1);
+  assert.equal(p.pool.C, 2);
+  // Resolving a second monstrosity does nothing once monstrous.
+  g.effect({ host: dragon, me: p }, dragon.rules.find((r) => r.args.AB)!);
+  assert.equal(dragon.counters.P1P1, 3);
+  assert.ok(matches(dragon, filter("Creature.isMonstrous"), { host: dragon, me: p }, g));
+});

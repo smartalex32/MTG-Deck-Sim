@@ -938,6 +938,7 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "Pump";
         if (
           (r.op === "Attach" && c.attached) ||
+          (r.args.Monstrosity && c.monstrous) ||
           r.op === "Regenerate" ||
           r.op === "PreventDamage" ||
           r.op === "CopySpellAbility" ||

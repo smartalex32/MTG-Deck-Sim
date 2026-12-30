@@ -86,6 +86,7 @@ const SPECIAL_FILTER_KEYS = new Set([
   "TriggeredAttacker",
   "sharesCreatureTypeWith TriggeredAttacker",
   "IsGoaded",
+  "isMonstrous",
   "kicked",
   "TopLibrary",
   "inZoneStack",
@@ -309,7 +310,7 @@ const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
   fx: "Radiation Vote AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
-  on: "Evolved DamageAll MilledAll LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared AttackersDeclaredOneTarget SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
+  on: "BecomeMonstrous Evolved DamageAll MilledAll LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared AttackersDeclaredOneTarget SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "GainLifeRadiation CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace:
@@ -1236,6 +1237,12 @@ export function compile(text: string): Script {
     if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
     if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
     if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
+    if (op === "PutCounter" && a.Monstrosity) {
+      allow("Monstrosity");
+      a.CounterType ??= "P1P1";
+      a.CounterNum ??= a.Monstrosity;
+      r.nums.CounterNum = amount(a.CounterNum);
+    }
     if (op === "PutCounter" && a.CounterNumPerDefined) {
       allow("CounterNumPerDefined");
       r.nums.CounterNumPerDefined = amount(a.CounterNumPerDefined);

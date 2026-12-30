@@ -5819,6 +5819,7 @@ export class Game {
         } else
           for (const c of chosen) {
             if (a.Adapt === "True" && (c.counters.P1P1 ?? 0) > 0) continue;
+            if (a.Monstrosity && c.monstrous) continue;
             // CountersPutEffect evaluates this SVar with the recipient
             // as the reference card, once for each defined permanent.
             const addAmt = a.CounterNumPerDefined
@@ -5837,6 +5838,14 @@ export class Game {
                   ? new Set(event.counterPath).add(host)
                   : undefined,
               );
+            if (a.Monstrosity) {
+              c.monstrous = true;
+              this.emit("BecomeMonstrous", {
+                card: c,
+                player: me,
+                amount: addAmt,
+              });
+            }
           }
         if (r.next) layers(this);
         break;
