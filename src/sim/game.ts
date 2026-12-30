@@ -273,6 +273,8 @@ export class Game {
         c.regenerate = 0;
         c.shield = 0;
         c.saddled = false;
+        c.crewedByThisTurn.clear();
+        c.saddledByThisTurn.clear();
         c.enteredThisTurn = false;
         c.damagedBy.clear();
       }
@@ -3690,7 +3692,10 @@ export class Game {
     }
     for (const helper of q.helpers) {
       helper.tapped = true;
-      if (price.crew) helper.crewedThisTurn = true;
+      if (price.crew) {
+        if (price.isSaddle) c.saddledByThisTurn.add(helper);
+        else c.crewedByThisTurn.add(helper);
+      }
       this.emit("Taps", { card: helper, player: p });
     }
     if (price.discardSelf) this.discard(c);

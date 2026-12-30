@@ -4144,7 +4144,7 @@ A:AB$ PutCounter | Cost$ 2 | Monstrosity$ 3`);
   // Resolving a second monstrosity does nothing once monstrous.
   g.effect({ host: dragon, me: p }, dragon.rules.find((r) => r.args.AB)!);
   assert.equal(dragon.counters.P1P1, 3);
-  assert.ok(matches(dragon, filter("Creature.isMonstrous"), { host: dragon, me: p }, g));
+  assert.ok(matches(dragon, filter("Creature.IsMonstrous"), { host: dragon, me: p }, g));
 });
 
 test("DefenderCtrl matches only the defending player's permanents during combat", () => {
@@ -4416,6 +4416,74 @@ test("card property, name, subtype, and zone-state filters match Forge CardPrope
   assert.equal(matches(gy1, filter("Card.BottomGraveyard"), { host: mono, me: p }, g), true);
   mono.token = true;
   assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), true);
+  mono.castFrom = "Hand";
+  assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), false);
+});
+
+test("CrewedThisTurn, CrewedBySourceThisTurn, SaddledThisTurn, Damaged, and audited CardProperty filters match Forge", () => {
+  const { g, p, o, add } = setup();
+  const pilot = add("Name:Pilot\nManaCost:1\nTypes:Creature Pilot\nPT:3/3", p);
+  const bystander = add("Name:Bystander\nManaCost:1\nTypes:Creature Human\nPT:3/3", p);
+  const carA = add("Name:CarA\nManaCost:2\nTypes:Artifact Vehicle\nPT:4/4\nK:Crew:2", p);
+  const carB = add("Name:CarB\nManaCost:2\nTypes:Artifact Vehicle\nPT:4/4\nK:Crew:2", p);
+  const mount = add("Name:Mount\nManaCost:2\nTypes:Creature Horse Mount\nPT:3/3\nK:Saddle:2", p);
+  // Pilot crews CarA only.
+  bystander.tapped = true;
+  assert.ok(g.play(carA, carA.rules[0]));
+  g.priority();
+  bystander.tapped = false;
+  assert.equal(matches(pilot, filter("Creature.CrewedThisTurn"), { host: carA, me: p }, g), true);
+  assert.equal(matches(pilot, filter("Creature.CrewedThisTurn"), { host: carB, me: p }, g), false);
+  assert.equal(matches(bystander, filter("Creature.CrewedThisTurn"), { host: carA, me: p }, g), false);
+  assert.equal(matches(carA, filter("Vehicle.CrewedBySourceThisTurn"), { host: pilot, me: p }, g), true);
+  assert.equal(matches(carB, filter("Vehicle.CrewedBySourceThisTurn"), { host: pilot, me: p }, g), false);
+  // Bystander saddles Mount; Mount itself is IsSaddled, Bystander is SaddledThisTurn for Mount.
+  assert.ok(g.play(mount, mount.rules[0]));
+  g.priority();
+  assert.equal(matches(mount, filter("Creature.IsSaddled"), { host: mount, me: p }, g), true);
+  assert.equal(matches(mount, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), false);
+  assert.equal(matches(bystander, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), true);
+  assert.equal(matches(pilot, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), false);
+
+  // Damaged checks whether the candidate dealt damage to host this turn (including LKI on dies).
+  const attacker = add("Name:Attacker\nManaCost:2\nTypes:Creature Bear\nPT:2/2", o);
+  const hag = add(
+    "Name:Hag\nManaCost:2\nTypes:Creature Hag\nPT:2/2\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigDestroy\nSVar:TrigDestroy:DB$ DestroyAll | ValidCards$ Creature.Damaged",
+    p,
+  );
+  const injured = add("Name:Injured\nManaCost:2\nTypes:Creature Elk\nPT:3/3", o);
+  injured.damage = 1;
+  assert.equal(matches(injured, filter("Creature.Damaged"), { host: hag, me: p }, g), false);
+  g.hit(attacker, hag, 2);
+  assert.equal(matches(attacker, filter("Creature.Damaged"), { host: hag, me: p }, g), true);
+  g.priority();
+  // Hag dies from lethal damage; its trigger destroys Attacker (which damaged Hag) but not Injured.
+  assert.equal(g.field.includes(attacker), false);
+  assert.equal(g.field.includes(injured), true);
+
+  // withCycling vs withTypeCycling, basePower after layer 7b vs buffs, bare Targeted, and ThisTurnCast.
+  const cycler = add("Name:Cycler\nManaCost:2\nTypes:Creature\nPT:1/1\nK:Cycling:2", p);
+  const typeCycler = add("Name:TypeCycler\nManaCost:2\nTypes:Creature\nPT:1/1\nK:TypeCycling:Plains:2", p);
+  assert.equal(matches(cycler, filter("Card.withCycling"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(cycler, filter("Card.withTypeCycling"), { host: cycler, me: p }, g), false);
+  assert.equal(matches(typeCycler, filter("Card.withTypeCycling"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(typeCycler, filter("Card.withCycling"), { host: cycler, me: p }, g), false);
+
+  cycler.counters.P1P1 = 2;
+  layers(g);
+  assert.equal(cycler.power, 3);
+  assert.equal(cycler.basePower, 1);
+  assert.equal(matches(cycler, filter("Creature.basePowerEQ1"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(cycler, filter("Creature.basePowerEQ3"), { host: cycler, me: p }, g), false);
+  assert.equal(matches(cycler, filter("Targeted"), { host: cycler, me: p, target: typeCycler }, g), false);
+  assert.equal(matches(typeCycler, filter("Targeted"), { host: cycler, me: p, target: typeCycler }, g), true);
+
+  // ThisTurnCast matches permanents that moved Stack -> Battlefield this turn.
+  const castBear = add("Name:CastBear\nManaCost:0\nTypes:Creature Bear\nPT:2/2", p, "Hand");
+  assert.ok(g.play(castBear));
+  g.priority();
+  const onField = g.field.find((c) => c.def.name === "CastBear")!;
+  assert.equal(matches(onField, filter("Creature.ThisTurnCast"), { host: cycler, me: p }, g), true);
 });
 
 test("OppNonRememberedController applies life loss to opponents who declined an optional sacrifice", () => {

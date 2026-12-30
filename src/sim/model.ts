@@ -209,7 +209,8 @@ export class Card {
   skipUntap = false;
   sick = true;
   enteredThisTurn = false;
-  crewedThisTurn = false;
+  crewedByThisTurn = new Set<Card>();
+  saddledByThisTurn = new Set<Card>();
   damage = 0;
   deadly = false;
   counters: Record<string, number> = {};
@@ -239,6 +240,8 @@ export class Card {
   chosenGame = new Set<Rule>();
   power: number;
   toughness: number;
+  basePower: number;
+  baseToughness: number;
   colors: number;
   types: string[];
   keys: string[];
@@ -275,6 +278,8 @@ export class Card {
     this.colors = def.colors;
     this.power = def.power;
     this.toughness = def.toughness;
+    this.basePower = def.power;
+    this.baseToughness = def.toughness;
   }
   is(type: string) {
     if (this.types === this.def.types) {
@@ -587,6 +592,7 @@ export function matches(
       if (
         !isSeat &&
         ti === 0 &&
+        group.length > 1 &&
         (key === "Targeted" || key === "TargetedCard") &&
         !not
       ) {
@@ -701,14 +707,19 @@ export function matches(
             else
               ok =
                 !!op &&
-                compare(key === "cmc" ? c.def.mv : c[key as "power" | "toughness"], [
-                  op,
-                  threshold === undefined
-                    ? value!
-                    : board
-                      ? amount(board, ctx, threshold)
-                      : evalLocalAmount(threshold, ctx),
-                ]);
+                compare(
+                  key === "cmc"
+                    ? c.def.mv
+                    : c[key as "power" | "toughness" | "basePower" | "baseToughness"],
+                  [
+                    op,
+                    threshold === undefined
+                      ? value!
+                      : board
+                        ? amount(board, ctx, threshold)
+                        : evalLocalAmount(threshold, ctx),
+                  ],
+                );
             break;
           }
         }
@@ -810,7 +821,10 @@ export function matches(
           break;
         case "AttachedTo Creature.EnchantedBy":
         case "AttachedTo Creature.EquippedBy":
-          ok = !!host.attached && c.attached === host.attached;
+          ok =
+            !!host.attached &&
+            host.attached.creature &&
+            c.attached === host.attached;
           break;
         case "AttachedTo Player":
           ok = !!c.attachedPlayer;
@@ -854,21 +868,24 @@ export function matches(
           );
           break;
         case "CanEnchantSource": {
-          const att = c.rules.find(
-            (x) => x.op === "Attach" && x.filters.ValidTgts,
-          );
+          const att = c.is("Aura")
+            ? c.rules.find((x) => x.op === "Attach" && x.filters.ValidTgts)
+            : undefined;
           ok =
             !!att && matches(host, att.filters.ValidTgts, { host: c, me }, board);
           break;
         }
         case "CrewedThisTurn":
-          ok = c.crewedThisTurn;
+          ok = localHost.crewedByThisTurn.has(c);
+          break;
+        case "CrewedBySourceThisTurn":
+          ok = c.crewedByThisTurn.has(localHost);
           break;
         case "SaddledThisTurn":
-          ok = c.saddled;
+          ok = localHost.saddledByThisTurn.has(c);
           break;
         case "tokenCreated":
-          ok = c.token;
+          ok = c.token && !c.castFrom;
           break;
         case "sharesCreatureTypeWith":
         case "sharesCreatureTypeWith TriggeredCard": {
@@ -916,11 +933,13 @@ export function matches(
           ok = c.ctrl.ringBearer === c;
           break;
         case "withCycling":
+          ok = c.has("Cycling");
+          break;
         case "withTypeCycling":
-          ok = !!c.def.cycle;
+          ok = c.has("TypeCycling");
           break;
         case "Transformed":
-          ok = !!c.front && c.def !== c.front;
+          ok = !!c.front?.transform && c.def === c.front.transform;
           break;
         case "DoubleFaced":
           ok = !!(c.front ?? c.def).transform || !!(c.front ?? c.def).landFace;
@@ -931,20 +950,13 @@ export function matches(
         case "powerLTtoughness":
           ok = c.power < c.toughness;
           break;
-        case "basePowerEQ1":
-          ok = c.def.power === 1;
-          break;
-        case "baseToughnessEQ1":
-          ok = c.def.toughness === 1;
-          break;
         case "Damaged":
-          ok = c.damage > 0;
-          break;
-        case "LostLifeThisTurn":
-          ok = c.ctrl.lifeLostThisTurn > 0;
+          ok = localHost.damagedBy.has(c);
           break;
         case "ThisTurnCast":
-          ok = (board?.players ?? []).some((pl) => pl.castThisTurn.includes(c));
+          ok = (board?.players ?? []).some((pl) =>
+            pl.castThisTurn.some((x) => x === c || x.physical === c.physical),
+          );
           break;
         case "withVigilance":
           ok = c.has("Vigilance");
@@ -1125,7 +1137,6 @@ export function matches(
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
           break;
         case "IsMonstrous":
-        case "isMonstrous":
           ok = c.monstrous;
           break;
         case "faceDown":
@@ -2417,6 +2428,8 @@ export function layers(b: Board) {
     c.changeling = c.keys.length > 0 && c.keys.includes("Changeling");
     c.power = c.def.power;
     c.toughness = c.def.toughness;
+    c.basePower = c.def.power;
+    c.baseToughness = c.def.toughness;
     const ls = c.def.layerStatics;
     if (ls)
       for (let ri = 0; ri < ls.length; ri++) {
@@ -2754,12 +2767,19 @@ export function layers(b: Board) {
             }
           }
         }
-      if (layer === 3 && buffed.length)
-        for (const c of buffed)
-          for (const buff of c.buffs) {
-            c.power = buff.setPower ?? c.power;
-            c.toughness = buff.setToughness ?? c.toughness;
-          }
+      if (layer === 3) {
+        if (buffed.length)
+          for (const c of buffed)
+            for (const buff of c.buffs) {
+              c.power = buff.setPower ?? c.power;
+              c.toughness = buff.setToughness ?? c.toughness;
+            }
+        for (let fi = 0; fi < b.field.length; fi++) {
+          const c = b.field[fi];
+          c.basePower = c.power;
+          c.baseToughness = c.toughness;
+        }
+      }
       if (layer === 2 && buffed.length)
         for (const c of buffed) {
           // Grants were collected before the layer pass. Pods only need

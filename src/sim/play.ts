@@ -134,7 +134,8 @@ export function play(
       );
       for (const c of g.field) {
         c.enteredThisTurn = false;
-        c.crewedThisTurn = false;
+        c.crewedByThisTurn.clear();
+        c.saddledByThisTurn.clear();
         c.turnedUp = false;
         c.attacks = 0;
         c.used.clear();

@@ -71,7 +71,6 @@ const UNSUPPORTED_FILTER_KEYS = new Set([
   "canProduceManaColor Colorless",
   "ControllerControlsIsland",
   "ControllerControlsMoreLand",
-  "CrewedBySourceThisTurn",
   "DrawnThisTurn",
   "EnteredSinceYourLastTurn",
   "ThisTurnEnteredYourHand",
@@ -122,6 +121,7 @@ const SPECIAL_FILTER_KEYS = new Set([
   "sharesNameWith Graveyard",
   "CanEnchantSource",
   "CrewedThisTurn",
+  "CrewedBySourceThisTurn",
   "SaddledThisTurn",
   "tokenCreated",
   "sharesCreatureTypeWith",
@@ -138,13 +138,10 @@ const SPECIAL_FILTER_KEYS = new Set([
   "Transformed",
   "DiscardedThisTurn",
   "powerLTtoughness",
-  "basePowerEQ1",
-  "baseToughnessEQ1",
   "Damaged",
   "AllColors",
   "ColorlessSource",
   "DoubleFaced",
-  "LostLifeThisTurn",
   "ThisTurnCast",
   "withVigilance",
   "ActivePlayerCtrl",
@@ -186,7 +183,6 @@ const SPECIAL_FILTER_KEYS = new Set([
   "sharesCreatureTypeWith TriggeredAttacker",
   "IsGoaded",
   "IsMonstrous",
-  "isMonstrous",
   "kicked",
   "TopLibrary",
   "inZoneStack",
@@ -285,6 +281,7 @@ export interface Price {
     self?: boolean;
   };
   crew?: number;
+  isSaddle?: boolean;
   isLoyalty: boolean;
   sacrifice?: { count: number; filter: Filter };
   life: number;
@@ -509,7 +506,9 @@ export function filter(s: string): Filter {
             value: +counters[2],
             counter: normalizeCounter(counters[3]),
           };
-        const m = key.match(/^(cmc|power|toughness)(GE|LE|EQ|GT|LT)(\d+)$/);
+        const m = key.match(
+          /^(cmc|power|toughness|basePower|baseToughness)(GE|LE|EQ|GT|LT)(\d+)$/,
+        );
         if (m) return { key: m[1], not, tk: 19, op: m[2], value: +m[3] };
         let tk = 18;
         let cm: number | undefined;
@@ -3920,6 +3919,7 @@ export function compile(text: string): Script {
             SorcerySpeed: "True",
           });
           ab.price.crew = +arg;
+          ab.price.isSaddle = true;
           rules.push(ab);
         } else missing.add("saddle amount");
       } else if (kw === "Casualty") {
