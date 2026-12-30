@@ -57,6 +57,7 @@ export function play(
   cardUse: Game["cardUse"] = "forge",
   // Offline diagnostics only. Observers do not participate in decisions.
   combat?: {
+    setup?(g: Game): void;
     begin(g: Game): void;
     declared(cards: readonly Card[]): void;
     blocked(g: Game): void;
@@ -76,6 +77,7 @@ export function play(
   }
   g.attackDestination = (p) => chooseDefender(g, p);
   g.vote = (p, options, r, first) => vote(g, p, options, r, first);
+  combat?.setup?.(g);
   const first = g.active.id;
   const living = () => g.players.filter((p) => !p.lost);
   const phase = (phase: string) => {
