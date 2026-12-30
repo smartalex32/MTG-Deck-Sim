@@ -6634,19 +6634,58 @@ export class Game {
       case "Dig":
         for (const p of players) {
           if (op === "Discard") {
-            if (a.Optional && p !== me) continue;
             let pick: Card[];
-            if (a.Mode === "Hand") pick = p.Hand.slice();
-            else if (a.Mode === "Random") {
+            if (a.Mode === "Defined") {
+              // DiscardEffect:147 uses PlayerActionConfirmMode.Random, which
+              // DiscardAi.confirmAction always accepts for both self and opponents.
+              pick = a.DefinedCards
+                ? this.recipients(ctx, a.DefinedCards).filter(
+                    (x): x is Card => x instanceof Card && x.zone === "Hand",
+                  )
+                : [];
+            } else if (a.Mode === "Hand") {
+              // DiscardEffect:164 uses PlayerActionConfirmMode.Random -> always confirms.
+              pick = p.Hand.slice();
+            } else if (a.Mode === "Random") {
+              // DiscardEffect:189 uses PlayerActionConfirmMode.Random -> always confirms.
               const pool = p.Hand.slice();
               const k = Math.min(pool.length, Math.max(0, num("NumCards")));
               pick = [];
               for (let i = 0; i < k; i++)
                 pick.push(pool.splice(this.random(pool.length), 1)[0]);
-            } else
-              pick = p.Hand.slice()
-                .sort((x, y) => y.def.mv - x.def.mv)
-                .slice(0, num("NumCards"));
+            } else {
+              // Chosen-card path (DiscardEffect:258): Optional sets min = 0.
+              // When the chooser is the discarder (TgtChoose, or YouChoose on self),
+              // AiController.getCardsToDiscard(0, max) returns empty unless
+              // AILogic is Always or UnlessAtLife.<N> triggers.
+              // When chooser != discarder (YouChoose on opponent),
+              // ComputerUtil.getCardsToDiscardFromOpponent picks up to max.
+              const chooser = a.Mode?.endsWith("YouChoose")
+                ? me
+                : a.Mode === "RevealTgtChoose" && ctx.target instanceof Seat
+                  ? ctx.target
+                  : p;
+              const max = a.AnyNumber
+                ? p.Hand.length
+                : Math.min(p.Hand.length, Math.max(0, num("NumCards")));
+              let want = max;
+              if (a.Optional && p === chooser) {
+                const logic = a.AILogic ?? "";
+                if (logic === "Always" && max > 0) want = 1;
+                else if (
+                  logic.startsWith("UnlessAtLife.") &&
+                  max > 0 &&
+                  p.life <= Number(logic.slice("UnlessAtLife.".length))
+                )
+                  want = 1;
+                else want = 0;
+              }
+              pick = want
+                ? p.Hand.slice()
+                    .sort((x, y) => y.def.mv - x.def.mv)
+                    .slice(0, want)
+                : [];
+            }
             for (const c of pick) {
               const moved = this.discard(c);
               if (moved && a.RememberDiscarded)

@@ -4511,3 +4511,47 @@ SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True`);
   assert.equal(third.life, 5);
   assert.equal(fourth.life, 34);
 });
+
+test("Optional Discard follows Forge DiscardEffect and DiscardAi per mode", () => {
+  const { g, p, o, add } = setup();
+  const host = add("Name:Source\nTypes:Artifact", p);
+
+  // Mode$ Random with Optional$ True: DiscardAi.confirmAction returns true for opponents too.
+  add(creature, o, "Hand");
+  add(creature, o, "Hand");
+  const optRandom = compile(
+    "Name:OptRand\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ Random | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optRandom);
+  assert.equal(o.Hand.length, 1);
+
+  // Mode$ Hand with Optional$ True: DiscardAi.confirmAction returns true for opponents too.
+  const optHand = compile(
+    "Name:OptHand\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ Hand | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optHand);
+  assert.equal(o.Hand.length, 0);
+
+  // Mode$ TgtChoose with Optional$ True: min=0 -> AI declines for both self and opponent unless AILogic$ Always.
+  add(creature, p, "Hand");
+  add(creature, o, "Hand");
+  const optTgt = compile(
+    "Name:OptTgt\nTypes:Sorcery\nA:SP$ Discard | Defined$ Player | Mode$ TgtChoose | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optTgt);
+  assert.equal(p.Hand.length, 1);
+  assert.equal(o.Hand.length, 1);
+
+  const optTgtAlways = compile(
+    "Name:OptAlways\nTypes:Sorcery\nA:SP$ Discard | Defined$ You | Mode$ TgtChoose | NumCards$ 1 | Optional$ True | AILogic$ Always",
+  ).rules[0];
+  g.effect({ host, me: p }, optTgtAlways);
+  assert.equal(p.Hand.length, 0);
+
+  // Mode$ RevealYouChoose with Optional$ True targeting opponent: chooser != discarder -> opponent discards.
+  const optYouChoose = compile(
+    "Name:OptYou\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ RevealYouChoose | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optYouChoose);
+  assert.equal(o.Hand.length, 0);
+});
