@@ -62,6 +62,7 @@ const players = new Set([
   "withMostLife",
   "isMonarch",
   "ActivePlayer",
+  "LostLifeThisTurn",
   "IsPoisoned",
   "IsCorrupted",
   "life",
