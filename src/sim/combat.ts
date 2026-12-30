@@ -183,9 +183,10 @@ export function declare(
       g.emit("AttackersDeclaredOneTarget", {
         player: g.active,
         victim,
-        changed: defenders.length === 1
-          ? declared
-          : declared.filter((c) => (c.walker ?? c.attacking) === victim),
+        changed:
+          defenders.length === 1
+            ? declared
+            : declared.filter((c) => (c.walker ?? c.attacking) === victim),
         defenders: [victim],
       });
   g.emit("AttackersDeclared", {

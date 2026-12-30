@@ -33,7 +33,9 @@ import {
 import { MANA_KINDS } from "../game/mana.ts";
 import { quote, sacrificeCost } from "./mana.ts";
 
-const radiationEffect = compile("Name:Radiation\nTypes:Effect\nManaCost:no cost");
+const radiationEffect = compile(
+  "Name:Radiation\nTypes:Effect\nManaCost:no cost",
+);
 const manifestedBody = compile(
   "Name:Face down\nTypes:Creature\nPT:2/2\nManaCost:no cost",
 );
@@ -669,10 +671,16 @@ export class Game {
     if (card.is("Land")) return;
     const offer = (cost: Price | number) => {
       const printed = card.def.cost;
-      const miracle = typeof cost === "number" ? {
-        ...printed,
-        mana: { ...printed.mana, generic: Math.max(0, printed.mana.generic - cost) },
-      } : cost;
+      const miracle =
+        typeof cost === "number"
+          ? {
+              ...printed,
+              mana: {
+                ...printed.mana,
+                generic: Math.max(0, printed.mana.generic - cost),
+              },
+            }
+          : cost;
       if (!quote(this, p, card, undefined, undefined, false, miracle)) return;
       this.pending.push({ host: card, me: p, miracle });
     };
@@ -681,7 +689,10 @@ export class Game {
       for (const r of host.rules) {
         if (r.miracle === undefined || r.level > host.level) continue;
         const ctx = { host, me: host.ctrl };
-        if (condition(this, ctx, r) && matches(card, r.filters.Affected, ctx, this))
+        if (
+          condition(this, ctx, r) &&
+          matches(card, r.filters.Affected, ctx, this)
+        )
           offer(r.miracle);
       }
   }
@@ -1416,7 +1427,10 @@ export class Game {
         return;
       // TriggerAttackersDeclared.setTriggeringObjects keeps the attackers
       // and defenders for this trigger, before attacking tokens are created.
-      if (mode === "AttackersDeclared" || mode === "AttackersDeclaredOneTarget") {
+      if (
+        mode === "AttackersDeclared" ||
+        mode === "AttackersDeclaredOneTarget"
+      ) {
         if (
           event.player &&
           !matchesPlayer(event.player, a.AttackingPlayer, ctx, this)
@@ -1426,9 +1440,10 @@ export class Game {
         const valid = f.ValidAttackers
           ? declared.filter((c) => matches(c, f.ValidAttackers, ctx, this))
           : declared;
-        const required = this.players.length > 2
-          ? r.comparisons.ValidAttackersAmount
-          : undefined;
+        const required =
+          this.players.length > 2
+            ? r.comparisons.ValidAttackersAmount
+            : undefined;
         if (!compare(valid.length, required)) return;
         const defenders = [
           ...new Set(valid.map((c) => c.walker ?? c.attacking!)),
@@ -1446,11 +1461,7 @@ export class Game {
         (!event.victim || !matches(event.victim, f.Attacked, ctx))
       )
         return;
-      if (
-        f.AttackedTarget &&
-        !ctx.event?.defenders?.length
-      )
-        return;
+      if (f.AttackedTarget && !ctx.event?.defenders?.length) return;
       if (
         a.AttackDifferentPlayers &&
         (!(event.victim instanceof Seat) ||
@@ -1462,13 +1473,16 @@ export class Game {
       // TriggerMilledAll supplies cards and a filtered amount, no single
       // player or card. TriggerCount therefore sees only matching cards.
       if (mode === "MilledAll") {
-        const changed = event.changed?.filter((c) => matches(c, f.ValidCard, ctx, this));
+        const changed = event.changed?.filter((c) =>
+          matches(c, f.ValidCard, ctx, this),
+        );
         if (!changed?.length) return;
         ctx.event = { ...event, changed, amount: changed.length };
       }
       const who = a.ValidPlayer ?? a.ValidActivatingPlayer ?? a.Activator;
       if (
-        mode !== "MilledAll" && who &&
+        mode !== "MilledAll" &&
+        who &&
         (!event.player || !matchesPlayer(event.player, who, ctx, this))
       )
         return;
@@ -1481,7 +1495,8 @@ export class Game {
         return;
       if (
         f.ValidExplored &&
-        (!event.explored || !matches(event.explored, f.ValidExplored, ctx, this))
+        (!event.explored ||
+          !matches(event.explored, f.ValidExplored, ctx, this))
       )
         return;
       if (
@@ -3085,7 +3100,8 @@ export class Game {
       free = true;
     const grantAlt =
       spell && !free
-        ? (miracle ?? c.playAltCost ??
+        ? (miracle ??
+          c.playAltCost ??
           (grant?.r.args.MayPlayAltManaCost === "PayLife<ConvertedManaCost>"
             ? {
                 ...c.def.cost,
@@ -3678,11 +3694,22 @@ export class Game {
         const p = item.me;
         this.batch++;
         const n = this.mill([p], p.rad).filter((c) => !c.is("Land")).length;
-        if (this.field.some((c) => c.rules.some((r) =>
-          r.op === "GainLifeRadiation" &&
-          matchesPlayer(p, r.args.ValidPlayer, { host: c, me: c.ctrl }, this) &&
-          condition(this, { host: c, me: c.ctrl }, r),
-        ))) this.gain(p, n);
+        if (
+          this.field.some((c) =>
+            c.rules.some(
+              (r) =>
+                r.op === "GainLifeRadiation" &&
+                matchesPlayer(
+                  p,
+                  r.args.ValidPlayer,
+                  { host: c, me: c.ctrl },
+                  this,
+                ) &&
+                condition(this, { host: c, me: c.ctrl }, r),
+            ),
+          )
+        )
+          this.gain(p, n);
         else this.loseLife(p, n);
         p.rad = Math.max(0, p.rad - n);
         continue;
@@ -3763,7 +3790,8 @@ export class Game {
         continue;
       }
       if (item.miracle) {
-        const playable = !(host.is("Instant") || host.is("Sorcery")) ||
+        const playable =
+          !(host.is("Instant") || host.is("Sorcery")) ||
           host.rules.some((r) => r.args.SP && !r.blocked);
         if (playable && item.me.Hand.includes(host))
           this.play(host, undefined, false, item.me, item.miracle);
@@ -4102,7 +4130,9 @@ export class Game {
     const target =
       destination === "TriggeredAttackedTarget"
         ? ctx.event?.defenders?.[0]
-        : destination === "TriggeredDefender" ? ctx.event?.victim : undefined;
+        : destination === "TriggeredDefender"
+          ? ctx.event?.victim
+          : undefined;
     const player =
       target instanceof Card
         ? target.ctrl
@@ -4264,12 +4294,19 @@ export class Game {
     // PutCounterEffect chooses at resolution without targeting (shroud
     // and hexproof do not apply). An empty choice never defaults to Self.
     if (op === "PutCounter" && f.Choices) {
-      const options = this.field.filter((c) => matches(c, f.Choices, ctx, this));
+      const options = this.field.filter((c) =>
+        matches(c, f.Choices, ctx, this),
+      );
       const pick = this.choose(options, r, ctx) ?? options[0];
       if (pick instanceof Card) cards.push(pick);
     }
     const chosen =
-      (op === "PutCounter" && f.Choices) || cards.length || f.ValidTgts || a.Defined || f.ValidCards || f.Valid
+      (op === "PutCounter" && f.Choices) ||
+      cards.length ||
+      f.ValidTgts ||
+      a.Defined ||
+      f.ValidCards ||
+      f.Valid
         ? cards
         : [host];
     if (a.RememberTargets) ctx.remembered = cards.slice();
@@ -5696,9 +5733,11 @@ export class Game {
         // CountersProliferateAi selects players for poison or friendly
         // experience/energy, then ProliferateEffect adds *every* kind.
         for (const p of this.players) {
-          if (p.lost || (p === me
-              ? p.poison || !(p.experience || p.energy)
-              : !p.poison)) continue;
+          if (
+            p.lost ||
+            (p === me ? p.poison || !(p.experience || p.energy) : !p.poison)
+          )
+            continue;
           if (p.experience) this.addPlayerCounter(p, "Experience", 1, me);
           if (p.energy) this.addPlayerCounter(p, "ENERGY", 1, me);
           if (p.poison) this.addPlayerCounter(p, "POISON", 1, me);
@@ -6362,7 +6401,11 @@ export class Game {
       case "Mill": {
         if (a.ForgetOtherRemembered === "True") ctx.remembered = [];
         const moved = this.mill(players, num("NumCards"));
-        if (a.RememberMilled || a.RememberChanged || a.RememberRevealed === "True")
+        if (
+          a.RememberMilled ||
+          a.RememberChanged ||
+          a.RememberRevealed === "True"
+        )
           (ctx.remembered ??= []).push(...moved);
         if (a.Imprint === "True") host.imprinted.push(...moved);
         break;
@@ -6396,10 +6439,10 @@ export class Game {
             op === "Dig"
               ? "DigNum"
               : op === "Surveil"
-                  ? a.Amount
-                    ? "Amount"
-                    : "SurveilNum"
-                  : "ScryNum",
+                ? a.Amount
+                  ? "Amount"
+                  : "SurveilNum"
+                : "ScryNum",
           );
           if (count <= 0) continue;
           const top = p.Library.slice(-count).reverse();
@@ -6430,10 +6473,9 @@ export class Game {
             let left = num("ChangeNum");
             for (const c of top) {
               const chosen = left > 0 && matches(c, f.ChangeValid, ctx);
-              const zone =
-                chosen
-                    ? (left--, a.DestinationZone ?? "Hand")
-                    : (a.DestinationZone2 ?? "Library");
+              const zone = chosen
+                ? (left--, a.DestinationZone ?? "Hand")
+                : (a.DestinationZone2 ?? "Library");
               if (zone === "Library") {
                 this.bottom(
                   c,

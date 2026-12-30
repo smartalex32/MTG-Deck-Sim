@@ -662,9 +662,9 @@ function worth(
         !effect.args.AITgtOwnCards &&
         effect.nums.TargetMin === 0 &&
         effect.filters.ValidTgts &&
-        !g.legal({ host: c, me: p }, effect).some(
-          (option) => option instanceof Card && option.ctrl !== p,
-        )
+        !g
+          .legal({ host: c, me: p }, effect)
+          .some((option) => option instanceof Card && option.ctrl !== p)
       );
     })
   )

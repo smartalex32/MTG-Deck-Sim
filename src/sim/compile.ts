@@ -893,11 +893,15 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
-    if ((body === "Counters.RAD" &&
-         ["TriggeredTarget", "PlayerCountPlayers"].includes(prefix)) ||
-        (prefix === "Count" && body === "YourCountersRAD"))
+    if (
+      (body === "Counters.RAD" &&
+        ["TriggeredTarget", "PlayerCountPlayers"].includes(prefix)) ||
+      (prefix === "Count" && body === "YourCountersRAD")
+    )
       return {
-        kind: "RadCounters", arg: prefix, op,
+        kind: "RadCounters",
+        arg: prefix,
+        op,
         by: by ? amount(by, depth + 1) : undefined,
       };
     const life = kind.match(/^HasPropertylife(GT|GE|LT|LE|EQ|NE)([A-Z]|\d+)$/);
@@ -1084,8 +1088,11 @@ export function compile(text: string): Script {
       r.nums.LifeX = amount("X");
     if (a.ValidActivatingPlayer === "Player.Opponent")
       a.ValidActivatingPlayer = "Opponent";
-    if (op === "Continuous" && a.AffectedZone === "Hand" &&
-        a.AddKeyword?.startsWith("Miracle:")) {
+    if (
+      op === "Continuous" &&
+      a.AffectedZone === "Hand" &&
+      a.AddKeyword?.startsWith("Miracle:")
+    ) {
       const [, cost, reduction] = a.AddKeyword.split(":");
       if (cost === "ManaCost" && /^\d+$/.test(reduction))
         r.miracle = +reduction;
@@ -3011,7 +3018,8 @@ export function compile(text: string): Script {
       for (const kw of r.lists[key] ?? []) {
         if (key === "AddKeyword" && kw === "Melee" && op === "Continuous")
           (r.grants ??= []).push(melee());
-        if (kw.startsWith("Miracle:") && r.miracle !== undefined) block("kw Miracle");
+        if (kw.startsWith("Miracle:") && r.miracle !== undefined)
+          block("kw Miracle");
         else if (kw.startsWith("Affinity:")) block("kw Affinity");
         else if (kw.startsWith("Ward:")) {
           const wcost = price(kw.split(":")[1]);
@@ -3026,8 +3034,15 @@ export function compile(text: string): Script {
           else missing.add("kw " + kw);
         } else block("kw " + kw);
       }
-    if (op === "PutCounter" && a.Choices && !a.ChoiceAmount && !a.Chooser &&
-        !a.Defined && !a.ValidTgts && !a.DividedAsYouChoose)
+    if (
+      op === "PutCounter" &&
+      a.Choices &&
+      !a.ChoiceAmount &&
+      !a.Chooser &&
+      !a.Defined &&
+      !a.ValidTgts &&
+      !a.DividedAsYouChoose
+    )
       r.filters.Choices = filter(a.Choices);
     for (const group of Object.values(r.filters))
       for (const clause of group)
@@ -3346,7 +3361,9 @@ export function compile(text: string): Script {
       r.filters.RestrictValid = filter(a.RestrictValid);
     if (
       a.TokenAttacking &&
-      !["TriggeredDefender", "TriggeredAttackedTarget", "True"].includes(a.TokenAttacking)
+      !["TriggeredDefender", "TriggeredAttackedTarget", "True"].includes(
+        a.TokenAttacking,
+      )
     )
       missing.add("attacking destination");
     if (a.RememberLKI && op !== "ChangeZone") missing.add("remember LKI");
@@ -3376,7 +3393,8 @@ export function compile(text: string): Script {
     if (
       (a.Populate && op !== "CopyPermanent") ||
       (a.NumCopies && op !== "CopyPermanent") ||
-      (a.Choices && !r.filters.Choices &&
+      (a.Choices &&
+        !r.filters.Choices &&
         ![
           "Charm",
           "GenericChoice",
