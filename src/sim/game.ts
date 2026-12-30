@@ -1411,6 +1411,11 @@ export class Game {
       )
         return;
       if (
+        f.ValidExplored &&
+        (!event.explored || !matches(event.explored, f.ValidExplored, ctx, this))
+      )
+        return;
+      if (
         f.ValidTarget &&
         (!event.victim || !matches(event.victim, f.ValidTarget, ctx, this))
       )
@@ -4476,14 +4481,18 @@ export class Game {
           }
         }
         break;
-      case "Explore":
+      case "Explore": {
+        // ExploreEffect resolves each reveal separately. TriggerExplores
+        // distinguishes the explorer from the card it revealed, if any.
+        const count = num("Num");
+        this.budget(Math.max(0, count * chosen.length));
         for (const c of chosen) {
-          const p = c.ctrl,
-            top = p.Library.at(-1);
-          if (top?.is("Land")) this.move(top, "Hand");
-          else {
-            c.counters.P1P1 = (c.counters.P1P1 ?? 0) + 1;
-            if (
+          const p = c.ctrl;
+          for (let i = 0; i < count; i++) {
+            const top = p.Library.at(-1);
+            const land = top?.is("Land");
+            if (land) this.move(top, "Hand");
+            else if (
               top &&
               (this.exploreDiscard
                 ? this.exploreDiscard(p, top)
@@ -4492,9 +4501,13 @@ export class Game {
                       .length || p.Hand.length >= 5)
             )
               this.move(top, "Graveyard");
+            this.emit("Explores", { card: c, player: p, explored: top });
+            if (!land && this.field.includes(c))
+              this.addCounter(c, "P1P1", 1, p);
           }
         }
         break;
+      }
       case "Effect": {
         const rawObjects = a.RememberObjects
           ? a.RememberObjects.split(" & ").flatMap((k) =>

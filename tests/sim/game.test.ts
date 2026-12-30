@@ -5,7 +5,7 @@ import { compile, filter } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
 import { Card, layers, matches } from "../../src/sim/model.ts";
-import { damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
+import { canBlock, damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
 import { target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
@@ -3821,4 +3821,32 @@ test("graveyard strength counts distinct card types and evaluates nested SVar ma
   layers(g);
   assert.deepEqual([body.power, body.toughness], [3, 4]);
   assert.deepEqual([permanent.power, permanent.toughness], [1, 2]);
+});
+
+test("each exploration triggers pumps and tests the revealed card separately", () => {
+  const { g, p, o, add } = setup(4);
+  const diver = add(
+    creature +
+      "\nT:Mode$ Explores | ValidCard$ Creature.YouCtrl | Execute$ Boost\nSVar:Boost:DB$ Pump | NumAtt$ +1 | SubAbility$ Evade\nSVar:Evade:DB$ Effect | RememberObjects$ Self | StaticAbilities$ Slip\nSVar:Slip:Mode$ CantBlockBy | ValidAttacker$ Card.IsRemembered",
+  );
+  const scout = add(
+    creature +
+      "\nT:Mode$ Explores | ValidCard$ Creature.YouCtrl | ValidExplored$ Card.nonLand | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+  );
+  const blocker = add(creature, o);
+  add("Types:Enchantment\nR:Event$ AddCounter | ValidCard$ Creature.YouCtrl | ValidCounterType$ P1P1 | ReplaceWith$ More\nSVar:More:DB$ ReplaceCounter | Amount$ N\nSVar:N:ReplaceCount$CounterNum/Twice");
+  add(creature, p, "Library");
+  add("Types:Land", p, "Library");
+  g.exploreDiscard = () => true;
+  const explore = compile("Name:Journey\nTypes:Sorcery\nA:SP$ Explore | Num$ 3 | Defined$ Self").rules[0];
+  g.effect({ host: scout, me: p }, explore);
+  g.priority();
+  assert.deepEqual([p.Hand.length, p.Graveyard.length, p.life], [1, 1, 41]);
+  assert.equal(scout.counters.P1P1, 4);
+  assert.equal(diver.power, 5);
+  assert.equal(canBlock(blocker, diver), false);
+  assert.equal(canBlock(blocker, scout), true);
+  g.expire("cleanup");
+  assert.equal(canBlock(blocker, diver), true);
+  assert.equal(diver.power, 2);
 });

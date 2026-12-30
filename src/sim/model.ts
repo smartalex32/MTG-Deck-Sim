@@ -295,6 +295,7 @@ export interface Event {
   sourcePlayer?: Seat;
   cast?: Card[];
   changed?: Card[];
+  explored?: Card;
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
