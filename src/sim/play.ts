@@ -11,6 +11,7 @@ import {
   declineDraw,
   vote,
   afterAttack,
+  castBeforeUntap,
   cycleAtEnd,
   modeValue,
   attack,
@@ -233,6 +234,7 @@ export function play(
       if (living().length < 2) break;
       phase("End of Turn");
       if (g.monarch === p) g.draw(p);
+      if (decks.length > 2) castBeforeUntap(g);
       for (const other of decks.length > 2
         ? g.order().filter((o) => o !== p)
         : g.opponents(p))

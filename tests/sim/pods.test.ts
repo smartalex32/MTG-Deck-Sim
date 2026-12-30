@@ -6,6 +6,7 @@ import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
+  castBeforeUntap,
   tricks,
   mulligan,
   main,
@@ -1123,4 +1124,25 @@ test("a lone attacker avoids a lethal single block even when trading up", () => 
   add(a);
   add(b, compile("Name:Prince\nTypes:Creature Human\nPT:4/2\nManaCost:4"));
   assert.equal(attack(g, a, b).length, 0);
+});
+
+test("hold flash bodies and instant draw for the last end step before untap", () => {
+  const { g, a, b, c, d, add } = pod();
+  const body = compile("Name:Sprite\nTypes:Creature Faerie\nPT:1/1\nManaCost:W\nK:Flash");
+  const draw = compile("Name:Peek\nTypes:Instant\nManaCost:W\nA:SP$ Draw | NumCards$ 1");
+  a.Hand = [draw, body].map((def) => g.card(def, a, "Hand"));
+  a.Library = Array.from({ length: 6 }, () => g.card(land, a, "Library"));
+  add(a, land);
+  add(a, land);
+  g.active = a;
+  main(g, a, false);
+  assert.equal(a.stats.cast.length, 0);
+  g.active = b;
+  castBeforeUntap(g);
+  assert.equal(a.stats.cast.length, 0);
+  g.active = c;
+  d.lost = true;
+  castBeforeUntap(g);
+  assert.deepEqual(a.stats.cast.map((x) => x[1]), ["Peek", "Sprite"]);
+  assert.equal(a.Hand[0].def, land);
 });

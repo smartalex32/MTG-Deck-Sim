@@ -483,6 +483,41 @@ function helpsCombat(g: Game, p: Seat, spell: Card) {
   }
   return false;
 }
+// DrawAi, DigAi and PermanentCreatureAi wait until the last end step
+// before untapping. Keep spell-specific timing and enter triggers separate.
+function endStepSpell(c: Card, r: Rule | undefined) {
+  if (c.zone !== "Hand" || c.commander) return false;
+  if (c.is("Instant"))
+    return (
+      (r?.op === "Draw" || r?.op === "Dig") &&
+      !r.args.PlayerTurn &&
+      !r.args.ActivationPhases &&
+      !r.args.AILogic
+    );
+  return (
+    c.creature &&
+    c.has("Flash") &&
+    !c.has("Haste") &&
+    !c.def.main1 &&
+    !c.rules.some(
+      (t) => t.op === "ChangesZone" && t.args.Destination === "Battlefield",
+    )
+  );
+}
+export function castBeforeUntap(g: Game) {
+  const next = g.order().find((p) => p !== g.active);
+  if (!next) return;
+  for (const c of next.Hand.slice()) {
+    if (next.lost || !g.opponents(next).length) return;
+    const r = spell(c);
+    if (
+      endStepSpell(c, r) &&
+      worth(g, next, c, r, false) &&
+      g.play(c)
+    )
+      g.priority();
+  }
+}
 function worth(
   g: Game,
   p: Seat,
@@ -503,6 +538,13 @@ function worth(
     r?.op === "Regenerate" ||
     r?.op === "PreventDamage" ||
     r?.op === "CopySpellAbility"
+  )
+    return false;
+  if (
+    g.players.length > 2 &&
+    g.active === p &&
+    (c.creature ? p.Hand.length <= 7 : p.Hand.length > 1) &&
+    endStepSpell(c, r)
   )
     return false;
   if (g.players.length > 2 && r && declineDraw(g, { me: p, host: c }, r))
