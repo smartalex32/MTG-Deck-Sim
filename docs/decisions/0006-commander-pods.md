@@ -43,6 +43,10 @@ Version 5 fixes rules found by comparing how often each card is cast, triggers a
 
 Version 6 finds cards that counted as fully supported while part of their script was ignored (see `docs/research/script-silent.md`). It implements the most common causes, including Encore, Graft, monstrosity and Auras that enchant players, and reports the rest as partly understood. It met the release limits set before scoring on the 450 lineups not used for these fixes. On 240 lineups of preconstructed decks, log loss moved from 1.301 to 1.292 (95% interval of the change −0.030 to +0.012) and the deck gap from 7.12 to 6.82 points. The other 210 were level. Accuracy did not demonstrably change, so the stated error stays at about 9 points.
 
+### Rejected candidate, 2026-12-30
+
+A seventh version ported more of Forge's rules for holding cheap cards, because our bots cast a spell by their third turn about 4 percentage points too often. It narrowed that difference but failed the limits set before scoring: log loss was about 0.018 worse than version 6 on the 450 comparison lineups (limit 0.01) and the preconstructed deck gap 0.4 points worse (limit 0.3). It stays unreleased on the branch `codex/sim-starts`. Its speed fix was released separately. All 24,000 games of one development set ended exactly as before, so the version number is unchanged.
+
 ## Decision
 
 Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.

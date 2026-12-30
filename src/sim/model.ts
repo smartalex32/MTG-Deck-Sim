@@ -997,8 +997,16 @@ export function matches(
           ok = c.def.cost.x > 0;
           break;
         case "greatestPower": {
-          const creatures = (board?.field ?? []).filter((x) => x.creature);
-          ok = c.creature && !creatures.some((x) => x.power > c.power);
+          ok = c.creature;
+          if (!ok || !board) break;
+          // Checking every creature against the whole field is quadratic.
+          // Count the scan so that a huge board stops at the work limit.
+          board.scanLayer?.(board.field.length);
+          for (const x of board.field)
+            if (x.power > c.power && x.creature) {
+              ok = false;
+              break;
+            }
           break;
         }
         case "cmcM20":
