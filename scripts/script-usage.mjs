@@ -33,9 +33,18 @@ function label(kind, def, r) {
 // text when unique, falling back only to an unambiguous target signature.
 function identify({ def, kind, targeted }, text) {
   const rules = abilities(def, kind);
-  if (rules.length === 1) return rules[0];
+  // Keyword reminders can contain the entire prefix of another trigger.
+  // Prowess and "whenever you cast a noncreature spell" are common together.
+  if (/^Resolve Stack: Prowess\b/.test(text))
+    return rules.find(
+      (r) =>
+        r.op === "SpellCast" &&
+        r.run?.op === "Pump" &&
+        !r.args.TriggerDescription,
+    );
   if (/^Resolve Stack: Evolve\b/.test(text))
     return rules.find((r) => r.args.EvolveCheck);
+  if (rules.length === 1) return rules[0];
   // DigEffect generates a player-specific stack description.
   if (
     kind === "activated" &&
@@ -88,7 +97,9 @@ export function parseUsage(log, defs, commanders = []) {
   function finish(item, text = "") {
     if (!item || item.kind === "cast") return;
     const { name, def, kind } = item;
-    count(name, label(kind, def, identify(item, text)));
+    if (kind === "triggered" && /^Resolve Stack: Ward\b/.test(text))
+      count(name, "triggered Ward");
+    else count(name, label(kind, def, identify(item, text)));
   }
   for (const line of log.split(/\r?\n/)) {
     let m;
@@ -179,7 +190,12 @@ export function observeUsage(commanders) {
             : "triggered";
         count(host.def.name, kind);
         if (!spell) {
-          count(host.def.name, label(kind, host.def, trigger ?? rule));
+          count(
+            host.def.name,
+            item.ward
+              ? "triggered Ward"
+              : label(kind, host.def, trigger ?? rule),
+          );
           const targets = [...(item.announced?.values() ?? [])].flat();
           if (targets.length) count(host.def.name, kind + " targeted");
           if (targets.some((t) => t.def?.name === host.def.name))

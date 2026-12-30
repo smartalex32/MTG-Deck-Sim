@@ -142,3 +142,26 @@ S:Mode$ Continuous | Affected$ Creature.DefenderCtrl | AddPower$ 1 | CheckSVar$ 
   );
   assert.ok(findings(absent, new Set()).includes("event NeverEmitted"));
 });
+
+test("keyword reminders cannot impersonate a printed noncreature trigger", () => {
+  const def = compile(`Name:Teacher
+Types:Creature
+ManaCost:1
+PT:2/2
+K:Prowess
+K:Ward:2
+T:Mode$ SpellCast | ValidCard$ Card.nonCreature | Execute$ X | TriggerDescription$ Whenever you cast a noncreature spell, draw a card.
+SVar:X:DB$ Draw | NumCards$ 1`);
+  const events = parseUsage(
+    [
+      "Add To Stack: Ai(1)-One triggered Teacher",
+      "Resolve Stack: Prowess (Whenever you cast a noncreature spell, this creature gets +1/+1 until end of turn.)",
+      "Add To Stack: Ai(1)-One triggered Teacher",
+      "Resolve Stack: Ward {2} (Whenever this permanent becomes the target of a spell, ...)",
+    ].join("\n"),
+    new Map([[def.name, def]]),
+  ).get(def.name);
+  assert.equal(events.get("triggered 1 SpellCast Pump"), 1);
+  assert.equal(events.get("triggered Ward"), 1);
+  assert.equal(events.get("triggered 2 SpellCast Draw"), undefined);
+});
