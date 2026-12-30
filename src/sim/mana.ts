@@ -180,6 +180,11 @@ export function sources(
         !r.args.AB ||
         r.price.isLoyalty ||
         r.manualMana ||
+        // ComputerUtilMana.getAIPlayableMana skips every mana ability with a mana cost.
+        (b.cardUse === "forge" &&
+          (r.price.mana.generic > 0 ||
+            r.price.mana.pips.length > 0 ||
+            r.price.x)) ||
         (r.args.ActivationZone && r.args.ActivationZone !== "Battlefield") ||
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
@@ -424,6 +429,19 @@ export function quote(
         .slice(0, effSacrifice.count)
     : [];
   if (effSacrifice && victims.length !== effSacrifice.count) return;
+  if (effSacrifice && b.players.length > 2 && b.cardUse === "forge") {
+    // The AI pays with its preferred cards first (ComputerUtil.getCardPreference).
+    const wanted = preferredSacrifices(b, p, c, effSacrifice, !!price.sac);
+    if (wanted.length)
+      victims.splice(
+        0,
+        victims.length,
+        ...[...wanted, ...victims.filter((x) => !wanted.includes(x))].slice(
+          0,
+          effSacrifice.count,
+        ),
+      );
+  }
   const returned = effReturnPerm
     ? b.field
         .filter(
@@ -732,4 +750,51 @@ export function sacrificeCost(x: Card, host: Card) {
     (x.creature ? Math.max(0, x.power) + x.toughness : 0) +
     (x.is("Land") ? 3 : 0)
   );
+}
+
+// ComputerUtil.getCardPreference for "SacCost" with Default.ai, where
+// SACRIFICE_DEFAULT_PREF_ENABLE is false: the card's own AIPreference list, then
+// SacMe cards, then a spare land. Shorter than cost.count when the AI declines.
+export function preferredSacrifices(
+  b: Board,
+  p: Seat,
+  c: Card,
+  cost: NonNullable<Price["sacrifice"]>,
+  sacrificesSelf: boolean,
+) {
+  const ctx = { host: c, me: p };
+  b.scanLayer?.(b.field.length);
+  const left = b.field
+    .filter(
+      (x) =>
+        x.ctrl === p &&
+        (!sacrificesSelf || x !== c) &&
+        matches(x, cost.filter, ctx, b),
+    )
+    .sort((x, y) => sacrificeCost(x, c) - sacrificeCost(y, c));
+  const out: Card[] = [];
+  while (out.length < cost.count) {
+    let pick: Card | undefined;
+    for (const wanted of c.def.sacPrefs ?? []) {
+      pick = left.find((x) => matches(x, wanted, ctx, b));
+      if (pick) break;
+    }
+    if (!pick)
+      for (const x of left)
+        if (x.def.sacMe && x.def.sacMe > (pick?.def.sacMe ?? 0)) pick = x;
+    if (!pick) {
+      const lands = left.filter((x) => x.is("Land"));
+      if (lands.length) {
+        let top = 6;
+        for (const x of p.Hand) if (!x.is("Land")) top = Math.max(top, x.def.mv);
+        for (const x of p.Library) top = Math.max(top, x.def.mv);
+        const held = p.Hand.filter((x) => x.is("Land")).length;
+        if (lands.length + Math.min(2, held) >= top) pick = lands[0];
+      }
+    }
+    if (!pick) break;
+    out.push(pick);
+    left.splice(left.indexOf(pick), 1);
+  }
+  return out;
 }

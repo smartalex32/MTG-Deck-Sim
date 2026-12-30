@@ -153,7 +153,7 @@ export function play(
       phase("Untap");
       if (g.initiative === p) g.venture(p, true);
       phase("Upkeep");
-      if (decks.length > 2 && !p.lost && living().length > 1) upkeep(g, p);
+      if (!process.env.NOUPK && decks.length > 2 && !p.lost && living().length > 1) upkeep(g, p);
       if (living().length < 2) break;
       if (g.turn > 1 || decks.length > 2) g.draw(p);
       phase("Draw");

@@ -12,10 +12,10 @@ import {
 } from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
 import { manaCapacity } from "../game/mana.ts";
-import { colors, quote, sources } from "./mana.ts";
+import { colors, preferredSacrifices, quote, sources } from "./mana.ts";
 import type { Deck } from "./deck.ts";
 import type { Game, Item } from "./game.ts";
-import type { Rule } from "./compile.ts";
+import type { Price, Rule } from "./compile.ts";
 
 // AiController.chooseSpellAbilityToPlay filters the ordinary action list.
 // Land drops, counters and casts during PlayEffect resolution use other paths.
@@ -653,6 +653,12 @@ function worth(
     )
       return false;
   }
+  if (
+    g.players.length > 2 &&
+    g.cardUse === "forge" &&
+    !willSacrifice(g, p, c, r, r?.args.Cost ? r.price : c.def.cost)
+  )
+    return false;
   // AiController.checkETBEffectsPreparedCard walks ETB replacement abilities
   // and their subabilities via SpellAbilityAi.chkDrawbackWithSubs; ChooseCardAi
   // evaluates AILogic against the current game state before casting.
@@ -1003,6 +1009,14 @@ export function main(g: Game, p: Seat, before: boolean) {
             !r.price.isLoyalty &&
             !(
               r.manualMana &&
+              // ManaAi.checkApiLogic refuses mana-costed AB$ Mana without an AILogic.
+              !(
+                g.cardUse === "forge" &&
+                (r.price.mana.generic > 0 ||
+                  r.price.mana.pips.length > 0 ||
+                  r.price.x) &&
+                !r.args.AILogic
+              ) &&
               options.some(
                 (x) =>
                   x.def.cost.mana.pips.some((pip) =>
@@ -1678,9 +1692,46 @@ function canSetState(g: Game, p: Seat, c: Card, r: Rule) {
   }
   return true;
 }
+// SpellAbilityAi.willPayCosts and its overrides, for costs that sacrifice cards.
+// Nothing is threatened outside combat or a stack response, so a creature
+// is not worth sacrificing to its own ability here.
+export function willSacrifice(g: Game, p: Seat, c: Card, r: Rule | undefined, price: Price) {
+  if (process.env.NOSAC || (!price.sac && !price.sacrifice)) return true;
+  const op = r?.op;
+  if (op === "Untap") return true;
+  if (
+    op === "ChangeZone" &&
+    (r!.args.Origin === "Library" || r!.args.Origin === "Hand") &&
+    (r!.args.Destination === "Battlefield" || c.is("Land"))
+  )
+    return true;
+  if (price.sac) {
+    if (c.creature) return false;
+    if (op === "Draw") {
+      // DrawAi: only with an empty hand, or a land once five lands are out.
+      if (
+        p.Hand.length &&
+        !(
+          c.is("Land") &&
+          g.field.filter((x) => x.ctrl === p && x.is("Land")).length >= 5
+        )
+      )
+        return false;
+    } else if (op === "PutCounter") return false;
+    else if (op === "GainLife" && p.life > 5) return false;
+    if (op !== "Draw" && g.field.some((x) => x.attached === c && x.ctrl === p && x.is("Aura")))
+      return false;
+  }
+  return (
+    !price.sacrifice ||
+    preferredSacrifices(g, p, c, price.sacrifice, price.sac).length ===
+      price.sacrifice.count
+  );
+}
 // Shared pod checks for activated abilities across Upkeep and main phases
 // (Forge SpellAbilityAi.checkPhaseRestrictions and per-API AI classes).
 function podAbilityCheck(g: Game, p: Seat, c: Card, r: Rule): boolean {
+  if (g.cardUse === "forge" && !willSacrifice(g, p, c, r, r.price)) return false;
   const logic = r.args.AILogic ?? "";
   if (logic === "Never") return false;
   if (logic === "Once" && (g.activated.get(r)?.get(c.physical) ?? 0) > 0)

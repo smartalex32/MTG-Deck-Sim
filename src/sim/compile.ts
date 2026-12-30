@@ -380,6 +380,9 @@ export interface Script {
   loyalty: number;
   main1?: string;
   buffedBy?: Filter;
+  // AIPreference:SacCost$ filters in order, and the SacMe rank (Forge AI hints).
+  sacPrefs?: Filter[];
+  sacMe?: number;
   combatEffect?: boolean;
   forceAttack?: boolean;
   priority: number;
@@ -4558,6 +4561,12 @@ export function compile(text: string): Script {
     loyalty: Number(data.Loyalty) || 0,
     main1: vars.PlayMain1,
     buffedBy: vars.BuffedBy ? filter(vars.BuffedBy) : undefined,
+    sacPrefs: vars.AIPreference?.split("|")
+      .map((group) => group.trim().split("$"))
+      .find(([kind, valid]) => kind === "SacCost" && !valid?.startsWith("Special:"))?.[1]
+      ?.split(",")
+      .map((valid) => filter(valid)),
+    sacMe: Number(vars.SacMe) || undefined,
     curseAura: vars.AttachAILogic === "Curse" || undefined,
     combatEffect:
       vars.HasAttackEffect === "TRUE" ||
@@ -4640,7 +4649,7 @@ export function compile(text: string): Script {
         (r) =>
           !!r.args.AB &&
           !r.blocked &&
-          r.op !== "Mana" &&
+          (r.op !== "Mana" || !!r.manualMana || r.price.isLoyalty) &&
           r.op !== "ManaReflected" &&
           r.op !== "Counter",
       ) || undefined,

@@ -1912,3 +1912,123 @@ A:AB$ Draw | Cost$ 1 T | NumCards$ 1`);
   assert.ok(g.field.some((c) => c.def === skeleton && c.tapped));
   assert.equal(tome.tapped, false);
 });
+
+test("Forge mode skips mana-costed mana abilities unless AILogic permits manual activation", () => {
+  const { g, a } = pod();
+  const forest = compile("Name:Forest\nManaCost:no cost\nTypes:Basic Land Forest");
+  const prairie = compile(
+    "Name:Sungrass Prairie\nManaCost:no cost\nTypes:Land\nA:AB$ Mana | Cost$ 1 T | Produced$ G W",
+  );
+  const opal = compile(
+    "Name:Opal Palace\nManaCost:no cost\nTypes:Land\n" +
+      "A:AB$ Mana | Cost$ T | Produced$ C\n" +
+      "A:AB$ Mana | Cost$ 1 T | Produced$ Combo ColorIdentity",
+  );
+  const bear = compile(
+    "Name:Signet Bear\nManaCost:2\nTypes:Artifact Creature\nPT:2/2",
+  );
+  const whiteOne = compile(
+    "Name:White Bear\nManaCost:1 W\nTypes:Creature\nPT:2/2",
+  );
+  const filterTap = g.card(prairie, a, "Battlefield");
+  const basic = g.card(forest, a, "Battlefield");
+  const castable = g.card(bear, a, "Hand");
+  g.field.push(filterTap, basic);
+  a.Hand = [castable];
+
+  // ComputerUtilMana.getAIPlayableMana skips abilities with a mana cost under Forge mode.
+  g.cardUse = "forge";
+  main(g, a, false);
+  assert.equal(a.Hand.length, 1);
+
+  // Under CARD_USE=all, filter lands remain usable for payment.
+  g.cardUse = "all";
+  main(g, a, false);
+  assert.equal(a.Hand.length, 0);
+
+  // Dual-ability fixing lands keep their free {C} tap under Forge mode, not their {1} filter.
+  const { g: g2, a: a2 } = pod();
+  g2.cardUse = "forge";
+  g2.field.push(
+    g2.card(opal, a2, "Battlefield"),
+    g2.card(forest, a2, "Battlefield"),
+  );
+  a2.Hand = [g2.card(whiteOne, a2, "Hand")];
+  main(g2, a2, false);
+  assert.equal(a2.Hand.length, 1);
+  a2.Hand = [g2.card(bear, a2, "Hand")];
+  main(g2, a2, false);
+  assert.equal(a2.Hand.length, 0);
+
+  // ManaAi.checkApiLogic refuses mana-costed manual AB$ Mana without AILogic,
+  // but allows mana-costed ManaRitual abilities.
+  const noLogic = compile(
+    "Name:Filter Druid\nManaCost:1 G\nTypes:Creature\nPT:2/3\n" +
+      "A:AB$ Mana | Cost$ G T | Produced$ G | Amount$ 3",
+  );
+  const ritual = compile(
+    "Name:Ritual Druid\nManaCost:1 G\nTypes:Creature\nPT:2/3\n" +
+      "A:AB$ Mana | Cost$ G T | Produced$ G | Amount$ 3 | AILogic$ ManaRitual",
+  );
+  const big = compile("Name:Big Wurm\nManaCost:2 G\nTypes:Creature\nPT:4/4");
+  const { g: g3, a: a3 } = pod();
+  g3.cardUse = "forge";
+  const d1 = g3.card(noLogic, a3, "Battlefield");
+  d1.sick = false;
+  g3.field.push(d1, g3.card(forest, a3, "Battlefield"));
+  a3.Hand = [g3.card(big, a3, "Hand")];
+  main(g3, a3, false);
+  assert.equal(a3.Hand.length, 1);
+
+  const { g: g4, a: a4 } = pod();
+  g4.cardUse = "forge";
+  const d2 = g4.card(ritual, a4, "Battlefield");
+  d2.sick = false;
+  g4.field.push(d2, g4.card(forest, a4, "Battlefield"));
+  a4.Hand = [g4.card(big, a4, "Hand")];
+  main(g4, a4, false);
+  assert.equal(a4.Hand.length, 0);
+});
+
+test("pods decline sacrifice costs Forge's bots will not pay", () => {
+  const plains = compile("Name:Plains\nTypes:Basic Land Plains\nManaCost:no cost");
+  const bear = compile("Name:Bear\nTypes:Creature Bear\nPT:2/2\nManaCost:2");
+  const altar = (hint = "") =>
+    compile(
+      "Name:Altar\nTypes:Artifact\nManaCost:1\n" +
+        "A:AB$ LoseLife | Cost$ Sac<1/Creature> | Defined$ Player.Opponent | LifeAmount$ 1\n" + hint,
+    );
+  const run = (hint: string, victim = bear) => {
+    const { g, a, add } = pod();
+    g.cardUse = "forge";
+    add(a, altar(hint));
+    const fodder = add(a, victim);
+    g.phase = "Main2";
+    main(g, a, false);
+    return !g.field.includes(fodder);
+  };
+  assert.equal(run(""), false);
+  assert.equal(run("SVar:AIPreference:SacCost$Creature.cmcLE2"), true);
+  assert.equal(run("SVar:AIPreference:SacCost$Creature.token"), false);
+  assert.equal(
+    run("", compile("Name:Bear\nTypes:Creature Bear\nPT:2/2\nManaCost:2\nSVar:SacMe:3")),
+    true,
+  );
+  // DrawAi keeps a self-sacrificing draw until the hand is empty.
+  const stone = compile(
+    "Name:Stone\nTypes:Artifact\nManaCost:2\nA:AB$ Draw | Cost$ 1 T Sac<1/CARDNAME> | NumCards$ 1",
+  );
+  const draw = (hand: boolean) => {
+    const { g, a, add } = pod();
+    g.cardUse = "forge";
+    const card = add(a, stone);
+    add(a, plains);
+    a.Library = Array.from({ length: 20 }, () => g.card(bear, a, "Library"));
+    if (hand) a.Hand = [g.card(compile("Name:Ox\nTypes:Creature Ox\nPT:9/9\nManaCost:9"), a, "Hand")];
+    g.phase = "Main2";
+    main(g, a, false);
+    return !g.field.includes(card);
+  };
+  assert.equal(draw(true), false);
+  assert.equal(draw(false), true);
+});
