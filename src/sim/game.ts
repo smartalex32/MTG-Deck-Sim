@@ -218,10 +218,16 @@ export class Game {
         c.regenerate = 0;
         c.shield = 0;
         c.saddled = false;
+        c.enteredThisTurn = false;
         c.damagedBy.clear();
       }
     }
-    if (step === "cleanup") for (const p of this.players) p.shield = 0;
+    if (step === "cleanup")
+      for (const p of this.players) {
+        p.shield = 0;
+        for (const c of [...p.Graveyard, ...p.Exile, ...p.Hand])
+          c.enteredThisTurn = false;
+      }
     for (const p of this.players)
       if (p.protEverything && !keep(p.protExpires)) {
         p.protEverything = false;
@@ -1831,6 +1837,7 @@ export class Game {
     );
     after.physical = c.physical;
     after.token = c.token;
+    after.enteredThisTurn = true;
     if (to === "Battlefield" && from === "Stack") after.front = c.front;
     const forgetEffects = () => {
       for (const e of this.effects)
@@ -5614,6 +5621,8 @@ export class Game {
                     a.RememberRevealed === "True")
                 )
                   (ctx.remembered ??= []).push(moved);
+                if (moved && moved.zone === "Exile" && !moved.token)
+                  host.linked.push(moved);
                 if (moved && a.Imprint === "True") host.imprinted.push(moved);
               }
             }

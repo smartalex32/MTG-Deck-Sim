@@ -3699,4 +3699,18 @@ test("audit round 11: TargetedPlayer LifeLostThisTurn, GainControl ValidTgts Opp
   assert.ok(
     g.field.some((c) => c.token && c.def.name === nonLeg.def.name && c.power === 5),
   );
+
+  // Dig -> Exile links host.linked & sets enteredThisTurn cleared at cleanup (Uba Mask)
+  const mask = add(
+    "Types:Artifact\nR:Event$ Draw | ActiveZones$ Battlefield | ValidPlayer$ Player | ReplaceWith$ ExTop\nSVar:ExTop:DB$ Dig | Defined$ ReplacedPlayer | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | NoReveal$ True\nS:Mode$ Continuous | MayPlay$ True | MayPlayPlayer$ CardOwner | Affected$ Card.ExiledWithSource+ThisTurnEntered | AffectedZone$ Exile",
+    p,
+  );
+  const libSpell = add("ManaCost:0\nTypes:Artifact", p, "Library");
+  g.draw(p, 1);
+  const exCard = p.Exile.find((c) => c.def === libSpell.def);
+  assert.ok(exCard && mask.linked.includes(exCard) && exCard.enteredThisTurn);
+  assert.ok(g.available(p).includes(exCard));
+  g.expire("cleanup");
+  assert.equal(exCard.enteredThisTurn, false);
+  assert.ok(!g.available(p).includes(exCard));
 });
