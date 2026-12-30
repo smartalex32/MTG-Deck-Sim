@@ -1281,3 +1281,22 @@ test("the defensive forecast does not reserve a chump at high life", () => {
   a.life = 6;
   assert.deepEqual(attack(g, a, b), []);
 });
+
+test("Forge preflights mandatory graveyard exile even with a zero target minimum", () => {
+  for (const optional of [false, true]) {
+    const { g, a } = pod();
+    const def = compile(`Name:Archivist
+Types:Creature
+PT:3/3
+ManaCost:0
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Destination$ Battlefield | Execute$ Cache${optional ? " | OptionalDecider$ You" : ""}
+SVar:Cache:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Card.YouOwn | TargetMin$ 0 | TargetMax$ 1`);
+    a.Hand.push(g.card(def, a, "Hand"));
+    a.Graveyard.push(g.card(bear, a, "Graveyard"));
+    main(g, a, false);
+    assert.equal(g.field.length, Number(optional));
+    g.cardUse = "all";
+    main(g, a, false);
+    assert.equal(g.field.length, 1);
+  }
+});
