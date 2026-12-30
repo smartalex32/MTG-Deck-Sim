@@ -8,6 +8,7 @@ import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
   mulligan,
   main,
+  land as chooseLand,
   exploreDiscard,
   declineDraw,
   block,
@@ -953,4 +954,35 @@ test("a lone pod attacker forecasts only group blocks the defender would make", 
   assert.deepEqual(attack(g, a, b), []);
   attacker.attacking = b;
   assert.ok(block(g, b).has(attacker));
+});
+
+test("pods keep a last spare land for discard only with enough mana and few spells", () => {
+  const { g, a, add } = pod();
+  add(a, compile("Name:Outlet\nTypes:Creature\nPT:1/1\nA:AB$ Draw | Cost$ T Discard<1/Card>"));
+  for (let i = 0; i < 5; i++) add(a, land);
+  const spare = g.card(land, a, "Hand");
+  a.Hand.push(spare);
+  assert.equal(chooseLand(g, a), spare);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
+  a.Hand.push(g.card(compile("Name:Giant\nTypes:Creature\nManaCost:7\nPT:7/7"), a, "Hand"));
+  assert.equal(chooseLand(g, a), spare);
+  a.Hand.pop();
+  for (let i = 0; i < 3; i++) a.Hand.push(g.card(bear, a, "Hand"));
+  assert.equal(chooseLand(g, a), spare);
+});
+
+test("pods save cycling and spell lands when the other mana needs are covered", () => {
+  const { g, a, add } = pod();
+  const cycling = g.card(compile("Name:Steppe\nTypes:Land\nManaCost:no cost\nK:Cycling:W"), a, "Hand");
+  const modal = g.card(compile("Name:Spell\nAlternateMode:Modal\nTypes:Creature\nManaCost:2\nPT:2/2\nALTERNATE\nName:Coast\nManaCost:no cost\nTypes:Land"), a, "Hand");
+  a.Hand.push(cycling, modal);
+  for (let i = 0; i < 4; i++) add(a, land);
+  assert.equal(chooseLand(g, a), cycling);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
+  a.Hand.shift();
+  assert.equal(chooseLand(g, a), modal);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
 });

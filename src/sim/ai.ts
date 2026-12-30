@@ -391,7 +391,40 @@ export function cycleAtEnd(g: Game, p: Seat) {
 export function land(g: Game, p: Seat) {
   const owned = g.field.filter((c) => c.ctrl === p);
   const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
-  const spells = [...g.available(p), ...p.Command].filter((c) => !c.is("Land"));
+  const available = g.available(p);
+  const lands = owned.filter((c) => c.is("Land")).length;
+  let choices = available.filter(
+    (c) =>
+      ((c.is("Land") && (!c.def.needsLand || lands)) || c.def.landFace) &&
+      !g.cantPlayLand(p, c),
+  );
+  if (!choices.length) return;
+  if (g.players.length > 2) {
+    // AiController.filterLandsToPlay checks the hand (not the command
+    // zone) for the highest mana value and potential discard fodder.
+    const enough = Math.max(6, ...p.Hand.map((c) => c.def.mv));
+    const held = p.Hand.filter((c) => c.is("Land")).length;
+    if (
+      choices.length === 1 &&
+      p.Hand.length - held < 3 &&
+      lands >= enough &&
+      [...owned, ...p.Graveyard, ...p.Command].some(
+        (c) =>
+          c.def.cycle ||
+          c.rules.some(
+            (r) =>
+              r.args.AB &&
+              (r.price.discard || r.price.discardHand || r.price.discardSelf),
+          ),
+      )
+    )
+      return;
+    // Save cycling lands and the spell side of a modal card once the
+    // available lands already cover the most expensive card in hand.
+    if (lands + held >= enough)
+      choices = choices.filter((c) => c.is("Land") && !c.has("Cycling"));
+  }
+  const spells = [...available, ...p.Command].filter((c) => !c.is("Land"));
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
     const mask = colors(c.def, p);
@@ -400,7 +433,7 @@ export function land(g: Game, p: Seat) {
     );
     const onCurve = spells.some(
       (s) =>
-        s.def.mv === owned.filter((x) => x.is("Land")).length + 1 &&
+        s.def.mv === lands + 1 &&
         !(s.def.colors & ~(have | mask)),
     );
     return (
@@ -410,19 +443,10 @@ export function land(g: Game, p: Seat) {
       (mask ? 1 : 0)
     );
   };
-  const ordinary = g
-    .available(p)
-    .filter(
-      (c) =>
-        c.is("Land") &&
-        !g.cantPlayLand(p, c) &&
-        (!c.def.needsLand || owned.some((x) => x.is("Land"))),
-    )
+  const ordinary = choices
+    .filter((c) => c.is("Land"))
     .sort((a, b) => score(b) - score(a))[0];
-  return (
-    ordinary ??
-    g.available(p).find((c) => c.def.landFace && !g.cantPlayLand(p, c))
-  );
+  return ordinary ?? choices.find((c) => c.def.landFace);
 }
 // ComputerUtil.castPermanentInMain1 and hasACardGivingHaste. A permanent
 // already in play can make this spell useful before declaring attackers.
