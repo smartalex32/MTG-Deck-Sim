@@ -4109,6 +4109,14 @@ export class Game {
         return ctx.sacrificed ? [ctx.sacrificed] : [];
       case "RememberedController":
         return [...new Set(ctx.remembered?.map((c) => c.ctrl))];
+      case "OppNonRememberedController": {
+        const excl = new Set(ctx.remembered?.map((c) => c.ctrl));
+        return (
+          this.players.length > 2
+            ? this.order().filter((p) => p !== me)
+            : this.opponents(me)
+        ).filter((p) => !excl.has(p));
+      }
       case "DelayTriggerRemembered":
         return ctx.rememberedPlayer
           ? [ctx.rememberedPlayer]

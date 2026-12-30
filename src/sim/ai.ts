@@ -913,6 +913,8 @@ export function main(g: Game, p: Seat, before: boolean) {
             !r.price.crew &&
             !r.args.ActivationLimit &&
             !r.args.Exhaust &&
+            r.op !== "Mana" &&
+            r.op !== "ManaReflected" &&
             r.op !== "Untap" &&
             r.op !== "UntapAll" &&
             r.op !== "TapOrUntap",

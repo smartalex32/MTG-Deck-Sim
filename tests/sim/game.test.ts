@@ -4417,3 +4417,29 @@ test("card property, name, subtype, and zone-state filters match Forge CardPrope
   mono.token = true;
   assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), true);
 });
+
+test("OppNonRememberedController applies life loss to opponents who declined an optional sacrifice", () => {
+  const { g, p, o, add } = setup(4);
+  const fandaniel = add(`Name:Fandaniel
+ManaCost:4 B
+Types:Legendary Creature Elder Wizard
+PT:4/5
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigSac | TriggerZones$ Battlefield
+SVar:TrigSac:DB$ Sacrifice | Defined$ Opponent | SacValid$ Creature.!token | RememberSacrificed$ True | Optional$ True | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ OppNonRememberedController | LifeAmount$ 6 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True`);
+  assert.deepEqual(fandaniel.def.missing, []);
+  const oppBear = add(creature, o);
+  const third = g.players[2];
+  const fourth = g.players[3];
+  third.life = 5;
+  const thirdBear = add(creature, third);
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  // o (40 life) declines sacrifice and takes 6; third (5 life, lethal) sacrifices and stays at 5; fourth (40 life) takes 6.
+  assert.ok(g.field.includes(oppBear));
+  assert.equal(o.life, 34);
+  assert.equal(g.field.includes(thirdBear), false);
+  assert.equal(third.life, 5);
+  assert.equal(fourth.life, 34);
+});
