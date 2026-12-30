@@ -801,3 +801,7 @@ Win prediction remains weaker than the first run. The paired half-win log-loss d
 Wide duel deck and pair errors were 5.838 and 12.007 points. The older comparison improved on decks to 4.323 and slipped on pairs from 8.295 to 8.317. All five changed comparison winners involved Shared Animosity. The net pair difference is one result in 4,600. The source-backed type match remains a separate commit.
 
 The final 2,000 recorded replays matched the scored records exactly. Stress seed 20270105 ran 3,000 games per size with zero crashes or invariant failures. All duels finished (6.10 ms per game). In pods 2,998 finished (22.89 ms per attempt with checks). Seed 21457955 exceeded the object limit with Human Soldier tokens and 39901306 reached the turn limit. Neither limit was raised.
+
+## Four-player Commander misses, simulator version 4
+
+The [deck-by-deck audit](script-sim-misses.md) compares 240 Java logs with matched simulations. Forge's entry assessment, friendly Aura checks, per-defender rewards, radiation, mill triggers, corrupted and miracle reduced the deck gap from 9.62 to 7.86 percentage points on those development lineups. The first 200 pod-dev lineups moved from 8.32 to 8.23 points with an inconclusive increase in log loss. Duel errors held steady or improved after limiting the new attack declarations to pods. The remaining concerns include Dihada's loyalty choices, Mothman's excess damage and long turns on large copy boards.

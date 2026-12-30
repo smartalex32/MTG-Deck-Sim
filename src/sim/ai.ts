@@ -92,6 +92,7 @@ const removal = (r: Rule) =>
     "LoseLife",
     "Discard",
     "Mill",
+    "Radiation",
     "Counter",
     "Sacrifice",
     "SacrificeAll",
@@ -640,6 +641,34 @@ function worth(
   )
     return false;
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
+  // AiController.checkETBEffectsPreparedCard asks ChangeZoneAi to
+  // evaluate mandatory entry triggers as optional. Its exile search
+  // keeps opponents' cards only, even for "up to one". With minimum
+  // zero the emergency exception for insufficient targets cannot apply.
+  if (
+    g.players.length > 2 &&
+    g.cardUse === "forge" &&
+    c.rules.some((trigger) => {
+      const effect = trigger.run;
+      return (
+        trigger.op === "ChangesZone" &&
+        trigger.args.Destination === "Battlefield" &&
+        trigger.args.ValidCard === "Card.Self" &&
+        !trigger.args.OptionalDecider &&
+        !trigger.hasCondition &&
+        effect?.op === "ChangeZone" &&
+        effect.args.Origin === "Graveyard" &&
+        effect.args.Destination === "Exile" &&
+        !effect.args.AITgtOwnCards &&
+        effect.nums.TargetMin === 0 &&
+        effect.filters.ValidTgts &&
+        !g
+          .legal({ host: c, me: p }, effect)
+          .some((option) => option instanceof Card && option.ctrl !== p)
+      );
+    })
+  )
+    return false;
   // PermanentAi declines a zero-cost permanent without a paid multikicker.
   if (
     g.players.length > 2 &&

@@ -35,6 +35,10 @@ export class Seat {
   protEverything = false;
   protExpires?: Expiry;
   poison = 0;
+  get corrupted() {
+    return this.poison >= 3;
+  }
+  rad = 0;
   energy = 0;
   id: number;
   deck: Deck;
@@ -566,6 +570,12 @@ export function matches(
           !(
             key === "Player" ||
             key === "Any" ||
+            (key === "IsPoisoned" && c.poison > 0) ||
+            (key === "IsCorrupted" && c.corrupted) ||
+            (key === "life" &&
+              board &&
+              term.op &&
+              compare(c.life, [term.op, amount(board, ctx, term.threshold)])) ||
             ((key === "Opponent" || key === "Other") && c !== me) ||
             (key === "DefendingPlayer" &&
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
@@ -820,6 +830,17 @@ export function matches(
           break;
         case "StrictlySelf":
           ok = c === host;
+          break;
+        case "EnchantedBy Aura.YouCtrl":
+        case "EnchantedBy Aura.Other":
+          ok = !!board?.field.some(
+            (aura) =>
+              aura.attached === c &&
+              aura.is("Aura") &&
+              (key === "EnchantedBy Aura.Other"
+                ? aura !== host
+                : aura.ctrl === me),
+          );
           break;
         case "enchanted":
           ok = c.enchanted;
@@ -1360,12 +1381,44 @@ export function amount(
       );
       break;
     }
+    case "HasPropertyIsCorrupted":
+      n = b.players.filter(
+        (p) =>
+          !p.lost &&
+          p.corrupted &&
+          (a.arg === "PlayerCountPlayers" || p !== me),
+      ).length;
+      break;
+    case "RadCounters":
+      n =
+        a.arg === "PlayerCountPlayers"
+          ? b.players.reduce((sum, p) => sum + (p.lost ? 0 : p.rad), 0)
+          : a.arg === "TriggeredTarget"
+            ? event?.victim instanceof Seat
+              ? event.victim.rad
+              : 0
+            : me.rad;
+      break;
+    case "AttackedLife": {
+      const threshold = amount(b, ctx, a.base);
+      n =
+        event?.defenders?.filter(
+          (p) =>
+            p instanceof Seat && !p.lost && compare(p.life, [a.arg, threshold]),
+        ).length ?? 0;
+      break;
+    }
+    case "LowestLifeTotal":
     case "HighestLifeTotal": {
       const targets =
         a.arg === "PlayerCountPlayers"
           ? b.players.filter((p) => !p.lost)
           : b.players.filter((p) => p !== me && !p.lost);
-      n = Math.max(0, ...targets.map((pl) => pl.life));
+      const totals = targets.map((pl) => pl.life);
+      n =
+        a.kind === "LowestLifeTotal" && totals.length
+          ? Math.min(...totals)
+          : Math.max(0, ...totals);
       break;
     }
     case "YouDrewThisTurn":
@@ -2154,7 +2207,8 @@ export function layers(b: Board) {
           if (
             r.kind !== "static" ||
             r.op !== "Continuous" ||
-            r.args.AffectedZone === "Stack"
+            r.args.AffectedZone === "Stack" ||
+            r.args.AffectedZone === "Hand"
           )
             continue;
           if (r.args.AffectedZone === "Graveyard") {

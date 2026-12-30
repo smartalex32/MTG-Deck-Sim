@@ -1281,3 +1281,295 @@ test("the defensive forecast does not reserve a chump at high life", () => {
   a.life = 6;
   assert.deepEqual(attack(g, a, b), []);
 });
+
+test("Forge preflights mandatory graveyard exile even with a zero target minimum", () => {
+  for (const optional of [false, true]) {
+    const { g, a } = pod();
+    const def = compile(`Name:Archivist
+Types:Creature
+PT:3/3
+ManaCost:0
+T:Mode$ ChangesZone | ValidCard$ Card.Self | Destination$ Battlefield | Execute$ Cache${optional ? " | OptionalDecider$ You" : ""}
+SVar:Cache:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Card.YouOwn | TargetMin$ 0 | TargetMax$ 1`);
+    a.Hand.push(g.card(def, a, "Hand"));
+    a.Graveyard.push(g.card(bear, a, "Graveyard"));
+    main(g, a, false);
+    assert.equal(g.field.length, Number(optional));
+    g.cardUse = "all";
+    main(g, a, false);
+    assert.equal(g.field.length, 1);
+  }
+});
+
+test("a declaration checks the Aura controller, even on somebody else's attackers", () => {
+  const { g, a, b, c, add } = pod();
+  const observer = add(
+    a,
+    compile(`Name:Patron
+ManaCost:0
+Types:Creature
+PT:2/3
+T:Mode$ AttackersDeclared | ValidAttackers$ Creature.EnchantedBy Aura.YouCtrl | Execute$ Reward
+SVar:Reward:DB$ GainLife | LifeAmount$ 1`),
+  );
+  assert.deepEqual(observer.def.missing, []);
+  const aura = compile(
+    "Name:Blessing\nTypes:Enchantment Aura\nK:Enchant:Creature",
+  );
+  const first = add(b),
+    second = add(b);
+  add(b, aura).attached = first;
+  g.active = b;
+  declare(g, [first], c);
+  assert.equal(a.life, 40);
+  endCombat(g);
+  first.tapped = false;
+  add(a, aura).attached = first;
+  add(a, aura).attached = second;
+  declare(g, [first, second], c);
+  assert.equal(a.life, 41);
+});
+
+test("declarations group attackers by defender before testing group size and token destination", () => {
+  const { g, a, b, c, add } = pod();
+  g.tokens.set("scout", bear);
+  const source = add(
+    a,
+    compile(`Name:Scouts
+Types:Enchantment
+ManaCost:0
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Player | ValidAttackers$ Creature.YouCtrl | ValidAttackersAmount$ GE2 | Execute$ Squad
+SVar:Squad:DB$ Token | TokenScript$ scout | TokenAttacking$ TriggeredAttackedTarget | TokenOwner$ TriggeredAttackingPlayer`),
+  );
+  assert.deepEqual(source.def.missing, []);
+  const attackers = [add(), add(), add()];
+  declare(
+    g,
+    attackers,
+    b,
+    new Map([
+      [attackers[1], c],
+      [attackers[2], c],
+    ]),
+  );
+  assert.deepEqual(
+    g.field.filter((x) => x.token).map((x) => x.attacking?.id),
+    [c.id],
+  );
+});
+
+test("a higher-life opponent rewards the attacker and chooses a friendly creature without targeting", () => {
+  const { g, a, b, c, d, add } = pod();
+  const source = add(
+    a,
+    compile(`Name:Patron
+Types:Enchantment
+ManaCost:0
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Opponent.lifeGTX | Execute$ Reward
+SVar:X:PlayerCountOpponents$LowestLifeTotal
+SVar:Reward:DB$ Draw | Defined$ AttackingPlayer | ConditionCheckSVar$ PlayerCountDefinedTriggeredAttackedTarget$HasPropertylifeGTX | SubAbility$ Grow
+SVar:Grow:DB$ PutCounter | Choices$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 2 | ConditionCheckSVar$ PlayerCountDefinedTriggeredAttackedTarget$HasPropertylifeGTX`),
+  );
+  assert.deepEqual(source.def.missing, []);
+  const creature = add(
+    a,
+    compile("Name:Guard\nTypes:Creature\nK:Shroud\nPT:1/1"),
+  );
+  g.active = b;
+  d.life = 30;
+  b.Library.push(g.card(land, b, "Library"));
+  const attackers = [add(b), add(b), add(b), add(b)];
+  declare(
+    g,
+    attackers,
+    c,
+    new Map([
+      [attackers[2], d],
+      [attackers[3], a],
+    ]),
+  );
+  assert.equal(creature.counters.P1P1, 2);
+  assert.equal(b.Hand.length, 1);
+  assert.equal(a.Hand.length, 0);
+  assert.equal(b.failedDraw, false);
+  g.emit("AttackersDeclaredOneTarget", {
+    player: b,
+    changed: [attackers[0]],
+    defenders: [c],
+  });
+  assert.equal(g.pending.length, 1);
+  c.life = 29;
+  g.priority();
+  assert.equal(creature.counters.P1P1, 2);
+  assert.equal(b.failedDraw, false);
+});
+
+test("radiation mills at precombat main, losing life and counters only for nonlands", () => {
+  const { g, a, b, add } = pod();
+  const host = add();
+  b.Library.push(g.card(land, b, "Library"), g.card(bear, b, "Library"));
+  g.effect(
+    { host, me: a, target: b },
+    effect("Radiation | Defined$ Targeted | Num$ 2"),
+  );
+  assert.equal(b.rad, 2);
+  g.active = b;
+  g.emit("Phase", { player: b, phase: "Main1" });
+  assert.equal(b.Library.length, 2);
+  g.priority();
+  assert.deepEqual([b.rad, b.life, b.Graveyard.length], [1, 39, 2]);
+  add(
+    b,
+    compile(
+      "Name:Resilience\nTypes:Enchantment\nS:Mode$ GainLifeRadiation | ValidPlayer$ You",
+    ),
+  );
+  b.Library.push(g.card(bear, b, "Library"));
+  g.emit("Phase", { player: b, phase: "Main1" });
+  g.priority();
+  assert.deepEqual([b.rad, b.life], [0, 40]);
+});
+
+test("one mill instruction counts nonlands across players and selects distinct recipients", () => {
+  const { g, a, b, c, add } = pod();
+  const host = add(
+    a,
+    compile(`Name:Witness
+ManaCost:0
+Types:Creature
+PT:1/1
+T:Mode$ MilledAll | ValidPlayer$ Player | ValidCard$ Card.nonLand | Execute$ Grow
+SVar:Grow:DB$ PutCounter | CounterNum$ 1 | CounterType$ P1P1 | TargetMin$ 0 | TargetMax$ TriggerCount$Amount | ValidTgts$ Creature`),
+  );
+  assert.deepEqual(host.def.missing, []);
+  const other = add(),
+    spare = add();
+  for (const p of [a, b, c])
+    p.Library.push(g.card(p === a ? land : bear, p, "Library"));
+  g.effect({ host, me: a }, effect("Mill | Defined$ Player | NumCards$ 1"));
+  assert.equal(g.pending.length, 1);
+  g.priority();
+  assert.deepEqual([host.power, other.power, spare.power], [2, 3, 2]);
+  a.Library.push(g.card(land, a, "Library"));
+  g.effect({ host, me: a }, effect("Mill | Defined$ You | NumCards$ 1"));
+  assert.equal(g.pending.length, 0);
+});
+
+test("proliferation picks players once and increments all their existing counter types", () => {
+  const { g, a, b, c, add } = pod();
+  a.rad = b.rad = c.rad = 1;
+  b.poison = 3;
+  a.energy = b.energy = 2;
+  g.effect({ host: add(), me: a }, effect("Proliferate"));
+  assert.deepEqual(
+    [a.rad, a.energy, b.rad, b.energy, b.poison, c.rad],
+    [2, 3, 2, 3, 4, 1],
+  );
+});
+
+test("corrupted effects count living opponents and grant access to each exiled card", () => {
+  const { g, a, b, c, d, add } = pod();
+  a.poison = b.poison = 3;
+  c.poison = 2;
+  d.poison = 4;
+  for (const p of g.players) p.Library.push(g.card(bear, p, "Library"));
+  const host = add(
+    a,
+    compile(`Name:Infiltrator
+ManaCost:0
+Types:Creature
+PT:2/5
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ Take
+SVar:Take:DB$ Dig | DigNum$ 1 | ChangeNum$ All | Defined$ Opponent.IsCorrupted | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ Grant
+SVar:Grant:DB$ Effect | RememberObjects$ Remembered | StaticAbilities$ Play | Duration$ Permanent | ForgetOnMoved$ Exile | SubAbility$ Count
+SVar:Play:Mode$ Continuous | MayPlay$ True | MayPlayIgnoreColor$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile
+SVar:Count:DB$ GainLife | LifeAmount$ X
+SVar:X:PlayerCountOpponents$HasPropertyIsCorrupted`),
+  );
+  assert.deepEqual(host.def.missing, []);
+  g.emit("Phase", { player: a, phase: "End of Turn" });
+  g.priority();
+  assert.equal(a.life, 42);
+  assert.deepEqual(
+    g.players.map((p) => p.Exile.length),
+    [0, 1, 0, 1],
+  );
+  assert.deepEqual(
+    g.available(a).map((x) => x.owner.id),
+    [b.id, d.id],
+  );
+  assert.ok(g.available(a).every((x) => x.ignoreColorOnly));
+});
+
+test("miracle offers only the first draw and cannot follow it out of hand", () => {
+  const { g, a } = pod();
+  const def = compile(`Name:Fortune
+Types:Sorcery
+ManaCost:6 W
+K:Miracle:0
+A:SP$ GainLife | LifeAmount$ 3`);
+  assert.deepEqual(def.missing, []);
+  a.Library.push(g.card(def, a, "Library"), g.card(def, a, "Library"));
+  g.draw(a, 2);
+  assert.equal(g.pending.length, 1);
+  g.move(a.Hand[0], "Graveyard");
+  g.priority();
+  assert.equal(a.life, 40);
+  a.drawsThisTurn = 0;
+  a.Library.push(g.card(def, a, "Library"));
+  g.draw(a);
+  g.priority();
+  assert.equal(a.life, 43);
+  assert.equal(a.Hand.length, 1);
+});
+
+test("a miracle grant discounts generic mana but retains colored pips and ownership", () => {
+  const { g, a, b, add } = pod();
+  const grant = add(
+    a,
+    compile(`Name:Seer
+Types:Creature
+ManaCost:0
+PT:1/2
+S:Mode$ Continuous | Affected$ Card.Enchantment+YouOwn | AffectedZone$ Hand | AddKeyword$ Miracle:ManaCost:4`),
+  );
+  assert.deepEqual(grant.def.missing, []);
+  const charm = compile("Name:Charm\nTypes:Enchantment\nManaCost:4 W");
+  add(b, land);
+  for (const p of [b, a]) {
+    p.Library.push(g.card(charm, p, "Library"));
+    g.draw(p);
+    assert.equal(g.pending.length, 0);
+  }
+  const plains = add(a, land);
+  a.drawsThisTurn = 0;
+  a.Library.push(g.card(charm, a, "Library"));
+  g.draw(a);
+  assert.equal(g.pending.length, 1);
+  g.priority();
+  assert.ok(plains.tapped);
+  assert.ok(g.field.some((c) => c.def === charm));
+});
+
+test("duel declarations preserve the legacy trigger set while pods check each attack group", () => {
+  for (const seats of [2, 4]) {
+    const g = new Game(Array(seats).fill(deck), new Map(), 0);
+    const [a, b] = g.players;
+    const source = g.card(
+      compile(`Name:Herald
+Types:Creature
+ManaCost:0
+PT:1/1
+T:Mode$ AttackersDeclared | ValidAttackers$ Creature | ValidAttackersAmount$ GE2 | Execute$ Group
+SVar:Group:DB$ GainLife | LifeAmount$ 1
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Player | Execute$ Individual
+SVar:Individual:DB$ GainLife | LifeAmount$ 2`),
+      a,
+      "Battlefield",
+    );
+    g.enter(source);
+    source.sick = false;
+    declare(g, [source], b);
+    assert.equal(a.life, seats === 2 ? 41 : 42);
+  }
+});
