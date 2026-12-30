@@ -4018,3 +4018,40 @@ test("tap-type costs can activate repeatedly per turn with separate untapped hel
   assert.equal(g.field.includes(t3), false);
   assert.equal(o.Hand.length, 3);
 });
+
+test("StoreSVar persists dynamic values on the host for static conditions and CountSVar increments", () => {
+  const { g, p, add } = setup();
+  const rick = add(`Name:Rick, Steadfast Leader
+ManaCost:2 W W
+Types:Legendary Creature Human Soldier
+PT:3/4
+K:ETBReplacement:Other:ChooseAbilities
+SVar:ChooseAbilities:DB$ GenericChoice | Choices$ FSVig,VigLif,FSLif
+SVar:FSVig:DB$ StoreSVar | SVar$ VarFSVig | Type$ Number | Expression$ 1 | SpellDescription$ First strike, vigilance
+SVar:VigLif:DB$ StoreSVar | SVar$ VarVigLif | Type$ Number | Expression$ 1 | SpellDescription$ Vigilance, lifelink
+SVar:FSLif:DB$ StoreSVar | SVar$ VarFSLif | Type$ Number | Expression$ 1 | SpellDescription$ First strike, lifelink
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ First Strike & Vigilance | CheckSVar$ VarFSVig | SVarCompare$ EQ1
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ Vigilance & Lifelink | CheckSVar$ VarVigLif | SVarCompare$ EQ1
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ First Strike & Lifelink | CheckSVar$ VarFSLif | SVarCompare$ EQ1
+SVar:VarFSVig:Number$0
+SVar:VarVigLif:Number$0
+SVar:VarFSLif:Number$0`);
+  assert.deepEqual(rick.def.missing, []);
+  layers(g);
+  const granted = ["First Strike", "Vigilance", "Lifelink"].filter((k) =>
+    rick.has(k),
+  );
+  assert.equal(granted.length, 2);
+
+  const counter = add(`Name:Stepper
+ManaCost:1
+Types:Artifact
+A:AB$ StoreSVar | Cost$ 0 | SVar$ N | Type$ CountSVar | Expression$ N/Plus.1
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ N
+SVar:N:Number$0`);
+  assert.deepEqual(counter.def.missing, []);
+  g.effect({ host: counter, me: p }, counter.rules[0]);
+  g.effect({ host: counter, me: p }, counter.rules[0]);
+  layers(g);
+  assert.equal(rick.power, 5);
+});

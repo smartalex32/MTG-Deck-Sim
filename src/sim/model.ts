@@ -225,6 +225,7 @@ export class Card {
   chosenColor = 0;
   chosenCards: Card[] = [];
   chosenPlayer?: Seat;
+  vars?: Record<string, number>;
   remembered: Card[] = [];
   damagedBy = new Set<Card>();
   used = new Set<Rule>();
@@ -531,7 +532,7 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
           : (ctx.remembered?.length ?? 0);
       break;
     case "variable":
-      n = ctx.vars?.[a.arg] ?? 0;
+      n = ctx.vars?.[a.arg] ?? host.vars?.[a.arg] ?? a.value ?? 0;
       break;
   }
   const y = a.by === undefined ? 0 : evalLocalAmount(a.by, ctx);
@@ -1557,7 +1558,7 @@ export function amount(
       n = ctx.replaceAmount ?? 0;
       break;
     case "variable":
-      n = ctx.vars?.[a.arg] ?? 0;
+      n = ctx.vars?.[a.arg] ?? host.vars?.[a.arg] ?? a.value ?? 0;
   }
   const y = a.by === undefined ? 0 : amount(b, ctx, a.by);
   switch (a.op) {

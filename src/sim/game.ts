@@ -6645,8 +6645,11 @@ export class Game {
         break;
       }
       case "StoreSVar":
-        if (a.Type === "Number")
-          (ctx.vars ??= {})[a.SVar] = num("Expression", 0);
+        if (["Number", "Calculate", "CountSVar"].includes(a.Type)) {
+          const val = num("Expression", 0);
+          (ctx.vars ??= {})[a.SVar] = val;
+          (host.vars ??= {})[a.SVar] = val;
+        }
         break;
       case "Repeat": {
         let iterations = 0;

@@ -720,6 +720,9 @@ export function compile(text: string): Script {
       sacrifice,
     };
   }
+  const storedVars = new Set<string>();
+  for (const m of text.matchAll(/StoreSVar\b[^\r\n]*?\bSVar\$\s*([^\s|]+)/g))
+    storedVars.add(m[1]);
   function amount(v: string, depth = 0): Amount {
     if (depth > 8) {
       missing.add("recursive amount " + v);
@@ -730,6 +733,24 @@ export function compile(text: string): Script {
       return { kind: "negate", arg: "", by: amount(v.slice(1), depth + 1) };
     if (v === "All" || v === "Any") return Number.MAX_SAFE_INTEGER;
     if (v.startsWith("+")) v = v.slice(1);
+    const [vBase, vMath, ...vExtra] = v.split("/");
+    if (storedVars.has(vBase) && !vExtra.length) {
+      const initMatch = vars[vBase]?.match(/^Number\$([+-]?\d+)$/);
+      const init = initMatch ? Number(initMatch[1]) : 0;
+      const [vOp, vBy] =
+        vMath === "Twice"
+          ? ["Times", "2"]
+          : vMath === "Thrice"
+            ? ["Times", "3"]
+            : (vMath?.split(".") ?? []);
+      return {
+        kind: "variable",
+        arg: vBase,
+        value: init,
+        op: vOp,
+        by: vBy ? amount(vBy, depth + 1) : undefined,
+      };
+    }
     const raw = vars[v] ?? v;
     const [base, math, ...extra] = raw.split("/");
     if (!raw.includes("$") && !text.includes("ResultSVar$ " + v) && v !== "X")
@@ -3433,7 +3454,11 @@ export function compile(text: string): Script {
       (a.RepeatSubAbility && op !== "RepeatEach")
     )
       missing.add("choice " + op);
-    if (a.StoreSVar || (op === "StoreSVar" && a.Type !== "Number"))
+    if (
+      a.StoreSVar ||
+      (op === "StoreSVar" &&
+        !["Number", "Calculate", "CountSVar"].includes(a.Type))
+    )
       missing.add("store " + a.Type);
     if (op === "ReplaceToken" && a.Type === "Amount" && a.Amount) {
       if (["Thrice", "HalfDown"].includes(a.Amount))
@@ -3520,7 +3545,7 @@ export function compile(text: string): Script {
         if (
           step.op === "StoreSVar" &&
           step.args.SVar === a.RepeatCheckSVar &&
-          step.args.Type === "Number"
+          ["Number", "Calculate", "CountSVar"].includes(step.args.Type)
         )
           writes = true;
       }
