@@ -653,6 +653,52 @@ function worth(
     )
       return false;
   }
+  // AiController.checkETBEffectsPreparedCard walks ETB replacement abilities
+  // and their subabilities via SpellAbilityAi.chkDrawbackWithSubs; ChooseCardAi
+  // evaluates AILogic against the current game state before casting.
+  if (g.cardUse === "forge") {
+    const reqCtx = { host: c, me: p };
+    for (const enter of c.rules) {
+      if (enter.kind !== "enter") continue;
+      for (let step: Rule | undefined = enter; step; step = step.next) {
+        if (step.op !== "ChooseCard" || !step.args.AILogic) continue;
+        const logic = step.args.AILogic;
+        if (logic === "Never") return false;
+        if (
+          logic !== "Clone" &&
+          logic !== "AtLeast1" &&
+          logic !== "OppPreferred" &&
+          logic !== "AtLeast2" &&
+          logic !== "BestBlocker"
+        )
+          continue;
+        const zones = (step.args.ChoiceZone ?? "Battlefield")
+          .split(",")
+          .map((z) => z.trim());
+        const pool: Card[] = [];
+        for (const z of zones) {
+          if (z === "Battlefield") pool.push(...g.field);
+          else if (z === "Graveyard")
+            for (const pl of g.players) pool.push(...pl.Graveyard);
+          else if (z === "Exile")
+            for (const pl of g.players) pool.push(...pl.Exile);
+          else if (z === "Hand")
+            for (const pl of g.players) pool.push(...pl.Hand);
+        }
+        const choices = pool.filter(
+          (x) =>
+            (!step.filters.Choices ||
+              matches(x, step.filters.Choices, reqCtx, g)) &&
+            (logic !== "Clone" ||
+              (!x.is("Instant") &&
+                !x.is("Sorcery") &&
+                (x.ctrl !== p || !x.is("Legendary")))),
+        );
+        const need = logic === "AtLeast2" || logic === "BestBlocker" ? 2 : 1;
+        if (choices.length < need) return false;
+      }
+    }
+  }
   // AiController.checkETBEffectsPreparedCard asks ChangeZoneAi to
   // evaluate mandatory entry triggers as optional. Its exile search
   // keeps opponents' cards only, even for "up to one". With minimum

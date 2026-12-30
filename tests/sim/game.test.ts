@@ -4293,6 +4293,13 @@ SVar:NeedsToPlayVar:MimeoInYard GE2`;
   // Put two creatures into opponent's graveyard (a 6/6 Dragon and a 4/4 Beast).
   g.move(add("Name:Dragon\nManaCost:5 R\nTypes:Creature Dragon\nPT:6/6", o), "Graveyard");
   g.move(add("Name:Beast\nManaCost:3 G\nTypes:Creature Beast\nPT:4/4", o), "Graveyard");
+  // Under Forge AI (cardUse === "forge"), AiController.checkETBEffectsPreparedCard walks
+  // MimeoChooseCopy (ChoiceZone$ Exile | Choices$ Creature.IsRemembered | AILogic$ Clone),
+  // which has no remembered cards in exile at cast time and declines casting.
+  main(g, p, false);
+  assert.ok(p.Hand.includes(mimeo));
+  // Under non-Forge mode ("all"), the AI casts it and resolves the full clone + counters chain.
+  g.cardUse = "all";
   main(g, p, false);
   assert.equal(p.Hand.includes(mimeo), false);
   const entered = g.field.find((c) => c.ctrl === p)!;
