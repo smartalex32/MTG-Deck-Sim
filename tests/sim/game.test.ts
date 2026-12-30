@@ -3590,3 +3590,71 @@ test("audit round 9: case-insensitive counters, TriggeredCard CardCounters, MayP
   assert.equal(p.life, l1 + 5);
   assert.ok(o.life === 40);
 });
+
+test("audit round 10: Effect RememberObjects forward target & ETB replacement, Saffi GY return & sac self-target, Scarab God GY exile, Animate RemoveAllAbilities, ControlledBy TriggeredActivator", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // Effect RememberObjects$ Targeted referencing SubAbility target + ETB replacement (Winter Soldier)
+  g.move(add("Name:SmallHero\nManaCost:2\nTypes:Creature Hero\nPT:2/2", p, "Hand"), "Graveyard");
+  const ws = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Effect | RememberObjects$ Targeted | ReplacementEffects$ ETBH | ExileOnMoved$ Graveyard | SubAbility$ Ret\nSVar:Ret:DB$ ChangeZone | ValidTgts$ Creature.YouOwn | Origin$ Graveyard | Destination$ Battlefield\nSVar:ETBH:Event$ Moved | ValidCard$ Hero.IsRemembered | Destination$ Battlefield | ReplaceWith$ AddP1 | ReplacementResult$ Updated\nSVar:AddP1:DB$ PutCounter | Defined$ ReplacedCard | CounterType$ P1P1 | ETB$ True | CounterNum$ 1",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ws));
+  g.priority();
+  const hero = g.field.find((c) => c.def.name === "SmallHero");
+  assert.ok(hero && hero.counters.P1P1 === 1);
+
+  // Saffi: sac-self Effect avoids targeting self and returns remembered creature from GY on death
+  const bear = add("Types:Creature Bear\nPT:8/8", p);
+  const saffi = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Effect | Cost$ Sac<1/CARDNAME> | ValidTgts$ Creature | Triggers$ OnDie | ForgetOnMoved$ Graveyard | RememberObjects$ Targeted\nSVar:OnDie:Mode$ ChangesZone | ValidCard$ Creature.IsRemembered+YouOwn | Origin$ Battlefield | Destination$ Graveyard | Execute$ Back\nSVar:Back:DB$ ChangeZone | Defined$ Remembered | Origin$ Graveyard | Destination$ Battlefield",
+    p,
+  );
+  assert.ok(g.play(saffi, saffi.rules[0]));
+  g.priority();
+  g.die([bear]);
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === bear.def));
+
+  // Scarab God: GY exile + CopyPermanent targets opponent's GY creature
+  g.move(add("Name:OppDead\nTypes:Creature\nPT:5/5", o, "Hand"), "Graveyard");
+  const scarab = add(
+    "Types:Creature\nPT:5/5\nA:AB$ ChangeZone | Cost$ 0 | RememberLKI$ True | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Creature | SubAbility$ MakeZ\nSVar:MakeZ:DB$ CopyPermanent | Defined$ Remembered | SetPower$ 4 | SetToughness$ 4 | SetCreatureTypes$ Zombie",
+    p,
+  );
+  assert.ok(g.play(scarab, scarab.rules[0]));
+  g.priority();
+  assert.ok(g.field.some((c) => c.token && c.def.name === "OppDead" && c.power === 4));
+
+  // Animate RemoveAllAbilities targets opponent creature (Lizard)
+  const oppFly = add("Name:OppFly\nTypes:Creature Angel\nPT:6/6\nK:Flying", o);
+  const liz = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Animate | ValidTgts$ Creature | Power$ 4 | Toughness$ 4 | RemoveAllAbilities$ True | Types$ Lizard,Creature | RemoveCreatureTypes$ True | Duration$ Permanent",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(liz));
+  g.priority();
+  assert.equal(oppFly.power, 4);
+  assert.ok(oppFly.is("Lizard") && !oppFly.has("Flying"));
+
+  // ControlledBy TriggeredActivator in ThisTurnCast (Magebane Lizard)
+  add(
+    "Types:Creature\nPT:1/4\nT:Mode$ SpellCast | TriggerZones$ Battlefield | ValidCard$ Card.nonCreature | ValidActivatingPlayer$ Player | Execute$ LizDmg\nSVar:LizDmg:DB$ DealDamage | Defined$ TriggeredActivator | NumDmg$ X\nSVar:X:Count$ThisTurnCast_Card.nonCreature+ControlledBy TriggeredActivator",
+    p,
+  );
+  const ol0 = o.life;
+  g.active = o;
+  const s1 = add("ManaCost:0\nTypes:Artifact", o, "Hand");
+  const s2 = add("ManaCost:0\nTypes:Artifact", o, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.ok(g.play(s2));
+  g.priority();
+  assert.equal(o.life, ol0 - 3);
+});

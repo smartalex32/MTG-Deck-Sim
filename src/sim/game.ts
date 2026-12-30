@@ -1318,8 +1318,20 @@ export class Game {
               ),
             }
           : ctx.event;
+      const trigRemembered =
+        fromEffect &&
+        mode === "ChangesZone" &&
+        event.card &&
+        event.after &&
+        remembered?.includes(event.card) &&
+        r.run.op === "ChangeZone" &&
+        r.run.args.Defined === "Remembered" &&
+        r.run.lists.Origin?.includes(event.after.zone)
+          ? remembered.map((x) => (x === event.card ? event.after! : x))
+          : ctx.remembered;
       this.pending.push({
         ...ctx,
+        remembered: trigRemembered,
         event: trigEvent,
         me: trigMe,
         rule: r.run,
@@ -1820,12 +1832,24 @@ export class Game {
     after.physical = c.physical;
     after.token = c.token;
     if (to === "Battlefield" && from === "Stack") after.front = c.front;
-    for (const e of this.effects)
-      if (e.forget === from && e.remembered?.includes(c)) {
-        e.remembered = e.remembered.filter((x) => x !== c);
-        if (e.exileOnMove || !e.remembered.length)
-          this.effects = this.effects.filter((x) => x !== e);
-      }
+    const forgetEffects = () => {
+      for (const e of this.effects)
+        if (e.forget === from && e.remembered?.includes(c)) {
+          e.remembered = e.remembered.filter((x) => x !== c);
+          if (e.exileOnMove || !e.remembered.length)
+            this.effects = this.effects.filter((x) => x !== e);
+        }
+    };
+    if (to !== "Battlefield") forgetEffects();
+    else
+      for (const e of this.effects)
+        if (
+          e.r.kind === "replace" &&
+          e.r.op === "Moved" &&
+          e.r.lists.Destination?.includes("Battlefield") &&
+          e.remembered?.includes(c)
+        )
+          e.remembered = [...e.remembered, after];
     if (to === "Battlefield" && c.def.landFace && asLand) {
       after.front = c.def;
       after.def = c.def.landFace;
@@ -1885,6 +1909,7 @@ export class Game {
           this.addCounter(after, entry.counter, entry.amount, entry.source);
       }
       this.enter(after, from);
+      forgetEffects();
     } else if (to !== "Stack" && !c.token) {
       if (c.commander && to !== "Hand" && to !== "Library" && !blink)
         after.zone = "Command";
@@ -3428,7 +3453,6 @@ export class Game {
           ) {
             for (const t of ctx.announced.get(part) ?? [])
               if (!out.includes(t)) out.push(t);
-            if (part === ctx.rule) break;
           }
           if (out.length) return out;
         }

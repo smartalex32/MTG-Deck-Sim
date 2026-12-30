@@ -86,9 +86,11 @@ const removal = (r: Rule) =>
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
   (r.op === "Pump" && Number(r.nums.NumDef) < 0) ||
+  ((r.op === "Animate" || r.op === "AnimateAll") &&
+    r.args.RemoveAllAbilities === "True") ||
   (r.op === "AnimateAll" &&
-    (r.args.RemoveAllAbilities === "True" ||
-      (r.args.Power !== undefined && Number(r.nums.Power) <= 1)));
+    r.args.Power !== undefined &&
+    Number(r.nums.Power) <= 1);
 const spell = (c: Card) => c.rules.find((r) => r.args.SP);
 export function target(
   g: Game,
@@ -136,7 +138,11 @@ export function target(
     (r.op === "Attach" && r.args.TgtZone === "Graveyard") ||
     (r.op === "ChangeZone" &&
       r.args.Destination === "Battlefield" &&
-      r.args.GainControl === "True")
+      r.args.GainControl === "True") ||
+    (r.op === "ChangeZone" &&
+      r.args.Origin === "Graveyard" &&
+      r.args.Destination === "Exile" &&
+      r.next?.op === "CopyPermanent")
   )
     return options
       .filter((x): x is Card => x instanceof Card)
@@ -161,6 +167,7 @@ export function target(
     )
       return -1;
     if (r.op === "Regenerate" && t.regenerate) return -1;
+    if (r.price.sac && !bad && t === ctx.host) return -1;
     if (
       r.op === "PutCounter" &&
       !bad &&

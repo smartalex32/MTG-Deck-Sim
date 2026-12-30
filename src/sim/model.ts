@@ -585,6 +585,9 @@ export function matches(
           ok = !!defPlayer && c.ctrl === defPlayer;
           break;
         }
+        case "ControlledBy TriggeredActivator":
+          ok = !!ctx.event?.player && c.ctrl === ctx.event.player;
+          break;
         case "wasCastFromYourHandByYou":
           ok = c.castFrom === "Hand" && c.ctrl === me;
           break;
