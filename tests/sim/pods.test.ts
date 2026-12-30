@@ -1573,3 +1573,18 @@ SVar:Individual:DB$ GainLife | LifeAmount$ 2`),
     assert.equal(a.life, seats === 2 ? 41 : 42);
   }
 });
+
+test("repeated target checks on a copy board consume work without adding actions", () => {
+  const { g, a, add } = pod();
+  const host = add();
+  const rule = effect("Tap | ValidTgts$ Creature");
+  // Repeated copies have the same rules. Reuse the object here to isolate
+  // the cost of a target scan from the cost of entering the battlefield.
+  g.field = Array(1000).fill(host);
+  const actions = g.actions;
+  assert.equal(g.legal({ host, me: a }, rule).length, 1000);
+  assert.throws(() => {
+    for (let i = 0; i < 16; i++) g.legal({ host, me: a }, rule);
+  }, /work/);
+  assert.equal(g.actions, actions);
+});

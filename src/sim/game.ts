@@ -496,10 +496,12 @@ export class Game {
   // Bound cumulative work as well as live objects. A finite wave of
   // independent triggers can exceed the old field cap long before combat.
   private work = 0;
-  budget(n = 1) {
-    this.work +=
-      n * (this.field.length + this.pending.length + this.stack.length);
+  private scan(n: number) {
+    this.work += n;
     if (this.work > 4_000_000 * this.players.length) throw new Limit("work");
+  }
+  budget(n = 1) {
+    this.scan(n * (this.field.length + this.pending.length + this.stack.length));
     if (
       this.field.length > 2048 ||
       this.stack.length + this.pending.length > 4096
@@ -2747,6 +2749,9 @@ export class Game {
         )
       : undefined;
     const cantBeTargeted = (t: Card | Seat) => {
+      // Each candidate can scan the entire board, both on announcement
+      // and resolution. This is work, not another player action.
+      this.scan(this.field.length + this.effects.length);
       const check = (host: Card, st: Rule, me: Seat, remembered?: Card[]) => {
         if (st.kind !== "static" || st.op !== "CantTarget" || st.blocked)
           return false;
