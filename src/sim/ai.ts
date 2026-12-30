@@ -12,6 +12,7 @@ import {
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
 import { manaCapacity } from "../game/mana.ts";
 import { colors, quote, sources } from "./mana.ts";
+import type { Deck } from "./deck.ts";
 import type { Game, Item } from "./game.ts";
 import type { Rule } from "./compile.ts";
 
@@ -1164,6 +1165,54 @@ function attackBonuses(g: Game, o: Seat) {
 export function attack(g: Game, p: Seat, o: Seat) {
   return attackPlan(g, p, o, false);
 }
+// PlayerControllerAi.setupAutoProfile uses Deck.getAverageCMC, which
+// counts distinct nonland entries and divides integers before rounding.
+function defensiveProfile(deck: Deck) {
+  if (deck.name.includes("Control")) return true;
+  let sum = 0;
+  let count = 0;
+  for (const d of new Set([...deck.main, ...deck.commanders])) {
+    if (
+      d.types.includes("Land") ||
+      !d.types.some((t) =>
+        ["Artifact", "Creature", "Enchantment", "Planeswalker", "Instant", "Sorcery"].includes(t),
+      )
+    )
+      continue;
+    sum += d.mv;
+    count++;
+  }
+  return count > 0 && Math.floor(sum / count) > 3;
+}
+// AiAttackController.notNeededAsBlockers releases the strongest guards
+// first. A defensive deck compares each incremental loss against the
+// worst single counterattack, using the last accepted defense as baseline.
+function retainGuards(
+  g: Game,
+  p: Seat,
+  guards: Card[],
+  reserved: Set<string>,
+  allOut: boolean,
+) {
+  const waves = g.opponents(p).map((o) =>
+    g.field.filter((c) => c.ctrl === o && futureAttacker(c)),
+  );
+  const worst = (home: Card[]) =>
+    Math.max(0, ...waves.map((wave) => projected(g, wave, home)));
+  const allowance = 3 - Math.min(p.Library.length, 3) + Number(allOut);
+  let home = guards.filter((c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack);
+  let risk = worst(home);
+  for (const c of home.slice().sort((a, b) => power(b) - power(a))) {
+    if (!canAttack(c) || c.has("Vigilance") || reserved.has(c.id)) continue;
+    const remaining = home.filter((x) => x !== c);
+    const exposed = worst(remaining);
+    if (exposed - risk > power(c) + allowance) reserved.add(c.id);
+    else {
+      home = remaining;
+      risk = exposed;
+    }
+  }
+}
 function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
   if (!attackers.length) return [];
@@ -1274,6 +1323,12 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     }
     if (opponent === o) exposure = risk;
   }
+  if (
+    g.players.length > 2 &&
+    allGuards.length &&
+    (p.defensiveProfile ??= defensiveProfile(p.deck))
+  )
+    retainGuards(g, p, allGuards, reserved, allOut);
   const predict =
     g.players.length > 2 && defenders.length ? attackBonuses(g, o) : undefined;
   const send = attackers.filter((c) => {
@@ -1298,11 +1353,14 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     if (!power(projectedAttacker) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
+    // shouldAttack at aggression 2 requires survival against every
+    // single blocker, even if trading up would otherwise be attractive.
+    const cautious = g.players.length > 2 && (attackers.length === 1 || lead < 0);
     if (
       blocks.some(
         (b) =>
           kills(b, projectedAttacker) &&
-          (!kills(projectedAttacker, b) ||
+          (cautious || !kills(projectedAttacker, b) ||
             (!race && combatValue(c) >= combatValue(b))),
       )
     )
@@ -1348,7 +1406,7 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
       blocks.every((b) => kills(projectedAttacker, b))
     )
       return true;
-    return !exposure || attackers.length > defenders.length;
+    return !cautious && (!exposure || attackers.length > defenders.length);
   });
   if (forecast) return send;
   // AiAttackController prioritizes threatened ultimates unless the player dies.

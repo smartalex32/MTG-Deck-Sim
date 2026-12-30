@@ -38,6 +38,7 @@ export class Seat {
   energy = 0;
   id: number;
   deck: Deck;
+  defensiveProfile?: boolean;
   shield = 0;
   life: number;
   pool = emptyPool();

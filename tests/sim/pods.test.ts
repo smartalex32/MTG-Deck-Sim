@@ -1105,3 +1105,22 @@ test("an unblocked attacker spends mana on repeatable firebreathing", () => {
   assert.equal(stopped.power, 6);
   assert.equal(through.power, 9);
 });
+
+test("a high-curve deck keeps a guard against the worst third-seat swing", () => {
+  for (const high of [true, false]) {
+    const { g, a, b, c, d, add } = pod();
+    const giant = compile("Name:Giant\nTypes:Creature Giant\nPT:6/6\nManaCost:4");
+    a.deck = { ...deck, main: high ? [giant] : [giant, bear] };
+    a.Library = Array(10).fill(g.card(land, a, "Library"));
+    const guard = add(a);
+    add(c, giant);
+    add(d, giant);
+    assert.equal(attack(g, a, b).includes(guard), !high);
+  }
+});
+test("a lone attacker avoids a lethal single block even when trading up", () => {
+  const { g, a, b, add } = pod();
+  add(a);
+  add(b, compile("Name:Prince\nTypes:Creature Human\nPT:4/2\nManaCost:4"));
+  assert.equal(attack(g, a, b).length, 0);
+});
