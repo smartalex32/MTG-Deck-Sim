@@ -1576,10 +1576,13 @@ SVar:Individual:DB$ GainLife | LifeAmount$ 2`),
 
 test("layer scans have a separate work allowance without adding actions", () => {
   const { g, a, add } = pod();
-  const host = add(a, compile(`Name:Anthem
+  const host = add(
+    a,
+    compile(`Name:Anthem
 Types:Enchantment
 ManaCost:1
-S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1`));
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1`),
+  );
   g.field = Array(1000).fill(host);
   const actions = g.actions;
   g.state();
@@ -1657,7 +1660,10 @@ SVar:Reward:DB$ Draw | Defined$ TriggeredSourcesController & You`);
   add(a).attacking = c;
   add(a).attacking = d;
   damage(g, new Set());
-  assert.deepEqual(g.players.map(p => p.Hand.length), [1, 1, 0, 0]);
+  assert.deepEqual(
+    g.players.map((p) => p.Hand.length),
+    [1, 1, 0, 0],
+  );
 });
 
 test("the AI's named entry choice grants only the corresponding trigger", () => {
@@ -1732,19 +1738,40 @@ SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
 });
 
 test("negative loyalty untaps need a tapped target before outranking a plus", () => {
-  for (const tapped of [true,false]) {
+  for (const tapped of [true, false]) {
     const { g, a, add } = pod();
-    const host = add(a,compile(`Name:Builder
+    const host = add(
+      a,
+      compile(`Name:Builder
 Types:Planeswalker
 ManaCost:3
 Loyalty:5
 A:AB$ GainLife | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | LifeAmount$ 1
-A:AB$ Untap | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | TargetMin$ 0 | TargetMax$ 4 | ValidTgts$ Permanent`));
+A:AB$ Untap | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | TargetMin$ 0 | TargetMax$ 4 | ValidTgts$ Permanent`),
+    );
     const helper = add();
     helper.tapped = tapped;
     g.phase = "Main2";
-    main(g,a,false);
+    main(g, a, false);
     assert.equal(host.counters.LOYALTY, tapped ? 4 : 6);
-    assert.equal(helper.tapped,false);
+    assert.equal(helper.tapped, false);
   }
+});
+
+test("damage batches expose distinct players to definitions and counts", () => {
+  const { g, a, b, c, d, add } = pod();
+  const def = compile(`Name:Audience
+Types:Enchantment
+ManaCost:1
+T:Mode$ DamageAll | CombatDamage$ True | ValidSource$ Creature.YouCtrl | ValidTarget$ Opponent | Execute$ Gain
+SVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ X | SubAbility$ Drain
+SVar:X:TriggeredPlayersTargets$Amount
+SVar:Drain:DB$ LoseLife | Defined$ TriggeredTargets | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  add(a, def);
+  add().attacking = b;
+  add().attacking = b;
+  add().attacking = c;
+  damage(g, new Set());
+  assert.deepEqual([a.life, b.life, c.life, d.life], [42, 35, 37, 40]);
 });

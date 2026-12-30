@@ -792,7 +792,12 @@ export function compile(text: string): Script {
       (prefix === "PlayerCountDefinedRegistered" ||
         prefix === "PlayerCountRegisteredOpponents")
     )
-      return { kind, arg: prefix, op, by: by ? amount(by, depth + 1) : undefined };
+      return {
+        kind,
+        arg: prefix,
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     if (kind === "UrzaLands") {
       block("count UrzaLands");
       const [yes, no] = arg.split(".").map(Number);
@@ -1174,7 +1179,14 @@ export function compile(text: string): Script {
       r.no = ref(a.VoteTiedAbility, level);
     }
     if (op === "GenericChoice" && a.Choices)
-      allow("Choices", "ChoiceTitle", "AtRandom", "TempRemember", "SetChosenMode", "ShowChoice");
+      allow(
+        "Choices",
+        "ChoiceTitle",
+        "AtRandom",
+        "TempRemember",
+        "SetChosenMode",
+        "ShowChoice",
+      );
     if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
       allow("MayChooseTarget");
     if (op === "Sacrifice" || op === "SacrificeAll")
@@ -2827,7 +2839,11 @@ export function compile(text: string): Script {
       missing.add("noncombat damage batches");
     if (a.Defined?.startsWith("Valid "))
       r.filters.Defined = filter(a.Defined.slice(6));
-    else if (a.Defined && a.Defined !== "TriggeredSourcesController & You" && !definitions.has(a.Defined)) {
+    else if (
+      a.Defined &&
+      a.Defined !== "TriggeredSourcesController & You" &&
+      !definitions.has(a.Defined)
+    ) {
       missing.add("defined " + a.Defined);
       r.blocked = true;
     }

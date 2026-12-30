@@ -884,12 +884,12 @@ export function main(g: Game, p: Seat, before: boolean) {
               g.players.length > 2
                 ? (r.args.Ultimate ? 9 : 0) - r.price.loyalty
                 : r.args.Ultimate
-                ? 3
-                : removal(r) && r.filters.ValidTgts
-                  ? 2
-                  : r.price.loyalty >= 0
-                    ? 1
-                    : 0;
+                  ? 3
+                  : removal(r) && r.filters.ValidTgts
+                    ? 2
+                    : r.price.loyalty >= 0
+                      ? 1
+                      : 0;
             return rank(b) - rank(a);
           })
         : c.rules;
@@ -947,10 +947,22 @@ export function main(g: Game, p: Seat, before: boolean) {
           continue;
         // UntapAi requires a useful tapped permanent before spending
         // loyalty, even when the printed minimum target count is zero.
-        if (g.players.length > 2 && loyalty && r.op === "Untap" &&
-            r.price.loyalty < 0 && r.filters.ValidTgts &&
-            !g.legal({host: c, me: p}, r).some(t => t instanceof Card &&
-              t.ctrl === p && t.tapped && (t.creature || t.is("Land") || t.is("Artifact"))))
+        if (
+          g.players.length > 2 &&
+          loyalty &&
+          r.op === "Untap" &&
+          r.price.loyalty < 0 &&
+          r.filters.ValidTgts &&
+          !g
+            .legal({ host: c, me: p }, r)
+            .some(
+              (t) =>
+                t instanceof Card &&
+                t.ctrl === p &&
+                t.tapped &&
+                (t.creature || t.is("Land") || t.is("Artifact")),
+            )
+        )
           continue;
         if (
           before &&

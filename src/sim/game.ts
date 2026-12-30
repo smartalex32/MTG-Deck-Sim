@@ -500,7 +500,8 @@ export class Game {
   scanLayer(n: number) {
     // A separate allowance keeps the action and object guards independent.
     this.layerWork += n;
-    if (this.layerWork > 4_000_000 * this.players.length) throw new Limit("work");
+    if (this.layerWork > 4_000_000 * this.players.length)
+      throw new Limit("work");
   }
   budget(n = 1) {
     this.work +=
@@ -1480,7 +1481,8 @@ export class Game {
       // Only pairs that actually dealt damage supply sources and targets.
       if (mode === "DamageAll") {
         if (!this.damageBatch) return;
-        const sources = new Set<Card>(), targets = new Set<Card | Seat>();
+        const sources = new Set<Card>(),
+          targets = new Set<Card | Seat>();
         let amount = 0;
         for (const [victim, hits] of this.damageBatch) {
           if (!matches(victim, f.ValidTarget, ctx, this)) continue;
@@ -1492,7 +1494,12 @@ export class Game {
           }
         }
         if (!amount) return;
-        ctx.event = { ...event, changed: [...sources], targets: [...targets], amount };
+        ctx.event = {
+          ...event,
+          changed: [...sources],
+          targets: [...targets],
+          amount,
+        };
       }
       // TriggerMilledAll supplies cards and a filtered amount, no single
       // player or card. TriggerCount therefore sees only matching cards.
@@ -3935,8 +3942,11 @@ export class Game {
       const evolve = item.trigger?.args.EvolveCheck === "True";
       const entrant = item.event?.card;
       const ok =
-        (!evolve || (entrant && this.field.includes(host) &&
-          (entrant.power > host.power || entrant.toughness > host.toughness))) &&
+        (!evolve ||
+          (entrant &&
+            this.field.includes(host) &&
+            (entrant.power > host.power ||
+              entrant.toughness > host.toughness))) &&
         this.recheck(item) &&
         (!item.trigger ||
           item.trigger.args.NoResolvingCheck === "True" ||
@@ -4508,13 +4518,16 @@ export class Game {
           const choice =
             a.AtRandom || a.AILogic === "Random"
               ? valid[this.random(valid.length)]
-              : valid.find((x) => a.AILogic && x.args.SpellDescription === a.AILogic) ??
+              : (valid.find(
+                  (x) => a.AILogic && x.args.SpellDescription === a.AILogic,
+                ) ??
                 valid.sort(
                   (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
-                )[0];
+                )[0]);
           // ChooseGenericEffect stores the chosen description on the
           // permanent before the selected ability resolves.
-          if (a.SetChosenMode) host.chosenMode = choice.args.SpellDescription ?? "";
+          if (a.SetChosenMode)
+            host.chosenMode = choice.args.SpellDescription ?? "";
           if (a.ChoiceRestriction === "ThisTurn") host.chosenTurn.add(choice);
           if (a.ChoiceRestriction === "ThisGame") host.chosenGame.add(choice);
           this.branch(
