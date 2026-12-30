@@ -4491,7 +4491,7 @@ export class Game {
           for (let i = 0; i < count; i++) {
             const top = p.Library.at(-1);
             const land = top?.is("Land");
-            if (land) this.move(top, "Hand");
+            if (top && land) this.move(top, "Hand");
             else if (
               top &&
               (this.exploreDiscard

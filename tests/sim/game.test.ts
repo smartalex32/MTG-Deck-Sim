@@ -3834,11 +3834,15 @@ test("each exploration triggers pumps and tests the revealed card separately", (
       "\nT:Mode$ Explores | ValidCard$ Creature.YouCtrl | ValidExplored$ Card.nonLand | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 1",
   );
   const blocker = add(creature, o);
-  add("Types:Enchantment\nR:Event$ AddCounter | ValidCard$ Creature.YouCtrl | ValidCounterType$ P1P1 | ReplaceWith$ More\nSVar:More:DB$ ReplaceCounter | Amount$ N\nSVar:N:ReplaceCount$CounterNum/Twice");
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ValidCard$ Creature.YouCtrl | ValidCounterType$ P1P1 | ReplaceWith$ More\nSVar:More:DB$ ReplaceCounter | Amount$ N\nSVar:N:ReplaceCount$CounterNum/Twice",
+  );
   add(creature, p, "Library");
   add("Types:Land", p, "Library");
   g.exploreDiscard = () => true;
-  const explore = compile("Name:Journey\nTypes:Sorcery\nA:SP$ Explore | Num$ 3 | Defined$ Self").rules[0];
+  const explore = compile(
+    "Name:Journey\nTypes:Sorcery\nA:SP$ Explore | Num$ 3 | Defined$ Self",
+  ).rules[0];
   g.effect({ host: scout, me: p }, explore);
   g.priority();
   assert.deepEqual([p.Hand.length, p.Graveyard.length, p.life], [1, 1, 41]);
@@ -3852,12 +3856,18 @@ test("each exploration triggers pumps and tests the revealed card separately", (
 });
 
 test("an animated land uses the highest owned commander mana value across zones", () => {
-  const commanders = [3, 8].map((mv) => compile("Name:Leader" + mv + "\n" + creature + "\nManaCost:" + mv));
+  const commanders = [3, 8].map((mv) =>
+    compile("Name:Leader" + mv + "\n" + creature + "\nManaCost:" + mv),
+  );
   const g = new Game([{ ...deck, commanders }, deck, deck, deck], new Map(), 0);
   const [p] = g.players;
-  const land = g.card(compile(
-    "Name:Preserve\nTypes:Land Desert\nManaCost:no cost\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ X | Toughness$ X | Types$ Creature,Plant\nSVar:X:Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost",
-  ), p, "Battlefield");
+  const land = g.card(
+    compile(
+      "Name:Preserve\nTypes:Land Desert\nManaCost:no cost\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ X | Toughness$ X | Types$ Creature,Plant\nSVar:X:Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost",
+    ),
+    p,
+    "Battlefield",
+  );
   g.enter(land);
   g.move(p.Command[1], "Battlefield");
   assert.deepEqual(land.def.missing, []);
