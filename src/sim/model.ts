@@ -367,6 +367,7 @@ export interface Continuous {
   expires?: Expiry;
 }
 export interface Board {
+  scanLayer?(n: number): void;
   effects?: Continuous[];
   monarch?: Seat;
   initiative?: Seat;
@@ -2297,6 +2298,9 @@ export function layers(b: Board) {
               targets = ONE_CARD;
             } else targets = EMPTY_CARDS;
           } else targets = b.field;
+          // Count actual effect/recipient pairs, including the repeated
+          // layer passes between resolutions on a large copy board.
+          b.scanLayer?.(targets.length);
           const yc = r.youCtrlOnly;
           for (let ci = 0; ci < targets.length; ci++) {
             const c = targets[ci];

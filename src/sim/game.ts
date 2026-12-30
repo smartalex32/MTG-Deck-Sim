@@ -496,12 +496,16 @@ export class Game {
   // Bound cumulative work as well as live objects. A finite wave of
   // independent triggers can exceed the old field cap long before combat.
   private work = 0;
-  private scan(n: number) {
-    this.work += n;
-    if (this.work > 4_000_000 * this.players.length) throw new Limit("work");
+  private layerWork = 0;
+  scanLayer(n: number) {
+    // A separate allowance keeps the action and object guards independent.
+    this.layerWork += n;
+    if (this.layerWork > 4_000_000 * this.players.length) throw new Limit("work");
   }
   budget(n = 1) {
-    this.scan(n * (this.field.length + this.pending.length + this.stack.length));
+    this.work +=
+      n * (this.field.length + this.pending.length + this.stack.length);
+    if (this.work > 4_000_000 * this.players.length) throw new Limit("work");
     if (
       this.field.length > 2048 ||
       this.stack.length + this.pending.length > 4096
@@ -2768,10 +2772,10 @@ export class Game {
           (x): x is Seat => x instanceof Seat,
         )
       : undefined;
+    // The field cannot change during a legal-target query. Find restrictions
+    // once instead of rescanning every copy's rules for every candidate.
+    let restrictions: Continuous[] | undefined;
     const cantBeTargeted = (t: Card | Seat) => {
-      // Each candidate can scan the entire board, both on announcement
-      // and resolution. This is work, not another player action.
-      this.scan(this.field.length + this.effects.length);
       const check = (host: Card, st: Rule, me: Seat, remembered?: Card[]) => {
         if (st.kind !== "static" || st.op !== "CantTarget" || st.blocked)
           return false;
@@ -2801,10 +2805,15 @@ export class Game {
           return false;
         return true;
       };
-      for (const host of this.field)
-        for (const st of host.rules)
-          if (check(host, st, host.ctrl)) return true;
-      for (const e of this.effects)
+      if (!restrictions) {
+        restrictions = [];
+        for (const host of this.field)
+          for (const r of host.rules)
+            if (r.op === "CantTarget") restrictions.push({ host, r });
+        for (const e of this.effects)
+          if (e.r.op === "CantTarget") restrictions.push(e);
+      }
+      for (const e of restrictions)
         if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
       return false;
     };

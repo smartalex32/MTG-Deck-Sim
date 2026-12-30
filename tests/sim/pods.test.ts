@@ -1574,19 +1574,19 @@ SVar:Individual:DB$ GainLife | LifeAmount$ 2`),
   }
 });
 
-test("repeated target checks on a copy board consume work without adding actions", () => {
+test("layer scans have a separate work allowance without adding actions", () => {
   const { g, a, add } = pod();
-  const host = add();
-  const rule = effect("Tap | ValidTgts$ Creature");
-  // Repeated copies have the same rules. Reuse the object here to isolate
-  // the cost of a target scan from the cost of entering the battlefield.
+  const host = add(a, compile(`Name:Anthem
+Types:Enchantment
+ManaCost:1
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1`));
   g.field = Array(1000).fill(host);
   const actions = g.actions;
-  assert.equal(g.legal({ host, me: a }, rule).length, 1000);
+  g.state();
   assert.throws(() => {
-    for (let i = 0; i < 16; i++) g.legal({ host, me: a }, rule);
+    for (let i = 0; i < 16; i++) g.state();
   }, /work/);
-  assert.equal(g.actions, actions);
+  assert.equal(g.actions, actions + 17);
 });
 
 test("an end step can steal a freshly milled creature but not a discard or yesterday's mill", () => {
