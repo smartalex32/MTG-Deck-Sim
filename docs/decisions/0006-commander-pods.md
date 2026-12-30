@@ -47,6 +47,19 @@ Version 6 finds cards that counted as fully supported while part of their script
 
 A seventh version ported more of Forge's rules for holding cheap cards, because our bots cast a spell by their third turn about 4 percentage points too often. It narrowed that difference but failed the limits set before scoring: log loss was about 0.018 worse than version 6 on the 450 comparison lineups (limit 0.01) and the preconstructed deck gap 0.4 points worse (limit 0.3). It stays unreleased on the branch `codex/sim-starts`. Its speed fix was released separately. All 24,000 games of one development set ended exactly as before, so the version number is unchanged.
 
+### Version 7, 2026-12-30
+
+Forge's bots never use a mana ability that itself costs mana (`ComputerUtilMana.getAIPlayableMana`), such as filter lands and Signets. None of 16,031 logged mana activations did. Version 7 applies that one rule under the Forge card policy. It was scored alone, with the limits set beforehand, because the rejected candidate had combined several rules.
+
+| Four-player lineups | Log loss, v6 to v7 | Deck gap, v6 to v7 | No spell by turn 3: Forge, v6, v7 |
+| --- | --- | --- | --- |
+| 240 preconstructed, not used for the change | 1.292 to 1.287 | 6.82 to 6.66 | 17.4%, 13.9%, 16.2% |
+| 210 private, not used for the change | 1.229 to 1.222 | 5.17 to 5.20 | 12.2%, 8.2%, 8.6% |
+| 200 development (pod-dev) | 1.333 to 1.334 | 8.14 to 7.92 | 16.0%, 11.9%, 13.8% |
+| 240 development (pod-holdout2) | 1.287 to 1.280 | 7.28 to 7.24 | 19.6%, 15.4%, 18.3% |
+
+Every interval of the log loss change includes zero, so the stated error stays at about 9 points. The rule copies a weakness of Forge's bots. A person would use these lands, so decks that rely on them look slower than they are in human hands.
+
 ## Decision
 
 Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.
