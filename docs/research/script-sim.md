@@ -755,3 +755,28 @@ A subsequent development rescore by the project owner used 100 attempts per line
 For the integration check, the first 25 development lineups ran with their first two seats and with all four seats. Each had ten seeds per size, using `1 + 31 * lineupSeed + 7919 * gameIndex`. Both the archived revision and the candidate loaded the same local packed scripts, then played with Forge-style card use. The JSON lines containing each seed, the complete game record and the complete per-seat result matched byte for byte. Both 500-line files were 1,585,204 bytes with SHA-256 `1c049f4830f667ebca8679b2586273eef50271493b118758c62321d2859d701b`. The worker pool tests separately check that one and four workers aggregate by seed index.
 
 The history adapter pools the counts for each observed problem. With a fixed table size this preserves the per-game calculation exactly. For example, one win and nine losses with a problem in a four-seat game give a win rate of 10% and a shortfall of 15 points relative to 25%. Winner and loser observations exclude draws, limits and timeouts. Alternative costs can invalidate a printed-mana comparison, so the script summary removes flags for unused cards and missing colors, and omits the estimate of unspent mana.
+
+## Pod pace and loss observations, simulator version 3
+
+Each of the first 200 development lineups has one decided Java game and 100 attempts per simulator version with Forge card use. The [combat and cleanup audit](script-sim-pace.md) uses the 126 lineups with complete raw logs and the first ten simulation seeds per lineup. All turn windows refer to the seat’s own turns, except when citing a log event.
+
+The largest difference was deciding whether to attack. For example, in game 100173 on global turn 25, Avenger of Zendikar attacked past Meren and Diviner of Mist for five. In 100097 on turn 22, two blockers killed Brimaz. In a lone or trailing attack, the old forecast rejected a possible lethal group even if the defender would decline it. The new forecast follows `AiAttackController` through `ComputerUtilCard.canBeBlockedProfitably` and reuses the simulator’s approximation of `AiBlockController.makeGangBlocks`. The default profile gives random attacks into trades a zero chance. No aggression multiplier was added.
+
+In 100199 on turns 22, 26 and 30, creature spells grew Animar before combat. `ComputerUtil.castPermanentInMain1` checks battlefield `BuffedBy`, evolve and haste effects. The interpreter also handles distinct graveyard card types and nested strength expressions (Barrowgoyf), commander mana value across zones (Cactus Preserve hit for eight in 100070), repeated exploration with reveal triggers and counter replacements, and separate printed and granted melee bonuses. Pod land choices follow `AiController.filterLandsToPlay` for spare discard fodder, cycling lands and modal spells. The new decision rules apply only in pods. Shared card rules also affect duels.
+
+| Run | Decided | Deck gap (pp) | Corrected RMS | Log loss | Brier | Hits | Damage by 6 / 10 | First exit | Rounds |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | 200 | | | | | | 6.24 / 25.80 | 9.32 | 13.83 |
+| Main (`merged2`) | 19,966 | 8.05 | 2.59 | 1.3379 | .7150 | 39% | 5.69 / 21.32 | 9.74 | 14.75 |
+| Combat and scripts (`pace`) | 19,972 | 7.84 | 2.15 | 1.3373 | .7114 | 44% | 6.68 / 24.49 | 9.24 | 14.11 |
+| Including land holds (`pace2`) | 19,984 | 7.91 | 2.64 | 1.3421 | .7147 | 40% | 6.69 / 24.47 | 9.24 | 14.13 |
+
+Turn-ten land plays moved from 7.54 to 7.44 (Java 7.40), casts from 10.34 to 10.33 (Java 10.12). Damage now runs high early and remains low later. The add-one score above and the half-win `podcal.py` paired estimate both leave changes in log loss within noise. Final minus main with half a win was +0.0039 (95% interval −0.0283 to +0.0366). These development outcomes give no evidence for changing probability calibration.
+
+Attacks on turns 5–12 rose from 42.9% to 50.3% of seat-turns, overshooting Java’s 47.1%. Damage per unblocked attacker stayed low (4.00 against 4.39). Restrict the next investigation to the smaller attacks that got through, their bonuses and the tricks held until blocks. The cleanup audit found reasonable cross-deck agreement on commander timing and early casts. Idle turns in losses remain substantially undercounted (0.27 against 0.52). The logs cannot validate empty hands or flood.
+
+Random pod seed 38634266 exposed a work limit. Chronozoa copies entered without time counters and repeatedly copied themselves under Leyline of Singularity. Following `CardFactoryUtil`, numbered Vanishing now supplies fresh counters on entry, upkeep removes one, and removing the last one triggers a sacrifice. This fix followed scoring. No input deck in the three scored sets had a printed Vanishing card.
+
+The 20,000-game final prediction run averaged 15.26 ms per game with 11 work or object limits and five draws. Stress seed 20270105 completed all 3,000 games at each table size after the Vanishing fix, with zero crashes, limits or invariant failures (6.08 ms for two seats, 22.33 ms for four, including checks).
+
+After that fix, 2,000 replays still matched the final scored records exactly and averaged 18.30 ms versus 18.34 ms on main for the same observation schedule. In 9,000 wide duels the mean deck and pair errors fell from 5.934 and 12.256 to 5.871 and 12.029 percentage points. Both versions reached one work limit. All 4,600 older comparison duels kept their winners, with errors of 4.378 and 8.295 points.
