@@ -256,7 +256,7 @@ export function play(
         }
       }
       if (!p.lost || decks.length === 2) {
-        p.observations.end(g, p, played);
+        p.observations.end(g, p);
         p.stats.hand.push(p.Hand.length);
       }
       g.expire("cleanup");

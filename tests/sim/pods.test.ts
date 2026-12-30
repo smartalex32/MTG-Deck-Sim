@@ -464,7 +464,7 @@ test("the caster gets priority first, then the active player after resolution", 
 test("loss insights compare decided games with the seat count and retain early exits", () => {
   const { g, a, b, c, d } = pod();
   a.stats.t = 3;
-  a.observations.end(g, a, 0);
+  a.observations.end(g, a);
   a.life = b.life = c.life = 0;
   g.priority();
   d.stats.t = 14;
@@ -494,7 +494,7 @@ test("loss insights compare decided games with the seat count and retain early e
   );
   const duel = new Game([deck, deck], new Map(), 0);
   duel.active.stats.t = 3;
-  duel.active.observations.end(duel, duel.active, 0);
+  duel.active.observations.end(duel, duel.active);
   duel.active.life = 0;
   duel.state();
   assert.equal(
