@@ -35,7 +35,9 @@ export function mulligan(g: Game, p: Seat) {
       ? Math.floor(p.Library.length / remaining)
       : Infinity;
     if (
-      hand.length - bottom < 5 ||
+      // Default.ai sets the scoreHand cutoff to four. A London redraw
+      // still evaluates all seven cards before returning the excess.
+      hand.length - bottom < (g.players.length > 2 ? 4 : 5) ||
       !remaining ||
       (lands >= 2 && lands <= 5) ||
       (lands < 2 && ratio > 6) ||
@@ -532,6 +534,15 @@ function worth(
   )
     return false;
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
+  // PermanentAi declines a zero-cost permanent without a paid multikicker.
+  if (
+    g.players.length > 2 &&
+    !c.def.mv &&
+    c.def.kicker &&
+    c.has("Multikicker") &&
+    !quote(g, p, c, undefined, c.def.kicker)
+  )
+    return false;
   if (
     r?.op === "Counter" ||
     r?.op === "ChangeTargets" ||

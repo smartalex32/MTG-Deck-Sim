@@ -1146,3 +1146,24 @@ test("hold flash bodies and instant draw for the last end step before untap", ()
   assert.deepEqual(a.stats.cast.map((x) => x[1]), ["Peek", "Sprite"]);
   assert.equal(a.Hand[0].def, land);
 });
+
+test("the pod default profile still redraws a landless four-card keep", () => {
+  const { g, a } = pod();
+  a.deck = { ...deck, main: [...Array(9).fill(land), ...Array(12).fill(bear)] };
+  a.Library = a.deck.main.map((d) => g.card(d, a, "Library"));
+  g.shuffle = () => {};
+  mulligan(g, a);
+  assert.equal(a.stats.keep, 3);
+  assert.equal(a.mulligans, 5);
+});
+test("wait for mana to kick a zero-cost mana rock", () => {
+  const { g, a, add } = pod();
+  const rock = compile("Name:Chalice\nTypes:Artifact\nManaCost:0\nK:Multikicker:2");
+  a.Hand.push(g.card(rock, a, "Hand"));
+  add(a, land);
+  main(g, a, true);
+  assert.equal(a.Hand.length, 1);
+  add(a, land);
+  main(g, a, true);
+  assert.equal(a.Hand.length, 0);
+});
