@@ -1,11 +1,12 @@
 import { untapOthers } from "../../src/sim/play.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compile } from "../../src/sim/compile.ts";
+import { compile, filter } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
-import { Card } from "../../src/sim/model.ts";
-import { damage, declare, endCombat } from "../../src/sim/combat.ts";
+import { Card, layers, matches } from "../../src/sim/model.ts";
+import { damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
+import { target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
 const creature = "Types:Creature Scout\nPT:2/2";
@@ -3375,6 +3376,345 @@ test("audit round 7: root-rule ResolvedThisTurn, nonChosenCard, DestroyAll/Mill 
   g.priority();
   assert.ok(!g.field.includes(opp2) && g.field.includes(keep));
 });
+
+test("audit round 8: Number math, Player.Other, ManaFromTreasure, CantBeCast EffectZone, chain Targeted, TriggerObjectsAttackers power, greatestPower, CopySpellAbility activated, AnimateAll player, Tap actor, curseAura", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // Number$3/Minus.X math (Iymrith)
+  for (let i = 0; i < 6; i++) add("Types:Basic Land Plains", p, "Library");
+  p.Hand.length = 0;
+  const drawTo3 = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Draw | SubAbility$ More\nSVar:More:DB$ Draw | ConditionCheckSVar$ X | ConditionSVarCompare$ LT3 | NumCards$ Diff\nSVar:X:Count$ValidHand Card.YouOwn\nSVar:Diff:Number$3/Minus.X",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(drawTo3));
+  g.priority();
+  assert.equal(p.Hand.length, 3);
+
+  // Player.Other + TargetedAndYou (Splinter)
+  for (let i = 0; i < 4; i++) add("Types:Basic Land Plains", o, "Library");
+  const ph0 = p.Hand.length, oh0 = o.Hand.length;
+  const splinter = add(
+    "Types:Creature\nPT:2/2\nT:Mode$ ChangesZone | ValidCard$ Card.Self | Origin$ Battlefield | Execute$ DrawBoth\nSVar:DrawBoth:DB$ Draw | ValidTgts$ Player.Other | Defined$ TargetedAndYou | NumCards$ 1",
+    p,
+  );
+  g.die([splinter]);
+  g.priority();
+  assert.equal(p.Hand.length, ph0 + 1);
+  assert.equal(o.Hand.length, oh0 + 1);
+
+  // SpellCast ValidSA$ Spell.ManaFromTreasure (Smaug)
+  const smaug = add(
+    "Types:Creature\nPT:5/5\nT:Mode$ SpellCast | ValidCard$ Card | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | ValidSA$ Spell.ManaFromTreasure | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 2",
+    p,
+  );
+  const treas = add(
+    "Types:Artifact Treasure\nA:AB$ Mana | Cost$ T Sac<1/CARDNAME> | Produced$ Any",
+    p,
+  );
+  const bolt = add("ManaCost:R\nTypes:Instant\nA:SP$ GainLife | Defined$ You | LifeAmount$ 1", p, "Hand");
+  const l0 = p.life;
+  assert.ok(g.play(bolt));
+  g.priority();
+  assert.equal(p.life, l0 + 3);
+  assert.ok(!g.field.includes(treas) && g.field.includes(smaug));
+
+  // CantBeCast comma-separated EffectZone (Haakon)
+  const haakon = add(
+    "ManaCost:0\nTypes:Creature\nPT:3/3\nS:Mode$ Continuous | Affected$ Card.Self | MayPlay$ True | AffectedZone$ Graveyard | EffectZone$ Graveyard\nS:Mode$ CantBeCast | ValidCard$ Card.Self | Origin$ Exile,Hand,Library,Command | EffectZone$ Graveyard,Hand,Library,Command,Stack",
+    p,
+    "Hand",
+  );
+  assert.equal(g.play(haakon), false);
+  const hGy = g.move(haakon, "Graveyard")!;
+  assert.equal(g.play(hGy), true);
+  g.priority();
+
+  // Multi-step DB$ Pump target markers -> Defined$ Targeted ChangeZone (The Spot)
+  const oppPerm = add("Name:OppPerm\nTypes:Creature\nPT:3/3", o);
+  const oppGy = g.move(add("Name:OppGy\nTypes:Artifact", o, "Hand"), "Graveyard")!;
+  add(
+    "Types:Creature\nPT:4/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ M1\nSVar:M1:DB$ Pump | ValidTgts$ Permanent.nonLand | TargetMin$ 0 | TargetMax$ 1 | SubAbility$ M2\nSVar:M2:DB$ Pump | ValidTgts$ Permanent.nonLand | TgtZone$ Graveyard | TargetMin$ 0 | TargetMax$ 1 | SubAbility$ Ex\nSVar:Ex:DB$ ChangeZone | Origin$ Battlefield,Graveyard | Destination$ Exile | Defined$ Targeted",
+    p,
+  );
+  g.priority();
+  assert.ok(!g.field.includes(oppPerm) && o.Exile.some((c) => c.def.name === "OppPerm"));
+  assert.ok(!o.Graveyard.includes(oppGy) && o.Exile.some((c) => c.def.name === "OppGy"));
+
+  // TriggerObjectsAttackers$CardPower (Witch-king)
+  const w1 = add("Types:Creature Wraith\nPT:3/3\nT:Mode$ AttackersDeclared | ValidAttackers$ Wraith | AttackingPlayer$ You | TriggerZones$ Battlefield | Execute$ PowLife\nSVar:PowLife:DB$ GainLife | Defined$ You | LifeAmount$ X\nSVar:X:TriggerObjectsAttackers$CardPower", p);
+  const w2 = add("Types:Creature Wraith\nPT:2/2", p);
+  w1.attacking = o;
+  w2.attacking = o;
+  const l1 = p.life;
+  g.emit("AttackersDeclared", { player: p, victim: o });
+  g.priority();
+  assert.equal(p.life, l1 + 5);
+
+  // greatestPower tie vs strict max (Selvala)
+  add(
+    "Types:Creature\nPT:4/4\nT:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.Other | TriggerZones$ Battlefield | Execute$ BigDraw\nSVar:BigDraw:DB$ GainLife | Defined$ You | LifeAmount$ 1 | ConditionCheckSVar$ Z | ConditionSVarCompare$ EQY\nSVar:Z:TriggeredCard$Valid Card.greatestPower\nSVar:Y:Count$Valid Card.greatestPower",
+    p,
+  );
+  const l2 = p.life;
+  add("Types:Creature\nPT:4/4", p); // ties 4/4 -> Z=1, Y=2 -> no trigger gain
+  g.priority();
+  assert.equal(p.life, l2);
+  add("Types:Creature\nPT:6/6", p); // strictly greatest -> Z=1, Y=1 -> gains 1
+  g.priority();
+  assert.equal(p.life, l2 + 1);
+
+  // CopySpellAbility copying an activated ability (Peregrine Dynamo)
+  const ping = add(
+    "Types:Legendary Artifact\nA:AB$ LoseLife | Cost$ 0 | ValidTgts$ Opponent | LifeAmount$ 2",
+    p,
+  );
+  const copier = add(
+    "Types:Artifact\nA:AB$ CopySpellAbility | Cost$ 0 | TargetType$ Activated.YouCtrl | ValidTgts$ Card.Legendary+Other",
+    p,
+  );
+  const ol0 = o.life;
+  assert.ok(g.play(ping, ping.rules[0]));
+  assert.ok(g.play(copier, copier.rules[0]));
+  g.priority();
+  assert.equal(o.life, ol0 - 4);
+
+  // AnimateAll targeting a player only animates that player's creatures (Polymorphist's Jest)
+  const myBig = add("Types:Creature\nPT:5/5", p);
+  const oppBig = add("Types:Creature\nPT:5/5\nK:Flying", o);
+  const jest = add(
+    "ManaCost:0\nTypes:Instant\nA:SP$ AnimateAll | ValidTgts$ Player | ValidCards$ Creature | Power$ 1 | Toughness$ 1 | RemoveAllAbilities$ True | Types$ Frog | RemoveCreatureTypes$ True",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(jest));
+  g.priority();
+  assert.equal(myBig.power, 5);
+  assert.equal(oppBig.power, 1);
+  assert.ok(oppBig.is("Frog") && !oppBig.has("Flying"));
+
+  // DB$ Tap emits Taps with player=me (Solitary Sanctuary)
+  const sanct = add(
+    "Types:Enchantment\nT:Mode$ Taps | ValidCard$ Creature.OppCtrl | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ TapBonus\nSVar:TapBonus:DB$ GainLife | Defined$ You | LifeAmount$ 3",
+    p,
+  );
+  const tapper = add("ManaCost:0\nTypes:Instant\nA:SP$ Tap | ValidTgts$ Creature.OppCtrl", p, "Hand");
+  const l3 = p.life;
+  assert.ok(g.play(tapper));
+  g.priority();
+  assert.equal(p.life, l3 + 3);
+  assert.ok(g.field.includes(sanct));
+
+  // AttachAILogic:Curse targets opponent's creature (Mortal Wound)
+  const curse = add(
+    "ManaCost:0\nTypes:Enchantment Aura\nK:Enchant:Creature\nSVar:AttachAILogic:Curse\nT:Mode$ DamageDoneOnce | ValidTarget$ Creature.EnchantedBy | Execute$ Kill\nSVar:Kill:DB$ Destroy | Defined$ TriggeredTargetLKICopy",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(curse));
+  g.priority();
+  const curseF = g.field.find((c) => c.def.name === curse.def.name);
+  assert.equal(curseF?.attached?.ctrl, o);
+});
+
+test("audit round 9: case-insensitive counters, TriggeredCard CardCounters, MayPlaySource stack-to-field buffs & self-replacement, Animate layers before SubAbility, Charm self-tuck scoring", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // TriggeredCard$CardCounters.OIL on death (Watchful Blisterzoa)
+  for (let i = 0; i < 6; i++) add("Types:Basic Land Plains", p, "Library");
+  const oilBug = add(
+    "Types:Creature\nPT:2/2\nK:etbCounter:OIL:2\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ OilDraw\nSVar:OilDraw:DB$ Draw | NumCards$ X\nSVar:X:TriggeredCard$CardCounters.OIL",
+    p,
+  );
+  const h0 = p.Hand.length;
+  g.die([oilBug]);
+  g.priority();
+  assert.equal(p.Hand.length, h0 + 2);
+
+  // CounterType$ TIME matched by Count$CardCounters.Time (Wilfred Mott)
+  const wm = add(
+    "Types:Creature\nPT:2/4\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ PutT\nSVar:PutT:DB$ PutCounter | Defined$ Self | CounterType$ TIME | CounterNum$ 1 | SubAbility$ GainT\nSVar:GainT:DB$ GainLife | Defined$ You | LifeAmount$ X\nSVar:X:Count$CardCounters.Time",
+    p,
+  );
+  const l0 = p.life;
+  g.emit("Phase", { phase: "Upkeep", player: p });
+  g.priority();
+  assert.equal(wm.counters.TIME, 1);
+  assert.equal(p.life, l0 + 1);
+
+  // MayPlaySource + stack-granted Permanent trigger carried to Battlefield (Galea)
+  const galea = add(
+    "Types:Creature\nPT:4/4\nS:Mode$ Continuous | Affected$ Equipment.TopLibrary+YouCtrl+nonLand | AffectedZone$ Library | MayPlay$ True\nT:Mode$ SpellCast | ValidCard$ Equipment | ValidSA$ Spell.MayPlaySource | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ GrantETB\nSVar:GrantETB:DB$ Animate | Defined$ TriggeredCardLKICopy | Triggers$ ETBAtt | Duration$ Permanent\nSVar:ETBAtt:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DoAtt\nSVar:DoAtt:DB$ Attach | ValidTgts$ Creature.YouCtrl",
+    p,
+  );
+  const boots = add("Name:TopBoots\nManaCost:0\nTypes:Artifact Equipment\nK:Equip:1", p, "Library");
+  assert.ok(g.play(boots));
+  g.priority();
+  const bootsF = g.field.find((c) => c.def.name === "TopBoots");
+  assert.ok(bootsF && bootsF.attached === galea);
+
+  // Self MayPlaySource replacement on Stack -> Graveyard redirects to Exile (Glimpse the Cosmos)
+  const glimpse = g.move(
+    add(
+      "Name:GlimpseTest\nManaCost:0\nTypes:Sorcery\nA:SP$ GainLife | Defined$ You | LifeAmount$ 1\nS:Mode$ Continuous | Affected$ Card.Self | EffectZone$ Graveyard | AffectedZone$ Graveyard | MayPlay$ True | MayPlayAltManaCost$ 0\nR:Event$ Moved | ValidLKI$ Card.CastSa Spell.MayPlaySource | Origin$ Stack | Destination$ Graveyard | ReplaceWith$ MoveEx\nSVar:MoveEx:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Stack | Destination$ Exile",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  assert.ok(g.play(glimpse));
+  g.priority();
+  assert.ok(p.Exile.some((c) => c.def.name === "GlimpseTest"));
+  assert.ok(!p.Graveyard.some((c) => c.def.name === "GlimpseTest"));
+
+  // Animate updates layers before SubAbility checks ConditionPresent (Beorn)
+  const bear1 = add("Types:Creature Bear\nPT:2/2\nK:Trample", p);
+  const bear2 = add("Types:Creature Bear\nPT:2/2\nK:Trample", p);
+  const nonBear = add("Types:Creature Angel\nPT:5/5", p);
+  const beornSpell = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | CounterType$ Trample | CounterNum$ 1 | SubAbility$ MakeBear\nSVar:MakeBear:DB$ Animate | Defined$ Targeted | Types$ Bear | Duration$ Permanent | SubAbility$ BearDraw\nSVar:BearDraw:DB$ GainLife | Defined$ You | LifeAmount$ 5 | ConditionPresent$ Bear.YouCtrl | ConditionCompare$ GE3",
+    p,
+    "Hand",
+  );
+  const l1 = p.life;
+  assert.ok(g.play(beornSpell));
+  g.priority();
+  assert.ok(bear1 && bear2 && nonBear.is("Bear"));
+  assert.equal(p.life, l1 + 5);
+  assert.ok(o.life === 40);
+});
+
+test("audit round 10: Effect RememberObjects forward target & ETB replacement, Saffi GY return & sac self-target, Scarab God GY exile, Animate RemoveAllAbilities, ControlledBy TriggeredActivator", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // Effect RememberObjects$ Targeted referencing SubAbility target + ETB replacement (Winter Soldier)
+  g.move(add("Name:SmallHero\nManaCost:2\nTypes:Creature Hero\nPT:2/2", p, "Hand"), "Graveyard");
+  const ws = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Effect | RememberObjects$ Targeted | ReplacementEffects$ ETBH | ExileOnMoved$ Graveyard | SubAbility$ Ret\nSVar:Ret:DB$ ChangeZone | ValidTgts$ Creature.YouOwn | Origin$ Graveyard | Destination$ Battlefield\nSVar:ETBH:Event$ Moved | ValidCard$ Hero.IsRemembered | Destination$ Battlefield | ReplaceWith$ AddP1 | ReplacementResult$ Updated\nSVar:AddP1:DB$ PutCounter | Defined$ ReplacedCard | CounterType$ P1P1 | ETB$ True | CounterNum$ 1",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(ws));
+  g.priority();
+  const hero = g.field.find((c) => c.def.name === "SmallHero");
+  assert.ok(hero && hero.counters.P1P1 === 1);
+
+  // Saffi: sac-self Effect avoids targeting self and returns remembered creature from GY on death
+  const bear = add("Types:Creature Bear\nPT:8/8", p);
+  const saffi = add(
+    "Types:Creature\nPT:2/2\nA:AB$ Effect | Cost$ Sac<1/CARDNAME> | ValidTgts$ Creature | Triggers$ OnDie | ForgetOnMoved$ Graveyard | RememberObjects$ Targeted\nSVar:OnDie:Mode$ ChangesZone | ValidCard$ Creature.IsRemembered+YouOwn | Origin$ Battlefield | Destination$ Graveyard | Execute$ Back\nSVar:Back:DB$ ChangeZone | Defined$ Remembered | Origin$ Graveyard | Destination$ Battlefield",
+    p,
+  );
+  assert.ok(g.play(saffi, saffi.rules[0]));
+  g.priority();
+  g.die([bear]);
+  g.priority();
+  assert.ok(g.field.some((c) => c.def === bear.def));
+
+  // Scarab God: GY exile + CopyPermanent targets opponent's GY creature
+  g.move(add("Name:OppDead\nTypes:Creature\nPT:5/5", o, "Hand"), "Graveyard");
+  const scarab = add(
+    "Types:Creature\nPT:5/5\nA:AB$ ChangeZone | Cost$ 0 | RememberLKI$ True | Origin$ Graveyard | Destination$ Exile | ValidTgts$ Creature | SubAbility$ MakeZ\nSVar:MakeZ:DB$ CopyPermanent | Defined$ Remembered | SetPower$ 4 | SetToughness$ 4 | SetCreatureTypes$ Zombie",
+    p,
+  );
+  assert.ok(g.play(scarab, scarab.rules[0]));
+  g.priority();
+  assert.ok(g.field.some((c) => c.token && c.def.name === "OppDead" && c.power === 4));
+
+  // Animate RemoveAllAbilities targets opponent creature (Lizard)
+  const oppFly = add("Name:OppFly\nTypes:Creature Angel\nPT:6/6\nK:Flying", o);
+  const liz = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Animate | ValidTgts$ Creature | Power$ 4 | Toughness$ 4 | RemoveAllAbilities$ True | Types$ Lizard,Creature | RemoveCreatureTypes$ True | Duration$ Permanent",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(liz));
+  g.priority();
+  assert.equal(oppFly.power, 4);
+  assert.ok(oppFly.is("Lizard") && !oppFly.has("Flying"));
+
+  // ControlledBy TriggeredActivator in ThisTurnCast (Magebane Lizard)
+  add(
+    "Types:Creature\nPT:1/4\nT:Mode$ SpellCast | TriggerZones$ Battlefield | ValidCard$ Card.nonCreature | ValidActivatingPlayer$ Player | Execute$ LizDmg\nSVar:LizDmg:DB$ DealDamage | Defined$ TriggeredActivator | NumDmg$ X\nSVar:X:Count$ThisTurnCast_Card.nonCreature+ControlledBy TriggeredActivator",
+    p,
+  );
+  const ol0 = o.life;
+  g.active = o;
+  const s1 = add("ManaCost:0\nTypes:Artifact", o, "Hand");
+  const s2 = add("ManaCost:0\nTypes:Artifact", o, "Hand");
+  assert.ok(g.play(s1));
+  g.priority();
+  assert.ok(g.play(s2));
+  g.priority();
+  assert.equal(o.life, ol0 - 3);
+});
+
+test("audit round 11: TargetedPlayer LifeLostThisTurn, GainControl ValidTgts Opponent, CopyPermanent avoids legend rule", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // TargetedPlayer$LifeLostThisTurn (Astarion)
+  g.loseLife(o, 6, p);
+  const feed = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ LoseLife | ValidTgts$ Opponent | LifeAmount$ X\nSVar:X:TargetedPlayer$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(feed));
+  g.priority();
+  assert.equal(o.life, 28);
+
+  // GainControl Defined$ Self | ValidTgts$ Opponent (Measure of Wickedness)
+  const gift = add(
+    "Types:Enchantment\nA:AB$ GainControl | Cost$ 0 | Defined$ Self | ValidTgts$ Opponent",
+    p,
+  );
+  assert.ok(g.play(gift, gift.rules[0]));
+  g.priority();
+  assert.equal(gift.ctrl, o);
+
+  // CopyPermanent AI prefers nonlegendary over legendary self (Saheeli)
+  const leg = add("Types:Legendary Creature\nPT:5/5\nK:Flying", p);
+  const nonLeg = add("Types:Creature\nPT:2/2", p);
+  const copier = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ CopyPermanent | ValidTgts$ Creature.YouCtrl | SetPower$ 5 | SetToughness$ 5",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(copier));
+  g.priority();
+  assert.ok(g.field.includes(leg));
+  assert.ok(
+    g.field.some((c) => c.token && c.def.name === nonLeg.def.name && c.power === 5),
+  );
+
+  // Dig -> Exile links host.linked & sets enteredThisTurn cleared at cleanup (Uba Mask)
+  const mask = add(
+    "Types:Artifact\nR:Event$ Draw | ActiveZones$ Battlefield | ValidPlayer$ Player | ReplaceWith$ ExTop\nSVar:ExTop:DB$ Dig | Defined$ ReplacedPlayer | DigNum$ 1 | ChangeNum$ All | DestinationZone$ Exile | NoReveal$ True\nS:Mode$ Continuous | MayPlay$ True | MayPlayPlayer$ CardOwner | Affected$ Card.ExiledWithSource+ThisTurnEntered | AffectedZone$ Exile",
+    p,
+  );
+  const libSpell = add("ManaCost:0\nTypes:Artifact", p, "Library");
+  g.draw(p, 1);
+  const exCard = p.Exile.find((c) => c.def === libSpell.def);
+  assert.ok(exCard && mask.linked.includes(exCard) && exCard.enteredThisTurn);
+  assert.ok(g.available(p).includes(exCard));
+  g.expire("cleanup");
+  assert.equal(exCard.enteredThisTurn, false);
+  assert.ok(!g.available(p).includes(exCard));
+});
+
 test("a first-combat trigger adds one combat, not an endless chain", () => {
   const { g, p, o, add } = setup();
   const c = add(
@@ -3391,4 +3731,73 @@ test("a first-combat trigger adds one combat, not an endless chain", () => {
     assert.equal(c.tapped, tapped);
     endCombat(g);
   }
+});
+
+test("merge: unified multi-seat static Goad, DefendingPlayerCtrl filter, eliminated GainControl target, and pod TargetedAndYou", () => {
+  const { g, p, add } = setup(4);
+  const [, o1, o2, o3] = g.players;
+  // Static Goad from two different opponents populates staticGoaders, matches IsGoaded, and routes attacks to the remaining opponent.
+  const attacker = add("Types:Creature\nPT:2/2\nK:Haste", p);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | Goad$ True",
+    o1,
+  );
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | Goad$ True",
+    o2,
+  );
+  layers(g);
+  assert.ok(attacker.staticGoaders?.has(o1) && attacker.staticGoaders?.has(o2));
+  assert.ok(matches(attacker, filter("Creature.IsGoaded"), { host: attacker, me: p }, g));
+  assert.equal(goadDefender(g, attacker, o1), o3);
+
+  // DefendingPlayerCtrl compiled filter term matches defending player's permanents only.
+  const defPerm = add("Types:Creature\nPT:1/1", o3);
+  const otherPerm = add("Types:Creature\nPT:1/1", o2);
+  attacker.attacking = o3;
+  const defFilter = filter("Creature.DefendingPlayerCtrl");
+  assert.ok(matches(defPerm, defFilter, { host: attacker, me: p }, g));
+  assert.ok(!matches(otherPerm, defFilter, { host: attacker, me: p }, g));
+
+  // GainControl Defined$ Self ValidTgts$ Opponent fizzles if the targeted opponent lost before resolution.
+  const gift = add(
+    "Types:Enchantment\nA:AB$ GainControl | Cost$ 0 | Defined$ Self | ValidTgts$ Opponent",
+    p,
+  );
+  const ab = gift.rules.find((r) => r.op === "GainControl")!;
+  o1.lost = true;
+  g.effect({ host: gift, me: p, target: o1, targets: [o1] }, ab);
+  layers(g);
+  assert.equal(gift.ctrl, p);
+
+  // Beneficial TargetedAndYou chooses the weakest living opponent in a 4-seat pod.
+  o1.lost = false;
+  add("Types:Creature\nPT:6/6", o1);
+  add("Types:Creature\nPT:5/5", o2);
+  const hug = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Draw | Defined$ TargetedAndYou | ValidTgts$ Opponent | NumCards$ 2",
+    p,
+    "Hand",
+  );
+  const hugRule = hug.rules.find((r) => r.op === "Draw")!;
+  assert.equal(target(g, [o1, o2, o3], hugRule, { host: hug, me: p }), o3);
+
+  // Cost$ AddCounter<1/M0M1> (Wall of Roots) updates extra P/T counters in layers().
+  const wall = add(
+    "Types:Creature Plant Wall\nPT:0/5\nK:Defender\nA:AB$ Mana | Cost$ AddCounter<1/M0M1> | Produced$ G | ActivationLimit$ 1",
+    p,
+  );
+  const manaRule = wall.rules.find((r) => r.op === "Mana")!;
+  const q = quote(g, p, wall, manaRule);
+  assert.ok(q);
+  g.pay(p, wall, q);
+  layers(g);
+  assert.equal(wall.counters.M0M1, 1);
+  assert.equal(wall.toughness, 4);
+
+  // CR 304.4 / 307.4: moving an Instant or Sorcery to Battlefield leaves it in Exile.
+  const sorc = add("ManaCost:1 R\nTypes:Sorcery", p, "Hand");
+  const exSorc = g.move(sorc, "Exile")!;
+  assert.equal(g.move(exSorc, "Battlefield"), undefined);
+  assert.ok(p.Exile.includes(exSorc) && !g.field.includes(exSorc));
 });

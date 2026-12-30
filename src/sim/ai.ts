@@ -93,7 +93,12 @@ const removal = (r: Rule) =>
     "SacrificeAll",
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
-  (r.op === "Pump" && Number(r.nums.NumDef) < 0);
+  (r.op === "Pump" && Number(r.nums.NumDef) < 0) ||
+  ((r.op === "Animate" || r.op === "AnimateAll") &&
+    r.args.RemoveAllAbilities === "True") ||
+  (r.op === "AnimateAll" &&
+    r.args.Power !== undefined &&
+    Number(r.nums.Power) <= 1);
 const spell = (c: Card) => c.rules.find((r) => r.args.SP);
 export function target(
   g: Game,
@@ -125,20 +130,54 @@ export function target(
         return seats.includes(ctx.me) ? ctx.me : seats[0];
     }
   }
+  const markHarmful =
+    r.op === "Pump" &&
+    !r.args.NumAtt &&
+    !r.args.NumDef &&
+    !r.args.KW &&
+    (() => {
+      for (let sub = r.next; sub; sub = sub.next)
+        if (
+          (sub.args.Defined === "Targeted" ||
+            sub.args.Defined === "ParentTarget") &&
+          (removal(sub) ||
+            (sub.op === "ChangeZone" &&
+              (sub.args.Destination === "Exile" ||
+                sub.args.Destination === "Graveyard")))
+        )
+          return true;
+      return false;
+    })();
   const pod = g.players.length > 2;
   const bad =
     removal(r) ||
+    markHarmful ||
     (pod &&
       (r.op === "Goad" || r.op === "DestroyAll" || r.op === "DamageAll")) ||
     r.op === "Reveal" ||
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
+    (r.op === "Attach" && !!ctx.host.def.curseAura) ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
+  if (
+    r.args.Defined === "TargetedAndYou" &&
+    !bad &&
+    options.every((t) => t instanceof Seat && t !== ctx.me)
+  )
+    return pod
+      ? options
+          .filter((t): t is Seat => t instanceof Seat)
+          .sort((a, b) => board(g, a) - board(g, b))[0]
+      : options[0];
   if (
     (r.op === "Attach" && r.args.TgtZone === "Graveyard") ||
     (r.op === "ChangeZone" &&
       r.args.Destination === "Battlefield" &&
-      r.args.GainControl === "True")
+      r.args.GainControl === "True") ||
+    (r.op === "ChangeZone" &&
+      r.args.Origin === "Graveyard" &&
+      r.args.Destination === "Exile" &&
+      r.next?.op === "CopyPermanent")
   )
     return options
       .filter((x): x is Card => x instanceof Card)
@@ -178,6 +217,22 @@ export function target(
     )
       return -1;
     if (r.op === "Regenerate" && t.regenerate) return -1;
+    if (
+      r.op === "CopyPermanent" &&
+      !r.args.NonLegendary &&
+      !r.args.NewName &&
+      t.is("Legendary") &&
+      t.ctrl === ctx.me
+    )
+      return 0;
+    if (r.price.sac && !bad && t === ctx.host) return -1;
+    if (
+      r.op === "PutCounter" &&
+      !bad &&
+      r.args.CounterType &&
+      t.has(r.args.CounterType)
+    )
+      return 0;
     if (r.op === "Pump" && !bad && (t.attacking || t.blocking))
       return value(t) + Math.max(0, t.power);
     if (r.op === "Attach" && ctx.host.is("Equipment"))
@@ -246,10 +301,19 @@ export function modeValue(g: Game, r: Rule, ctx: Context) {
     return Infinity;
   if (t instanceof Card && removal(r)) return value(t);
   if (
+    r.op === "ChangeZone" &&
+    !r.filters.ValidTgts &&
+    r.args.Origin === "Battlefield" &&
+    (!r.args.Defined || r.args.Defined === "Self")
+  )
+    return 0;
+  if (
     r.op === "Draw" ||
     r.op === "Token" ||
     r.op === "ChangeZone" ||
     r.op === "CopyPermanent" ||
+    r.op === "CopySpellAbility" ||
+    (r.op === "DealDamage" && r.args.Defined === "Opponent") ||
     r.args.AILogic === "Good"
   )
     return 2;

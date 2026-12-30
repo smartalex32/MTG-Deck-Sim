@@ -29,6 +29,15 @@ export function colors(def: Script, p: Seat) {
 }
 function stackKeywords(b: Board, spell: Card): string[] {
   const out: string[] = [];
+  let hasAny = false;
+  for (let i = 0; i < b.field.length; i++) {
+    const h = b.field[i];
+    if (h.def.hasStackStatic || h.rules !== h.def.rules) {
+      hasAny = true;
+      break;
+    }
+  }
+  if (!hasAny && !b.effects?.length) return out;
   const prevCastFrom = spell.castFrom;
   if (!prevCastFrom) spell.castFrom = spell.zone;
   try {
@@ -49,8 +58,11 @@ function stackKeywords(b: Board, spell: Card): string[] {
       )
         out.push(...r.lists.AddKeyword);
     };
-    for (const host of b.field)
+    for (let i = 0; i < b.field.length; i++) {
+      const host = b.field[i];
+      if (!host.def.hasStackStatic && host.rules === host.def.rules) continue;
       for (const r of host.rules) check(host, r, host.ctrl);
+    }
     for (const e of b.effects ?? [])
       check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
   } finally {
@@ -68,8 +80,63 @@ export function sources(
   hasX = false,
 ) {
   const out: ManaSource[] = [];
+  let hasCBA = false;
+  let tapsForMana:
+    | { host: Card; tr: Rule; me: Seat; remembered?: Card[] }[]
+    | undefined;
+  for (let i = 0; i < b.field.length; i++) {
+    const h = b.field[i];
+    const granted = h.rules !== h.def.rules;
+    if (!hasCBA && (h.def.hasCantBeActivated || granted)) {
+      const rules = h.rules;
+      for (let j = 0; j < rules.length; j++)
+        if (rules[j].op === "CantBeActivated") {
+          hasCBA = true;
+          break;
+        }
+    }
+    if (h.def.hasTapsForMana || granted) {
+      const rules = h.rules;
+      for (let j = 0; j < rules.length; j++) {
+        const tr = rules[j];
+        if (
+          tr.kind === "on" &&
+          tr.op === "TapsForMana" &&
+          tr.args.Static === "True" &&
+          !tr.blocked &&
+          tr.level <= h.level &&
+          tr.run
+        ) {
+          tapsForMana ??= [];
+          tapsForMana.push({ host: h, tr, me: h.ctrl });
+        }
+      }
+    }
+  }
+  if (b.effects)
+    for (let i = 0; i < b.effects.length; i++) {
+      const e = b.effects[i];
+      if (!hasCBA && e.r.op === "CantBeActivated") hasCBA = true;
+      if (
+        e.r.kind === "on" &&
+        e.r.op === "TapsForMana" &&
+        e.r.args.Static === "True" &&
+        !e.r.blocked &&
+        e.r.level <= e.host.level &&
+        e.r.run
+      ) {
+        tapsForMana ??= [];
+        tapsForMana.push({
+          host: e.host,
+          tr: e.r,
+          me: e.me ?? e.host.ctrl,
+          remembered: e.remembered,
+        });
+      }
+    }
   const granted = spell ? stackKeywords(b, spell) : [];
-  for (const c of b.field) {
+  for (let fi = 0; fi < b.field.length; fi++) {
+    const c = b.field[fi];
     if (c.ctrl !== p || c === exclude) continue;
     const improvise =
       (spell?.has("Improvise") || granted.includes("Improvise")) &&
@@ -83,7 +150,10 @@ export function sources(
       !c.ready &&
       !convoke &&
       !improvise &&
-      !c.rules.some((r) => r.op === "Mana" && r.price.sac && !r.price.tap)
+      !(
+        (c.def.hasSacMana || c.rules !== c.def.rules) &&
+        c.rules.some((r) => r.op === "Mana" && r.price.sac && !r.price.tap)
+      )
     )
       continue;
     const options: ManaOption[] = [];
@@ -102,8 +172,9 @@ export function sources(
         sacrifice: false,
         filter: false,
       });
-    const ctx = { host: c, me: p };
-    for (const r of c.rules) {
+    if (c.def.hasMana || c.rules !== c.def.rules) {
+      const ctx = { host: c, me: p };
+      for (const r of c.rules) {
       if (
         (r.op !== "Mana" && r.op !== "ManaReflected") ||
         !r.args.AB ||
@@ -113,7 +184,7 @@ export function sources(
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
         !condition(b, ctx, r) ||
-        cantBeActivated(b, p, c, r)
+        (hasCBA && cantBeActivated(b, p, c, r))
       )
         continue;
       if (r.args.RestrictValid) {
@@ -174,38 +245,26 @@ export function sources(
           sacrifice: r.price.sac,
           filter: r.price.mana.generic === 1,
         });
+      }
     }
     // Static TapsForMana triggers (Wild Growth, Mirari's Wake, Fertile Ground, etc.)
     // add bonus mana when this permanent is tapped for mana.
-    if (options.length) {
+    if (options.length && tapsForMana) {
       const bonusUnits: number[] = [];
       let reflectCount = 0;
-      const checkBonus = (
-        host: Card,
-        tr: Rule,
-        me: Seat,
-        remembered?: Card[],
-      ) => {
-        if (
-          tr.kind !== "on" ||
-          tr.op !== "TapsForMana" ||
-          tr.args.Static !== "True" ||
-          tr.blocked ||
-          tr.level > host.level ||
-          !tr.run
-        )
-          return;
+      for (let ti = 0; ti < tapsForMana.length; ti++) {
+        const { host, tr, me, remembered } = tapsForMana[ti];
         const tctx = { host, me, remembered };
         if (
           !matchesPlayer(p, tr.args.Activator, tctx, b) ||
           (tr.filters.ValidCard && !matches(c, tr.filters.ValidCard, tctx)) ||
-          !condition(b, tctx, tr)
+          (tr.hasCondition !== false && !condition(b, tctx, tr))
         )
-          return;
-        const eff = tr.run;
+          continue;
+        const eff = tr.run!;
         if (eff.op === "Mana") {
           const cnt = Math.min(16, amount(b, tctx, eff.nums.Amount, 1));
-          if (cnt <= 0) return;
+          if (cnt <= 0) continue;
           const u = eff.produce.map((n) =>
             n === 64 ? p.deck.identity : n === 128 ? host.chosenColor : n,
           );
@@ -217,11 +276,7 @@ export function sources(
         ) {
           reflectCount += Math.max(0, amount(b, tctx, eff.nums.Amount, 1));
         }
-      };
-      for (const host of b.field)
-        for (const tr of host.rules) checkBonus(host, tr, host.ctrl);
-      for (const e of b.effects ?? [])
-        checkBonus(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+      }
       if (bonusUnits.length || reflectCount > 0)
         for (let idx = 0; idx < options.length; idx++) {
           const opt = options[idx];
@@ -493,11 +548,14 @@ export function quote(
     }
     if (condition(b, modCtx, r)) costMods.push({ host, r, me, remembered });
   };
-  for (const host of b.field)
+  for (let i = 0; i < b.field.length; i++) {
+    const host = b.field[i];
+    if (!host.def.hasCostMod && host.rules === host.def.rules) continue;
     for (const r of host.rules) collectCostMod(host, r, host.ctrl);
+  }
   for (const e of b.effects ?? [])
     collectCostMod(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
-  if (!b.field.includes(c))
+  if ((c.def.hasCostMod || c.rules !== c.def.rules) && !b.field.includes(c))
     for (const r of c.rules) collectCostMod(c, r, p);
   // Forge CostAdjustment: apply RaiseCost before ReduceCost.
   for (const { host, r, me, remembered } of costMods) {

@@ -1,6 +1,7 @@
 // Simplified Forge 2.0.14 game objects and validity expressions (GPL-3.0).
 import { Observations } from "./insights.ts";
 import {
+  CORE_TYPE_BIT,
   parseColorMask,
   type Script,
   type Rule,
@@ -122,6 +123,7 @@ export class Card {
   warpTurn?: number;
   converted = false;
   allCreatureTypes = false;
+  changeling = false;
   suspected = false;
   saddled = false;
   cantChangeControl = false;
@@ -229,6 +231,8 @@ export class Card {
   colors: number;
   types: string[];
   keys: string[];
+  hasKwCounter = false;
+  hasExtraPtCounter = false;
   buffs: {
     grants?: Rule[];
     controller?: Seat;
@@ -256,25 +260,28 @@ export class Card {
     if (def.loyalty) this.counters.LOYALTY = def.loyalty;
     this.types = def.types;
     this.keys = def.keywords;
+    this.changeling = def.keywords.includes("Changeling");
     this.colors = def.colors;
     this.power = def.power;
     this.toughness = def.toughness;
   }
   is(type: string) {
+    if (this.types === this.def.types) {
+      const bit = CORE_TYPE_BIT[type];
+      if (bit) return (this.def.baseTypeMask & bit) !== 0;
+    }
     return (
       this.types.includes(type) ||
-      !!(
-        (this.allCreatureTypes ||
-          (this.keys.length && this.has("Changeling"))) &&
-        this.def.creatureTypes?.has(type)
-      )
+      (this.changeling && !!this.def.creatureTypes?.has(type))
     );
   }
   has(keyword: string) {
-    return this.keys.includes(keyword);
+    return this.keys.length > 0 && this.keys.includes(keyword);
   }
   get creature() {
-    return this.is("Creature");
+    return this.types === this.def.types
+      ? (this.def.baseTypeMask & 1) !== 0
+      : this.types.includes("Creature");
   }
   get ready() {
     return !this.tapped && (!this.creature || !this.sick || this.has("Haste"));
@@ -412,22 +419,48 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
     case "YourCountersExperience":
       n = me.experience;
       break;
+    case "Number":
+      n = a.value ?? 0;
+      break;
     case "CardManaCost":
     case "CardManaCostLKI":
-      n = ref.def.mv;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + c.def.mv, 0)
+          : ref.def.mv;
       break;
     case "CardPower":
-      n = ref.power;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + Math.max(0, c.power), 0)
+          : ref.power;
       break;
     case "CardToughness":
-      n = ref.toughness;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce(
+              (s, c) => s + Math.max(0, c.toughness),
+              0,
+            )
+          : ref.toughness;
       break;
-    case "CardCounters":
+    case "CardCounters": {
+      const holder =
+        a.zone === "TriggeredCard" || a.zone === "TriggeredCardLKICopy"
+          ? event?.card
+          : a.zone === "Targeted" || a.zone === "ParentTargeted"
+            ? target instanceof Card
+              ? target
+              : host
+            : a.zone === "Remembered" || a.zone === "RememberedLKI"
+              ? ctx.remembered?.[0]
+              : host;
       n =
         a.arg === "ALL"
-          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
-          : (host.counters[a.arg] ?? 0);
+          ? Object.values(holder?.counters ?? {}).reduce((x, y) => x + y, 0)
+          : (holder?.counters[a.arg] ?? 0);
       break;
+    }
     case "YourLifeTotal":
       n = me.life;
       break;
@@ -488,6 +521,18 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       return n;
   }
 }
+const COLOR_MASK: Record<string, number> = {
+  White: 1,
+  WhiteSource: 1,
+  Blue: 2,
+  BlueSource: 2,
+  Black: 4,
+  BlackSource: 4,
+  Red: 8,
+  RedSource: 8,
+  Green: 16,
+  GreenSource: 16,
+};
 export function matches(
   c: Card | Seat,
   f: Filter | undefined,
@@ -497,10 +542,13 @@ export function matches(
   if (!f) return true;
   const { me, host } = ctx;
   const board = b ?? ctx.board;
-  groups: for (const group of f) {
-    for (const part of group) {
-      const { key, not } = part;
-      if (c instanceof Seat) {
+  const isSeat = c instanceof Seat;
+  groups: for (let gi = 0; gi < f.length; gi++) {
+    const group = f[gi];
+    for (let ti = 0; ti < group.length; ti++) {
+      const term = group[ti];
+      const { key, not } = term;
+      if (isSeat) {
         if (
           not ||
           !(
@@ -517,33 +565,91 @@ export function matches(
           continue groups;
         continue;
       }
-      // Type, controller and self clauses dominate continuous effects.
-      // Avoid the general property dispatch for every permanent in each layer.
-      if (
-        key === "Creature" ||
-        key === "Land" ||
-        key === "Artifact" ||
-        key === "Enchantment"
-      ) {
-        if (c.is(key) === not) continue groups;
-        continue;
-      }
-      if (key === "Card") {
-        if (not) continue groups;
-        continue;
-      }
-      if (key === "Self" || key === "YouCtrl" || key === "OppCtrl") {
-        if (
-          (key === "Self"
-            ? c === host
-            : key === "YouCtrl"
-              ? c.ctrl === me
-              : c.ctrl !== me) === not
-        )
-          continue groups;
-        continue;
-      }
       let ok: boolean;
+      const tk = term.tk;
+      if (tk !== undefined && tk < 20) {
+        switch (tk) {
+          case 1:
+            ok = c.creature;
+            break;
+          case 2:
+            ok = c.ctrl === me;
+            break;
+          case 3:
+            ok = c.ctrl !== me;
+            break;
+          case 4:
+            ok = c !== host;
+            break;
+          case 5:
+            ok = c === host;
+            break;
+          case 6:
+            ok = true;
+            break;
+          case 7:
+            ok =
+              c.types === c.def.types
+                ? (c.def.baseTypeMask & 96) === 0
+                : !c.is("Instant") && !c.is("Sorcery");
+            break;
+          case 8:
+            ok = c.tapped;
+            break;
+          case 9:
+            ok = !c.tapped;
+            break;
+          case 10:
+            ok = c.token;
+            break;
+          case 11:
+            ok = host.attached === c;
+            break;
+          case 12:
+            ok = c.is(host.chosen);
+            break;
+          case 13:
+            ok = (c.colors & term.cm!) !== 0;
+            break;
+          case 14:
+            ok = c.zone === "Battlefield";
+            break;
+          case 15:
+            ok = c.owner === me;
+            break;
+          case 16:
+            ok = c.owner !== me;
+            break;
+          case 17:
+            ok = c.zone !== "Battlefield";
+            break;
+          case 18:
+            ok =
+              term.cm && c.types === c.def.types
+                ? (c.def.baseTypeMask & term.cm) !== 0
+                : c.is(key);
+            break;
+          default: {
+            const { op, value, counter, threshold } = term;
+            if (key === "counters")
+              ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
+            else
+              ok =
+                !!op &&
+                compare(key === "cmc" ? c.def.mv : c[key as "power" | "toughness"], [
+                  op,
+                  threshold === undefined
+                    ? value!
+                    : board
+                      ? amount(board, ctx, threshold)
+                      : evalLocalAmount(threshold, ctx),
+                ]);
+            break;
+          }
+        }
+        if (ok === not) continue groups;
+        continue;
+      }
       switch (key) {
         case "DefendingPlayerCtrl":
           ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
@@ -586,6 +692,11 @@ export function matches(
         case "hasXCost":
           ok = c.def.cost.x > 0;
           break;
+        case "greatestPower": {
+          const creatures = (board?.field ?? []).filter((x) => x.creature);
+          ok = c.creature && !creatures.some((x) => x.power > c.power);
+          break;
+        }
         case "cmcM20":
           ok = c.def.mv % 2 === 0;
           break;
@@ -618,14 +729,21 @@ export function matches(
           ok = !!defPlayer && c.ctrl === defPlayer;
           break;
         }
+        case "ControlledBy TriggeredActivator":
+          ok = !!ctx.event?.player && c.ctrl === ctx.event.player;
+          break;
         case "wasCastFromYourHandByYou":
           ok = c.castFrom === "Hand" && c.ctrl === me;
           break;
         case "wasCastFromYourGraveyard":
           ok = c.castFrom === "Graveyard" && c.owner === me;
           break;
+        case "MayPlaySource":
         case "CastSa Spell.MayPlaySource":
-          ok = !!c.mayPlayHost && c.mayPlayHost === host;
+          ok =
+            !!c.mayPlayHost &&
+            (c.mayPlayHost === host ||
+              c.mayPlayHost.physical === host.physical);
           break;
         case "ThisTurnEnteredFrom_Battlefield":
         case "ThisTurnEnteredFrom_Graveyard":
@@ -653,7 +771,12 @@ export function matches(
           );
           break;
         case "IsGoaded":
-          ok = !!(c.goadedBy || c.goadSource);
+          ok = !!(
+            c.goadedBy ||
+            c.goadSource ||
+            c.goaders?.size ||
+            c.staticGoaders?.size
+          );
           break;
         case "kicked":
           ok = c.kicked > 0;
@@ -852,12 +975,12 @@ export function matches(
           ok = c.has("Flying");
           break;
         case "counters":
-          ok = compare(c.counters[part.counter!] ?? 0, [part.op!, part.value!]);
+          ok = compare(c.counters[term.counter!] ?? 0, [term.op!, term.value!]);
           break;
         case "power":
         case "toughness":
         case "cmc": {
-          const { op, value, threshold } = part;
+          const { op, value, threshold } = term;
           ok =
             !!op &&
             compare(key === "cmc" ? c.def.mv : c[key], [
@@ -880,12 +1003,7 @@ export function matches(
         case "RedSource":
         case "Green":
         case "GreenSource":
-          ok = !!(
-            c.colors &
-            ({ White: 1, Blue: 2, Black: 4, Red: 8, Green: 16 }[
-              key.replace("Source", "")
-            ] ?? 0)
-          );
+          ok = !!(c.colors & COLOR_MASK[key]);
           break;
         case "Colorless":
           ok = c.colors === 0;
@@ -1107,9 +1225,15 @@ export function amount(
                   : valid.length;
       break;
     }
+    case "Number":
+      n = a.value ?? 0;
+      break;
     case "CardManaCost":
     case "CardManaCostLKI":
-      n = ref.def.mv;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + c.def.mv, 0)
+          : ref.def.mv;
       break;
     case "TotalCommanderCastFromCommandZone":
       n = me.commandCasts;
@@ -1122,17 +1246,37 @@ export function amount(
         : (a.otherwise ?? 1);
       break;
     case "CardPower":
-      n = ref.power;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + Math.max(0, c.power), 0)
+          : ref.power;
       break;
     case "CardToughness":
-      n = ref.toughness;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce(
+              (s, c) => s + Math.max(0, c.toughness),
+              0,
+            )
+          : ref.toughness;
       break;
-    case "CardCounters":
+    case "CardCounters": {
+      const holder =
+        a.zone === "TriggeredCard" || a.zone === "TriggeredCardLKICopy"
+          ? event?.card
+          : a.zone === "Targeted" || a.zone === "ParentTargeted"
+            ? target instanceof Card
+              ? target
+              : host
+            : a.zone === "Remembered" || a.zone === "RememberedLKI"
+              ? ctx.remembered?.[0]
+              : host;
       n =
         a.arg === "ALL"
-          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
-          : (host.counters[a.arg] ?? 0);
+          ? Object.values(holder?.counters ?? {}).reduce((x, y) => x + y, 0)
+          : (holder?.counters[a.arg] ?? 0);
       break;
+    }
     case "YourLifeTotal":
       n = me.life;
       break;
@@ -1206,7 +1350,8 @@ export function amount(
           : b.players.reduce((s, p) => s + p.discardedThisTurn, 0);
       break;
     case "LifeLostThisTurn":
-      n = me.lifeLostThisTurn;
+      n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
+        .lifeLostThisTurn;
       break;
     case "LandsPlayed":
       n = me.landsPlayedThisTurn;
@@ -1379,9 +1524,22 @@ export function matchPhase(spec: string, cur: string) {
     at = order.indexOf(mapped);
   return lo >= 0 && hi >= 0 && at >= lo && at <= hi;
 }
+const FLAG_COND_KEYS = [
+  "Revolt",
+  "Hellbent",
+  "Threshold",
+  "Metalcraft",
+  "Delirium",
+  "FatefulHour",
+  "Monarch",
+  "Blessing",
+  "Bloodthirst",
+  "EnduringStory",
+];
 export function condition(b: Board, ctx: Context, r: Rule) {
-  const { filters: f, nums: n, comparisons: c } = r;
   if (r.blocked) return false;
+  if (r.hasCondition === false) return true;
+  const { filters: f, nums: n, comparisons: c } = r;
   if (r.args.PlayerTurn) {
     const wantOwn = r.args.PlayerTurn === "True" || r.args.PlayerTurn === "You";
     if (wantOwn !== (ctx.me === b.active)) return false;
@@ -1421,18 +1579,8 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     b.active.combatsThisTurn > 1
   )
     return false;
-  for (const condKey of [
-    "Revolt",
-    "Hellbent",
-    "Threshold",
-    "Metalcraft",
-    "Delirium",
-    "FatefulHour",
-    "Monarch",
-    "Blessing",
-    "Bloodthirst",
-    "EnduringStory",
-  ]) {
+  for (let i = 0; i < FLAG_COND_KEYS.length; i++) {
+    const condKey = FLAG_COND_KEYS[i];
     if (
       r.args[condKey] &&
       (r.args[condKey] === "True") !== checkFlagCondition(b, ctx.me, condKey)
@@ -1763,6 +1911,42 @@ function resolveColorMask(spec: string | undefined, host: Card): number {
   if (mask < 0) return 0;
   return (mask & 31) | (mask & 128 ? host.chosenColor : 0);
 }
+export const KEYWORD_COUNTERS = new Set([
+  "Flying",
+  "Vigilance",
+  "Deathtouch",
+  "Haste",
+  "Lifelink",
+  "First Strike",
+  "Double Strike",
+  "Trample",
+  "Reach",
+  "Indestructible",
+  "Menace",
+  "Hexproof",
+  "Shadow",
+  "Decayed",
+  "Defender",
+]);
+export const EXTRA_PT_COUNTERS = new Set([
+  "P1P0",
+  "P1P2",
+  "P2P2",
+  "M1M0",
+  "M2M2",
+  "P0P1",
+  "M0M1",
+]);
+const ONE_CARD: Card[] = [];
+const EMPTY_CARDS: Card[] = [];
+const COMBAT_STATIC_OPS = new Set([
+  "CombatDamageToughness",
+  "CanAttackDefender",
+  "CantBlock",
+  "CantAttack",
+  "CantAttack,CantBlock",
+  "CantBlockBy",
+]);
 // Battlefield order is timestamp order. Counters and temporary modifiers follow setters.
 export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
@@ -1770,7 +1954,12 @@ export function layers(b: Board) {
   const buffed: Card[] = [],
     setters: Card[] = [],
     attachments: Card[] = [];
-  for (const c of b.field) {
+  let hasLivingMetal = false,
+    layerUsed = 0,
+    hasGraveyardAff = false,
+    hasCombatStatic = false;
+  for (let fi = 0; fi < b.field.length; fi++) {
+    const c = b.field[fi];
     if (c.buffs.length) buffed.push(c);
     if (c.setBy) setters.push(c);
     if (c.attached) attachments.push(c);
@@ -1781,7 +1970,6 @@ export function layers(b: Board) {
     c.ctrl = c.control?.at(-1) ?? c.base;
     c.attackHint = false;
     c.cantAttack = false;
-    c.cantBlock = c.has("Decayed") || c.suspected;
     c.equipped = false;
     c.enchanted = false;
     c.modified = false;
@@ -1792,28 +1980,15 @@ export function layers(b: Board) {
     c.damageToughness = c.ignoreDefender = false;
     c.colors = c.def.colors;
     c.keys = c.suspected ? c.def.keywords.concat("Menace") : c.def.keywords;
-    for (const key in c.counters)
-      if (
-        c.counters[key] > 0 &&
-        [
-          "Flying",
-          "Vigilance",
-          "Deathtouch",
-          "Haste",
-          "Lifelink",
-          "First Strike",
-          "Double Strike",
-          "Trample",
-          "Reach",
-          "Indestructible",
-          "Menace",
-          "Hexproof",
-          "Shadow",
-          "Decayed",
-          "Defender",
-        ].includes(key)
-      )
-        c.keys = c.keys.concat(key);
+    if (c.keys.length) {
+      c.cantBlock = c.suspected || c.keys.includes("Decayed");
+      if (!hasLivingMetal && c.keys.includes("Living metal"))
+        hasLivingMetal = true;
+    } else c.cantBlock = c.suspected;
+    if (c.hasKwCounter)
+      for (const key in c.counters)
+        if (c.counters[key] > 0 && KEYWORD_COUNTERS.has(key))
+          c.keys = c.keys.concat(key);
     c.types = c.def.types;
     if (c.setBy) {
       const sa = c.setBy.args,
@@ -1838,303 +2013,392 @@ export function layers(b: Board) {
         c.colors = sa.OverwriteColors === "True" ? mask : c.colors | mask;
       }
     }
+    c.changeling = c.keys.length > 0 && c.keys.includes("Changeling");
     c.power = c.def.power;
     c.toughness = c.def.toughness;
-    for (const r of c.def.rules)
-      if (
-        r.kind === "static" &&
-        r.args.EffectZone !== "Graveyard" &&
-        [
-          "Continuous",
-          "CombatDamageToughness",
-          "CanAttackDefender",
-          "CantBlock",
-          "CantAttack",
-          "CantAttack,CantBlock",
-          "CantBlockBy",
-        ].includes(r.op) &&
-        r.level <= c.level &&
-        !r.blocked
-      )
-        effects.push({ host: c, r });
-  }
-  for (const p of b.players) {
-    for (const host of p.Graveyard) {
-      host.types = host.def.types;
-      for (const r of host.rules)
+    const ls = c.def.layerStatics;
+    if (ls)
+      for (let ri = 0; ri < ls.length; ri++) {
+        const r = ls[ri];
+        if (r.level <= c.level) {
+          effects.push({ host: c, r });
+          if (r.op === "Continuous") {
+            layerUsed |= r.layerMask ?? 0;
+            if (r.args.AffectedZone === "Graveyard") hasGraveyardAff = true;
+          } else hasCombatStatic = true;
+        }
+      }
+    if (c.rules !== c.def.rules)
+      for (let ri = c.def.rules.length; ri < c.rules.length; ri++) {
+        const r = c.rules[ri];
         if (
           r.kind === "static" &&
-          r.op === "Continuous" &&
-          r.args.EffectZone === "Graveyard" &&
-          !r.blocked
-        )
-          effects.push({ host, r });
-    }
-  }
-  for (const c of attachments) {
-    if (c.attached && c.is("Aura")) c.attached.enchanted = true;
-    if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
-      c.attached.modified = true;
-      if (c.is("Equipment")) c.attached.equipped = true;
-    }
-  }
-  if (b.effects) effects.push(...b.effects);
-  const grantedStatics = new Set<string>();
-  for (let layer = 0; layer < 5; layer++) {
-    for (let ei = 0; ei < effects.length; ei++) {
-      const { host, r, me, remembered } = effects[ei];
-      if (
-        r.kind !== "static" ||
-        r.op !== "Continuous" ||
-        r.args.AffectedZone === "Stack"
-      )
-        continue;
-      if (r.args.AffectedZone === "Graveyard") {
-        if (layer === 1 && (r.lists.AddType || r.lists.RemoveType)) {
-          const ctx = { host, me: me ?? host.ctrl, remembered };
-          if (!condition(b, ctx, r)) continue;
-          for (const pl of b.players)
-            for (const c of pl.Graveyard) {
-              if (r.filters.Affected && !matches(c, r.filters.Affected, ctx, b))
-                continue;
-              let types = c.types;
-              if (r.lists.RemoveType)
-                types = types.filter((k) => !r.lists.RemoveType.includes(k));
-              if (r.lists.AddType)
-                types = types.concat(
-                  r.lists.AddType.map((t) =>
-                    t === "ChosenType" ? host.chosen : t,
-                  ),
-                );
-              c.types = types;
-            }
+          !r.blocked &&
+          r.args.EffectZone !== "Graveyard" &&
+          r.level <= c.level &&
+          (r.op === "Continuous" || COMBAT_STATIC_OPS.has(r.op))
+        ) {
+          effects.push({ host: c, r });
+          if (r.op === "Continuous") {
+            layerUsed |= r.layerMask ?? 0;
+            if (r.args.AffectedZone === "Graveyard") hasGraveyardAff = true;
+          } else hasCombatStatic = true;
         }
-        continue;
       }
-      const { lists: l, nums: n, filters: f, args: a } = r;
-      if (
-        !(layer === 0
-          ? a.GainControl
-          : layer === 1
-            ? l.AddType ||
-              l.RemoveType ||
-              a.AddAllCreatureTypes ||
-              a.RemoveCardTypes ||
-              a.RemoveCreatureTypes ||
-              a.RemoveLandTypes ||
-              a.Colors ||
-              a.AddColor ||
-              a.SetColor ||
-              a.OverwriteColors
-            : layer === 2
-              ? l.AddKeyword ||
-                l.RemoveKeyword ||
-                a.AddHiddenKeyword ||
-                a.RemoveAllAbilities ||
-                r.grants ||
-                r.attackHint ||
-                a.Goad
-              : layer === 3
-                ? a.SetPower || a.SetToughness
-                : a.AddPower || a.AddToughness)
-      )
-        continue;
-      const ctx = { host, me: me ?? host.ctrl, remembered };
-      if (!condition(b, ctx, r)) continue;
-      if (layer === 2 && f.Affected && (l.AddKeyword || l.RemoveKeyword))
-        for (const p of b.players) {
-          if (!matches(p, f.Affected, ctx)) continue;
-          if (l.AddKeyword?.includes("Hexproof")) p.hexproof = true;
-          if (l.RemoveKeyword?.includes("Hexproof")) p.hexproof = false;
-          if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
-          if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
-        }
-      // A self or attachment restriction has at most one candidate. This
-      // matters when many copies of the same effect share a battlefield.
-      const clause = f.Affected?.length === 1 ? f.Affected[0] : undefined;
-      const single =
-        !f.Affected || clause?.some((k) => !k.not && k.key === "Self")
-          ? host
-          : clause?.some(
-                (k) =>
-                  !k.not &&
-                  (k.key === "EquippedBy" ||
-                    k.key === "AttachedBy" ||
-                    k.key === "EnchantedBy"),
-              )
-            ? (host.attached ?? null)
-            : undefined;
-      if (single === null || (single && !b.field.includes(single))) continue;
-      // Reject a different controller before checking types and keywords.
-      // Token waves can otherwise repeat every anthem check for every copy.
-      const own = ownOnly(f.Affected);
-      for (const c of single ? [single] : b.field) {
-        if ((own && c.ctrl !== ctx.me) || !matches(c, f.Affected, ctx, b))
-          continue;
-
-        if (layer === 0) c.ctrl = ctx.me;
-        if (layer === 1) {
-          let types = c.types;
-          if (a.RemoveCardTypes || a.RemoveCreatureTypes || a.RemoveLandTypes)
-            types = stripTypes(types, c.def.creatureTypes, {
-              removeCardTypes: a.RemoveCardTypes === "True",
-              removeCreatureTypes: a.RemoveCreatureTypes === "True",
-              removeLandTypes: a.RemoveLandTypes === "True",
-            });
-          if (l.RemoveType)
-            types = types.filter((k) => !l.RemoveType.includes(k));
-          if (a.AddAllCreatureTypes === "True") c.allCreatureTypes = true;
-          if (l.AddType) {
-            const added: string[] = [];
-            for (const t of l.AddType) {
-              if (t === "ChosenType") added.push(host.chosen);
-              else if (t === "ImprintedCreatureType") {
-                const imp = host.imprinted.at(-1);
-                if (imp)
-                  for (const sub of imp.def.types)
-                    if (imp.def.creatureTypes?.has(sub)) added.push(sub);
-              } else added.push(t);
+  }
+  for (let pi = 0; pi < b.players.length; pi++) {
+    const gy = b.players[pi].Graveyard;
+    for (let gi = 0; gi < gy.length; gi++) {
+      const host = gy[gi];
+      if (host.types !== host.def.types) host.types = host.def.types;
+      if (host.def.hasGraveyardStatic)
+        for (const r of host.rules)
+          if (
+            r.kind === "static" &&
+            r.op === "Continuous" &&
+            r.args.EffectZone === "Graveyard" &&
+            !r.blocked
+          ) {
+            effects.push({ host, r });
+            layerUsed |= r.layerMask ?? 0;
+            if (r.args.AffectedZone === "Graveyard") hasGraveyardAff = true;
+          }
+    }
+  }
+  for (let ai = 0; ai < attachments.length; ai++) {
+    const c = attachments[ai];
+    const att = c.attached!;
+    if (c.is("Aura")) att.enchanted = true;
+    if (c.is("Equipment") || c.ctrl === att.ctrl) {
+      att.modified = true;
+      if (c.is("Equipment")) att.equipped = true;
+    }
+  }
+  if (b.effects?.length) {
+    for (let ei = 0; ei < b.effects.length; ei++) {
+      const e = b.effects[ei];
+      if (e.r.kind === "static" && !e.r.blocked) {
+        effects.push(e);
+        if (e.r.op === "Continuous") {
+          layerUsed |= e.r.layerMask ?? 0;
+          if (e.r.args.AffectedZone === "Graveyard") hasGraveyardAff = true;
+        } else if (COMBAT_STATIC_OPS.has(e.r.op)) hasCombatStatic = true;
+      }
+    }
+  }
+  if (
+    layerUsed ||
+    hasGraveyardAff ||
+    buffed.length ||
+    setters.length ||
+    hasLivingMetal
+  ) {
+    let grantedStatics: Set<string> | undefined;
+    for (let layer = 0; layer < 5; layer++) {
+      const bit = 1 << layer;
+      if (layerUsed & bit || (layer === 1 && hasGraveyardAff)) {
+        for (let ei = 0; ei < effects.length; ei++) {
+          const { host, r, me, remembered } = effects[ei];
+          if (
+            r.kind !== "static" ||
+            r.op !== "Continuous" ||
+            r.args.AffectedZone === "Stack"
+          )
+            continue;
+          if (r.args.AffectedZone === "Graveyard") {
+            if (layer === 1 && (r.lists.AddType || r.lists.RemoveType)) {
+              const ctx = { host, me: me ?? host.ctrl, remembered };
+              if (r.hasCondition !== false && !condition(b, ctx, r)) continue;
+              for (const pl of b.players)
+                for (const c of pl.Graveyard) {
+                  if (
+                    r.filters.Affected &&
+                    !matches(c, r.filters.Affected, ctx, b)
+                  )
+                    continue;
+                  let types = c.types;
+                  if (r.lists.RemoveType)
+                    types = types.filter(
+                      (k) => !r.lists.RemoveType.includes(k),
+                    );
+                  if (r.lists.AddType)
+                    types = types.concat(
+                      r.lists.AddType.map((t) =>
+                        t === "ChosenType" ? host.chosen : t,
+                      ),
+                    );
+                  c.types = types;
+                }
             }
-            types = types.concat(added);
+            continue;
           }
-          c.types = types;
-          if (a.SetColor) {
-            c.colors = resolveColorMask(a.SetColor, host);
-          } else if (a.Colors || a.AddColor || a.OverwriteColors === "True") {
-            const mask = resolveColorMask(a.Colors ?? a.AddColor, host);
-            c.colors = a.OverwriteColors === "True" ? mask : c.colors | mask;
-          }
-        }
-        if (layer === 2 && a.RemoveAllAbilities === "True") {
-          c.rules = [];
-          c.keys = [];
-        }
-        if (layer === 2 && a.AddHiddenKeyword) {
-          if (a.AddHiddenKeyword === "CARDNAME can't block.")
-            c.cantBlock = true;
-          else if (a.AddHiddenKeyword === "CARDNAME can't attack or block.")
-            c.cantAttack = c.cantBlock = true;
-          else if (
-            a.AddHiddenKeyword ===
-            "This card doesn't untap during your next untap step."
-          )
-            c.skipUntap = true;
-          else if (
-            a.AddHiddenKeyword ===
-            "Other players can't gain control of CARDNAME."
-          )
-            c.cantChangeControl = true;
-        }
-        if (layer === 2 && a.Goad) {
-          c.goadSource = ctx.me;
-          (c.staticGoaders ??= new Set()).add(ctx.me);
-        }
-        if (layer === 2 && r.attackHint) c.attackHint = true;
-        if (layer === 2 && r.grants) {
-          c.rules = c.rules.concat(r.grants);
-          for (const gr of r.grants)
-            if (gr.kind === "static" && gr.op === "Continuous" && !gr.blocked) {
-              const gk = `${c.id}:${r.grants.indexOf(gr)}:${gr.op}`;
-              if (!grantedStatics.has(gk)) {
-                grantedStatics.add(gk);
-                effects.push({ host: c, r: gr });
+          if (!((r.layerMask ?? 0) & bit)) continue;
+          const { lists: l, nums: n, filters: f, args: a } = r;
+          const ctx = { host, me: me ?? host.ctrl, remembered };
+          if (r.hasCondition !== false && !condition(b, ctx, r)) continue;
+          if (layer === 2 && f.Affected && (l.AddKeyword || l.RemoveKeyword))
+            for (const p of b.players) {
+              if (!matches(p, f.Affected, ctx)) continue;
+              if (l.AddKeyword?.includes("Hexproof")) p.hexproof = true;
+              if (l.RemoveKeyword?.includes("Hexproof")) p.hexproof = false;
+              if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
+              if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
+            }
+          let targets: Card[];
+          if (!f.Affected || r.selfOnly) {
+            if (host.zone === "Battlefield" && b.field.includes(host)) {
+              ONE_CARD.length = 1;
+              ONE_CARD[0] = host;
+              targets = ONE_CARD;
+            } else targets = EMPTY_CARDS;
+          } else if (r.attachedOnly) {
+            if (
+              host.attached &&
+              host.attached.zone === "Battlefield" &&
+              b.field.includes(host.attached)
+            ) {
+              ONE_CARD.length = 1;
+              ONE_CARD[0] = host.attached;
+              targets = ONE_CARD;
+            } else targets = EMPTY_CARDS;
+          } else targets = b.field;
+          const yc = r.youCtrlOnly;
+          for (let ci = 0; ci < targets.length; ci++) {
+            const c = targets[ci];
+            if (yc && c.ctrl !== ctx.me) continue;
+            if (f.Affected ? !matches(c, f.Affected, ctx, b) : c !== host)
+              continue;
+            if (layer === 0) c.ctrl = ctx.me;
+            if (layer === 1) {
+              let types = c.types;
+              if (
+                a.RemoveCardTypes ||
+                a.RemoveCreatureTypes ||
+                a.RemoveLandTypes
+              )
+                types = stripTypes(types, c.def.creatureTypes, {
+                  removeCardTypes: a.RemoveCardTypes === "True",
+                  removeCreatureTypes: a.RemoveCreatureTypes === "True",
+                  removeLandTypes: a.RemoveLandTypes === "True",
+                });
+              if (l.RemoveType)
+                types = types.filter((k) => !l.RemoveType.includes(k));
+              if (a.AddAllCreatureTypes === "True")
+                c.allCreatureTypes = c.changeling = true;
+              if (l.AddType) {
+                const added: string[] = [];
+                for (const t of l.AddType) {
+                  if (t === "ChosenType") added.push(host.chosen);
+                  else if (t === "ImprintedCreatureType") {
+                    const imp = host.imprinted.at(-1);
+                    if (imp)
+                      for (const sub of imp.def.types)
+                        if (imp.def.creatureTypes?.has(sub)) added.push(sub);
+                  } else added.push(t);
+                }
+                types = types.concat(added);
+              }
+              c.types = types;
+              if (a.SetColor) {
+                c.colors = resolveColorMask(a.SetColor, host);
+              } else if (
+                a.Colors ||
+                a.AddColor ||
+                a.OverwriteColors === "True"
+              ) {
+                const mask = resolveColorMask(a.Colors ?? a.AddColor, host);
+                c.colors = a.OverwriteColors === "True" ? mask : c.colors | mask;
               }
             }
-        }
-        if (layer === 2)
-          c.keys = [
-            ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
-            ...(l.AddKeyword ?? []),
-          ];
-        if (layer === 3) {
-          const local = { ...ctx, affected: c };
-          c.power = amount(b, local, n.SetPower, c.power);
-          c.toughness = amount(b, local, n.SetToughness, c.toughness);
-        }
-        if (layer === 4) {
-          const local = { ...ctx, affected: c };
-          const pCtx =
-            a.AddPower === "AffectedX" ? { ...local, host: c } : local;
-          const tCtx =
-            a.AddToughness === "AffectedX" ? { ...local, host: c } : local;
-          c.power += amount(b, pCtx, n.AddPower);
-          c.toughness += amount(b, tCtx, n.AddToughness);
+            if (layer === 2) {
+              if (a.RemoveAllAbilities === "True") {
+                c.rules = [];
+                c.keys = [];
+                c.changeling = c.allCreatureTypes;
+              }
+              if (a.AddHiddenKeyword) {
+                if (a.AddHiddenKeyword === "CARDNAME can't block.")
+                  c.cantBlock = true;
+                else if (
+                  a.AddHiddenKeyword === "CARDNAME can't attack or block."
+                )
+                  c.cantAttack = c.cantBlock = true;
+                else if (
+                  a.AddHiddenKeyword ===
+                  "This card doesn't untap during your next untap step."
+                )
+                  c.skipUntap = true;
+                else if (
+                  a.AddHiddenKeyword ===
+                  "Other players can't gain control of CARDNAME."
+                )
+                  c.cantChangeControl = true;
+              }
+              if (a.Goad) {
+                c.goadSource = ctx.me;
+                (c.staticGoaders ??= new Set()).add(ctx.me);
+              }
+              if (r.attackHint) c.attackHint = true;
+              if (r.grants) {
+                c.rules = c.rules.concat(r.grants);
+                for (let gi = 0; gi < r.grants.length; gi++) {
+                  const gr = r.grants[gi];
+                  if (
+                    gr.kind === "static" &&
+                    gr.op === "Continuous" &&
+                    !gr.blocked
+                  ) {
+                    grantedStatics ??= new Set();
+                    const gk = `${c.id}:${gi}:${gr.op}`;
+                    if (!grantedStatics.has(gk)) {
+                      grantedStatics.add(gk);
+                      effects.push({ host: c, r: gr });
+                      layerUsed |= gr.layerMask ?? 0;
+                    }
+                  }
+                }
+              }
+              if (l.RemoveKeyword || l.AddKeyword) {
+                let keys = l.RemoveKeyword
+                  ? c.keys.filter((k) => !l.RemoveKeyword.includes(k))
+                  : c.keys;
+                if (l.AddKeyword) keys = keys.concat(l.AddKeyword);
+                c.keys = keys;
+                c.changeling =
+                  c.allCreatureTypes ||
+                  (keys.length > 0 && keys.includes("Changeling"));
+              }
+            }
+            if (layer === 3) {
+              if (typeof n.SetPower === "number") c.power = n.SetPower;
+              else if (n.SetPower !== undefined)
+                c.power = amount(b, { ...ctx, affected: c }, n.SetPower, c.power);
+              if (typeof n.SetToughness === "number") c.toughness = n.SetToughness;
+              else if (n.SetToughness !== undefined)
+                c.toughness = amount(
+                  b,
+                  { ...ctx, affected: c },
+                  n.SetToughness,
+                  c.toughness,
+                );
+            }
+            if (layer === 4) {
+              if (typeof n.AddPower === "number") c.power += n.AddPower;
+              else if (n.AddPower !== undefined) {
+                const local =
+                  a.AddPower === "AffectedX"
+                    ? { ...ctx, affected: c, host: c }
+                    : { ...ctx, affected: c };
+                c.power += amount(b, local, n.AddPower);
+              }
+              if (typeof n.AddToughness === "number")
+                c.toughness += n.AddToughness;
+              else if (n.AddToughness !== undefined) {
+                const local =
+                  a.AddToughness === "AffectedX"
+                    ? { ...ctx, affected: c, host: c }
+                    : { ...ctx, affected: c };
+                c.toughness += amount(b, local, n.AddToughness);
+              }
+            }
+          }
         }
       }
-    }
-    if (layer === 3)
-      for (const c of setters)
-        if (c.setBy) {
-          const ctx = { host: c, me: c.ctrl };
-          c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
-          c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
-        }
-    if (layer === 1)
-      for (const c of b.field) {
-        if (
-          c.has("Living metal") &&
-          c.ctrl === b.active &&
-          !c.types.includes("Creature")
-        )
-          c.types = c.types.concat("Creature");
-        for (const buff of c.buffs) {
+      if (layer === 0 && buffed.length)
+        for (const c of buffed)
+          for (const buff of c.buffs)
+            if (buff.controller) c.ctrl = buff.controller;
+      if (layer === 3 && setters.length)
+        for (const c of setters)
+          if (c.setBy) {
+            const ctx = { host: c, me: c.ctrl };
+            c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+            c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
+          }
+      if (layer === 1 && (buffed.length || hasLivingMetal))
+        for (const c of hasLivingMetal ? b.field : buffed) {
           if (
-            buff.removeCardTypes ||
-            buff.removeCreatureTypes ||
-            buff.removeLandTypes
+            hasLivingMetal &&
+            c.has("Living metal") &&
+            c.ctrl === b.active &&
+            !c.types.includes("Creature")
           )
-            c.types = stripTypes(c.types, c.def.creatureTypes, buff);
-          if (buff.types) c.types = c.types.concat(buff.types);
-          if (buff.colorMask !== undefined || buff.overwriteColors) {
-            const mask = buff.colorMask ?? 0;
-            c.colors = buff.overwriteColors ? mask : c.colors | mask;
+            c.types = c.types.concat("Creature");
+          for (const buff of c.buffs) {
+            if (
+              buff.removeCardTypes ||
+              buff.removeCreatureTypes ||
+              buff.removeLandTypes
+            )
+              c.types = stripTypes(c.types, c.def.creatureTypes, buff);
+            if (buff.types) c.types = c.types.concat(buff.types);
+            if (buff.colorMask !== undefined || buff.overwriteColors) {
+              const mask = buff.colorMask ?? 0;
+              c.colors = buff.overwriteColors ? mask : c.colors | mask;
+            }
           }
         }
-      }
-    if (layer === 0)
-      for (const c of buffed)
-        for (const buff of c.buffs)
-          if (buff.controller) c.ctrl = buff.controller;
-    if (layer === 3)
-      for (const c of buffed)
-        for (const buff of c.buffs) {
-          c.power = buff.setPower ?? c.power;
-          c.toughness = buff.setToughness ?? c.toughness;
-        }
-    if (layer === 2)
-      for (const c of buffed)
-        for (const v of c.buffs) {
-          if (v.removeAllAbilities) {
-            c.rules = v.grants ? v.grants.slice() : [];
-            c.keys = [];
-          } else if (v.grants) {
-            c.rules = c.rules.concat(v.grants);
+      if (layer === 3 && buffed.length)
+        for (const c of buffed)
+          for (const buff of c.buffs) {
+            c.power = buff.setPower ?? c.power;
+            c.toughness = buff.setToughness ?? c.toughness;
           }
-          if (v.grants)
-            for (const gr of v.grants)
-              if (gr.kind === "static" && gr.op === "Continuous" && !gr.blocked)
-                effects.push({ host: c, r: gr });
-          if (v.keys.length) c.keys = c.keys.concat(v.keys);
-        }
+      if (layer === 2 && buffed.length)
+        for (const c of buffed)
+          for (const v of c.buffs) {
+            if (v.removeAllAbilities) {
+              c.rules = v.grants ? v.grants.slice() : [];
+              c.keys = [];
+              c.changeling = c.allCreatureTypes;
+            } else if (v.grants) {
+              c.rules = c.rules.concat(v.grants);
+            }
+            if (v.grants)
+              for (const gr of v.grants)
+                if (
+                  gr.kind === "static" &&
+                  gr.op === "Continuous" &&
+                  !gr.blocked
+                ) {
+                  effects.push({ host: c, r: gr });
+                  layerUsed |= gr.layerMask ?? 0;
+                }
+            if (v.keys.length) {
+              c.keys = c.keys.concat(v.keys);
+              if (v.keys.includes("Changeling")) c.changeling = true;
+            }
+          }
+    }
   }
-  for (const c of b.field) {
-    c.cantAttack ||= c.has("HIDDEN CARDNAME can't attack.");
-    c.cantBlock ||= c.has("HIDDEN CARDNAME can't block.");
+  for (let fi = 0; fi < b.field.length; fi++) {
+    const c = b.field[fi];
+    if (c.keys.length) {
+      if (!c.cantAttack && c.keys.includes("HIDDEN CARDNAME can't attack."))
+        c.cantAttack = true;
+      if (!c.cantBlock && c.keys.includes("HIDDEN CARDNAME can't block."))
+        c.cantBlock = true;
+    }
     const delta = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
-    c.power +=
-      delta +
-      (c.counters.P1P0 ?? 0) +
-      (c.counters.P1P2 ?? 0) +
-      2 * (c.counters.P2P2 ?? 0) -
-      (c.counters.M1M0 ?? 0) -
-      2 * (c.counters.M2M2 ?? 0);
-    c.toughness +=
-      delta +
-      (c.counters.P0P1 ?? 0) +
-      2 * (c.counters.P1P2 ?? 0) +
-      2 * (c.counters.P2P2 ?? 0) -
-      (c.counters.M0M1 ?? 0) -
-      2 * (c.counters.M2M2 ?? 0);
+    if (c.hasExtraPtCounter) {
+      c.power +=
+        delta +
+        (c.counters.P1P0 ?? 0) +
+        (c.counters.P1P2 ?? 0) +
+        2 * (c.counters.P2P2 ?? 0) -
+        (c.counters.M1M0 ?? 0) -
+        2 * (c.counters.M2M2 ?? 0);
+      c.toughness +=
+        delta +
+        (c.counters.P0P1 ?? 0) +
+        2 * (c.counters.P1P2 ?? 0) +
+        2 * (c.counters.P2P2 ?? 0) -
+        (c.counters.M0M1 ?? 0) -
+        2 * (c.counters.M2M2 ?? 0);
+    } else if (delta) {
+      c.power += delta;
+      c.toughness += delta;
+    }
     for (const v of c.buffs) {
       c.power += v.power;
       c.toughness += v.toughness;
@@ -2151,35 +2415,51 @@ export function layers(b: Board) {
           r.kind === "static" &&
           !c.def.rules.includes(r) &&
           !r.blocked &&
-          [
-            "CombatDamageToughness",
-            "CanAttackDefender",
-            "CantBlock",
-            "CantAttack",
-            "CantAttack,CantBlock",
-            "CantBlockBy",
-          ].includes(r.op)
-        )
+          COMBAT_STATIC_OPS.has(r.op)
+        ) {
           effects.push({ host: c, r });
+          hasCombatStatic = true;
+        }
   }
-  for (const { host, r, me, remembered } of effects) {
-    if (r.kind !== "static" || r.op === "Continuous") continue;
-    const ctx = { host, me: me ?? host.ctrl, remembered };
-    if (!condition(b, ctx, r)) continue;
-    const filter = r.filters.ValidAttacker ?? r.filters.ValidCard;
-    const own = ownOnly(filter);
-    for (const c of b.field) {
-      if ((own && c.ctrl !== ctx.me) || !matches(c, filter, ctx, b)) continue;
-      if (r.op === "CantBlockBy")
-        c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
-      if (r.op === "CantBlock" || r.op === "CantAttack,CantBlock")
-        c.cantBlock = true;
-      if (r.op === "CantAttack" || r.op === "CantAttack,CantBlock")
-        c.cantAttack = true;
-      if (r.op === "CombatDamageToughness") c.damageToughness = true;
-      if (r.op === "CanAttackDefender") c.ignoreDefender = true;
+  if (hasCombatStatic)
+    for (const { host, r, me, remembered } of effects) {
+      if (r.kind !== "static" || r.op === "Continuous") continue;
+      const ctx = { host, me: me ?? host.ctrl, remembered };
+      if (r.hasCondition !== false && !condition(b, ctx, r)) continue;
+      const vf = r.filters.ValidAttacker ?? r.filters.ValidCard;
+      let targets: Card[];
+      if (r.selfOnly) {
+        if (host.zone === "Battlefield" && b.field.includes(host)) {
+          ONE_CARD.length = 1;
+          ONE_CARD[0] = host;
+          targets = ONE_CARD;
+        } else targets = EMPTY_CARDS;
+      } else if (r.attachedOnly) {
+        if (
+          host.attached &&
+          host.attached.zone === "Battlefield" &&
+          b.field.includes(host.attached)
+        ) {
+          ONE_CARD.length = 1;
+          ONE_CARD[0] = host.attached;
+          targets = ONE_CARD;
+        } else targets = EMPTY_CARDS;
+      } else targets = b.field;
+      const yc = r.youCtrlOnly;
+      for (let ci = 0; ci < targets.length; ci++) {
+        const c = targets[ci];
+        if (yc && c.ctrl !== ctx.me) continue;
+        if (!matches(c, vf, ctx, b)) continue;
+        if (r.op === "CantBlockBy")
+          c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
+        if (r.op === "CantBlock" || r.op === "CantAttack,CantBlock")
+          c.cantBlock = true;
+        if (r.op === "CantAttack" || r.op === "CantAttack,CantBlock")
+          c.cantAttack = true;
+        if (r.op === "CombatDamageToughness") c.damageToughness = true;
+        if (r.op === "CanAttackDefender") c.ignoreDefender = true;
+      }
     }
-  }
   for (const p of b.players) {
     const rb = p.ringBearer;
     if (rb && b.field.includes(rb) && rb.ctrl === p) {

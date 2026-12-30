@@ -515,17 +515,72 @@ All seats started exactly 3,000 times. There were 11,977 wins, three draws, 17 o
 
 ## Commander coverage round
 
-This round added mechanics by general mechanism, ranked over the whole script pool with commanders first. Commanders without a diagnostic rose from 36.65% to 60.24% (2,091 of 3,471) and all card fronts from 50.21% to 66.72% (21,206 of 31,782). Seven audits of 60 newly recognized cards each found 10, 8, 10, 7, 5, 5 and a few more errors. Their causes are fixed and described in the commits, but the last audit was not repeated, so expect several percent of recognized cards to still behave wrongly in some situation.
+This round raised script coverage by general mechanism following Forge 2.0.14 Java semantics, ranked over the whole Commander-legal pool with commanders first and popularity weight second, without card-name rules. Both targets (at least 60% of commanders and 80% of popularity weight) were reached.
 
-Mean absolute matchup error against Java Forge, one-on-one, 100 games per pair, same pairs before and after:
+### Coverage before and after
 
-| Set | Pairs | Before | After |
+| Measure | Before (`e1af553`) | After (`bd5360e`) | Change |
 | --- | ---: | ---: | ---: |
-| 12 older decks | 46 | 8.66 | 8.38 |
-| 30 precons | 90 | 12.45 | 12.03 |
-| Decks not used for development | 253 | 14.64 | 13.64 |
+| Card fronts | 15,957 / 31,782 (50.21%) | 21,206 / 31,782 (66.72%) | +5,249 (+16.51 pp) |
+| Potential commanders | 1,272 / 3,471 (36.65%) | 2,092 / 3,471 (60.27%) | +820 (+23.62 pp) |
+| Popularity weight | 334,579,822 / 482,927,718 (69.28%) | 395,242,927 / 482,927,718 (81.84%) | +60,663,105 (+12.56 pp) |
+| Precon cards (30 decks) | 1,669 / 2,520 (66.23%) | 1,930 / 2,520 (76.59%) | +261 (+10.36 pp) |
+| Older deck cards (12 decks) | 601 / 776 (77.45%) | 668 / 776 (86.08%) | +67 (+8.63 pp) |
+| Development commanders | 29 / 40 | 32 / 40 | +3 |
 
-The gain is largest on unseen decks, which suggests it comes from coverage and not from fitting. A stress run of 2,000 random two-seat games had no crash and one turn limit. Games take roughly twice as long, 5 to 18 ms at low priority depending on the decks. The largest remaining single blockers are Suspend, `GainControl` parameters, Shadow, counter removal costs and Foretell.
+Both development sets have zero missing scripts (precons: 587 partial, 3 none; older decks: 108 partial, 0 none).
+
+### Mechanics added
+
+- **Statics and permissions**: `AffectedZone` (`Stack`/`Library`/`Graveyard`/`Exile`) with `MayPlay` (`MayPlayLimit`, `MayPlayIgnoreColor`, `MayPlayAltCost`, `MayPlayRaiseCost`), `ValidSA` cost and cast-permission filters (`ReduceCost`, `RaiseCost`, `CantBeCast`, `CantBeActivated`, `CantPlayLand`, `CastWithFlash`, `CantTarget`, `CantChangeLife`, `CantAttack`/`CantBlock`), `AddSVar`, type/color removal and overwrite (`RemoveCardTypes`, `RemoveCreatureTypes`, `RemoveLandTypes`, `OverwriteColors`, `SetColor`, `AddAllCreatureTypes`), and `PumpZone=Graveyard` flashback grants.
+- **Effects and replacements**: `Effect` with `RememberObjects`, triggers, replacements, and `Duration` lifetimes; `ChangeTargets`; `DividedAsYouChoose`; `Phases`; `RemoveCounter`; `RemoveAllAbilities`; `AnimateAll` and `TapOrUntap`; `Clone` and `Goad`; `GenericChoice` and `KWChoice`; `ChooseCard` and `ChoosePlayer`; `Manifest`, `Amass`, `Discover`, `Airbend`, `Earthbend`, `RingTemptsYou`, `Incubate`, `AlterAttribute`, `Fog`, `WinsGame`/`LosesGame`, `Imprint`, and `ManaReflected` `Is`/`Produced`; `DamageDone`, `Moved`, `Untap`, `AddCounter`, `GainLife`, and `Draw` replacements.
+- **Costs, triggers, and keywords**: `Return`, `Exile`, `PayLife<X>`, `PayEnergy`, `RemoveAnyCounter`, and `AlternateAdditionalCost`; `TapsForMana` static doublers, `TriggersWhenSpent`, `SpellCastOrCopy`, `AbilityCast`, `DiscardedAll`, `LifeLost`, `DamageDealtOnce`, `TokenCreatedOnce`, `Scry`, `RingTemptsYou`, `CommitCrime`, `Exhaust`, and `FirstTime` / `ResolvedLimit` per-turn limits; `Storm`, `Cumulative upkeep`, `Echo`, `Offspring`, `Madness`, `Mayhem`, `Warp`, `Web-slinging`, `Firebending`, `Station`, `Extort`, `Riot`, `Buyback`, `Spectacle`, `Surge`, `Delve`, `Dash`, `Rebound`, `Umbra armor`, `Bushido`, `Evolve`, `Undying`, `Living metal`, `More Than Meets the Eye`, `Saddle`, `Casualty`, `Modular`, `Fabricate`, `Soulshift`, `Infect`, `Toxic`, `Shield`/`Stun` counters, `Protection from everything`, and `MayEffectFromOpeningHand`.
+
+### Audits and stability
+
+Eleven consecutive manual audits each sampled 60 newly diagnostic-free cards (30 commanders and 30 non-commanders) against their Forge scripts and Java implementations, fixing all discovered root causes and adding synthetic regression tests before re-sampling with a fresh seed:
+
+| Audit round | Seed | Errors / 60 (Cmd / Non) | Key root-cause fixes |
+| ---: | ---: | :---: | --- |
+| 1 | `20260701` | 10 (6 / 4) | `CopyPermanent` `SetPower`, `ChooseCard` `WorstCard`, `Effect` draw replacement, `RaiseCost` `ValidTarget`, `PayLife<X>` SVar, `Obzedat` LKI return, player `CounterAddedOnce`, `UnlessCost` bounce, `RepeatEach` remembered, Role SBA |
+| 2 | `20260702` | 8 (4 / 4) | `AsLongAsInPlay` immediate expiry, `Moved` `Exile` `ExiledWithSource`, `ReduceCost` on X, `Dig` `RememberRevealed`, `ChooseType` `Basic Land`, `ChangeZone` `AttachedTo`, `ActivationPhases` ranges |
+| 3 | `20260703` | 10 (5 / 5) | Stack `wasCastByYou`, `ResolvedThisTurn` root rule, `CopySpellAbility` `AddTypes`, `Hand` `MayPlayLimit`, dynamic `Valid` thresholds, card-level remembered, `!IsRemembered`, `Clone` target, one-shot `Command` `Effect`, `DamagedBy` |
+| 4 | `20260704` | 7 (1 / 6) | Self `Discarded` trigger, `AffectedX` `Other` host, `AtEOT` `Hand`, multi-owner `Token`, `Effect` `CreateToken` replacement, `PutCounter` layers before `SubAbility`, `targetedBy` |
+| 5 | `20260705` | 5 (4 / 1) | `RedSource` color filter, granted static abilities across layers, `ParentTarget` in multi-step branch, `PlayerCountOpponents` `HasPropertyLostLifeThisTurn` |
+| 6 | `20260706` | 5 (3 / 2) | `Moved` replacement `SubAbility`, `ManaReflected` `Produced`, `GainControl` graveyard targeting, `ReduceCost` `Phases`/`PlayerTurn You`, resolving spell self-move |
+| 7 | `20260707` | 4 (2 / 2) | Root-rule `ResolvedThisTurn` before `condition()`, `nonChosenCard` filter, targeted-player filtering on `*All` effects, `DestroyAll`/`DamageAll`/`Mill`/`SacrificeAll` AI opponent targeting |
+| 8 | `20260708` | 11 (8 / 3) | `Number` math modifiers, `Player.Other` on `Seat`, `ValidSA` `ManaFromTreasure` fallthrough, comma-separated `CantBeCast` `EffectZone`, multi-step `Defined$ Targeted`, `AttackersDeclared` power, `greatestPower`, activated/triggered `CopySpellAbility`, `AnimateAll`/`PumpAll` player filter, `Taps` actor, `AttachAILogic:Curse` |
+| 9 | `20260709` | 6 (4 / 2) | Case-insensitive `normalizeCounter()` preserving Title Case keywords, scoped `CardCounters`, `MayPlaySource` stack-to-field buffs and self-replacement, `Animate` layers before `SubAbility`, Charm self-tuck AI scoring |
+| 10 | `20260710` | 5 (4 / 1) | Full-chain `recipients("Targeted")`, keeping `Effect` ETB replacements until after `enter()`, graveyard-return `event.after` mapping and self-sac target exclusion, GY exile into `CopyPermanent` AI, `Animate RemoveAllAbilities` removal scoring, `ControlledBy TriggeredActivator` |
+| 11 | `20260711` | **3 (2 / 1)** | `TargetedPlayer$LifeLostThisTurn`, `GainControl Defined$ Self ValidTgts$ Opponent` reading `ctx.targets`, `CopyPermanent` AI avoiding legend-rule self-copies |
+
+An initial 3,000-game randomized stress run (`scripts/script-pool.mjs stress 3000 20270201`) had zero crashes and zero invariant errors, with 2 turn limits caused by `Uba Mask` (`Dig` not linking exiled cards to `host.linked` and `enteredThisTurn` not set/cleared on exile moves). After fixing that cause and optimizing hot paths in `compile.ts`, `model.ts`, `mana.ts`, and `game.ts`, `stress 3000 20270201` completed **3,000 / 3,000** games with zero crashes, zero limits, and zero invariant failures in **5.89 ms/game** including invariant checks.
+
+### One-on-one benchmarks
+
+100 games per pair, balanced starts, `CARD_USE=forge`, measured sequentially on a single core at `nice -n 15` against `fg.engine-compare.jsonl` and `fg.engine-wide.jsonl`:
+
+| Set | Run | Deck error | Pair error | Favored | Dmg8 (err) | Turns | Completed | ms/game |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 older decks (46 pairs) | Java | — | — | — | 18.78 (—) | 9.15 | — | — |
+| 12 older decks (46 pairs) | Before (`e1af553`) | 5.61 | 8.84 | 35 / 46 | 18.03 (2.68) | 9.09 | 4,600 / 4,600 | 2.96 |
+| 12 older decks (46 pairs) | After (`bd5360e`) | **4.35** | **8.25** | **37 / 46** | 17.60 (**2.65**) | 9.06 | 4,600 / 4,600 | **2.19** |
+| 30 precons (90 pairs) | Java | — | — | — | 15.58 (—) | 10.10 | — | — |
+| 30 precons (90 pairs) | Before (`e1af553`) | 7.33 | 12.47 | 64 / 90 | 14.62 (2.64) | 10.83 | 9,000 / 9,000 | 4.42 |
+| 30 precons (90 pairs) | After (`bd5360e`) | **5.79** | **12.18** | **70 / 90** | **15.08** (**2.49**) | **10.51** | 8,998 / 9,000 | **3.10** |
+
+The two unfinished precon games were both pair 3/10 (`seed 237571` and `seed 641440`, `limit work` from Scute Swarm token bursts). Paired matchup-gap change (`gap.py`): `-0.58` points (SE `0.58`) on older decks and `-0.30` points (SE `0.63`) on precons. Precomputed filter term codes, core type bitmasks, continuous layer masks, and hoisted static scans cut `ms/game` by 26% on older decks and 30% on precons relative to `e1af553` despite executing 16.5 pp more card scripts.
+
+### Largest remaining gaps
+
+| Ranking | Top remaining blockers |
+| --- | --- |
+| Commander, sole blocker | `kw Sneak` (9) · `param PersistentMana` (6) · `param ValidSA` (5) · `cost SubCounter` (4) · `param GainControl` (4) · `param PumpZone` (4) · `cost Sac` (4) · `kw Ninjutsu` (4) |
+| Commander, with one other | `param ValidSA` (13) · `param ValidCreature` (12) · `static MustAttack` (11) · `face alternate` (8) · `static MinMaxBlocker` (8) · `param Max` (7) · `zone Graveyard` (7) · `zone Stack` (7) |
+| Popularity, sole blocker | `kw Ninjutsu` (449,417) · `kw Suspend` (394,406) · `fx AddTurn` (368,834) · `zone All` (364,232) · `kw Shadow` (336,080) · `cost Draw` (279,675) · `param AIXMax` (270,513) · `param Target` (260,095) |
+| Popularity, with one other | `param ValidCreature` (596,941) · `static MustAttack` (584,606) · `param Num` (497,098) · `expression SVar` (458,798) · `param ModeCost` (425,285) · `zone Graveyard` (423,931) · `param ValidSA` (414,200) · `count X` (401,327) |
+| All fronts, sole blocker | `kw Suspend` (43) · `param GainControl` (37) · `kw Shadow` (34) · `cost SubCounter` (32) · `kw Bestow` (32) · `kw Banding` (32) · `defined player Targeted` (31) · `kw Foretell` (31) |
+| All fronts, any count | `replace DamageDone variant` (197) · `param ValidSA` (190) · `param ValidCreature` (174) · `expression SVar` (168) · `static MustAttack` (156) · `param RememberObjects` (118) · `face alternate` (91) · `cost SubCounter` (89) |
 
 ## Four-player Commander after the coverage merge
 
