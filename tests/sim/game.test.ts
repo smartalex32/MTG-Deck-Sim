@@ -4173,3 +4173,20 @@ test("DefenderCtrl matches only the defending player's permanents during combat"
     false,
   );
 });
+
+test("EffectSource matches the card that created a command-zone effect", () => {
+  const { g, p, o, add } = setup();
+  const crawler = add(`Name:Crawler
+ManaCost:R
+Types:Creature Insect
+PT:1/1
+A:AB$ Effect | Cost$ 1 R | ValidTgts$ Creature | RememberObjects$ Targeted | StaticAbilities$ CantBlock
+SVar:CantBlock:Mode$ CantBlockBy | ValidAttacker$ Creature.EffectSource | ValidBlocker$ Creature.IsRemembered`);
+  const blocker = add("Types:Creature Bear\nPT:2/2", o);
+  const other = add("Types:Creature Scout\nPT:2/2", p);
+  assert.deepEqual(crawler.def.missing, []);
+  g.effect({ host: crawler, me: p, target: blocker, targets: [blocker] }, crawler.rules[0]);
+  layers(g);
+  assert.equal(canBlock(blocker, crawler, g.field), false);
+  assert.equal(canBlock(blocker, other, g.field), true);
+});

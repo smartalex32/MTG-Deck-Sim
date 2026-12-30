@@ -711,6 +711,9 @@ export function matches(
         case "DefendingPlayerCtrl":
           ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
           break;
+        case "EffectSource":
+          ok = c === host;
+          break;
         case "ChosenPlayerCtrl":
           ok = c.ctrl === host.chosenPlayer;
           break;

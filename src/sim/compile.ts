@@ -55,6 +55,7 @@ const SPECIAL_FILTER_KEYS = new Set([
   "DefenderCtrl",
   "DefenderCtrlForRemembered",
   "DefendingPlayerCtrl",
+  "EffectSource",
   "EnchantedPlayerCtrl",
   "EnchantedPlayerOwn",
   "RememberedPlayerCtrl",
