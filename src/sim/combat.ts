@@ -251,6 +251,7 @@ export function damage(g: Game, blocked: Set<Card>) {
           amount,
           combat: true,
         });
+    if (g.damageBatch.size) g.emit("DamageAll", { combat: true });
     g.damageBatch = undefined;
     g.priority();
   }

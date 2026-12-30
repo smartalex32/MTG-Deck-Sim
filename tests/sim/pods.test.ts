@@ -1640,3 +1640,22 @@ SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
   end();
   assert.equal(g.pending.length, 3);
 });
+
+test("combat damage batches filter both sides and draw once per controller", () => {
+  const { g, a, b, c, d, add } = pod();
+  const def = compile(`Name:Spectator
+Types:Enchantment
+ManaCost:1
+T:Mode$ DamageAll | CombatDamage$ True | ValidSource$ Creature.OppCtrl | ValidTarget$ Opponent | Execute$ Reward
+SVar:Reward:DB$ Draw | Defined$ TriggeredSourcesController & You`);
+  assert.deepEqual(def.missing, []);
+  add(b, def);
+  for (const p of g.players) p.Library = [g.card(bear, p, "Library")];
+  add(a).attacking = b;
+  damage(g, new Set());
+  assert.equal(b.Hand.length, 0);
+  add(a).attacking = c;
+  add(a).attacking = d;
+  damage(g, new Set());
+  assert.deepEqual(g.players.map(p => p.Hand.length), [1, 1, 0, 0]);
+});

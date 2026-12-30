@@ -1472,6 +1472,24 @@ export class Game {
           ))
       )
         return;
+      // TriggerDamageAll filters the damage table once per damage step.
+      // Only pairs that actually dealt damage supply sources and targets.
+      if (mode === "DamageAll") {
+        if (!this.damageBatch) return;
+        const sources = new Set<Card>(), targets = new Set<Card | Seat>();
+        let amount = 0;
+        for (const [victim, hits] of this.damageBatch) {
+          if (!matches(victim, f.ValidTarget, ctx, this)) continue;
+          for (const [source, n] of hits) {
+            if (!matches(source, f.ValidSource, ctx, this)) continue;
+            sources.add(source);
+            targets.add(victim);
+            amount += n;
+          }
+        }
+        if (!amount) return;
+        ctx.event = { ...event, changed: [...sources], targets: [...targets], amount };
+      }
       // TriggerMilledAll supplies cards and a filtered amount, no single
       // player or card. TriggerCount therefore sees only matching cards.
       if (mode === "MilledAll") {
@@ -1490,6 +1508,7 @@ export class Game {
         return;
       if (
         mode !== "MilledAll" &&
+        mode !== "DamageAll" &&
         (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
         (!event.card ||
           !matches(event.card, f.ValidCard ?? f.ValidSource, ctx, this))
@@ -1502,6 +1521,7 @@ export class Game {
       )
         return;
       if (
+        mode !== "DamageAll" &&
         f.ValidTarget &&
         (!event.victim || !matches(event.victim, f.ValidTarget, ctx, this))
       )
@@ -4084,6 +4104,10 @@ export class Game {
       case "TriggeredPlayer":
       case "ReplacedPlayer":
         return event?.player ? [event.player] : [];
+      case "TriggeredSourcesController & You":
+        return [...new Set([...(event?.changed ?? []).map((c) => c.ctrl), me])];
+      case "TriggeredTargets":
+        return event?.targets ?? [];
       case "TriggeredTarget":
       case "TriggeredTargetLKICopy":
         return event?.victim ? [event.victim] : [];
