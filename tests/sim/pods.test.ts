@@ -8,6 +8,7 @@ import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
   castBeforeUntap,
+  beginCombat,
   tricks,
   mulligan,
   main,
@@ -1844,4 +1845,41 @@ test("whole-board scans count toward the work limit", () => {
     [cards[0]],
   );
   assert.ok(scanned >= 40 * 40, "greatest power");
+});
+
+test("pods animate manlands only at beginning of combat when they will attack and without self-tapping", () => {
+  const manland = compile(`Name:Ravine
+Types:Land
+ManaCost:no cost
+A:AB$ Mana | Cost$ T | Produced$ R
+A:AB$ Animate | Cost$ 2 R | Defined$ Self | Power$ 3 | Toughness$ 3 | Types$ Creature,Elemental`);
+  const mountain = compile(
+    "Name:Mountain\nTypes:Basic Land Mountain\nManaCost:no cost",
+  );
+  const wall = compile(
+    "Name:Giant\nTypes:Creature Giant\nPT:4/4\nManaCost:4",
+  );
+  const { g, a, b, add } = pod();
+  const ravine = add(a, manland);
+  add(a, mountain);
+  add(a, mountain);
+  // Two other mountains + Ravine itself: cannot tap Ravine to animate itself (ComputerUtilMana.chooseManaAbility).
+  g.phase = "BeginCombat";
+  beginCombat(g, a, b);
+  assert.equal(ravine.creature, false);
+  // With a third mountain it can pay without self-tapping, but stays unanimated in Main1.
+  add(a, mountain);
+  g.phase = "Main1";
+  main(g, a, true);
+  assert.equal(ravine.creature, false);
+  // Blocked lethally by a 4/4: stays unanimated in BeginCombat (AnimateAi doesSpecifiedCreatureAttackAI).
+  const blocker = add(b, wall);
+  g.phase = "BeginCombat";
+  beginCombat(g, a, b);
+  assert.equal(ravine.creature, false);
+  // Once unblocked, animates at BeginCombat and stays untapped to attack.
+  blocker.tapped = true;
+  beginCombat(g, a, b);
+  assert.equal(ravine.creature, true);
+  assert.equal(ravine.tapped, false);
 });

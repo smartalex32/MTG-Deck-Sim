@@ -476,7 +476,15 @@ export function quote(
     b,
     p,
     ability ? undefined : c,
-    price.sac || price.tap ? c : undefined,
+    // ComputerUtilMana.chooseManaAbility skips mana abilities on the host of the activated ability.
+    price.sac ||
+      price.tap ||
+      (b.players.length > 2 &&
+        ability?.args.AB &&
+        ability.op !== "Mana" &&
+        ability.op !== "ManaReflected")
+      ? c
+      : undefined,
     ability?.args.AB ? c : undefined,
     forCumulativeUpkeep,
     price.x > 0,

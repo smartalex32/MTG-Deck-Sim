@@ -1000,8 +1000,20 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "Regenerate" ||
           r.op === "PreventDamage" ||
           r.op === "CopySpellAbility" ||
-          (r.price.crew && (!before || c.creature || c.sick)) ||
-          (r.op === "Animate" && !before && !loyalty) ||
+          (r.price.crew &&
+            (g.players.length > 2 || !before || c.creature || c.sick)) ||
+          (r.op === "Animate" &&
+            (g.players.length > 2
+              ? (!before &&
+                  !loyalty &&
+                  r.args.Duration !== "Permanent" &&
+                  r.args.Duration !== "UntilYourNextTurn") ||
+                (before &&
+                  !isSorcerySpeed(r) &&
+                  !r.lists.ActivationPhases &&
+                  r.args.Duration !== "Permanent") ||
+                !canAnimate(g, p, c, r, chooseDefender(g, p, true))
+              : !before && !loyalty)) ||
           // CopyPermanentAi only activates AtEOT copy abilities (e.g. Encore) in Main1.
           (r.op === "CopyPermanent" && !!r.args.AtEOT && !before) ||
           // CountersPutAi allows +1/+1 counters before combat. Spend
@@ -1554,22 +1566,165 @@ function retainGuards(
     }
   }
 }
-function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
-  const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
+function isSorcerySpeed(r: Rule) {
+  return Boolean(
+    r.args.SorcerySpeed === "True" || r.price.isLoyalty || r.args.Planeswalker,
+  );
+}
+// AnimateAi.becomeAnimated builds a lightweight view so attackPlan can
+// evaluate whether an unanimated manland or Vehicle would actually attack.
+function becomeAnimated(g: Game, p: Seat, c: Card, r: Rule) {
+  const ctx = { host: c, me: p };
+  const p1 = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
+  const power = r.args.Power ? amount(g, ctx, r.nums.Power) + p1 : c.power;
+  const toughness = r.args.Toughness
+    ? amount(g, ctx, r.nums.Toughness) + p1
+    : c.toughness;
+  const types = r.lists.Types?.length ? [...c.types, ...r.lists.Types] : c.types;
+  const keys = r.lists.Keywords?.length
+    ? [...c.keys, ...r.lists.Keywords]
+    : [...c.keys];
+  if (r.grants)
+    for (const st of r.grants)
+      if (
+        st.op === "Continuous" &&
+        st.lists.AddKeyword &&
+        condition(g, ctx, st)
+      )
+        keys.push(...st.lists.AddKeyword);
+  const rules = r.grants?.length ? [...c.rules, ...r.grants] : c.rules;
+  const blockedBy =
+    r.next?.op === "Effect" &&
+    r.next.grants?.some((st) => st.op === "CantBlockBy")
+      ? [
+          ...c.blockedBy,
+          ...r.next.grants
+            .filter((st) => st.op === "CantBlockBy")
+            .map((st) => ({ filter: st.filters.ValidBlocker, ctx })),
+        ]
+      : c.blockedBy;
+  return Object.assign(Object.create(Card.prototype), c, {
+    power,
+    toughness,
+    types,
+    keys,
+    rules,
+    blockedBy,
+  }) as Card;
+}
+// AnimateAi.checkPhaseRestrictions and checkApiLogic.
+function canAnimate(
+  g: Game,
+  p: Seat,
+  c: Card,
+  r: Rule,
+  defender?: Seat,
+): boolean {
+  const perm = r.args.Duration === "Permanent";
+  const untilNext = r.args.Duration === "UntilYourNextTurn";
+  const sorcery = isSorcerySpeed(r);
+  const ownTurn = g.active === p;
+  if (ownTurn) {
+    if (
+      g.phase !== "BeginCombat" &&
+      !sorcery &&
+      !r.lists.ActivationPhases &&
+      !perm
+    )
+      return false;
+    if (g.phase === "Main2" && !perm && !untilNext) return false;
+    const weakest = g.opponents(p).sort((a, b) => a.life - b.life)[0];
+    if (
+      weakest &&
+      p.life < 6 &&
+      weakest.life > 6 &&
+      g.field.some((x) => x.ctrl === weakest && x.creature) &&
+      !r.args.AILogic &&
+      !perm &&
+      !untilNext
+    )
+      return false;
+  }
+  if (r.filters.ValidTgts || (r.args.Defined && r.args.Defined !== "Self"))
+    return true;
+  if (r.price.crew && c.creature) return false;
+  const givesHaste = !!r.lists.Keywords?.includes("Haste");
+  if (c.tapped || c.attached || (!c.creature && c.sick && !givesHaste && ownTurn))
+    return false;
+  const view = becomeAnimated(g, p, c, r);
+  if (view.toughness <= 0) return false;
+  if (c.creature) {
+    if (!perm && (c.tapped || c.sick)) return false;
+    const better =
+      view.power + view.toughness > c.power + c.toughness ||
+      view.keys.some((k) => !c.has(k));
+    if (!better) return false;
+  }
+  if (!sorcery && !perm && ownTurn) {
+    if (!defender || !canAttack(view)) return false;
+    return attackPlan(g, p, defender, true, { orig: c, view }).includes(view);
+  }
+  return true;
+}
+// Priority window at Beginning of Combat for instant-speed Animate abilities
+// (AnimateAi.checkPhaseRestrictions allows COMBAT_BEGIN, not MAIN1).
+export function beginCombat(g: Game, p: Seat, defender: Seat) {
+  for (;;) {
+    g.budget();
+    if (p.lost || defender.lost || !g.opponents(p).length) return;
+    let used = false;
+    for (const c of g.field) {
+      if (c.ctrl !== p || !allowed(g, c)) continue;
+      for (const r of c.rules) {
+        if (
+          !r.args.AB ||
+          r.blocked ||
+          r.op !== "Animate" ||
+          c.used.has(r) ||
+          (g.activated.get(r)?.get(c.physical) ?? 0) > 0 ||
+          isSorcerySpeed(r)
+        )
+          continue;
+        if (!canAnimate(g, p, c, r, defender)) continue;
+        if (g.play(c, r)) {
+          used = true;
+          break;
+        }
+      }
+      if (used) break;
+    }
+    if (!used) return;
+    g.priority();
+  }
+}
+function attackPlan(
+  g: Game,
+  p: Seat,
+  o: Seat,
+  forecast: boolean,
+  virtual?: { orig: Card; view: Card },
+) {
+  const fieldCard = (c: Card) => (virtual && c === virtual.orig ? virtual.view : c);
+  const attackers = g.field
+    .map(fieldCard)
+    .filter((c) => c.ctrl === p && canAttack(c));
   if (!attackers.length) return [];
   const defenders = g.field.filter(
     (c) => c.ctrl === o && c.creature && !c.tapped,
   );
   // Reserve the mana creatures needed for the most expensive postcombat play.
   const reserved = new Set<string>();
-  if (attackers.some((c) => c.rules.some((r) => r.op === "Mana"))) {
+  if (
+    attackers.some((c) => c !== virtual?.view && c.rules.some((r) => r.op === "Mana"))
+  ) {
     for (const c of [...g.available(p), ...p.Command].sort(
       (a, b) => b.def.mv - a.def.mv,
     )) {
       if (!worth(g, p, c, spell(c), false)) continue;
       const q = quote(g, p, c);
       if (!q) continue;
-      for (const t of q.pay.taps) reserved.add(t.card);
+      for (const t of q.pay.taps)
+        if (!virtual || t.card !== virtual.orig.id) reserved.add(t.card);
       break;
     }
   }
@@ -1587,14 +1742,16 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   let exposure = threats.reduce((sum, x) => sum + power(x), 0);
   // AiAttackController compares next-turn damage on both sides before
   // deciding whether a race can justify trading down or losing an attacker.
-  const army = g.field.filter(
-    (x) =>
-      x.ctrl === p &&
-      x.creature &&
-      !x.cantAttack &&
-      (!x.has("Defender") || x.ignoreDefender) &&
-      power(x) > 0,
-  );
+  const army = g.field
+    .map(fieldCard)
+    .filter(
+      (x) =>
+        x.ctrl === p &&
+        x.creature &&
+        !x.cantAttack &&
+        (!x.has("Defender") || x.ignoreDefender) &&
+        power(x) > 0,
+    );
   const potential = army.reduce((sum, c) => sum + power(c), 0);
   const turnsToWin = potential ? o.life / potential : Infinity;
   const lead = (exposure ? p.life / exposure : Infinity) - turnsToWin;
@@ -1624,6 +1781,7 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     }
   }
   const allGuards = g.field
+    .map(fieldCard)
     .filter((c) => c.ctrl === p && c.creature && !c.tapped && !c.cantBlock)
     .sort(
       (x, y) =>

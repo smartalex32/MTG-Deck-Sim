@@ -11,6 +11,7 @@ import {
   declineDraw,
   vote,
   afterAttack,
+  beginCombat,
   castBeforeUntap,
   cycleAtEnd,
   modeValue,
@@ -190,8 +191,14 @@ export function play(
         phase("BeginCombat");
         // Additional combats can chain without end inside one turn.
         if (p.combatsThisTurn > 50) throw new Limit("combats");
-        const o = chooseDefender(g, p);
+        let o = chooseDefender(g, p);
         if (!o || p.lost) break;
+        if (decks.length > 2) {
+          beginCombat(g, p, o);
+          if (p.lost) break;
+          if (o.lost) o = chooseDefender(g, p);
+          if (!o) break;
+        }
         combat?.begin(g);
         const send = attack(g, p, o);
         declare(g, send, o, undefined, combat?.declared);
