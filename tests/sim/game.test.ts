@@ -3980,3 +3980,21 @@ test("optional animate skips Main2 and optional opponent sacrifice declines non-
   g.effect({ host: demon, me: p }, demon.rules[0]);
   assert.equal(g.field.includes(bear), false);
 });
+
+test("characteristic-defining P/T applies in layer 7a before non-CDA base P/T setters", () => {
+  const { g, p, add } = setup();
+  const cda = add(
+    "Name:Avatar\nManaCost:5 W W\nTypes:Creature Avatar\nPT:*/*\nS:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X\nSVar:X:Count$YourLifeTotal",
+  );
+  const aura = add(
+    "Name:Shrink\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature | SetPower$ 1 | SetToughness$ 1",
+  );
+  assert.deepEqual(cda.def.missing, []);
+  layers(g);
+  assert.equal(cda.power, 1);
+  assert.equal(cda.toughness, 1);
+  g.move(aura, "Graveyard");
+  layers(g);
+  assert.equal(cda.power, p.life);
+  assert.equal(cda.toughness, p.life);
+});

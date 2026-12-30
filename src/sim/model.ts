@@ -2231,9 +2231,27 @@ export function layers(b: Board) {
     let grantedStatics: Set<string> | undefined;
     for (let layer = 0; layer < 5; layer++) {
       const bit = 1 << layer;
+      if (layer === 3 && setters.length)
+        for (const c of setters)
+          if (c.setBy) {
+            const ctx = { host: c, me: c.ctrl };
+            c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+            c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
+          }
       if (layerUsed & bit || (layer === 1 && hasGraveyardAff)) {
+        const passes =
+          layer === 3 &&
+          effects.some((e) => e.r.args.CharacteristicDefining === "True")
+            ? [true, false]
+            : [undefined];
+        for (const cdaPass of passes)
         for (let ei = 0; ei < effects.length; ei++) {
           const { host, r, me, remembered } = effects[ei];
+          if (
+            cdaPass !== undefined &&
+            (r.args.CharacteristicDefining === "True") !== cdaPass
+          )
+            continue;
           if (
             r.kind !== "static" ||
             r.op !== "Continuous" ||
@@ -2447,13 +2465,6 @@ export function layers(b: Board) {
         for (const c of buffed)
           for (const buff of c.buffs)
             if (buff.controller) c.ctrl = buff.controller;
-      if (layer === 3 && setters.length)
-        for (const c of setters)
-          if (c.setBy) {
-            const ctx = { host: c, me: c.ctrl };
-            c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
-            c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
-          }
       if (layer === 1 && (buffed.length || hasLivingMetal))
         for (const c of hasLivingMetal ? b.field : buffed) {
           if (
