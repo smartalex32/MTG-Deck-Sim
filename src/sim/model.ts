@@ -579,9 +579,19 @@ export function matches(
   const isSeat = c instanceof Seat;
   groups: for (let gi = 0; gi < f.length; gi++) {
     const group = f[gi];
+    let localHost = host;
     for (let ti = 0; ti < group.length; ti++) {
       const term = group[ti];
       const { key, not } = term;
+      if (!isSeat && ti === 0 && key === "Targeted" && !not) {
+        const tgt =
+          ctx.target instanceof Card
+            ? ctx.target
+            : ctx.parent?.find((x): x is Card => x instanceof Card);
+        if (!tgt) continue groups;
+        localHost = tgt;
+        continue;
+      }
       if (isSeat) {
         if (
           not ||
@@ -599,6 +609,9 @@ export function matches(
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
             (key === "ChosenPlayer" && c === host.chosenPlayer) ||
             (key === "EnchantedBy" && c === host.attachedPlayer) ||
+            (key === "withMostLife" &&
+              (!board ||
+                board.players.every((pl) => pl.lost || pl.life <= c.life))) ||
             (key === "ActivePlayer" && c.active) ||
             (key === "You" && c === me)
           )
@@ -623,10 +636,10 @@ export function matches(
             ok = c.ctrl !== me;
             break;
           case 4:
-            ok = c !== host;
+            ok = c !== localHost;
             break;
           case 5:
-            ok = c === host;
+            ok = c === localHost;
             break;
           case 6:
             ok = true;
@@ -724,6 +737,77 @@ export function matches(
           break;
         case "EnchantedPlayerOwn":
           ok = !!host.attachedPlayer && c.owner === host.attachedPlayer;
+          break;
+        case "EnchantedControllerCtrl":
+          ok = !!host.attached && c.ctrl === host.attached.ctrl;
+          break;
+        case "OwnedBy EnchantedController":
+          ok = !!host.attached && c.owner === host.attached.ctrl;
+          break;
+        case "blockingTriggeredAttacker":
+          ok = !!ctx.event?.card && c.blocking === ctx.event.card;
+          break;
+        case "attackingYou":
+          ok = c.attacking === me;
+          break;
+        case "Targeted":
+          ok =
+            c === ctx.target ||
+            !!ctx.targets?.includes(c) ||
+            !!ctx.parent?.includes(c);
+          break;
+        case "NotDefinedTargeted":
+          ok =
+            c !== ctx.target &&
+            !ctx.targets?.includes(c) &&
+            !ctx.parent?.includes(c);
+          break;
+        case "NotDefinedTriggeredCard":
+          ok = c !== ctx.event?.card;
+          break;
+        case "NotDefinedTriggeredTarget":
+          ok = c !== ctx.event?.victim;
+          break;
+        case "ControlledBy TargetedController": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.ctrl === refCard.ctrl;
+          break;
+        }
+        case "OwnedBy TargetedController": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.owner === refCard.ctrl;
+          break;
+        }
+        case "OwnedBy TargetedPlayer":
+        case "TargetedPlayerOwn": {
+          const refSeat =
+            ctx.target instanceof Seat
+              ? ctx.target
+              : ctx.parent?.find((x): x is Seat => x instanceof Seat);
+          ok = !!refSeat && c.owner === refSeat;
+          break;
+        }
+        case "OwnedBy TriggeredAttackingPlayer":
+          ok = !!ctx.event?.player && c.owner === ctx.event.player;
+          break;
+        case "AttachedTo Creature":
+          ok = !!c.attached?.creature;
+          break;
+        case "AttachedTo Creature.EnchantedBy":
+        case "AttachedTo Creature.EquippedBy":
+          ok = !!host.attached && c.attached === host.attached;
+          break;
+        case "AttachedTo Player":
+          ok = !!c.attachedPlayer;
+          break;
+        case "AttachedTo Player.EnchantedBy":
+          ok = !!host.attachedPlayer && c.attachedPlayer === host.attachedPlayer;
           break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
@@ -1047,7 +1131,7 @@ export function matches(
           ok = host.attached === c;
           break;
         case "Attached":
-          ok = c.attached === host;
+          ok = c.attached === localHost;
           break;
         case "ChosenColor":
           ok = !!(host.chosenColor & c.colors);

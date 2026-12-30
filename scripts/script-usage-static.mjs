@@ -59,6 +59,7 @@ const players = new Set([
   "DefendingPlayer",
   "ChosenPlayer",
   "EnchantedBy",
+  "withMostLife",
   "ActivePlayer",
   "IsPoisoned",
   "IsCorrupted",

@@ -51,6 +51,24 @@ const TERM_COLOR_MASK: Record<string, number> = {
 const SPECIAL_FILTER_KEYS = new Set([
   "EnchantedBy Aura.YouCtrl",
   "EnchantedBy Aura.Other",
+  "AttachedTo Creature",
+  "AttachedTo Creature.EnchantedBy",
+  "AttachedTo Creature.EquippedBy",
+  "AttachedTo Player",
+  "AttachedTo Player.EnchantedBy",
+  "Targeted",
+  "blockingTriggeredAttacker",
+  "NotDefinedTargeted",
+  "NotDefinedTriggeredCard",
+  "NotDefinedTriggeredTarget",
+  "attackingYou",
+  "ControlledBy TargetedController",
+  "OwnedBy TargetedPlayer",
+  "OwnedBy TargetedController",
+  "OwnedBy EnchantedController",
+  "OwnedBy TriggeredAttackingPlayer",
+  "TargetedPlayerOwn",
+  "EnchantedControllerCtrl",
   "ActivePlayerCtrl",
   "DefenderCtrl",
   "DefenderCtrlForRemembered",
@@ -386,12 +404,21 @@ export function filter(s: string): Filter {
       .replaceAll("CastSa Spell.MayPlaySource", "CastSaSpellMayPlaySource")
       // The qualifier describes the attached Aura, not its recipient.
       .replace(/EnchantedBy Aura\.(YouCtrl|Other)/g, "EnchantedBy Aura:$1")
+      .replace(
+        /AttachedTo (Creature|Player)\.(EnchantedBy|EquippedBy)/g,
+        "AttachedTo $1:$2",
+      )
       .split(/[.+]/)
       .map((rawKey) => {
         let key =
           rawKey === "CastSaSpellMayPlaySource"
             ? "CastSa Spell.MayPlaySource"
-            : rawKey.replace("EnchantedBy Aura:", "EnchantedBy Aura.");
+            : rawKey
+                .replace("EnchantedBy Aura:", "EnchantedBy Aura.")
+                .replace(
+                  /AttachedTo (Creature|Player):(EnchantedBy|EquippedBy)/,
+                  "AttachedTo $1.$2",
+                );
         const not = key.startsWith("!") || /^non[A-Z]/.test(key);
         if (not) key = key.replace(/^!|^non/, "");
         const counters = key.match(/^counters_(GE|LE|EQ|GT|LT)(\d+)_(.+)$/);

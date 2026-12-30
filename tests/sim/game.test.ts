@@ -4340,3 +4340,61 @@ SVar:ExileEffect:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$
   g.priority();
   assert.equal(g.effects.length, 0);
 });
+
+test("combat, targeting, and attachment filters match Forge CardProperty rules", () => {
+  const { g, p, o, add } = setup();
+  const attacker = add("Types:Creature Bear\nPT:3/3", p);
+  const blocker = add("Types:Creature Wall\nPT:2/4", o);
+  const bystander = add("Types:Creature Elf\nPT:1/1", o);
+  attacker.sick = false;
+  declare(g, [attacker], o);
+  blocker.blocking = attacker;
+  assert.equal(
+    matches(blocker, filter("Creature.blockingTriggeredAttacker"), { host: attacker, me: p, event: { card: attacker } }, g),
+    true,
+  );
+  assert.equal(
+    matches(bystander, filter("Creature.blockingTriggeredAttacker"), { host: attacker, me: p, event: { card: attacker } }, g),
+    false,
+  );
+  assert.equal(matches(attacker, filter("Creature.attackingYou"), { host: blocker, me: o }, g), true);
+  assert.equal(matches(attacker, filter("Creature.attackingYou"), { host: attacker, me: p }, g), false);
+
+  // NotDefinedTargeted (Chandra's Ignition) excludes the target creature.
+  assert.equal(
+    matches(attacker, filter("Creature.NotDefinedTargeted"), { host: attacker, me: p, parent: [attacker] }, g),
+    false,
+  );
+  assert.equal(
+    matches(blocker, filter("Creature.NotDefinedTargeted"), { host: attacker, me: p, parent: [attacker] }, g),
+    true,
+  );
+
+  // Targeted.Equipment+Attached (Blastfire Bolt) matches equipment attached to the target.
+  const sword = add("Types:Artifact Equipment", p);
+  sword.attached = attacker;
+  const loose = add("Types:Artifact Equipment", p);
+  assert.equal(
+    matches(sword, filter("Targeted.Equipment+Attached"), { host: loose, me: o, parent: [attacker] }, g),
+    true,
+  );
+  assert.equal(
+    matches(loose, filter("Targeted.Equipment+Attached"), { host: loose, me: o, parent: [attacker] }, g),
+    false,
+  );
+
+  // AttachedTo Creature.EquippedBy counts equipment attached to the same creature.
+  assert.equal(
+    matches(sword, filter("Equipment.AttachedTo Creature.EquippedBy"), { host: sword, me: p }, g),
+    true,
+  );
+  assert.equal(
+    matches(loose, filter("Equipment.AttachedTo Creature.EquippedBy"), { host: sword, me: p }, g),
+    false,
+  );
+
+  // withMostLife checks highest life among living seats.
+  o.life = 45;
+  assert.equal(matches(o, filter("Player.withMostLife"), { host: attacker, me: p }, g), true);
+  assert.equal(matches(p, filter("Player.withMostLife"), { host: attacker, me: p }, g), false);
+});
