@@ -3954,3 +3954,29 @@ test("attack pumps count other attackers sharing a creature subtype exactly once
   declare(g, wave, o);
   assert.deepEqual(wave.map((c) => c.power), [3, 3, 3, 1]);
 });
+
+test("optional animate skips Main2 and optional opponent sacrifice declines non-lethal penalties", () => {
+  const { g, p, o, add } = setup();
+  const land = add(
+    "Name:Barrens\nTypes:Land\nA:AB$ Animate | Cost$ 1 | Defined$ Self | Power$ 4 | Toughness$ 4 | Types$ Creature,Elemental | Optional$ True",
+  );
+  g.phase = "Main2";
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.equal(land.creature, false);
+  g.phase = "Main1";
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.equal(land.creature, true);
+
+  const demon = add(
+    "Name:Demon\nTypes:Creature Demon\nPT:6/6\nA:AB$ Sacrifice | Cost$ 1 | Defined$ Opponent | Amount$ 1 | SacValid$ Creature | Optional$ True | SubAbility$ Lose\nSVar:Lose:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 5",
+  );
+  const bear = add(creature, o);
+  o.life = 20;
+  g.effect({ host: demon, me: p }, demon.rules[0]);
+  assert.ok(g.field.includes(bear));
+  o.life = 4;
+  g.effect({ host: demon, me: p }, demon.rules[0]);
+  assert.equal(g.field.includes(bear), false);
+});

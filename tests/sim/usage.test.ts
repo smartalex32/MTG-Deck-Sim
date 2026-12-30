@@ -125,14 +125,14 @@ Types:Creature
 ManaCost:1
 PT:1/1
 T:Mode$ Phase | Phase$ Untap | Execute$ X
-SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1 | Optional$ True
+SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1 | Natural$ True
 S:Mode$ Continuous | Affected$ Creature.DefenderCtrl | AddPower$ 1 | CheckSVar$ 0 | SVarCompare$ GE1`);
   assert.deepEqual(def.missing, []);
   const issues = findings(def, new Set(["Creature"]));
   for (const issue of [
     "phase Untap",
     "defined player Self",
-    "review parameter Optional",
+    "review parameter Natural",
     "filter DefenderCtrl",
     "condition CheckSVar",
   ])

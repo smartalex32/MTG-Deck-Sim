@@ -4925,6 +4925,12 @@ export class Game {
         break;
       case "Animate":
       case "AnimateAll": {
+        // AnimateAi.confirmAction only confirms before Main2.
+        if (
+          a.Optional &&
+          (this.phase === "Main2" || this.phase === "End of Turn")
+        )
+          break;
         const colorSpec = a.SetColor ?? a.Colors;
         const colorMask = colorSpec
           ? (() => {
@@ -5210,13 +5216,33 @@ export class Game {
         }
         const sacrificed: Card[] = [];
         if (a.SacValid) {
-          for (const p of players)
+          for (const p of players) {
+            // ComputerUtil.choosePermanentsToSacrifice declines optional
+            // opponent sacrifices unless declining would cause lethal life loss.
+            if (a.Optional && op === "Sacrifice" && p !== me) {
+              let lethal = false;
+              for (let sub = r.next; sub; sub = sub.next) {
+                if (sub.op !== "LoseLife") continue;
+                const def = sub.args.Defined ?? "";
+                if (
+                  def.includes("OppNon") ||
+                  def.includes("Opponent") ||
+                  def.includes("TriggeredPlayer")
+                ) {
+                  if (amount(this, ctx, sub.nums.LifeAmount, 1) >= p.life)
+                    lethal = true;
+                }
+                break;
+              }
+              if (!lethal) continue;
+            }
             sacrificed.push(
               ...this.field
                 .filter((c) => c.ctrl === p && matches(c, f.SacValid, ctx))
                 .sort((x, y) => sacrificeCost(x, host) - sacrificeCost(y, host))
                 .slice(0, op === "SacrificeAll" ? Infinity : num("Amount")),
             );
+          }
         } else sacrificed.push(...chosen.filter((c) => this.field.includes(c)));
         if (a.RememberSacrificed) ctx.remembered = sacrificed;
         this.sacrifice(sacrificed);
@@ -6118,6 +6144,14 @@ export class Game {
             : [me];
         for (const searcher of searchers) {
           if (!(searcher instanceof Seat) || searcher.lost) continue;
+          if (
+            a.Optional &&
+            op === "ChangeZone" &&
+            searcher !== me &&
+            dest !== "Battlefield" &&
+            dest !== "Hand"
+          )
+            continue;
           let list = chosen;
           if (
             f.ChangeType ||
@@ -6481,6 +6515,7 @@ export class Game {
       case "Dig":
         for (const p of players) {
           if (op === "Discard") {
+            if (a.Optional && p !== me) continue;
             let pick: Card[];
             if (a.Mode === "Hand") pick = p.Hand.slice();
             else if (a.Mode === "Random") {
