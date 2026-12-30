@@ -5,6 +5,7 @@ import {
   parseColorMask,
   typeMask,
   type Rule,
+  type Price,
   type Script,
 } from "./compile.ts";
 import type { Deck } from "./deck.ts";
@@ -43,6 +44,7 @@ export interface Item extends Context {
   notBefore?: number;
   chapter?: boolean;
   radiation?: boolean;
+  miracle?: Price;
   cascade?: boolean;
   persist?: Card;
   undying?: Card;
@@ -658,7 +660,30 @@ export class Game {
         p.observations.refilled = true;
       this.seen(c);
       this.emit("Drawn", { player: p, card: c, amount: ++p.drawsThisTurn });
+      if (p.drawsThisTurn === 1) this.offerMiracle(p, c);
     }
+  }
+  // CardFactoryUtil creates an immediate play trigger for a revealed
+  // first draw. Capture the hand-zone grant before any responses.
+  private offerMiracle(p: Seat, card: Card) {
+    if (card.is("Land")) return;
+    const offer = (cost: Price | number) => {
+      const printed = card.def.cost;
+      const miracle = typeof cost === "number" ? {
+        ...printed,
+        mana: { ...printed.mana, generic: Math.max(0, printed.mana.generic - cost) },
+      } : cost;
+      if (!quote(this, p, card, undefined, undefined, false, miracle)) return;
+      this.pending.push({ host: card, me: p, miracle });
+    };
+    if (card.def.miracle) offer(card.def.miracle);
+    for (const host of this.field)
+      for (const r of host.rules) {
+        if (r.miracle === undefined || r.level > host.level) continue;
+        const ctx = { host, me: host.ctrl };
+        if (condition(this, ctx, r) && matches(card, r.filters.Affected, ctx, this))
+          offer(r.miracle);
+      }
   }
   cantChangeLife(p: Seat): boolean {
     const check = (host: Card, r: Rule, me: Seat, remembered?: Card[]) => {
@@ -2997,7 +3022,7 @@ export class Game {
     }
     if (crime) this.emit("CommitCrime", { player: item.me, card: item.host });
   }
-  play(c: Card, r?: Rule, free = false, effectCaster?: Seat) {
+  play(c: Card, r?: Rule, free = false, effectCaster?: Seat, miracle?: Price) {
     const p = effectCaster ?? c.permission?.me ?? c.ctrl,
       spell = !r;
     if (
@@ -3057,7 +3082,7 @@ export class Game {
       free = true;
     const grantAlt =
       spell && !free
-        ? (c.playAltCost ??
+        ? (miracle ?? c.playAltCost ??
           (grant?.r.args.MayPlayAltManaCost === "PayLife<ConvertedManaCost>"
             ? {
                 ...c.def.cost,
@@ -3089,7 +3114,7 @@ export class Game {
       warped = false,
       converted = false;
     let q =
-      spell && c.def.entwine
+      spell && !miracle && c.def.entwine
         ? quote(this, p, c, r, c.def.entwine, free)
         : undefined;
     if (q) {
@@ -3097,7 +3122,7 @@ export class Game {
       if (!this.aim(item, true)) q = undefined;
     }
     if (!q) {
-      if (spell && !free && c.def.overload) {
+      if (spell && !free && !miracle && c.def.overload) {
         const overload = c.def.overload,
           eligible = this.field.filter((x) =>
             matches(x, overload.rule.filters.Defined, item),
@@ -3147,6 +3172,8 @@ export class Game {
       } else {
         if (!q && grantAlt)
           q = quote(this, p, c, r, grantExtra, false, grantAlt);
+        // An immediate play cannot fall back to the printed cost.
+        if (!q && miracle) return false;
         if (!q && alt?.price.exile?.hand) q = quote(this, p, c, r, grantExtra);
         if (!q && alt) q = quote(this, p, c, r, grantExtra, false, alt.price);
         q ??= quote(this, p, c, r, grantExtra, free);
@@ -3730,6 +3757,13 @@ export class Game {
           this.stack.push(dup);
           this.emit("SpellCopy", { card: copy, player: item.me });
         }
+        continue;
+      }
+      if (item.miracle) {
+        const playable = !(host.is("Instant") || host.is("Sorcery")) ||
+          host.rules.some((r) => r.args.SP && !r.blocked);
+        if (playable && item.me.Hand.includes(host))
+          this.play(host, undefined, false, item.me, item.miracle);
         continue;
       }
       if (item.madness) {

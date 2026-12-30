@@ -220,6 +220,7 @@ export interface Rule {
   rolls: { lo: number; hi: number; run: Rule }[];
   blocked: boolean;
   layerMask?: number;
+  miracle?: Price | number;
   selfOnly?: boolean;
   attachedOnly?: boolean;
   youCtrlOnly?: boolean;
@@ -251,6 +252,7 @@ export interface Script {
   warp?: Price;
   openingHand?: Rule;
   webSlinging?: Price;
+  miracle?: Price;
   madness?: Price;
   mayhem?: Price;
   echo?: Price;
@@ -311,7 +313,7 @@ for (const [family, names] of Object.entries({
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal LowestLifeTotal HasPropertyIsCorrupted YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -1082,6 +1084,15 @@ export function compile(text: string): Script {
       r.nums.LifeX = amount("X");
     if (a.ValidActivatingPlayer === "Player.Opponent")
       a.ValidActivatingPlayer = "Opponent";
+    if (op === "Continuous" && a.AffectedZone === "Hand" &&
+        a.AddKeyword?.startsWith("Miracle:")) {
+      const [, cost, reduction] = a.AddKeyword.split(":");
+      if (cost === "ManaCost" && /^\d+$/.test(reduction))
+        r.miracle = +reduction;
+      else if (cost && !reduction && !price(cost).invalid)
+        r.miracle = price(cost);
+      if (r.miracle !== undefined) allow("AffectedZone");
+    }
     if (op === "Radiation" && a.Num) {
       allow("Num");
       r.nums.Num = amount(a.Num);
@@ -3000,7 +3011,8 @@ export function compile(text: string): Script {
       for (const kw of r.lists[key] ?? []) {
         if (key === "AddKeyword" && kw === "Melee" && op === "Continuous")
           (r.grants ??= []).push(melee());
-        if (kw.startsWith("Affinity:")) block("kw Affinity");
+        if (kw.startsWith("Miracle:") && r.miracle !== undefined) block("kw Miracle");
+        else if (kw.startsWith("Affinity:")) block("kw Affinity");
         else if (kw.startsWith("Ward:")) {
           const wcost = price(kw.split(":")[1]);
           if (wcost.invalid || wcost.x || wcost.sac || wcost.tap)
@@ -3611,6 +3623,7 @@ export function compile(text: string): Script {
     warp: Price | undefined,
     openingHand: Rule | undefined,
     webSlinging: Price | undefined,
+    miracle: Price | undefined,
     madness: Price | undefined,
     mayhem: Price | undefined,
     echo: Price | undefined,
@@ -3871,6 +3884,10 @@ export function compile(text: string): Script {
             ...k,
             returnPerm: { count: 1, filter: filter("Creature.tapped+YouCtrl") },
           };
+      } else if (kw === "Miracle") {
+        const k = price(arg);
+        if (!arg || k.invalid || value) missing.add("miracle cost");
+        else miracle = k;
       } else if (kw === "Madness") {
         const k = price(arg);
         if (!arg || k.invalid || value) missing.add("madness cost");
@@ -4239,6 +4256,7 @@ export function compile(text: string): Script {
     warp,
     openingHand,
     webSlinging,
+    miracle,
     madness,
     mayhem,
     echo,

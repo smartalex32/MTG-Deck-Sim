@@ -2193,7 +2193,8 @@ export function layers(b: Board) {
           if (
             r.kind !== "static" ||
             r.op !== "Continuous" ||
-            r.args.AffectedZone === "Stack"
+            r.args.AffectedZone === "Stack" ||
+            r.args.AffectedZone === "Hand"
           )
             continue;
           if (r.args.AffectedZone === "Graveyard") {

@@ -1438,3 +1438,50 @@ SVar:X:PlayerCountOpponents$HasPropertyIsCorrupted`));
   assert.deepEqual(g.available(a).map(x => x.owner.id), [b.id, d.id]);
   assert.ok(g.available(a).every(x => x.ignoreColorOnly));
 });
+
+test("miracle offers only the first draw and cannot follow it out of hand", () => {
+  const { g, a } = pod();
+  const def = compile(`Name:Fortune
+Types:Sorcery
+ManaCost:6 W
+K:Miracle:0
+A:SP$ GainLife | LifeAmount$ 3`);
+  assert.deepEqual(def.missing, []);
+  a.Library.push(g.card(def, a, "Library"), g.card(def, a, "Library"));
+  g.draw(a, 2);
+  assert.equal(g.pending.length, 1);
+  g.move(a.Hand[0], "Graveyard");
+  g.priority();
+  assert.equal(a.life, 40);
+  a.drawsThisTurn = 0;
+  a.Library.push(g.card(def, a, "Library"));
+  g.draw(a);
+  g.priority();
+  assert.equal(a.life, 43);
+  assert.equal(a.Hand.length, 1);
+});
+
+test("a miracle grant discounts generic mana but retains colored pips and ownership", () => {
+  const { g, a, b, add } = pod();
+  const grant = add(a, compile(`Name:Seer
+Types:Creature
+ManaCost:0
+PT:1/2
+S:Mode$ Continuous | Affected$ Card.Enchantment+YouOwn | AffectedZone$ Hand | AddKeyword$ Miracle:ManaCost:4`));
+  assert.deepEqual(grant.def.missing, []);
+  const charm = compile("Name:Charm\nTypes:Enchantment\nManaCost:4 W");
+  add(b, land);
+  for (const p of [b, a]) {
+    p.Library.push(g.card(charm, p, "Library"));
+    g.draw(p);
+    assert.equal(g.pending.length, 0);
+  }
+  const plains = add(a, land);
+  a.drawsThisTurn = 0;
+  a.Library.push(g.card(charm, a, "Library"));
+  g.draw(a);
+  assert.equal(g.pending.length, 1);
+  g.priority();
+  assert.ok(plains.tapped);
+  assert.ok(g.field.some(c => c.def === charm));
+});
