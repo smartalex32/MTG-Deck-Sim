@@ -3375,3 +3375,20 @@ test("audit round 7: root-rule ResolvedThisTurn, nonChosenCard, DestroyAll/Mill 
   g.priority();
   assert.ok(!g.field.includes(opp2) && g.field.includes(keep));
 });
+test("a first-combat trigger adds one combat, not an endless chain", () => {
+  const { g, p, o, add } = setup();
+  const c = add(
+    creature +
+      "\nManaCost:1\nT:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | FirstCombat$ True | Execute$ Up\nSVar:Up:DB$ Untap | Defined$ Self | SubAbility$ More\nSVar:More:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat",
+  );
+  assert.deepEqual(c.def.missing, []);
+  for (const [combat, extra, tapped] of [[1, 1, false], [2, 1, true]] as const) {
+    g.emit("Phase", { player: p, phase: "BeginCombat" });
+    assert.equal(p.combatsThisTurn, combat);
+    declare(g, [c], o);
+    g.priority();
+    assert.equal(g.extra, extra);
+    assert.equal(c.tapped, tapped);
+    endCombat(g);
+  }
+});

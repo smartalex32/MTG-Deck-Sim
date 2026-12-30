@@ -1414,7 +1414,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     !r.lists.ActivationPhases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
-  if (r.args.ActivationFirstCombat === "True" && b.active.combatsThisTurn > 1)
+  if (
+    (r.args.ActivationFirstCombat === "True" ||
+      r.args.ConditionFirstCombat === "True" ||
+      r.args.FirstCombat === "True") &&
+    b.active.combatsThisTurn > 1
+  )
     return false;
   for (const condKey of [
     "Revolt",

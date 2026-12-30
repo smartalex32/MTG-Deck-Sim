@@ -12,15 +12,13 @@ import { RateBar } from "./charts.tsx";
 import { SIMULATOR_VERSION, evenRate, simulatorLabel, comparableRuns, engineOf, finished, matchKey, overall, rateOf, takeaway, type Match, type Rate, type Run } from "./history.ts";
 
 const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result && finished(result) ? rateOf(result.decks[index].wins, finished(result)) : null);
-// Release gate: fill in the unseen four-player test error in percentage points.
-const POD_ERROR_POINTS: number | null = null;
+// Mean miss on a deck's win rate in the unseen Forge comparisons (ADR 0005 and 0006).
+const ERROR_POINTS = { pod: 7, duel: 17 };
 
 function estimate(run: Run) {
   if (engineOf(run) !== "script" || run.simulatorVersion !== SIMULATOR_VERSION)
     return "Results are estimates. Bots can miss plays.";
-  const points = run.mode === "pod" ? POD_ERROR_POINTS : 17.1;
-  if (points === null) return "Four-player estimates are still being checked against Forge.";
-  return `In tests, win rates differed from Forge by about ${Math.round(points)} percentage points on average. Individual results can differ more.`;
+  return `In tests, win rates differed from Forge by about ${ERROR_POINTS[run.mode]} percentage points on average. Individual results can differ more.`;
 }
 const label = (run: Run) => { const { rate: share, games } = overall(run); return `${simulatorLabel(run)}, ${run.mode === "pod" ? "4 players" : "1v1"}, ${games ? percent(share) + " of " + games : "no finished"} games, ${dateTime(run.at)}`; };
 

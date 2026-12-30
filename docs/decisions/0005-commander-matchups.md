@@ -1,6 +1,6 @@
 # ADR 0005: Use the script simulator for one-on-one Commander estimates
 
-Accepted on 2026-12-29. [ADR 0006](0006-commander-pods.md) proposes changes to the default, pod routing, history and timeouts.
+Accepted on 2026-12-29. [ADR 0006](0006-commander-pods.md) changes the default, pod routing, history and timeouts.
 
 ## Evidence
 

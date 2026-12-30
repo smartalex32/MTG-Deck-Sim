@@ -1,16 +1,22 @@
 # ADR 0006: Use the Commander simulator for four-player Matchups
 
-Proposed on 2026-12-29. Release depends on the independent Forge comparison below. Extends [ADR 0005](0005-commander-matchups.md).
+Accepted on 2026-12-29 after the independent Forge comparison below. Extends [ADR 0005](0005-commander-matchups.md).
 
 ## Evidence and release gate
 
 The [development measurements](../research/script-sim.md#four-player-commander-after-the-coverage-merge) used the same decks for diagnosis and scoring. They do not establish accuracy on new decks. The independent evaluation freezes simulator revision `e5c3345`. Changing the simulator before scoring would invalidate that comparison.
 
-- Unseen decks, lineups and decided Java games: **pending**
-- Mean absolute error for deck win rates, in percentage points, with the basic simulator and a uniform prediction for comparison: **pending**
-- Probability scores, uncertainty and release decision: **pending**
+The comparison used 32 preconstructed decks that no development run had opened, 240 fixed lineups and 240 decided Java games. Each prediction used 100 simulations per lineup. The release rule was set before scoring: beat the basic simulator on both deck error and log loss.
 
-Before release, record the outcome here and set `POD_ERROR_POINTS` in `src/screens/test/Results.tsx` to the measured error in percentage points. While it is unset, the screen says the estimates are being checked. Accuracy against Java bots cannot establish accuracy against humans.
+| Prediction | Mean deck error, points | Noise-corrected error, points | Correlation | Log loss | Brier |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Script simulator | 6.96 | 4.77 | 0.76 | 1.3123 | 0.7108 |
+| Basic simulator | 9.72 | 8.24 | 0.55 | 1.3646 | 0.7301 |
+| Uniform 25% | 10.73 | 10.42 | n/a | 1.3863 | 0.7500 |
+
+**Released.** The rule passed. A deck error covers about 30 games across different lineups, so a single lineup can miss by more. Resampling lineups gives a log loss advantage of 0.060 over the basic simulator (95% interval −0.033 to +0.158) and 0.070 over uniform (−0.011 to +0.151). Both intervals include zero, so the single-game evidence remains weak. Of 24,000 simulated games, 20 reached a work limit. Accuracy against Java bots cannot establish accuracy against humans.
+
+One rule changed after scoring. Triggers limited to the first combat phase of a turn ignored that limit, so Genji Glove created endless combats. The fix covers all cards with that condition, and a turn now stops as unfinished after 50 combats. No evaluation deck contains Genji Glove. A replay of 600 evaluation games was identical.
 
 ## Decision
 

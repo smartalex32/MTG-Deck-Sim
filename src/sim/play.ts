@@ -181,6 +181,8 @@ export function play(
       develop(true);
       do {
         phase("BeginCombat");
+        // Additional combats can chain without end inside one turn.
+        if (p.combatsThisTurn > 50) throw new Limit("combats");
         const o = chooseDefender(g, p);
         if (!o || p.lost) break;
         combat?.begin(g);

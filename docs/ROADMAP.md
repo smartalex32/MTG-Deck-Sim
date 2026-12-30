@@ -18,6 +18,7 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 - A local card text coverage report by EDHREC rank with the most common unread instructions
 - Bots in any seat, and bot-against-bot testing in the browser
 - [One-on-one Commander estimates](decisions/0005-commander-matchups.md) from card scripts, with separate results for the basic simulator and a list of partly understood cards
+- [Four-player Commander estimates](decisions/0006-commander-pods.md) by default, checked against Forge on unseen decks
 - Bots weigh commander damage, handle fixed annihilator counts and choose between attacking and tapping to make creatures
 - Creature tokens with a fixed mana ability and counterspells that provide colorless mana in the next main phase
 - Private games between browsers, with guests, spectators, seat recovery, host transfer and saved games
@@ -25,7 +26,6 @@ DeckLab is in development. The planning map is [issue #4](https://github.com/sma
 
 ## Next
 
-- Validate [four-player Commander estimates](decisions/0006-commander-pods.md) on unseen decks before shipping the new default.
 - Test the browser Forge release on Cloudflare, Safari, Firefox and phones. Check memory use and compare more matchups with Java.
 - Try multiplayer across real networks and devices, and with Safari and Firefox as organizer. So far Chrome and simulated iPhone Safari have connected on one computer.
 - A relay server for networks that block direct connections. This needs a paid or self-hosted service.

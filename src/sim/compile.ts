@@ -1700,6 +1700,8 @@ export function compile(text: string): Script {
       allow("AffectedZone");
     if (kind === "on" && a.Static === "True") allow("Static");
     if (kind === "on" && a.FirstTime === "True") allow("FirstTime");
+    if (kind === "on" && a.FirstCombat === "True") allow("FirstCombat");
+    if (a.ConditionFirstCombat === "True") allow("ConditionFirstCombat");
     if (
       (op === "TokenCreated" || op === "TokenCreatedOnce") &&
       (!a.OnlyFirst || ["You", "Player", "Opponent"].includes(a.OnlyFirst))
