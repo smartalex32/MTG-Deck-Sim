@@ -2485,16 +2485,17 @@ export function layers(b: Board) {
           }
       if (layer === 2 && buffed.length)
         for (const c of buffed) {
-          // Grants were collected before the layer pass. Reapply them
-          // only after a later effect has reset this object's abilities.
-          let reset = false;
+          // Grants were collected before the layer pass. Pods only need
+          // to rebuild them after a reset. Preserve the legacy second
+          // application for duel predictions (see script-usage.md).
+          let rebuildGrants = b.players.length === 2;
           for (const v of c.buffs) {
             if (v.removeAllAbilities) {
-              reset = true;
+              rebuildGrants = true;
               c.rules = v.grants ? v.grants.slice() : [];
               c.keys = [];
               c.changeling = c.allCreatureTypes;
-            } else if (reset && v.grants) {
+            } else if (rebuildGrants && v.grants) {
               c.rules = c.rules.concat(v.grants);
             }
             if (v.keys.length) {

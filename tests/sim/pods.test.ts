@@ -1775,3 +1775,23 @@ SVar:Drain:DB$ LoseLife | Defined$ TriggeredTargets | LifeAmount$ 1`);
   damage(g, new Set());
   assert.deepEqual([a.life, b.life, c.life, d.life], [42, 35, 37, 40]);
 });
+
+test("pods grant a temporary attack trigger once while duels retain their legacy result", () => {
+  const def = compile(`Name:Awakening
+Types:Land
+ManaCost:no cost
+A:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ 2 | Toughness$ 2 | Types$ Creature | Triggers$ Attack
+SVar:Attack:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Gain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+  for (const seats of [2, 4]) {
+    const g = new Game(Array(seats).fill(deck), new Map(), 0);
+    const [a, b] = g.players;
+    const host = g.card(def, a, "Battlefield");
+    g.enter(host);
+    g.effect({ host, me: a }, def.rules[0]);
+    g.state();
+    g.emit("Attacks", { card: host, player: a, victim: b });
+    g.priority();
+    assert.equal(a.life, seats === 2 ? 42 : 41);
+  }
+});
