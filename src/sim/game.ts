@@ -1,9 +1,17 @@
 // Simplified stack, state actions and effects following Forge 2.0.14
 // forge-game (Card-Forge contributors, GPL-3.0). No script text at runtime.
-import { compile, parseColorMask, type Rule, type Script } from "./compile.ts";
+import {
+  compile,
+  parseColorMask,
+  typeMask,
+  type Rule,
+  type Script,
+} from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import {
   Card,
+  EXTRA_PT_COUNTERS,
+  KEYWORD_COUNTERS,
   Seat,
   amount,
   cantBeActivated,
@@ -152,30 +160,55 @@ export class Game {
           this.play(c, undefined, true, this.active);
         }
       // ReplaceUntap (Layer$ CantHappen) and Stun counters prevent untapping during untap step.
+      let untapRepl:
+        | { host: Card; r: Rule; me: Seat; remembered?: Card[] }[]
+        | undefined;
+      for (let i = 0; i < this.field.length; i++) {
+        const host = this.field[i];
+        if (!host.def.hasUntapReplace && host.rules === host.def.rules)
+          continue;
+        for (const r of host.rules)
+          if (
+            r.kind === "replace" &&
+            r.op === "Untap" &&
+            !r.blocked &&
+            r.level <= host.level
+          ) {
+            untapRepl ??= [];
+            untapRepl.push({ host, r, me: host.ctrl });
+          }
+      }
+      for (let i = 0; i < this.effects.length; i++) {
+        const e = this.effects[i];
+        if (
+          e.r.kind === "replace" &&
+          e.r.op === "Untap" &&
+          !e.r.blocked &&
+          e.r.level <= e.host.level
+        ) {
+          untapRepl ??= [];
+          untapRepl.push({
+            host: e.host,
+            r: e.r,
+            me: e.me ?? e.host.ctrl,
+            remembered: e.remembered,
+          });
+        }
+      }
       const cantUntap = (c: Card): boolean => {
-        const check = (
-          host: Card,
-          r: Rule,
-          me: Seat,
-          remembered?: Card[],
-        ) => {
-          if (r.kind !== "replace" || r.op !== "Untap" || r.blocked)
-            return false;
-          if (r.level > host.level) return false;
+        if (!untapRepl) return false;
+        for (let i = 0; i < untapRepl.length; i++) {
+          const { host, r, me, remembered } = untapRepl[i];
           const ctx = { host, me, remembered };
-          if (!condition(this, ctx, r)) return false;
+          if (r.hasCondition !== false && !condition(this, ctx, r)) continue;
           if (
             r.args.ValidStepTurnToController === "Player.Activator" &&
             this.active !== me
           )
-            return false;
-          return !r.filters.ValidCard || matches(c, r.filters.ValidCard, ctx);
-        };
-        for (const host of this.field)
-          for (const r of host.rules)
-            if (check(host, r, host.ctrl)) return true;
-        for (const e of this.effects)
-          if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
+            continue;
+          if (!r.filters.ValidCard || matches(c, r.filters.ValidCard, ctx))
+            return true;
+        }
         return false;
       };
       for (const c of this.phasedOut.slice())
@@ -233,8 +266,8 @@ export class Game {
         p.protEverything = false;
         p.protExpires = undefined;
       }
-    for (const p of this.players)
-      for (const c of [...p.Graveyard, ...p.Exile])
+    for (const p of this.players) {
+      for (const c of p.Graveyard)
         if (c.permission && !keep(c.permission)) {
           c.playUntil = -1;
           c.permission = undefined;
@@ -244,6 +277,17 @@ export class Game {
           c.playWithFlash = false;
           c.playAltCost = undefined;
         }
+      for (const c of p.Exile)
+        if (c.permission && !keep(c.permission)) {
+          c.playUntil = -1;
+          c.permission = undefined;
+          c.ignoreColors = false;
+          c.ignoreColorOnly = false;
+          c.playFree = false;
+          c.playWithFlash = false;
+          c.playAltCost = undefined;
+        }
+    }
     if (step === "combat")
       for (const pl of this.players) {
         pl.attackedThisCombat = false;
@@ -904,6 +948,8 @@ export class Game {
     n = this.replaceCounter(c, counter, n, sourcePlayer, isEffect);
     if (n <= 0) return;
     c.counters[counter] = (c.counters[counter] ?? 0) + n;
+    if (KEYWORD_COUNTERS.has(counter)) c.hasKwCounter = true;
+    else if (EXTRA_PT_COUNTERS.has(counter)) c.hasExtraPtCounter = true;
     this.emit(
       "CounterAddedOnce",
       {
@@ -1393,20 +1439,45 @@ export class Game {
               });
           }
     };
-    for (const host of observers)
-      for (const r of host.rules) checkTrigger(host, r, host.ctrl, host.used);
+    const wantsRule = (r: Rule) =>
+      r.kind === "on" &&
+      (r.op === mode ||
+        (mode === "ChangesZone" && r.op === "ChangesZoneAll") ||
+        (r.op === "SpellCastOrCopy" &&
+          (mode === "SpellCast" || mode === "SpellCopy")));
+    for (let oi = 0; oi < observers.length; oi++) {
+      const host = observers[oi];
+      if (!host.def.hasTriggers && host.rules === host.def.rules) continue;
+      const rules = host.rules;
+      for (let ri = 0; ri < rules.length; ri++) {
+        const r = rules[ri];
+        if (wantsRule(r)) checkTrigger(host, r, host.ctrl, host.used);
+      }
+    }
     if (mode === "Discarded" && event.card && !observers.includes(event.card))
       for (const r of event.card.rules)
-        if (!r.lists.TriggerZones)
+        if (!r.lists.TriggerZones && wantsRule(r))
           checkTrigger(event.card, r, event.card.owner, event.card.used);
-    for (const pl of this.players)
-      for (const zone of ["Graveyard", "Hand", "Exile", "Command"] as const)
-        for (const host of pl[zone])
-          if (host.def.zoneTriggers?.includes(zone))
-            for (const r of host.rules)
-              checkTrigger(host, r, host.owner, host.used);
+    for (const pl of this.players) {
+      for (const host of pl.Graveyard)
+        if (host.def.zoneTriggers?.includes("Graveyard"))
+          for (const r of host.rules)
+            if (wantsRule(r)) checkTrigger(host, r, host.owner, host.used);
+      for (const host of pl.Hand)
+        if (host.def.zoneTriggers?.includes("Hand"))
+          for (const r of host.rules)
+            if (wantsRule(r)) checkTrigger(host, r, host.owner, host.used);
+      for (const host of pl.Exile)
+        if (host.def.zoneTriggers?.includes("Exile"))
+          for (const r of host.rules)
+            if (wantsRule(r)) checkTrigger(host, r, host.owner, host.used);
+      for (const host of pl.Command)
+        if (host.def.zoneTriggers?.includes("Command"))
+          for (const r of host.rules)
+            if (wantsRule(r)) checkTrigger(host, r, host.owner, host.used);
+    }
     for (const e of this.effects.slice())
-      if (e.r.kind === "on")
+      if (wantsRule(e.r))
         checkTrigger(
           e.host,
           e.r,
@@ -1638,9 +1709,31 @@ export class Game {
         for (const c of owner.Exile)
           if (c.permission?.me === p && c.playUntil >= p.stats.t) cards.push(c);
     for (const c of p.Graveyard)
-      if (!cards.includes(c) && this.mayPlayGrant(p, c)) cards.push(c);
+      if (
+        !cards.includes(c) &&
+        c.rules.some(
+          (r) =>
+            r.args.MayPlay === "True" &&
+            r.args.EffectZone === "Graveyard" &&
+            !r.blocked &&
+            condition(this, { host: c, me: c.owner }, r) &&
+            matches(c, r.filters.Affected, { host: c, me: c.owner }),
+        )
+      )
+        cards.push(c);
     for (const c of p.Exile)
-      if (!cards.includes(c) && this.mayPlayGrant(p, c)) cards.push(c);
+      if (
+        !cards.includes(c) &&
+        c.rules.some(
+          (r) =>
+            r.args.MayPlay === "True" &&
+            r.args.EffectZone === "Exile" &&
+            !r.blocked &&
+            condition(this, { host: c, me: c.ctrl }, r) &&
+            matches(c, r.filters.Affected, { host: c, me: c.ctrl }),
+        )
+      )
+        cards.push(c);
     const checkGrant = (
       host: Card,
       r: Rule,
@@ -1689,13 +1782,16 @@ export class Game {
         )
           cards.push(c);
     };
-    for (const host of this.field)
+    for (let i = 0; i < this.field.length; i++) {
+      const host = this.field[i];
+      if (!host.def.hasMayPlay && host.rules === host.def.rules) continue;
       for (const r of host.rules)
         if (
           r.args.MayPlay === "True" &&
           !r.args.Affected?.includes("IsRemembered")
         )
           checkGrant(host, r, host.ctrl);
+    }
     for (const e of this.effects)
       if (e.r.args.MayPlay === "True")
         checkGrant(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
@@ -2112,12 +2208,14 @@ export class Game {
           c.counters.M1M1 -= cancel;
         }
         if (
+          c.keys.length > 0 &&
           !c.ctrl.blessing &&
           c.has("Ascend") &&
           this.field.filter((x) => x.ctrl === c.ctrl).length >= 10
         )
           c.ctrl.blessing = true;
         if (
+          c.keys.length > 0 &&
           !c.ctrl.enduringStory &&
           c.has("Storied") &&
           this.field.filter(
@@ -2135,9 +2233,16 @@ export class Game {
         )
           pl.ringBearer = undefined;
       layers(this);
-      for (const p of this.players)
+      for (let pi = 0; pi < this.players.length; pi++) {
+        const p = this.players[pi];
         if (!p.lost) {
-          const commander = [...p.damage.values()].some((v) => v >= 21);
+          let commander = false;
+          if (p.damage.size)
+            for (const v of p.damage.values())
+              if (v >= 21) {
+                commander = true;
+                break;
+              }
           const poisoned = p.poison >= 10;
           if (p.life <= 0 || commander || poisoned) {
             p.lost = true;
@@ -2146,10 +2251,12 @@ export class Game {
               : "life";
           }
         }
-      const legends = new Map<Seat, Set<string>>(),
-        roles = new Map<string, Card>(),
-        dead: Card[] = [];
-      for (const c of this.field) {
+      }
+      let legends: Map<Seat, Set<string>> | undefined;
+      let roles: Map<string, Card> | undefined;
+      const dead: Card[] = [];
+      for (let fi = 0; fi < this.field.length; fi++) {
+        const c = this.field[fi];
         if (
           c.attached &&
           !this.field.includes(c.attached) &&
@@ -2166,9 +2273,8 @@ export class Game {
               ((c.deadly || c.damage >= c.toughness) && this.destroy(c)))) ||
           (c.def.chapters &&
             c.counters.LORE >= c.def.chapters.length &&
-            ![...this.stack, ...this.pending].some(
-              (i) => i.host === c && i.chapter,
-            )) ||
+            !this.stack.some((i) => i.host === c && i.chapter) &&
+            !this.pending.some((i) => i.host === c && i.chapter)) ||
           (c.is("Aura") && !c.attached) ||
           (c.is("Planeswalker") && !(c.counters.LOYALTY > 0))
         ) {
@@ -2176,14 +2282,19 @@ export class Game {
           continue;
         }
         if (c.is("Aura") && c.is("Role") && c.attached) {
+          roles ??= new Map();
           const roleKey = `${c.ctrl.id}:${c.attached.id}`;
           const prevRole = roles.get(roleKey);
           if (prevRole) dead.push(prevRole);
           roles.set(roleKey, c);
         }
         if (!c.is("Legendary")) continue;
-        if (!legends.has(c.ctrl)) legends.set(c.ctrl, new Set());
-        const seen = legends.get(c.ctrl)!;
+        legends ??= new Map();
+        let seen = legends.get(c.ctrl);
+        if (!seen) {
+          seen = new Set();
+          legends.set(c.ctrl, seen);
+        }
         if (seen.has(c.def.name)) dead.push(c);
         seen.add(c.def.name);
       }
@@ -3084,7 +3195,10 @@ export class Game {
     for (;;) {
       this.state();
       this.check?.();
-      if (this.players.filter((p) => !p.lost).length < 2) return;
+      let alive = 0;
+      for (let i = 0; i < this.players.length; i++)
+        if (!this.players[i].lost) alive++;
+      if (alive < 2) return;
       const pending = this.pending.splice(0);
       for (let i = 0; i < this.players.length; i++) {
         const p = this.players[(this.active.id + i) % this.players.length];
@@ -3829,6 +3943,7 @@ export class Game {
             ...source.def,
             name: a.NewName ?? source.def.name,
             types,
+            baseTypeMask: typeMask(types),
             keywords,
             colors,
             rules: a.GainThisAbility
@@ -5142,6 +5257,7 @@ export class Game {
                   ...d,
                   name: a.NewName ?? d.name,
                   types,
+                  baseTypeMask: typeMask(types),
                   keywords,
                   colors,
                   power:
@@ -5707,18 +5823,24 @@ export class Game {
             this.budget();
             let duplicate: Item;
             if (original.spell) {
-              const copyDef =
-                l.AddTypes?.length || l.AddKeywords?.length || a.NonLegendary
-                  ? {
-                      ...card.def,
-                      types: card.def.types
-                        .filter((t) => !a.NonLegendary || t !== "Legendary")
-                        .concat(l.AddTypes ?? []),
-                      keywords: l.AddKeywords?.length
-                        ? card.def.keywords.concat(l.AddKeywords)
-                        : card.def.keywords,
-                    }
-                  : card.def;
+              let copyDef = card.def;
+              if (
+                l.AddTypes?.length ||
+                l.AddKeywords?.length ||
+                a.NonLegendary
+              ) {
+                const copyTypes = card.def.types
+                  .filter((t) => !a.NonLegendary || t !== "Legendary")
+                  .concat(l.AddTypes ?? []);
+                copyDef = {
+                  ...card.def,
+                  types: copyTypes,
+                  baseTypeMask: typeMask(copyTypes),
+                  keywords: l.AddKeywords?.length
+                    ? card.def.keywords.concat(l.AddKeywords)
+                    : card.def.keywords,
+                };
+              }
               const copy = this.card(copyDef, me, "Stack");
               copy.token = true;
               copy.x = card.x;
