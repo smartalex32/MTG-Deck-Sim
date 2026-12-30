@@ -2566,9 +2566,17 @@ export class Game {
       }
       let legends: Map<Seat, Set<string>> | undefined;
       let roles: Map<string, Card> | undefined;
+      let orphaned: Card[] | undefined;
       const dead: Card[] = [];
       for (let fi = 0; fi < this.field.length; fi++) {
         const c = this.field[fi];
+        // ControlGainEffect can expire after the original controller left.
+        // Apply Game.onPlayerLost's exile rule when that controller would
+        // regain the permanent, not while a survivor still controls it.
+        if (this.players.length > 2 && c.ctrl.lost) {
+          (orphaned ??= []).push(c);
+          continue;
+        }
         if (
           c.attached &&
           !this.field.includes(c.attached) &&
@@ -2609,6 +2617,10 @@ export class Game {
         }
         if (seen.has(c.def.name)) dead.push(c);
         seen.add(c.def.name);
+      }
+      if (orphaned) {
+        this.die(orphaned, "Exile");
+        continue;
       }
       if (!dead.length) return;
       this.die(dead);

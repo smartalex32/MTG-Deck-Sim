@@ -1251,3 +1251,22 @@ test("defensive guards can still attack with vigilance or when another guard suf
   add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
   assert.deepEqual(attack(g, a, b), [vigilant, regular]);
 });
+
+test("expiring control cannot return a foreign permanent to a departed player", () => {
+  const { g, a, b, c, add } = pod();
+  const foreign = add(c);
+  foreign.base = foreign.ctrl = b;
+  g.effect(
+    { host: add(a), me: a, target: foreign },
+    effect("GainControl | ValidTgts$ Creature | LoseControl$ EOT"),
+  );
+  b.life = 0;
+  g.priority();
+  assert.equal(foreign.ctrl, a);
+  assert.ok(g.field.includes(foreign));
+  g.expire("cleanup");
+  g.priority();
+  assert.ok(!g.field.includes(foreign));
+  assert.equal(c.Exile[0].physical, foreign.physical);
+  assert.equal(c.Graveyard.length, 0);
+});
