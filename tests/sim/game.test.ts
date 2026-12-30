@@ -4304,3 +4304,39 @@ SVar:NeedsToPlayVar:MimeoInYard GE2`;
   assert.equal(o.Graveyard.length, 0);
   assert.equal(o.Exile.length, 2);
 });
+
+test("IsMonstrous matches capitalized script filters, NoShuffle preserves library order, and Untap expires Exhaustion", () => {
+  const { g, p, o, add } = setup();
+  const lion = add("Name:Lion\nManaCost:G W\nTypes:Creature Cat\nPT:3/3\nA:AB$ PutCounter | Cost$ 3 G W | Monstrosity$ 1");
+  lion.monstrous = true;
+  assert.ok(matches(lion, filter("Card.Self+IsMonstrous"), { host: lion, me: p }, g));
+
+  const a = add("Name:CardA\nTypes:Land", p, "Library");
+  const b = add("Name:CardB\nTypes:Land", p, "Library");
+  const c = add("Name:CardC\nTypes:Land", p, "Library");
+  const d = add("Name:CardD\nTypes:Land", p, "Library");
+  const top = add("Name:CardTop\nTypes:Creature Bear\nPT:2/2", p, "Library");
+  const search = compile(
+    "Name:Pick\nTypes:Sorcery\nA:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Creature | NoShuffle$ True",
+  ).rules[0];
+  g.effect({ host: lion, me: p }, search);
+  assert.ok(p.Hand.some((x) => x.def.name === "CardTop"));
+  assert.deepEqual(
+    p.Library.map((x) => x.def.name),
+    [a, b, c, d].map((x) => x.def.name),
+  );
+  void top;
+
+  const exhaust = compile(`Name:Exhaustion
+ManaCost:2 U
+Types:Sorcery
+A:SP$ Effect | ValidTgts$ Opponent | IsCurse$ True | StaticAbilities$ DontUntap | Triggers$ RemoveEffect | RememberObjects$ Targeted | Duration$ Permanent
+SVar:DontUntap:Mode$ Continuous | AffectedZone$ Battlefield | Affected$ Creature.RememberedPlayerCtrl,Land.RememberedPlayerCtrl | AddHiddenKeyword$ This card doesn't untap during your next untap step.
+SVar:RemoveEffect:Mode$ Phase | Phase$ Untap | ValidPlayer$ Player.IsRemembered | TriggerZones$ Command | Static$ True | Execute$ ExileEffect
+SVar:ExileEffect:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile`).rules[0];
+  g.effect({ host: lion, me: p, target: o, targets: [o] }, exhaust);
+  assert.ok(g.effects.length >= 2);
+  g.emit("Phase", { phase: "Untap", player: o });
+  g.priority();
+  assert.equal(g.effects.length, 0);
+});

@@ -1262,8 +1262,9 @@ export class Game {
       used: Set<Rule>,
       remembered?: Card[],
       rememberedPlayer?: Seat,
-      fromEffect = false,
+      effectEntry?: Continuous,
     ) => {
+      const fromEffect = !!effectEntry;
       if (
         r.kind !== "on" ||
         (r.op !== mode &&
@@ -1298,6 +1299,7 @@ export class Game {
         event,
         remembered,
         rememberedPlayer,
+        effectEntry,
       };
       const a = r.args,
         l = r.lists,
@@ -1763,7 +1765,7 @@ export class Game {
           (e.used ??= new Set()),
           e.remembered,
           e.rememberedPlayer,
-          true,
+          e,
         );
   }
   cantBeCountered(target: Item, cause?: Card): boolean {
@@ -6218,7 +6220,17 @@ export class Game {
           a.Destination === "Exile" &&
           ctx.effectEntry
         ) {
-          this.effects = this.effects.filter((e) => e !== ctx.effectEntry);
+          const entry = ctx.effectEntry;
+          this.effects = this.effects.filter(
+            (e) =>
+              e !== entry &&
+              !(
+                entry.name &&
+                e.name === entry.name &&
+                e.host === entry.host &&
+                e.rememberedPlayer === entry.rememberedPlayer
+              ),
+          );
           break;
         }
         const dest = a.Destination as Zone;
@@ -6356,7 +6368,8 @@ export class Game {
           if (
             a.Origin === "Library" &&
             dest === "Library" &&
-            a.Shuffle !== "False"
+            a.Shuffle !== "False" &&
+            a.NoShuffle !== "True"
           )
             this.shuffle(searcher.Library);
           if (a.RandomOrder === "True" && dest === "Library")
@@ -6455,7 +6468,8 @@ export class Game {
           if (
             a.Origin === "Library" &&
             dest !== "Library" &&
-            a.Shuffle !== "False"
+            a.Shuffle !== "False" &&
+            a.NoShuffle !== "True"
           )
             this.shuffle(searcher.Library);
           // A linked effect follows only the new objects produced by this

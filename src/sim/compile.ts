@@ -89,6 +89,7 @@ const SPECIAL_FILTER_KEYS = new Set([
   "TriggeredAttacker",
   "sharesCreatureTypeWith TriggeredAttacker",
   "IsGoaded",
+  "IsMonstrous",
   "isMonstrous",
   "kicked",
   "TopLibrary",

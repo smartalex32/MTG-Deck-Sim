@@ -124,19 +124,22 @@ test("the static audit catches silent misses on accepted rules and rejects unobs
 Types:Creature
 ManaCost:1
 PT:1/1
-T:Mode$ Phase | Phase$ Untap | Execute$ X
+T:Mode$ Phase | Phase$ Upkeep | Execute$ X
 SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1 | Natural$ True
 S:Mode$ Continuous | Affected$ Creature.BogusFilter | AddPower$ 1 | CheckSVar$ 0 | SVarCompare$ GE1`);
   assert.deepEqual(def.missing, []);
   const issues = findings(def, new Set(["Creature"]));
   for (const issue of [
-    "phase Untap",
     "defined player Self",
     "review parameter Natural",
     "filter BogusFilter",
     "condition CheckSVar",
   ])
     assert.ok(issues.includes(issue), issue);
+  const badPhase = compile(
+    "Name:Test\nTypes:Creature\nManaCost:1\nPT:1/1\nT:Mode$ Phase | Phase$ Cleanup | Execute$ X\nSVar:X:DB$ Draw | NumCards$ 1",
+  );
+  assert.ok(findings(badPhase, new Set()).includes("phase Cleanup"));
   const absent = compile(
     "Name:Test\nTypes:Creature\nManaCost:1\nPT:1/1\nT:Mode$ NeverEmitted | Execute$ X\nSVar:X:DB$ Draw | NumCards$ 1",
   );

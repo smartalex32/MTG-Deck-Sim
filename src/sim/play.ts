@@ -145,6 +145,7 @@ export function play(
         }
       }
       if (!skipUntap) untapOthers(g);
+      phase("Untap");
       if (g.initiative === p) g.venture(p, true);
       phase("Upkeep");
       if (g.turn > 1 || decks.length > 2) g.draw(p);

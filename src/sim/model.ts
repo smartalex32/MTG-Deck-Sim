@@ -900,6 +900,7 @@ export function matches(
         case "modified":
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
           break;
+        case "IsMonstrous":
         case "isMonstrous":
           ok = c.monstrous;
           break;
