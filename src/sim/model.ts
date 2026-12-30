@@ -214,6 +214,7 @@ export class Card {
   level = 1;
   x = 0;
   attached?: Card;
+  attachedPlayer?: Seat;
   attacking?: Seat;
   walker?: Card;
   blocking?: Card;
@@ -594,6 +595,7 @@ export function matches(
             (key === "DefendingPlayer" &&
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
             (key === "ChosenPlayer" && c === host.chosenPlayer) ||
+            (key === "EnchantedBy" && c === host.attachedPlayer) ||
             (key === "ActivePlayer" && c.active) ||
             (key === "You" && c === me)
           )
@@ -695,6 +697,12 @@ export function matches(
           break;
         case "ChosenPlayerCtrl":
           ok = c.ctrl === host.chosenPlayer;
+          break;
+        case "EnchantedPlayerCtrl":
+          ok = !!host.attachedPlayer && c.ctrl === host.attachedPlayer;
+          break;
+        case "EnchantedPlayerOwn":
+          ok = !!host.attachedPlayer && c.owner === host.attachedPlayer;
           break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
@@ -1863,6 +1871,8 @@ export function matchesPlayer(
     return ctx.rememberedPlayers?.includes(p) ?? p === ctx.rememberedPlayer;
   if (spec === "Player.Chosen") return p === ctx.host.chosenPlayer;
   if (spec === "Player.NotChosen") return p !== ctx.host.chosenPlayer;
+  if (spec === "Player.EnchantedBy" || spec === "EnchantedPlayer")
+    return p === ctx.host.attachedPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
   if (spec === "Player.NonActive") return p !== b.active;
   if (spec === "CardOwner") return p === ctx.host.owner;

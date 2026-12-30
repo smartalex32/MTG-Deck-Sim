@@ -1229,8 +1229,14 @@ export class Game {
         if (
           (!item.notBefore || this.turn >= item.notBefore) &&
           a.lists.Phase?.includes(event.phase!) &&
-          (a.args.ValidPlayer !== "You" || event.player === item.me) &&
-          (a.args.ValidPlayer !== "Opponent" || event.player !== item.me)
+          (!a.args.ValidPlayer ||
+            (event.player &&
+              matchesPlayer(
+                event.player,
+                a.args.ValidPlayer,
+                { host: item.host, me: item.me },
+                this,
+              )))
         ) {
           this.pending.push({ ...item, event });
           this.delayed.splice(this.delayed.indexOf(item), 1);
@@ -2130,7 +2136,7 @@ export class Game {
     ctrl = c.owner,
     tapped = false,
     observers?: Card[],
-    attach?: Card,
+    attach?: Card | Seat,
     asLand = false,
     blink = false,
     entry?: {
@@ -2284,7 +2290,8 @@ export class Game {
     if (to === "Battlefield") {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
-      after.attached = attach;
+      if (attach instanceof Seat) after.attachedPlayer = attach;
+      else after.attached = attach;
       if ((entry?.transformed || after.converted) && after.def.transform) {
         after.front = after.def;
         after.def = after.def.transform;
@@ -2695,6 +2702,7 @@ export class Game {
           )
         )
           c.attached = undefined;
+        if (c.attachedPlayer?.lost) c.attachedPlayer = undefined;
         if (
           (c.creature &&
             (c.toughness <= 0 ||
@@ -2703,7 +2711,7 @@ export class Game {
             c.counters.LORE >= c.def.chapters.length &&
             !this.stack.some((i) => i.host === c && i.chapter) &&
             !this.pending.some((i) => i.host === c && i.chapter)) ||
-          (c.is("Aura") && !c.attached) ||
+          (c.is("Aura") && !c.attached && !c.attachedPlayer) ||
           (c.is("Planeswalker") && !(c.counters.LOYALTY > 0))
         ) {
           dead.push(c);
@@ -3959,7 +3967,9 @@ export class Game {
           item.me,
           false,
           undefined,
-          target instanceof Card ? target : undefined,
+          target instanceof Card || (target instanceof Seat && host.is("Aura"))
+            ? target
+            : undefined,
         );
       } else {
         if (
@@ -4065,7 +4075,16 @@ export class Game {
       case "Equipped":
       case "Enchanted":
       case "Attached":
-        return host.attached ? [host.attached] : [];
+        return host.attached
+          ? [host.attached]
+          : host.attachedPlayer && !host.attachedPlayer.lost
+            ? [host.attachedPlayer]
+            : [];
+      case "Player.EnchantedBy":
+      case "EnchantedPlayer":
+        return host.attachedPlayer && !host.attachedPlayer.lost
+          ? [host.attachedPlayer]
+          : [];
       case "ChosenPlayer":
         return host.chosenPlayer && !host.chosenPlayer.lost
           ? [host.chosenPlayer]
@@ -5843,10 +5862,17 @@ export class Game {
             }
         break;
       case "Attach":
-        if (cards[0])
+        if (cards[0] || ctx.target instanceof Seat)
           for (const obj of a.Object ? this.recipients(ctx, a.Object) : [host])
-            if (obj instanceof Card && this.field.includes(obj))
-              obj.attached = cards[0];
+            if (obj instanceof Card && this.field.includes(obj)) {
+              if (ctx.target instanceof Seat) {
+                obj.attached = undefined;
+                obj.attachedPlayer = ctx.target;
+              } else {
+                obj.attached = cards[0];
+                obj.attachedPlayer = undefined;
+              }
+            }
         break;
       case "Level":
         if (this.field.includes(host)) {

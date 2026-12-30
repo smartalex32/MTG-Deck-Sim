@@ -4055,3 +4055,70 @@ SVar:N:Number$0`);
   layers(g);
   assert.equal(rick.power, 5);
 });
+
+test("player Auras attach to seats, choose curses vs boons, and trigger on enchanted player", () => {
+  const { g, p, o, add } = setup(4);
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  const weak = g.players[2];
+  weak.life = 15;
+  const fraying = add(
+    `Name:Fraying Sanity
+ManaCost:2 U
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigMill
+SVar:TrigMill:DB$ Mill | Defined$ Player.EnchantedBy | NumCards$ X
+SVar:X:Count$ThisTurnEntered_Graveyard_Card.EnchantedPlayerOwn+!token`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(fraying.def.missing, []);
+  for (let i = 0; i < 6; i++) add("Types:Land", weak, "Library");
+  p.pool.U = 1;
+  p.pool.C = 2;
+  assert.ok(g.play(fraying));
+  g.priority();
+  const aura = g.field.find((c) => c.def.name === "Fraying Sanity")!;
+  assert.equal(aura.attachedPlayer, weak);
+  g.move(weak.Library.at(-1)!, "Graveyard");
+  g.move(weak.Library.at(-1)!, "Graveyard");
+  assert.equal(weak.Graveyard.length, 2);
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  assert.equal(weak.Graveyard.length, 4);
+
+  const curse = add(
+    `Name:Trespasser's Curse
+ManaCost:1 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.EnchantedPlayerCtrl | TriggerZones$ Battlefield | Execute$ TrigDrain
+SVar:TrigDrain:DB$ LoseLife | Defined$ TriggeredCardController | LifeAmount$ 1 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(curse.def.missing, []);
+  p.pool.B = 1;
+  p.pool.C = 1;
+  assert.ok(g.play(curse));
+  g.priority();
+  add(creature, weak);
+  g.priority();
+  assert.equal(weak.life, 14);
+  assert.equal(p.life, 41);
+
+  const boon = add(
+    "Name:Boon\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Player",
+    p,
+    "Hand",
+  );
+  assert.deepEqual(boon.def.missing, []);
+  p.pool.W = 1;
+  assert.ok(g.play(boon));
+  g.priority();
+  assert.equal(g.field.find((c) => c.def.name === "Boon")!.attachedPlayer, p);
+  void o;
+});

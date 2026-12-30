@@ -53,6 +53,8 @@ const SPECIAL_FILTER_KEYS = new Set([
   "EnchantedBy Aura.Other",
   "ActivePlayerCtrl",
   "DefendingPlayerCtrl",
+  "EnchantedPlayerCtrl",
+  "EnchantedPlayerOwn",
   "RememberedPlayerCtrl",
   "wasCast",
   "wasCastByYou",
@@ -360,7 +362,7 @@ CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle U
 );
 const definitions = new Set(
   words(
-    "TriggeredTargets ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ThisTargetedPlayer ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget AttackingPlayer TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Opponent.IsCorrupted Player.Opponent+IsCorrupted Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "Player.EnchantedBy EnchantedPlayer TriggeredTargets ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ThisTargetedPlayer ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget AttackingPlayer TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Opponent.IsCorrupted Player.Opponent+IsCorrupted Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -2919,6 +2921,8 @@ export function compile(text: string): Script {
         "Player.IsRemembered",
         "Player.Chosen",
         "Player.NotChosen",
+        "Player.EnchantedBy",
+        "EnchantedPlayer",
       ].includes(a.ValidPlayer)
     ) {
       missing.add("player " + a.ValidPlayer);
@@ -3288,6 +3292,8 @@ export function compile(text: string): Script {
         "Player.Other",
         "Player.ActivePlayer",
         "Player.NonActive",
+        "Player.EnchantedBy",
+        "EnchantedPlayer",
       ].includes(a.ValidActivatingPlayer)
     ) {
       missing.add("activator " + a.ValidActivatingPlayer);
@@ -3348,6 +3354,8 @@ export function compile(text: string): Script {
         "Player.Opponent",
         "Player.Other",
         "You",
+        "Player.EnchantedBy",
+        "EnchantedPlayer",
       ].includes(a.ValidPlayers)
     )
       missing.add("players " + a.ValidPlayers);
@@ -4147,8 +4155,6 @@ export function compile(text: string): Script {
           }),
         );
       else if (kw === "Enchant") {
-        if (arg.includes("Player") || arg === "Opponent")
-          missing.add("player aura");
         rules.push(
           rule("fx", {
             SP: "Attach",

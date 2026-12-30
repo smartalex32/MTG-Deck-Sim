@@ -161,7 +161,8 @@ export function target(
       (r.op === "Goad" || r.op === "DestroyAll" || r.op === "DamageAll")) ||
     r.op === "Reveal" ||
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
-    (r.op === "Attach" && !!ctx.host.def.curseAura) ||
+    (r.op === "Attach" &&
+      (!!ctx.host.def.curseAura || r.args.ValidTgts === "Opponent")) ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
   if (
@@ -210,6 +211,7 @@ export function target(
   const boards = new Map<Seat, number>();
   const score = (t: Card | Seat) => {
     if (t instanceof Seat) {
+      if (r.op === "Attach") return bad ? 1000 - t.life : t === ctx.me ? 100 : 1;
       if (!pod) return damage >= t.life ? 100 : 1;
       if (damage >= t.life) return Infinity;
       if (r.op === "Discard" && !t.Hand.length) return -1;
