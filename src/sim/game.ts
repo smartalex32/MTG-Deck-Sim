@@ -2392,7 +2392,7 @@ export class Game {
   }
   enter(c: Card, from: Zone = "Stack") {
     this.budget();
-    const ctx = { host: c, me: c.ctrl };
+    const ctx: Context = { host: c, me: c.ctrl, entering: true };
     // Copy-as-entering happens before ordinary entry counters and triggers.
     const copy = c.def.rules.find(
       (r) => r.kind === "enter" && r.op === "Clone" && condition(this, ctx, r),
@@ -4594,7 +4594,9 @@ export class Game {
           f.Choices && (f.ValidTgts || a.Defined) ? cards[0] : host;
         if (
           !cloneTarget ||
-          (!this.field.includes(cloneTarget) && r.kind !== "enter")
+          (!this.field.includes(cloneTarget) &&
+            r.kind !== "enter" &&
+            !ctx.entering)
         )
           break;
         const source = f.Choices
@@ -5399,6 +5401,16 @@ export class Game {
           let picked: Card[];
           if (a.Random === "True") {
             this.shuffle(pPool);
+            picked = pPool.slice(0, validAmount);
+          } else if (a.AILogic === "Clone") {
+            // ChooseCardAi prefers non-legendary or opponent cards, then best creature/card.
+            const pref = pPool.filter(
+              (c) => c.ctrl !== p || !c.is("Legendary"),
+            );
+            if (pref.length >= validAmount) pPool = pref;
+            const cloneScore = (c: Card) =>
+              (c.creature ? c.power + c.toughness : c.def.mv + 1) + c.def.mv;
+            pPool.sort((x, y) => cloneScore(y) - cloneScore(x));
             picked = pPool.slice(0, validAmount);
           } else {
             const score = (c: Card) => {

@@ -292,6 +292,7 @@ export interface Script {
   basicMana: number;
   baseTypeMask: number;
   needsLand: boolean;
+  needsToPlayVar?: { left: Amount; op: string; right: Amount };
   rules: Rule[];
   layerStatics?: Rule[];
   hasGraveyardStatic?: boolean;
@@ -1359,7 +1360,13 @@ export function compile(text: string): Script {
       if (
         !a.Choices &&
         !a.ValidTgts &&
-        !["Targeted", "TriggeredCard", "Self", "Remembered"].includes(a.Defined)
+        ![
+          "Targeted",
+          "TriggeredCard",
+          "Self",
+          "Remembered",
+          "ChosenCard",
+        ].includes(a.Defined)
       ) {
         missing.add("clone source");
         r.blocked = true;
@@ -4469,6 +4476,20 @@ export function compile(text: string): Script {
     basicMana: types.reduce((n, t) => n | (basics[t] ?? 0), 0),
     baseTypeMask: types.reduce((n, t) => n | (CORE_TYPE_BIT[t] ?? 0), 0),
     needsLand: !!vars.NeedsToPlay,
+    needsToPlayVar: (() => {
+      const m = vars.NeedsToPlayVar?.trim().match(
+        /^(\S+)\s+(GE|GT|LE|LT|EQ|NE)(.+)$/,
+      );
+      if (!m) return undefined;
+      const before = new Set(missing);
+      const left = amount(m[1]);
+      const right = amount(m[3]);
+      if (missing.size > before.size) {
+        for (const k of [...missing]) if (!before.has(k)) missing.delete(k);
+        return undefined;
+      }
+      return { left, op: m[2], right };
+    })(),
     rules,
     layerStatics: (() => {
       const list = rules.filter(

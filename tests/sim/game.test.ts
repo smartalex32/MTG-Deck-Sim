@@ -4262,3 +4262,45 @@ SVar:AIGraftPreference:DontMoveCounterIfLethal`);
   assert.equal(land.counters.P1P1, 1);
   assert.equal(bear3.counters.P1P1 ?? 0, 0);
 });
+
+test("The Mimeoplasm respects NeedsToPlayVar preflight and clones chosen exiled creature with counters", () => {
+  const { g, p, o, add } = setup();
+  g.phase = "Main2";
+  const mimeoScript = `Name:The Mimeoplasm
+ManaCost:2 B G U
+Types:Legendary Creature Ooze
+PT:0/0
+K:ETBReplacement:Copy:MimeoChooseTwo:Optional
+SVar:MimeoChooseTwo:DB$ ChooseCard | ConditionCheckSVar$ MimeoInYard | ConditionSVarCompare$ GE2 | Defined$ You | Amount$ 2 | AILogic$ Clone | Choices$ Creature | ChoiceZone$ Graveyard | RememberChosen$ True | SubAbility$ MimeoExile
+SVar:MimeoExile:DB$ ChangeZoneAll | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card.IsRemembered | RememberChanged$ True | ForgetOtherRemembered$ True | SubAbility$ MimeoChooseCopy
+SVar:MimeoChooseCopy:DB$ ChooseCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Defined$ You | Amount$ 1 | Mandatory$ True | AILogic$ Clone | Choices$ Creature.IsRemembered | ChoiceZone$ Exile | ForgetChosen$ True | SubAbility$ MimeoAddCounters
+SVar:MimeoAddCounters:DB$ PutCounter | ETB$ True | Defined$ Self | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | CounterType$ P1P1 | CounterNum$ MimeoX | SubAbility$ MimeoCopyChosen
+SVar:MimeoCopyChosen:DB$ Clone | Defined$ ChosenCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | ClearChosenCard$ True
+SVar:MimeoInYard:Count$ValidGraveyard Creature
+SVar:MimeoNumRemembered:Remembered$Amount
+SVar:MimeoX:Remembered$CardPower
+SVar:NeedsToPlayVar:MimeoInYard GE2`;
+  const mimeo = add(mimeoScript, p, "Hand");
+  assert.deepEqual(mimeo.def.missing, []);
+  p.pool.B = 1;
+  p.pool.G = 1;
+  p.pool.U = 1;
+  p.pool.C = 2;
+  // With fewer than 2 creatures in graveyards, Forge AI does not cast The Mimeoplasm.
+  main(g, p, false);
+  assert.ok(p.Hand.includes(mimeo));
+  // Put two creatures into opponent's graveyard (a 6/6 Dragon and a 4/4 Beast).
+  g.move(add("Name:Dragon\nManaCost:5 R\nTypes:Creature Dragon\nPT:6/6", o), "Graveyard");
+  g.move(add("Name:Beast\nManaCost:3 G\nTypes:Creature Beast\nPT:4/4", o), "Graveyard");
+  main(g, p, false);
+  assert.equal(p.Hand.includes(mimeo), false);
+  const entered = g.field.find((c) => c.ctrl === p)!;
+  layers(g);
+  assert.equal(entered.def.name, "Dragon");
+  assert.equal(entered.counters.P1P1, 4);
+  assert.equal(entered.power, 10);
+  assert.equal(entered.toughness, 10);
+  assert.equal(o.Graveyard.length, 0);
+  assert.equal(o.Exile.length, 2);
+});

@@ -5,6 +5,7 @@ import {
   Card,
   Seat,
   amount,
+  compare,
   condition,
   matches,
   type Context,
@@ -643,6 +644,15 @@ function worth(
   )
     return false;
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
+  // ComputerUtilCard.checkNeedsToPlayReqs gates spells with NeedsToPlayVar.
+  if (g.cardUse === "forge" && c.def.needsToPlayVar) {
+    const { left, op, right } = c.def.needsToPlayVar;
+    const reqCtx = { host: c, me: p };
+    if (
+      !compare(amount(g, reqCtx, left), [op, amount(g, reqCtx, right)])
+    )
+      return false;
+  }
   // AiController.checkETBEffectsPreparedCard asks ChangeZoneAi to
   // evaluate mandatory entry triggers as optional. Its exile search
   // keeps opponents' cards only, even for "up to one". With minimum

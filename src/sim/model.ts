@@ -338,6 +338,7 @@ export interface Context {
   tappedHelper?: Card;
   replaced?: Card;
   replaceAmount?: number;
+  entering?: boolean;
   replacedDraw?: Set<Rule>;
   host: Card;
   me: Seat;
