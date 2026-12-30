@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compile } from "../../src/sim/compile.ts";
+import { compile, filter } from "../../src/sim/compile.ts";
 import { Game } from "../../src/sim/game.ts";
+import { matches } from "../../src/sim/model.ts";
 import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
@@ -2047,4 +2048,24 @@ test("pods hold Library-destination ramp for Main2 and score filter lands by net
   );
   a2.Hand = [filterLand, tapDual, bear].map((d) => g2.card(d, a2, "Hand"));
   assert.equal(chooseLand(g2, a2)?.def, tapDual);
+});
+
+test("whole-board scans count toward the work limit", () => {
+  const { g, a, add } = pod();
+  const cards = Array.from({ length: 40 }, () => add());
+  let scanned = 0;
+  g.scanLayer = (n) => {
+    scanned += n;
+  };
+  for (const c of cards) g.addCounter(c, "P1P1", 1, a);
+  assert.ok(scanned >= 40 * 40, "counters on every creature");
+  scanned = 0;
+  const greatest = filter("Creature.greatestPower");
+  cards[0].power = 9;
+  const ctx = { host: cards[0], me: a };
+  assert.deepEqual(
+    cards.filter((c) => matches(c, greatest, ctx, g)),
+    [cards[0]],
+  );
+  assert.ok(scanned >= 40 * 40, "greatest power");
 });
