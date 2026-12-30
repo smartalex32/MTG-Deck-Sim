@@ -10,6 +10,7 @@ import {
   castBeforeUntap,
   beginCombat,
   tricks,
+  upkeep,
   mulligan,
   main,
   land as chooseLand,
@@ -1882,4 +1883,32 @@ A:AB$ Animate | Cost$ 2 R | Defined$ Self | Power$ 3 | Toughness$ 3 | Types$ Cre
   beginCombat(g, a, b);
   assert.equal(ravine.creature, true);
   assert.equal(ravine.tapped, false);
+});
+
+test("pods activate upkeep-eligible abilities in own upkeep and hold main2/eot abilities", () => {
+  const skeleton = compile(`Name:Skeleton
+Types:Creature Skeleton
+PT:1/1
+ManaCost:1 B
+A:AB$ ChangeZone | Cost$ 1 B | Origin$ Graveyard | Destination$ Battlefield | ActivationZone$ Graveyard | Tapped$ True`);
+  const drawArtifact = compile(`Name:Tome
+Types:Artifact
+ManaCost:2
+A:AB$ Draw | Cost$ 1 T | NumCards$ 1`);
+  const swamp = compile(
+    "Name:Swamp\nTypes:Basic Land Swamp\nManaCost:no cost",
+  );
+  const { g, a, add } = pod();
+  add(a, swamp);
+  add(a, swamp);
+  add(a, swamp);
+  const tome = add(a, drawArtifact);
+  const skel = g.card(skeleton, a, "Graveyard");
+  a.Graveyard.push(skel);
+  a.Library.push(g.card(swamp, a, "Library"), g.card(swamp, a, "Library"), g.card(swamp, a, "Library"), g.card(swamp, a, "Library"), g.card(swamp, a, "Library"));
+  g.phase = "Upkeep";
+  upkeep(g, a);
+  assert.equal(a.Graveyard.length, 0);
+  assert.ok(g.field.some((c) => c.def === skeleton && c.tapped));
+  assert.equal(tome.tapped, false);
 });

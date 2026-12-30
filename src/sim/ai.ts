@@ -924,11 +924,25 @@ export function main(g: Game, p: Seat, before: boolean) {
       continue;
     }
     let used = false;
-    const extras = [...p.Hand, ...p.Graveyard, ...p.Command, ...p.Exile].filter(
-      (c) => c.rules.some((r) => r.args.AB && r.args.ActivationZone === c.zone),
-    );
+    const extras: Card[] = [];
+    for (const zone of [p.Hand, p.Graveyard, p.Command, p.Exile])
+      for (const c of zone)
+        if (
+          (c.def.hasOffZoneAB || c.rules !== c.def.rules) &&
+          c.rules.some((r) => r.args.AB && r.args.ActivationZone === c.zone)
+        )
+          extras.push(c);
     for (const c of [...g.field, ...extras]) {
-      if (c.ctrl !== p || !allowed(g, c)) continue;
+      if (
+        c.ctrl !== p ||
+        !allowed(g, c) ||
+        (c.zone === "Battlefield" &&
+          !c.def.hasActiveAbility &&
+          c.rules === c.def.rules &&
+          !c.front?.morph &&
+          !c.manifested)
+      )
+        continue;
       if ((c.front?.morph || c.manifested) && g.turnUp(c)) {
         used = true;
         break;
@@ -966,12 +980,25 @@ export function main(g: Game, p: Seat, before: boolean) {
             r.op !== "TapOrUntap",
         );
         const uses = g.activated.get(r)?.get(c.physical) ?? 0;
+        const repeatMana = Boolean(
+          g.players.length > 2 &&
+            (r.price.mana.generic || r.price.mana.pips.length) &&
+            !r.price.isLoyalty &&
+            !r.args.ActivationLimit &&
+            r.args.Exhaust !== "True" &&
+            r.op !== "Animate" &&
+            r.op !== "Attach" &&
+            r.op !== "SetState" &&
+            r.op !== "Level",
+        );
         if (
           !r.args.AB ||
           r.blocked ||
           (repeatTap
             ? uses >= 20
-            : (c.zone === "Battlefield" && c.used.has(r)) || uses > 0) ||
+            : repeatMana
+              ? uses >= 10
+              : (c.zone === "Battlefield" && c.used.has(r)) || uses > 0) ||
           (r.op === "Mana" &&
             !r.price.isLoyalty &&
             !(
@@ -1042,9 +1069,12 @@ export function main(g: Game, p: Seat, before: boolean) {
           // plus ability can still build loyalty (ComputerUtil.activateForCost).
           (r.op === "Pump" &&
             (!loyaltyPump ||
-              (!before && r.args.Duration !== "UntilYourNextTurn"))) ||
+              (!before && r.args.Duration !== "UntilYourNextTurn")) &&
+            !(g.players.length > 2 && r.args.IsCurse === "True")) ||
           r.op === "PumpAll"
         )
+          continue;
+        if (g.players.length > 2 && !loyalty && !podAbilityCheck(g, p, c, r))
           continue;
         // UntapAi requires a useful tapped permanent before spending
         // loyalty, even when the printed minimum target count is zero.
@@ -1566,6 +1596,352 @@ function retainGuards(
     }
   }
 }
+const PHASE_RANK: Record<string, number> = {
+  Untap: 0,
+  Upkeep: 1,
+  Draw: 2,
+  Main1: 3,
+  BeginCombat: 4,
+  "Declare Attackers": 5,
+  "Declare Blockers": 6,
+  "Combat Damage": 7,
+  EndCombat: 8,
+  Main2: 9,
+  "End of Turn": 10,
+};
+const phaseBefore = (cur: string, target: string) =>
+  (PHASE_RANK[cur] ?? 9) < (PHASE_RANK[target] ?? 9);
+const phaseAfter = (cur: string, target: string) =>
+  (PHASE_RANK[cur] ?? 9) > (PHASE_RANK[target] ?? 9);
+const isNextTurn = (g: Game, p: Seat) =>
+  g.order().find((x) => x !== g.active) === p;
+// ComputerUtil.waitForBlocking: creatures with tap costs wait before Declare Blockers.
+function waitForBlocking(g: Game, p: Seat, c: Card, r: Rule) {
+  return Boolean(
+    c.creature &&
+      r.price.tap &&
+      phaseBefore(g.phase, "Declare Blockers") &&
+      !isNextTurn(g, p) &&
+      !r.lists.ActivationPhases,
+  );
+}
+// ComputerUtil.castSpellInMain1 (PlayMain1$ ALWAYS or battlefield BuffedBy).
+function castAbilityEarly(g: Game, p: Seat, c: Card) {
+  if (c.def.main1 === "ALWAYS") return true;
+  for (const h of g.field)
+    if (
+      h.ctrl === p &&
+      h.def.buffedBy &&
+      matches(c, h.def.buffedBy, { host: h, me: p }, g)
+    )
+      return true;
+  return false;
+}
+// CountersProliferateAi.checkApiLogic requires at least one useful counter.
+function hasProliferateTarget(g: Game, p: Seat) {
+  if (p.experience || p.energy) return true;
+  if (g.opponents(p).some((o) => o.poison > 0)) return true;
+  for (const c of g.field) {
+    for (const k of Object.keys(c.counters))
+      if (c.counters[k] > 0 && (k === "M1M1") !== (c.ctrl === p)) return true;
+  }
+  return false;
+}
+// SetStateAi.shouldTransformCard and isSafeToTransformIntoLegendary.
+function canSetState(g: Game, p: Seat, c: Card, r: Rule) {
+  if (r.args.Mode === "TurnFaceUp") return Boolean(c.front?.morph || c.manifested);
+  if (r.args.Mode !== "Transform" && r.args.Mode !== "Flip") return false;
+  const other =
+    r.args.Mode === "Flip"
+      ? !c.front
+        ? c.def.transform
+        : undefined
+      : c.front && c.front.mode !== "Flip" && c.front.transform === c.def
+        ? c.front
+        : !c.front
+          ? c.def.transform
+          : undefined;
+  if (!other) return false;
+  if (
+    other.types.includes("Legendary") &&
+    g.field.some((x) => x !== c && x.ctrl === p && x.def.name === other.name)
+  )
+    return false;
+  const p1 = (c.counters.P1P1 ?? 0) - (c.counters.M1M1 ?? 0);
+  if (other.types.includes("Creature") && other.toughness + p1 <= 0)
+    return false;
+  if (c.creature && !other.types.includes("Creature")) return false;
+  if (c.creature && other.types.includes("Creature")) {
+    const cur = Math.max(0, c.power) * 15 + c.toughness * 10;
+    const next = Math.max(0, other.power + p1) * 15 + (other.toughness + p1) * 10;
+    if (next < cur) return false;
+  }
+  return true;
+}
+// Shared pod checks for activated abilities across Upkeep and main phases
+// (Forge SpellAbilityAi.checkPhaseRestrictions and per-API AI classes).
+function podAbilityCheck(g: Game, p: Seat, c: Card, r: Rule): boolean {
+  const logic = r.args.AILogic ?? "";
+  if (logic === "Never") return false;
+  if (logic === "Once" && (g.activated.get(r)?.get(c.physical) ?? 0) > 0)
+    return false;
+  if (logic === "AtOppEOT")
+    return g.phase === "End of Turn" && isNextTurn(g, p);
+  const ph = g.phase;
+  const inUpkeep = ph === "Upkeep";
+  const hasMana = r.price.mana.generic > 0 || r.price.mana.pips.length > 0;
+  switch (r.op) {
+    case "Animate":
+      return !inUpkeep || r.args.Duration === "Permanent";
+    case "Attach":
+    case "Level":
+    case "Regenerate":
+    case "PreventDamage":
+    case "CopySpellAbility":
+      return !inUpkeep;
+    case "CopyPermanent":
+      if (r.args.AtEOT && ph !== "Main1") return false;
+      if (
+        r.args.Populate &&
+        !g.field.some(
+          (x) =>
+            x.ctrl === p &&
+            x.token &&
+            x.creature &&
+            (!x.is("Legendary") || !!r.args.NonLegendary),
+        )
+      )
+        return false;
+      return true;
+    case "Proliferate":
+      return hasProliferateTarget(g, p);
+    case "SetState":
+      return canSetState(g, p, c, r);
+    case "Untap":
+      if (!r.filters.ValidTgts) return c.tapped;
+      return g
+        .legal({ host: c, me: p }, r)
+        .some(
+          (t) =>
+            t instanceof Card &&
+            t.ctrl === p &&
+            t.tapped &&
+            (t.creature || t.is("Land") || t.is("Artifact")),
+        );
+    case "ChangeZone": {
+      if (logic === "BeforeCombat") return !phaseAfter(ph, "BeginCombat");
+      if (logic === "TheScarabGod") return true;
+      const origin = r.args.Origin ?? "";
+      const dest = r.args.Destination ?? "";
+      if (origin === "Library") {
+        if (waitForBlocking(g, p, c, r)) return false;
+        if (phaseBefore(ph, "Main2") && !r.lists.ActivationPhases) {
+          if (dest !== "Battlefield" && dest !== "Hand") return false;
+          if (dest === "Hand" && p.Hand.length > 1 && logic !== "AnyMainPhase")
+            return false;
+        }
+        return true;
+      }
+      if (origin === "Graveyard") {
+        if (dest === "Battlefield") return true;
+        if (dest === "Hand") {
+          if (phaseBefore(ph, "Main1")) return false;
+          if (phaseBefore(ph, "Main2") && p.Hand.length > 1) return false;
+          if (g.active === p && p.Hand.length >= 7) return false;
+          return true;
+        }
+        if (dest === "Library" || dest === "Exile") {
+          if (
+            phaseBefore(ph, "Main2") &&
+            !r.lists.ActivationPhases &&
+            !castAbilityEarly(g, p, c)
+          )
+            return false;
+          if (dest === "Library" && waitForBlocking(g, p, c, r)) return false;
+          return true;
+        }
+      }
+      if (origin === "Battlefield") {
+        if (
+          phaseBefore(ph, "Main2") &&
+          g.active === p &&
+          !g.field.some((x) => x.ctrl === p && x.creature)
+        )
+          return false;
+        if (
+          dest === "Exile" &&
+          r.next &&
+          (r.next.op === "DelayedTrigger" || r.next.op === "ChangeZone") &&
+          phaseBefore(ph, "Main2")
+        )
+          return false;
+      }
+      return true;
+    }
+    case "Draw":
+      if (waitForBlocking(g, p, c, r) || declineDraw(g, { host: c, me: p }, r))
+        return false;
+      if (
+        phaseBefore(ph, "Main2") &&
+        !r.lists.ActivationPhases &&
+        !castAbilityEarly(g, p, c) &&
+        !r.price.sac &&
+        !r.price.sacrifice
+      )
+        return false;
+      return true;
+    case "Dig":
+      return !inUpkeep;
+    case "DigUntil":
+      return true;
+    case "Destroy":
+      return true;
+    case "DealDamage":
+      if (!inUpkeep) return true;
+      // DamageDealAi.java:800: in Upkeep only fire for creature kills or lethal player damage.
+      return (
+        !r.filters.ValidTgts ||
+        g.legal({ host: c, me: p }, r).some((t) => {
+          const dmg = amount(g, { host: c, me: p }, r.nums.NumDmg);
+          if (t instanceof Seat) return t !== p && dmg >= t.life;
+          return (
+            t.ctrl !== p &&
+            t.creature &&
+            (dmg >= t.toughness - t.damage || c.has("Deathtouch"))
+          );
+        })
+      );
+    case "Pump":
+      if (r.args.IsCurse === "True") return true;
+      return !inUpkeep;
+    case "PumpAll":
+      return !inUpkeep;
+    case "PutCounterAll":
+      if (logic === "AtEOTOrBlock")
+        return ph === "End of Turn" || ph === "Declare Blockers";
+      return !inUpkeep;
+    case "PutCounter":
+      if (waitForBlocking(g, p, c, r)) return false;
+      if (
+        r.args.CounterType !== "P1P1" &&
+        r.args.CounterType !== "M1M1" &&
+        phaseBefore(ph, "Main2") &&
+        !r.lists.ActivationPhases &&
+        !castAbilityEarly(g, p, c)
+      )
+        return false;
+      if (
+        inUpkeep &&
+        r.args.CounterType === "P1P1" &&
+        !r.filters.ValidTgts &&
+        !r.price.sac &&
+        !r.price.sacrifice
+      )
+        return false;
+      return true;
+    case "Scry":
+    case "Surveil":
+      if (
+        r.price.tap &&
+        (hasMana || c.creature) &&
+        !isSorcerySpeed(r) &&
+        inUpkeep
+      )
+        return false;
+      return true;
+    case "Play":
+      return !c.has("Hideaway") || c.exiled.some((x) => !x.is("Land") && !x.is("Instant") && !x.is("Sorcery"));
+    case "Charm":
+      if (!inUpkeep) return true;
+      return r.choices.some(
+        (m) =>
+          (m.op === "Destroy" ||
+            (m.op === "Pump" && m.args.IsCurse === "True") ||
+            m.op === "DealDamage") &&
+          podAbilityCheck(g, p, c, m),
+      );
+    case "Token":
+    case "RollDice":
+    case "Tap":
+    case "Effect":
+    case "Investigate":
+    case "Discard":
+    case "LoseLife":
+    case "GainLife":
+    case "Mill":
+    case "ChooseCard":
+      return !inUpkeep;
+    default:
+      return !inUpkeep;
+  }
+}
+// ComputerUtilAbility.saEvaluator ordering for activated abilities.
+function abilityScore(c: Card, r: Rule) {
+  const mana = r.price.mana.generic + r.price.mana.pips.length;
+  let score = mana === 0 ? 50 : mana;
+  if (c.creature) score += 1;
+  score += c.def.priority;
+  if (r.op === "DestroyAll") score += 4;
+  if (r.args.AIActivateLast) score -= 100;
+  return score;
+}
+// PhaseHandler.mainLoopStep priority window during the active player's Upkeep.
+export function upkeep(g: Game, p: Seat) {
+  for (;;) {
+    g.budget();
+    if (p.lost || !g.opponents(p).length) return;
+    const candidates: { c: Card; r: Rule; score: number }[] = [];
+    const scan = (c: Card) => {
+      if (c.ctrl !== p || !allowed(g, c)) return;
+      if (
+        c.zone === "Battlefield" &&
+        !c.def.hasActiveAbility &&
+        c.rules === c.def.rules
+      )
+        return;
+      if (
+        c.zone !== "Battlefield" &&
+        !c.def.hasOffZoneAB &&
+        c.rules === c.def.rules
+      )
+        return;
+      for (const r of c.rules) {
+        if (
+          !r.args.AB ||
+          r.blocked ||
+          r.op === "Mana" ||
+          r.op === "ManaReflected" ||
+          r.op === "Counter" ||
+          isSorcerySpeed(r) ||
+          (r.args.ActivationZone ?? "Battlefield") !== c.zone
+        )
+          continue;
+        const uses = g.activated.get(r)?.get(c.physical) ?? 0;
+        const hasMana = r.price.mana.generic > 0 || r.price.mana.pips.length > 0;
+        const repeat =
+          hasMana && !r.args.ActivationLimit && r.args.Exhaust !== "True" && r.op !== "SetState";
+        if (repeat ? uses >= 10 : (c.zone === "Battlefield" && c.used.has(r)) || uses > 0)
+          continue;
+        if (!podAbilityCheck(g, p, c, r)) continue;
+        candidates.push({ c, r, score: abilityScore(c, r) });
+      }
+    };
+    for (const c of g.field) scan(c);
+    for (const zone of [p.Hand, p.Graveyard, p.Command, p.Exile])
+      for (const c of zone) scan(c);
+    if (!candidates.length) return;
+    candidates.sort((a, b) => b.score - a.score);
+    let used = false;
+    for (const { c, r } of candidates) {
+      if (g.play(c, r)) {
+        used = true;
+        break;
+      }
+    }
+    if (!used) return;
+    g.priority();
+  }
+}
 function isSorcerySpeed(r: Rule) {
   return Boolean(
     r.args.SorcerySpeed === "True" || r.price.isLoyalty || r.args.Planeswalker,
@@ -1674,7 +2050,12 @@ export function beginCombat(g: Game, p: Seat, defender: Seat) {
     if (p.lost || defender.lost || !g.opponents(p).length) return;
     let used = false;
     for (const c of g.field) {
-      if (c.ctrl !== p || !allowed(g, c)) continue;
+      if (
+        c.ctrl !== p ||
+        !allowed(g, c) ||
+        (!c.def.hasActiveAbility && c.rules === c.def.rules)
+      )
+        continue;
       for (const r of c.rules) {
         if (
           !r.args.AB ||

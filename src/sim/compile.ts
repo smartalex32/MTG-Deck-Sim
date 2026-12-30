@@ -396,6 +396,8 @@ export interface Script {
   hasCantBeActivated?: boolean;
   hasMayPlay?: boolean;
   hasMana?: boolean;
+  hasActiveAbility?: boolean;
+  hasOffZoneAB?: boolean;
   hasTapsForMana?: boolean;
   hasSacMana?: boolean;
   hasUntapReplace?: boolean;
@@ -4632,6 +4634,23 @@ export function compile(text: string): Script {
     hasMana:
       rules.some(
         (r) => (r.op === "Mana" || r.op === "ManaReflected") && !!r.args.AB,
+      ) || undefined,
+    hasActiveAbility:
+      rules.some(
+        (r) =>
+          !!r.args.AB &&
+          !r.blocked &&
+          r.op !== "Mana" &&
+          r.op !== "ManaReflected" &&
+          r.op !== "Counter",
+      ) || undefined,
+    hasOffZoneAB:
+      rules.some(
+        (r) =>
+          !!r.args.AB &&
+          !r.blocked &&
+          !!r.args.ActivationZone &&
+          r.args.ActivationZone !== "Battlefield",
       ) || undefined,
     hasTapsForMana:
       rules.some(
