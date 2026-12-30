@@ -67,7 +67,9 @@ export class Observations {
       }
     }
   }
-  end(g: Game, p: Seat, played: number) {
+  end(g: Game, p: Seat) {
+    // Count successful land plays, including extra drops, once per turn.
+    const played = p.landsPlayedThisTurn;
     const t = p.stats.t;
     if (!played && t <= 5) this.missed++;
     if (!played && t >= 4 && this.lastCast !== g.turn) this.idle++;

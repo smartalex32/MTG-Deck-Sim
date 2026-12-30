@@ -10,7 +10,9 @@ import {
   type Context,
 } from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
-import { colors, quote } from "./mana.ts";
+import { manaCapacity } from "../game/mana.ts";
+import { colors, quote, sources } from "./mana.ts";
+import type { Deck } from "./deck.ts";
 import type { Game, Item } from "./game.ts";
 import type { Rule } from "./compile.ts";
 
@@ -33,7 +35,9 @@ export function mulligan(g: Game, p: Seat) {
       ? Math.floor(p.Library.length / remaining)
       : Infinity;
     if (
-      hand.length - bottom < 5 ||
+      // Default.ai sets the scoreHand cutoff to four. A London redraw
+      // still evaluates all seven cards before returning the excess.
+      hand.length - bottom < (g.players.length > 2 ? 4 : 5) ||
       !remaining ||
       (lands >= 2 && lands <= 5) ||
       (lands < 2 && ratio > 6) ||
@@ -388,10 +392,153 @@ export function cycleAtEnd(g: Game, p: Seat) {
       g.priority();
   }
 }
+// AiController.chooseBestLandToPlay and GameStateEvaluator.evaluateLand.
+// Count literal pips, including the colors in Combo ColorIdentity. "Any"
+// gets flexibility credit but is not five separate printed mana symbols.
+const landColors = [1, 2, 4, 8, 16, 32];
+function landPips(c: Card, p: Seat) {
+  const pips = landColors.map((bit) => Number(!!(c.def.basicMana & bit)));
+  for (const r of c.rules) {
+    if (r.op !== "Mana" || !r.args.AB || r.args.Produced === "Any") continue;
+    for (const m of r.produce) {
+      const mask = m === 64 ? p.deck.identity : m;
+      for (let i = 0; i < pips.length; i++) if (mask & landColors[i]) pips[i]++;
+    }
+  }
+  return pips;
+}
+function podLand(g: Game, p: Seat, owned: Card[], choices: Card[]) {
+  if (choices.length < 2) return choices[0];
+  const direct = choices.filter(
+    (c) => !c.rules.some((r) => r.op === "ManaReflected"),
+  );
+  if (direct.length) choices = direct;
+  const spells = p.Hand.filter((c) => !c.is("Land"));
+  const options = choices.map((c) => {
+    const ctx = { host: c, me: p };
+    let output = Number(!!c.def.basicMana);
+    let net = output;
+    let utility = 0;
+    let slow = false;
+    let any = false;
+    for (const r of c.rules) {
+      if (
+        r.kind === "replace" &&
+        r.run?.op === "Tap" &&
+        condition(g, ctx, r) &&
+        condition(g, ctx, r.run)
+      )
+        slow = true;
+      if (r.kind === "static") utility += 6;
+      if (!r.args.AB) continue;
+      if (r.op === "Mana" || r.op === "ManaReflected") {
+        const n =
+          amount(g, ctx, r.nums.Amount, 1) * Math.max(1, r.produce.length);
+        output = Math.max(output, n);
+        net = Math.max(
+          net,
+          n - r.price.mana.generic - r.price.mana.pips.length,
+        );
+        any ||= r.args.Produced === "Any";
+      } else
+        utility += !r.price.tap
+          ? 25
+          : r.price.sac || r.price.sacrifice
+            ? 10
+            : 50;
+    }
+    const pips = landPips(c, p);
+    const variety = Math.max(any ? 5 : 0, pips.filter(Boolean).length);
+    return {
+      c,
+      pips,
+      output,
+      slow,
+      score: 3 + 100 * net + 3 * variety + utility,
+    };
+  });
+  let pool = options;
+  if (spells.length && options.some((x) => x.slow)) {
+    const untapped = options.filter((x) => !x.slow);
+    if (untapped.length) {
+      const mana = manaCapacity(p.pool, sources(g, p));
+      const gain = Math.max(...untapped.map((x) => x.output));
+      if (
+        mana > 6 ||
+        (gain &&
+          spells.some(
+            ({ def }) =>
+              (def.mv > mana && def.mv <= mana + gain) ||
+              (def.cost.x && def.mv >= mana),
+          ))
+      )
+        pool = untapped;
+    }
+  }
+  if (pool.length === 1) return pool[0].c;
+  if (!owned.some((c) => c.is("Land"))) {
+    for (const bit of [1, 2, 4, 8, 16]) {
+      if (!spells.some((c) => c.def.mv === 1 && c.def.colors & bit)) continue;
+      const match = pool.find(({ c }) => colors(c.def, p) & bit);
+      if (match) return match.c;
+    }
+  }
+  const counts = landColors.map(() => 0);
+  let basics = 0;
+  for (const c of owned) {
+    basics |= c.def.basicMana;
+    if (c.def.basicMana || c.def.hasMana || c.rules !== c.def.rules)
+      landPips(c, p).forEach((n, i) => (counts[i] += n));
+  }
+  for (const option of pool) {
+    for (let i = 0; i < counts.length; i++) {
+      if (option.c.def.basicMana & ~basics & landColors[i]) option.score += 25;
+      option.score += Math.floor((option.pips[i] * 50) / (counts[i] + 1));
+    }
+  }
+  return pool.reduce((best, x) => (x.score > best.score ? x : best)).c;
+}
 export function land(g: Game, p: Seat) {
   const owned = g.field.filter((c) => c.ctrl === p);
+  const available = g.available(p);
+  const lands = owned.filter((c) => c.is("Land")).length;
+  let choices = available.filter(
+    (c) =>
+      ((c.is("Land") && (!c.def.needsLand || lands)) || c.def.landFace) &&
+      !g.cantPlayLand(p, c),
+  );
+  if (!choices.length) return;
+  if (g.players.length > 2) {
+    // AiController.filterLandsToPlay checks the hand (not the command
+    // zone) for the highest mana value and potential discard fodder.
+    const enough = Math.max(6, ...p.Hand.map((c) => c.def.mv));
+    const held = p.Hand.filter((c) => c.is("Land")).length;
+    if (
+      choices.length === 1 &&
+      p.Hand.length - held < 3 &&
+      lands >= enough &&
+      [...owned, ...p.Graveyard, ...p.Command].some(
+        (c) =>
+          c.def.cycle ||
+          c.rules.some(
+            (r) =>
+              r.args.AB &&
+              (r.price.discard || r.price.discardHand || r.price.discardSelf),
+          ),
+      )
+    )
+      return;
+    // Save cycling lands and the spell side of a modal card once the
+    // available lands already cover the most expensive card in hand.
+    if (lands + held >= enough)
+      choices = choices.filter((c) => c.is("Land") && !c.has("Cycling"));
+    const ordinary = choices.filter((c) => c.is("Land"));
+    return (
+      podLand(g, p, owned, ordinary) ?? choices.find((c) => c.def.landFace)
+    );
+  }
   const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
-  const spells = [...g.available(p), ...p.Command].filter((c) => !c.is("Land"));
+  const spells = [...available, ...p.Command].filter((c) => !c.is("Land"));
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
     const mask = colors(c.def, p);
@@ -400,7 +547,7 @@ export function land(g: Game, p: Seat) {
     );
     const onCurve = spells.some(
       (s) =>
-        s.def.mv === owned.filter((x) => x.is("Land")).length + 1 &&
+        s.def.mv === lands + 1 &&
         !(s.def.colors & ~(have | mask)),
     );
     return (
@@ -410,19 +557,74 @@ export function land(g: Game, p: Seat) {
       (mask ? 1 : 0)
     );
   };
-  const ordinary = g
-    .available(p)
-    .filter(
-      (c) =>
-        c.is("Land") &&
-        !g.cantPlayLand(p, c) &&
-        (!c.def.needsLand || owned.some((x) => x.is("Land"))),
-    )
+  const ordinary = choices
+    .filter((c) => c.is("Land"))
     .sort((a, b) => score(b) - score(a))[0];
+  return ordinary ?? choices.find((c) => c.def.landFace);
+}
+// ComputerUtil.castPermanentInMain1 and hasACardGivingHaste. A permanent
+// already in play can make this spell useful before declaring attackers.
+function helpsCombat(g: Game, p: Seat, spell: Card) {
+  const canUseHaste = spell.creature && !spell.has("Defender");
+  for (const host of g.field) {
+    if (host.ctrl !== p) continue;
+    if (
+      host.def.buffedBy &&
+      matches(spell, host.def.buffedBy, { host, me: p }, g)
+    )
+      return true;
+    if (
+      spell.creature &&
+      host.has("Evolve") &&
+      (host.power < spell.power || host.toughness < spell.toughness)
+    )
+      return true;
+    if (!canUseHaste) continue;
+    for (const r of host.rules) {
+      if (r.blocked || r.level > host.level) continue;
+      if (
+        r.op === "Continuous" &&
+        r.lists.AddKeyword?.includes("Haste") &&
+        ((host.is("Equipment") && !host.attached) ||
+          (r.args.Affected?.startsWith("Creature") &&
+            (r.args.Affected.includes("YouCtrl") ||
+              r.args.Affected === "Creature")))
+      )
+        return true;
+    }
+  }
+  return false;
+}
+// DrawAi, DigAi and PermanentCreatureAi wait until the last end step
+// before untapping. Keep spell-specific timing and enter triggers separate.
+function endStepSpell(c: Card, r: Rule | undefined) {
+  if (c.zone !== "Hand" || c.commander) return false;
+  if (c.is("Instant"))
+    return (
+      (r?.op === "Draw" || r?.op === "Dig") &&
+      !r.args.PlayerTurn &&
+      !r.args.ActivationPhases &&
+      !r.args.AILogic
+    );
   return (
-    ordinary ??
-    g.available(p).find((c) => c.def.landFace && !g.cantPlayLand(p, c))
+    c.creature &&
+    c.has("Flash") &&
+    !c.has("Haste") &&
+    !c.def.main1 &&
+    !c.rules.some(
+      (t) => t.op === "ChangesZone" && t.args.Destination === "Battlefield",
+    )
   );
+}
+export function castBeforeUntap(g: Game) {
+  const next = g.order().find((p) => p !== g.active);
+  if (!next) return;
+  for (const c of next.Hand.slice()) {
+    if (next.lost || !g.opponents(next).length) return;
+    const r = spell(c);
+    if (endStepSpell(c, r) && worth(g, next, c, r, false) && g.play(c))
+      g.priority();
+  }
 }
 function worth(
   g: Game,
@@ -438,12 +640,28 @@ function worth(
   )
     return false;
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
+  // PermanentAi declines a zero-cost permanent without a paid multikicker.
+  if (
+    g.players.length > 2 &&
+    !c.def.mv &&
+    c.def.kicker &&
+    c.has("Multikicker") &&
+    !quote(g, p, c, undefined, c.def.kicker)
+  )
+    return false;
   if (
     r?.op === "Counter" ||
     r?.op === "ChangeTargets" ||
     r?.op === "Regenerate" ||
     r?.op === "PreventDamage" ||
     r?.op === "CopySpellAbility"
+  )
+    return false;
+  if (
+    g.players.length > 2 &&
+    g.active === p &&
+    (c.creature ? p.Hand.length <= 7 : p.Hand.length > 1) &&
+    endStepSpell(c, r)
   )
     return false;
   if (g.players.length > 2 && r && declineDraw(g, { me: p, host: c }, r))
@@ -551,6 +769,13 @@ function worth(
     return g.field.some((x) => x.ctrl !== p && x.creature);
   if (c.def.main1 && mine.length) return true;
   if (r && removal(r)) return mine.some(canAttack);
+  if (
+    g.players.length > 2 &&
+    !c.is("Instant") &&
+    !c.is("Sorcery") &&
+    helpsCombat(g, p, c)
+  )
+    return true;
   if (c.is("Equipment"))
     return (
       mine.length > 0 &&
@@ -665,7 +890,24 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "CopySpellAbility" ||
           (r.price.crew && (!before || c.creature || c.sick)) ||
           (r.op === "Animate" && !before && !loyalty) ||
-          (before && loyalty && !removal(r) && r.op !== "Mana") ||
+          // CountersPutAi allows +1/+1 counters before combat. Spend
+          // loyalty on a useful attack before considering main-two plays.
+          (before &&
+            loyalty &&
+            !removal(r) &&
+            r.op !== "Mana" &&
+            !(
+              g.players.length > 2 &&
+              r.op === "PutCounter" &&
+              r.args.CounterType === "P1P1" &&
+              r.filters.ValidTgts &&
+              g.field.some(
+                (x) =>
+                  x.ctrl === p &&
+                  canAttack(x) &&
+                  matches(x, r.filters.ValidTgts, { host: c, me: p }, g),
+              )
+            )) ||
           r.op === "Pump" ||
           r.op === "PumpAll"
         )
@@ -877,14 +1119,30 @@ function combatValue(c: Card) {
       : 0)
   );
 }
-function projected(g: Game, attackers: Card[], defenders: Card[]) {
+function projected(
+  g: Game,
+  attackers: Card[],
+  defenders: Card[],
+  guarding?: Seat,
+) {
   // Simulate the best obvious blocks before declaring an all-out attack.
   // Attackers tied up by a blocker do not count toward a lethal race.
   const remaining = defenders.slice();
+  // predictNextCombatsRemainingLife asks AiBlockController to assign
+  // guards. Away from danger it declines chumps and unfavorable trades.
+  const safe =
+    guarding && !dangerLife(guarding, attackers.reduce((n, a) => n + power(a), 0));
   let face = 0;
   for (const a of attackers.slice().sort((a, b) => power(b) - power(a))) {
     const options = remaining
-      .filter((b) => canBlock(b, a, g.field))
+      .filter(
+        (b) =>
+          canBlock(b, a, g.field) &&
+          (!safe ||
+            !kills(a, b) ||
+            (kills(b, a) &&
+              combatValue(b) + 2 * guarding.life - 5 < blockThreat(a, guarding))),
+      )
       .sort((x, y) => y.toughness - x.toughness);
     const n = a.has("Menace") ? 2 : 1;
     if (options.length < n) {
@@ -1050,6 +1308,7 @@ function attackBonuses(g: Game, o: Seat) {
           card: view,
           player: attacker.ctrl,
           defendingPlayer: o,
+          defenders: [o],
           victim: o,
         },
         affected: view,
@@ -1091,6 +1350,63 @@ function attackBonuses(g: Game, o: Seat) {
 }
 export function attack(g: Game, p: Seat, o: Seat) {
   return attackPlan(g, p, o, false);
+}
+// PlayerControllerAi.setupAutoProfile uses Deck.getAverageCMC, which
+// counts distinct nonland entries and divides integers before rounding.
+function defensiveProfile(deck: Deck) {
+  if (deck.name.includes("Control")) return true;
+  let sum = 0;
+  let count = 0;
+  for (const d of new Set([...deck.main, ...deck.commanders])) {
+    if (
+      d.types.includes("Land") ||
+      !d.types.some((t) =>
+        [
+          "Artifact",
+          "Creature",
+          "Enchantment",
+          "Planeswalker",
+          "Instant",
+          "Sorcery",
+        ].includes(t),
+      )
+    )
+      continue;
+    sum += d.mv;
+    count++;
+  }
+  return count > 0 && Math.floor(sum / count) > 3;
+}
+// AiAttackController.notNeededAsBlockers releases the strongest guards
+// first. A defensive deck compares each incremental loss against the
+// worst single counterattack, using the last accepted defense as baseline.
+function retainGuards(
+  g: Game,
+  p: Seat,
+  guards: Card[],
+  reserved: Set<string>,
+  allOut: boolean,
+) {
+  const waves = g
+    .opponents(p)
+    .map((o) => g.field.filter((c) => c.ctrl === o && futureAttacker(c)));
+  const worst = (home: Card[]) =>
+    Math.max(0, ...waves.map((wave) => projected(g, wave, home, p)));
+  const allowance = 3 - Math.min(p.Library.length, 3) + Number(allOut);
+  let home = guards.filter(
+    (c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack,
+  );
+  let risk = worst(home);
+  for (const c of home.slice().sort((a, b) => power(b) - power(a))) {
+    if (!canAttack(c) || c.has("Vigilance") || reserved.has(c.id)) continue;
+    const remaining = home.filter((x) => x !== c);
+    const exposed = worst(remaining);
+    if (exposed - risk > power(c) + allowance) reserved.add(c.id);
+    else {
+      home = remaining;
+      risk = exposed;
+    }
+  }
 }
 function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
@@ -1202,6 +1518,12 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     }
     if (opponent === o) exposure = risk;
   }
+  if (
+    g.players.length > 2 &&
+    allGuards.length &&
+    (p.defensiveProfile ??= defensiveProfile(p.deck))
+  )
+    retainGuards(g, p, allGuards, reserved, allOut);
   const predict =
     g.players.length > 2 && defenders.length ? attackBonuses(g, o) : undefined;
   const send = attackers.filter((c) => {
@@ -1226,37 +1548,62 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     if (!power(projectedAttacker) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
+    // shouldAttack at aggression 2 requires survival against every
+    // single blocker, even if trading up would otherwise be attractive.
+    const cautious =
+      g.players.length > 2 && (attackers.length === 1 || lead < 0);
     if (
       blocks.some(
         (b) =>
           kills(b, projectedAttacker) &&
-          (!kills(projectedAttacker, b) ||
+          (cautious ||
+            !kills(projectedAttacker, b) ||
             (!race && combatValue(c) >= combatValue(b))),
       )
     )
       return false;
-    // With one attacker or a losing race Forge also anticipates a group block.
-    const gang = blocks.filter(
-      (b) =>
-        !c.protectsFrom(b) &&
-        !(first(c) && !first(b) && kills(projectedAttacker, b)),
-    );
     if (
       !race &&
       !c.has("Indestructible") &&
-      gang.length > 1 &&
-      (attackers.length === 1 || lead < 0) &&
-      gang.reduce((sum, b) => sum + power(b), 0) >=
-        lethal(gang[0], projectedAttacker)
-    )
-      return false;
+      blocks.length > 1 &&
+      (attackers.length === 1 || lead < 0)
+    ) {
+      if (g.players.length > 2) {
+        // ComputerUtilCard.canBeBlockedProfitably asks the block AI about
+        // this attacker alone. Merely having enough combined power does
+        // not mean the defender would spend those creatures.
+        if (
+          !first(c) &&
+          gangBlock(
+            projectedAttacker,
+            blocks.sort((x, y) => value(x) - value(y)),
+            dangerLife(o, power(projectedAttacker)),
+            2 * o.life - 5,
+            blockThreat(projectedAttacker, o),
+          )
+        )
+          return false;
+      } else {
+        const gang = blocks.filter(
+          (b) =>
+            !c.protectsFrom(b) &&
+            !(first(c) && !first(b) && kills(projectedAttacker, b)),
+        );
+        if (
+          gang.length > 1 &&
+          gang.reduce((sum, b) => sum + power(b), 0) >=
+            lethal(gang[0], projectedAttacker)
+        )
+          return false;
+      }
+    }
     if (
       trigger ||
       c.has("Trample") ||
       blocks.every((b) => kills(projectedAttacker, b))
     )
       return true;
-    return !exposure || attackers.length > defenders.length;
+    return !cautious && (!exposure || attackers.length > defenders.length);
   });
   if (forecast) return send;
   // AiAttackController prioritizes threatened ultimates unless the player dies.
@@ -1279,6 +1626,57 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   }
   return send;
 }
+function blockThreat(a: Card, defender: Seat) {
+  return (
+    combatValue(a) +
+    (a.rules.some(
+      (r) =>
+        r.op === "DamageDone" &&
+        r.args.CombatDamage !== "False" &&
+        matches(a, r.filters.ValidSource, { me: a.ctrl, host: a }) &&
+        matches(defender, r.filters.ValidTarget, { me: a.ctrl, host: a }),
+    )
+      ? 50
+      : 0)
+  );
+}
+
+// AiBlockController.makeGangBlocks, shared by the forecast and declaration.
+function gangBlock(
+  a: Card,
+  candidates: Card[],
+  danger: boolean,
+  margin: number,
+  threat: number,
+) {
+  const gang = candidates
+    .filter(
+      (b) =>
+        b.strength > 0 &&
+        (danger || !kills(a, b) || combatValue(b) + margin < threat),
+    )
+    .sort((x, y) => y.strength - x.strength);
+  // Forge considers double and triple blocks, charging only for
+  // blockers the attacker can actually kill with its remaining damage.
+  const group: Card[] = [];
+  let dealt = 0,
+    left = power(a),
+    loss = 0;
+  for (const b of gang.slice(0, 3)) {
+    group.push(b);
+    if (!a.protectsFrom(b))
+      dealt += b.has("Deathtouch") ? a.toughness : power(b);
+    const n = lethal(a, b);
+    if (left >= n && !b.has("Indestructible") && !b.protectsFrom(a))
+      loss += value(b);
+    left = Math.max(0, left - n);
+    if (group.length >= 2 && dealt >= a.toughness - a.damage) {
+      if (danger || loss <= value(a)) return { group, left };
+      break;
+    }
+  }
+}
+
 export function block(g: Game, defender: Seat) {
   const attackers = g.field
     .filter((c) => c.attacking === defender)
@@ -1298,17 +1696,7 @@ export function block(g: Game, defender: Seat) {
       candidates.find((b) => !kills(a, b) && kills(b, a)) ??
       candidates.find((b) => !kills(a, b));
     const margin = 2 * defender.life - 5;
-    const threat =
-      combatValue(a) +
-      (a.rules.some(
-        (r) =>
-          r.op === "DamageDone" &&
-          r.args.CombatDamage !== "False" &&
-          matches(a, r.filters.ValidSource, { me: a.ctrl, host: a }) &&
-          matches(defender, r.filters.ValidTarget, { me: a.ctrl, host: a }),
-      )
-        ? 50
-        : 0);
+    const threat = blockThreat(a, defender);
     const trade = candidates.find(
       (b) => kills(b, a) && combatValue(b) + margin < threat,
     );
@@ -1327,37 +1715,13 @@ export function block(g: Game, defender: Seat) {
       !a.has("Indestructible") &&
       candidates.length > 1
     ) {
-      const gang = candidates
-        .filter(
-          (b) =>
-            b.strength > 0 &&
-            (danger || !kills(a, b) || combatValue(b) + margin < threat),
-        )
-        .sort((x, y) => y.strength - x.strength);
-      // Forge considers double and triple blocks, charging only for
-      // blockers the attacker can actually kill with its remaining damage.
-      const group: Card[] = [];
-      let dealt = 0,
-        left = power(a),
-        loss = 0;
-      for (const b of gang.slice(0, 3)) {
-        group.push(b);
-        if (!a.protectsFrom(b))
-          dealt += b.has("Deathtouch") ? a.toughness : power(b);
-        const n = lethal(a, b);
-        if (left >= n && !b.has("Indestructible") && !b.protectsFrom(a))
-          loss += value(b);
-        left = Math.max(0, left - n);
-        if (group.length >= 2 && dealt >= a.toughness - a.damage) {
-          if (danger || loss <= value(a)) {
-            for (const x of group) x.blocking = a;
-            blocked.add(a);
-            if (!a.walker) incoming -= power(a) - (a.has("Trample") ? left : 0);
-          }
-          break;
-        }
+      const plan = gangBlock(a, candidates, danger, margin, threat);
+      if (plan) {
+        for (const x of plan.group) x.blocking = a;
+        blocked.add(a);
+        if (!a.walker) incoming -= power(a) - (a.has("Trample") ? plan.left : 0);
+        continue;
       }
-      if (blocked.has(a)) continue;
     }
     const best = safe ?? trade ?? (danger ? candidates[0] : undefined);
     if (!best) continue;
@@ -1381,7 +1745,44 @@ export function block(g: Game, defender: Seat) {
   }
   return blocked;
 }
-export function tricks(g: Game, p: Seat) {
+// ComputerUtilCard.shouldPumpCard values extra unblocked damage from a
+// self-pump by its power gain per mana. Reconsider after each resolution.
+function pumpUnblocked(g: Game, p: Seat, c: Card, blocked: Set<Card>) {
+  for (const r of c.rules) {
+    if (
+      !r.args.AB ||
+      r.op !== "Pump" ||
+      r.args.Defined !== "Self" ||
+      r.blocked ||
+      r.args.SorcerySpeed ||
+      r.next ||
+      !r.nums.NumAtt ||
+      !/^[0-9WUBRGC ]+$/.test(r.args.Cost)
+    )
+      continue;
+    const cost = r.price.mana.generic + r.price.mana.pips.length;
+    if (!cost) continue;
+    // Even a cost reducer making this free must not create an endless loop.
+    let budget = manaCapacity(p.pool, sources(g, p));
+    while (budget-- > 0 && c.attacking && c.ctrl === p && !p.lost) {
+      const bonus = amount(g, { host: c, me: p }, r.nums.NumAtt);
+      if (bonus <= 0) break;
+      const gain = bonus * (c.has("Double Strike") ? 2 : 1);
+      if (gain * bonus < cost) {
+        const face = g.field.reduce(
+          (n, x) =>
+            n + (x.attacking === c.attacking && !blocked.has(x) ? power(x) : 0),
+          0,
+        );
+        if (face + gain < c.attacking.life && g.random(cost) >= gain * bonus)
+          break;
+      }
+      if (!g.play(c, r)) break;
+      g.priority();
+    }
+  }
+}
+export function tricks(g: Game, p: Seat, blocked: Set<Card>) {
   for (const c of g.field.slice()) {
     if (c.ctrl !== p || !allowed(g, c)) continue;
     for (const r of c.rules)
@@ -1398,6 +1799,8 @@ export function tricks(g: Game, p: Seat) {
     if (!allowed(g, c) || c.ctrl !== p || (!c.attacking && !c.blocking))
       continue;
     const foe = c.blocking ?? g.field.find((b) => b.blocking === c);
+    if (g.players.length > 2 && c.attacking && !blocked.has(c))
+      pumpUnblocked(g, p, c, blocked);
     if (!foe || !kills(foe, c)) continue;
     for (const r of c.rules) {
       if (

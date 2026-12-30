@@ -29,7 +29,7 @@ test("match insight thresholds distinguish unavailable colors, empty hands and h
     g.turn = p.stats.t = i;
     if (i === 5) p.Hand = [];
     p.observations.main(g, p);
-    p.observations.end(g, p, 0);
+    p.observations.end(g, p);
     p.stats.hand.push(p.Hand.length);
   }
   const stats = summarize(g, "limit turns").perSeat[0];
@@ -64,7 +64,7 @@ test("flood excludes tokens, removal counts opposing permanents and losses retai
   g.priority();
   for (let i = 0; i < 12; i++) g.enter(g.card(forest, p, "Battlefield"));
   p.stats.t = 6;
-  p.observations.end(g, p, 1);
+  p.observations.end(g, p);
   g.draw(o);
   g.state();
   const result = summarize(g, "completed");
@@ -101,4 +101,39 @@ test("play exposes the table summary shape separately from compact benchmark rec
     "t",
   ]);
   assert.equal(result.perSeat[0].handSizes.length, record.s[0].hand.length);
+});
+
+test("idle turns use the active turn and missed drops use successful plays", () => {
+  const g = new Game([deck, deck, deck, deck], new Map(), 42);
+  const p = g.active;
+  g.turn = 9;
+  p.stats.t = 3;
+  p.observations.end(g, p);
+  const spell = g.card(
+    compile("Name:Response\nManaCost:0\nTypes:Instant"),
+    p,
+    "Hand",
+  );
+  p.Hand.push(spell);
+  g.turn = 10;
+  assert.ok(g.play(spell));
+  g.priority();
+  g.turn = 13;
+  p.stats.t = 4;
+  g.expire("start");
+  p.observations.end(g, p);
+  g.turn = 17;
+  p.stats.t = 5;
+  g.expire("start");
+  for (let i = 0; i < 2; i++) {
+    const land = g.card(forest, p, "Hand");
+    p.Hand.push(land);
+    g.playLand(land);
+  }
+  p.observations.end(g, p);
+  const stats = p.observations.finish(g, p);
+  assert.equal(stats.castsByTurn3, 0);
+  assert.equal(stats.cardsCast, 1);
+  assert.equal(stats.missedLandDrops, 2);
+  assert.equal(stats.idleTurns, 1);
 });

@@ -13,7 +13,7 @@ import { SIMULATOR_VERSION, evenRate, simulatorLabel, comparableRuns, engineOf, 
 
 const rate = (result: MatchSummary | null | undefined, index = 0): Rate | null => (result && finished(result) ? rateOf(result.decks[index].wins, finished(result)) : null);
 // Mean miss on a deck's win rate in the unseen Forge comparisons (ADR 0005 and 0006).
-const ERROR_POINTS = { pod: 7, duel: 17 };
+const ERROR_POINTS = { pod: 9, duel: 17 };
 
 function estimate(run: Run) {
   if (engineOf(run) !== "script" || run.simulatorVersion !== SIMULATOR_VERSION)

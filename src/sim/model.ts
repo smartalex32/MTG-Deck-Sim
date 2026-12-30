@@ -38,6 +38,7 @@ export class Seat {
   energy = 0;
   id: number;
   deck: Deck;
+  defensiveProfile?: boolean;
   shield = 0;
   life: number;
   pool = emptyPool();
@@ -295,6 +296,7 @@ export interface Event {
   sourcePlayer?: Seat;
   cast?: Card[];
   changed?: Card[];
+  explored?: Card;
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
@@ -411,6 +413,12 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
               : host;
   let n = 0;
   switch (a.kind) {
+    case "GreatestCommanderManaCost":
+      n = Math.max(0, ...me.deck.commanders.map((d) => d.mv));
+      break;
+    case "SVar":
+      n = evalLocalAmount(a.base!, ctx);
+      break;
     case "negate":
       return -evalLocalAmount(a.by ?? 0, ctx);
     case "xPaid":
@@ -496,6 +504,10 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       n = event?.amount ?? 0;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersDefenders") {
+        n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
+        break;
+      }
       n =
         a.arg === "TriggerCount"
           ? (event?.changed?.length ?? event?.amount ?? 0)
@@ -753,6 +765,22 @@ export function matches(
         case "ThisTurnEnteredFrom_Command":
           ok = c.enteredFrom === key.slice(20);
           break;
+        case "TriggeredAttacker":
+          ok = c === ctx.event?.card;
+          break;
+        case "sharesCreatureTypeWith TriggeredAttacker": {
+          // CardProperty resolves the reference against this attack trigger.
+          const attacker = ctx.event?.card;
+          ok = !!attacker && (
+            (attacker.changeling && c.changeling) ||
+            (attacker.changeling ? c : attacker).types.some(
+              (type) =>
+                !NON_CREATURE_SUBTYPES.has(type) &&
+                (attacker.changeling || c.changeling || c.is(type)),
+            )
+          );
+          break;
+        }
         case "sharesCreatureTypeWith Commander":
           ok = me.deck.commanders.some((d) =>
             d.types.some(
@@ -1061,6 +1089,12 @@ export function amount(
       n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
         .Hand.length;
       break;
+    case "GreatestCommanderManaCost":
+      n = Math.max(0, ...me.deck.commanders.map((d) => d.mv));
+      break;
+    case "SVar":
+      n = amount(b, ctx, a.base);
+      break;
     case "negate":
       return -amount(b, ctx, a.by);
     case "CardNumColors":
@@ -1211,6 +1245,20 @@ export function amount(
         break;
       }
       const valid = cards.filter((c) => matches(c, a.filter, ctx, b));
+      // AbilityUtils.countCardTypesFromList takes the union of core types.
+      if (a.arg === "CardTypes" || a.arg === "CardTypesPermanent") {
+        const types = new Set<string>();
+        for (const c of valid)
+          for (const t of c.types)
+            if (
+              CARD_TYPES.has(t) &&
+              (a.arg === "CardTypes" ||
+                !["Instant", "Sorcery", "Kindred", "Tribal"].includes(t))
+            )
+              types.add(t === "Tribal" ? "Kindred" : t);
+        n = types.size;
+        break;
+      }
       n =
         a.arg === "DifferentCardNames"
           ? new Set(valid.map((c) => c.def.name)).size
@@ -1401,6 +1449,10 @@ export function amount(
       n = ctx.x ?? host.x;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersDefenders") {
+        n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
+        break;
+      }
       n =
         a.arg === "DungeonsCompleted"
           ? me.completed

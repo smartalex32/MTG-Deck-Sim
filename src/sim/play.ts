@@ -11,6 +11,7 @@ import {
   declineDraw,
   vote,
   afterAttack,
+  castBeforeUntap,
   cycleAtEnd,
   modeValue,
   attack,
@@ -219,7 +220,7 @@ export function play(
                 .join(", "),
           );
           for (const x of decks.length > 2 ? g.order() : living())
-            if (!x.lost) tricks(g, x);
+            if (!x.lost) tricks(g, x, blocked);
           damage(g, blocked);
         }
         combat?.end(g);
@@ -233,6 +234,7 @@ export function play(
       if (living().length < 2) break;
       phase("End of Turn");
       if (g.monarch === p) g.draw(p);
+      if (decks.length > 2) castBeforeUntap(g);
       for (const other of decks.length > 2
         ? g.order().filter((o) => o !== p)
         : g.opponents(p))
@@ -256,7 +258,7 @@ export function play(
         }
       }
       if (!p.lost || decks.length === 2) {
-        p.observations.end(g, p, played);
+        p.observations.end(g, p);
         p.stats.hand.push(p.Hand.length);
       }
       g.expire("cleanup");

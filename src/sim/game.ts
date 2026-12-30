@@ -1031,6 +1031,15 @@ export class Game {
       sourcePlayer,
     });
   }
+  private removeCounters(c: Card, key: string, amount: number) {
+    const before = c.counters[key] ?? 0;
+    if (!before || amount <= 0) return;
+    c.counters[key] = Math.max(0, before - amount);
+    // Vanishing uses CounterRemoved with NewCounterAmount$ 0. It also
+    // triggers when an effect or a cost removes the last time counter.
+    if (key === "TIME" && c.counters[key] === 0 && this.field.includes(c))
+      this.emit("LastTimeCounterRemoved", { card: c, player: c.ctrl });
+  }
   addCounter(
     c: Card,
     counter: string,
@@ -1408,6 +1417,11 @@ export class Game {
         (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
         (!event.card ||
           !matches(event.card, f.ValidCard ?? f.ValidSource, ctx, this))
+      )
+        return;
+      if (
+        f.ValidExplored &&
+        (!event.explored || !matches(event.explored, f.ValidExplored, ctx, this))
       )
         return;
       if (
@@ -2552,9 +2566,17 @@ export class Game {
       }
       let legends: Map<Seat, Set<string>> | undefined;
       let roles: Map<string, Card> | undefined;
+      let orphaned: Card[] | undefined;
       const dead: Card[] = [];
       for (let fi = 0; fi < this.field.length; fi++) {
         const c = this.field[fi];
+        // ControlGainEffect can expire after the original controller left.
+        // Apply Game.onPlayerLost's exile rule when that controller would
+        // regain the permanent, not while a survivor still controls it.
+        if (this.players.length > 2 && c.ctrl.lost) {
+          (orphaned ??= []).push(c);
+          continue;
+        }
         if (
           c.attached &&
           !this.field.includes(c.attached) &&
@@ -2595,6 +2617,10 @@ export class Game {
         }
         if (seen.has(c.def.name)) dead.push(c);
         seen.add(c.def.name);
+      }
+      if (orphaned) {
+        this.die(orphaned, "Exile");
+        continue;
       }
       if (!dead.length) return;
       this.die(dead);
@@ -3490,9 +3516,11 @@ export class Game {
 
     if (price.loyalty) c.counters.LOYALTY += price.loyalty;
     if (price.counter) {
-      c.counters[price.counter.name] =
-        (c.counters[price.counter.name] ?? 0) + price.counter.delta;
-      if (price.counter.delta > 0) {
+      if (price.counter.delta < 0)
+        this.removeCounters(c, price.counter.name, -price.counter.delta);
+      else if (price.counter.delta > 0) {
+        c.counters[price.counter.name] =
+          (c.counters[price.counter.name] ?? 0) + price.counter.delta;
         if (KEYWORD_COUNTERS.has(price.counter.name)) c.hasKwCounter = true;
         else if (EXTRA_PT_COUNTERS.has(price.counter.name))
           c.hasExtraPtCounter = true;
@@ -3514,7 +3542,7 @@ export class Game {
           const have = perm.counters[cname] ?? 0;
           if (have > 0) {
             const take = Math.min(have, left);
-            perm.counters[cname] -= take;
+            this.removeCounters(perm, cname, take);
             left -= take;
           }
         } else {
@@ -3523,7 +3551,7 @@ export class Game {
             const have = perm.counters[k] ?? 0;
             if (have > 0) {
               const take = Math.min(have, left);
-              perm.counters[k] -= take;
+              this.removeCounters(perm, k, take);
               left -= take;
             }
           }
@@ -3742,6 +3770,9 @@ export class Game {
         const p = item.me,
           exiled: Card[] = [];
         while (p.Library.length) {
+          // CardFactoryUtil implements cascade as sequential DigUntil.
+          // Each exile has its own ChangesZoneAll event, even on a miss.
+          this.batch++;
           const c = this.move(p.Library.at(-1)!, "Exile")!;
           if (!c.is("Land") && c.def.mv < host.def.mv) {
             c.playUntil = p.stats.t;
@@ -4476,14 +4507,18 @@ export class Game {
           }
         }
         break;
-      case "Explore":
+      case "Explore": {
+        // ExploreEffect resolves each reveal separately. TriggerExplores
+        // distinguishes the explorer from the card it revealed, if any.
+        const count = num("Num");
+        this.budget(Math.max(0, count * chosen.length));
         for (const c of chosen) {
-          const p = c.ctrl,
-            top = p.Library.at(-1);
-          if (top?.is("Land")) this.move(top, "Hand");
-          else {
-            c.counters.P1P1 = (c.counters.P1P1 ?? 0) + 1;
-            if (
+          const p = c.ctrl;
+          for (let i = 0; i < count; i++) {
+            const top = p.Library.at(-1);
+            const land = top?.is("Land");
+            if (top && land) this.move(top, "Hand");
+            else if (
               top &&
               (this.exploreDiscard
                 ? this.exploreDiscard(p, top)
@@ -4492,9 +4527,13 @@ export class Game {
                       .length || p.Hand.length >= 5)
             )
               this.move(top, "Graveyard");
+            this.emit("Explores", { card: c, player: p, explored: top });
+            if (!land && this.field.includes(c))
+              this.addCounter(c, "P1P1", 1, p);
           }
         }
         break;
+      }
       case "Effect": {
         const rawObjects = a.RememberObjects
           ? a.RememberObjects.split(" & ").flatMap((k) =>
@@ -5378,8 +5417,7 @@ export class Game {
         for (const c of chosen) {
           if (a.CounterType === "All") {
             for (const k of Object.keys(c.counters))
-              if (c.counters[k] > 0)
-                c.counters[k] = Math.max(0, c.counters[k] - amt);
+              this.removeCounters(c, k, amt);
           } else if (a.CounterType === "Any") {
             const keys = Object.keys(c.counters).filter(
               (k) => c.counters[k] > 0,
@@ -5390,13 +5428,8 @@ export class Game {
                   ? ["M1M1", "STUN", "AGE", "FINALITY"].includes(k)
                   : ["P1P1", "LOYALTY", "SHIELD", "Indestructible"].includes(k),
               ) ?? keys[0];
-            if (pick) c.counters[pick] = Math.max(0, c.counters[pick] - amt);
-          } else if (a.CounterType && (c.counters[a.CounterType] ?? 0) > 0) {
-            c.counters[a.CounterType] = Math.max(
-              0,
-              c.counters[a.CounterType] - amt,
-            );
-          }
+            if (pick) this.removeCounters(c, pick, amt);
+          } else if (a.CounterType) this.removeCounters(c, a.CounterType, amt);
         }
         break;
       }
@@ -5540,8 +5573,11 @@ export class Game {
         } else
           for (const c of chosen) {
             if (a.Adapt === "True" && (c.counters.P1P1 ?? 0) > 0) continue;
-            const addAmt =
-              a.StationPower === "True"
+            // CountersPutEffect evaluates this SVar with the recipient
+            // as the reference card, once for each defined permanent.
+            const addAmt = a.CounterNumPerDefined
+              ? amount(this, { ...ctx, host: c }, r.nums.CounterNumPerDefined)
+              : a.StationPower === "True"
                 ? Math.max(0, ctx.tappedHelper?.power ?? 0)
                 : n;
             if (a.CounterType === "LORE") this.lore(c, addAmt);
@@ -6136,6 +6172,23 @@ export class Game {
               found.push(c);
               left--;
             } else rest.push(c);
+          }
+          // DigUntilEffect uses one zone table per revealed card when
+          // both destinations are the same. Keep the actual reveal order.
+          if (a.FoundDestination === "Exile" && a.RevealedDestination === "Exile") {
+            const hits = new Set(found);
+            const count = found.length + rest.length;
+            if (!count) continue;
+            for (const c of p.Library.slice(-count).reverse()) {
+              this.batch++;
+              const x = this.move(c, "Exile", p);
+              if (!x) continue;
+              const hit = hits.has(c);
+              if (a.RememberChanged || (hit ? a.RememberFound : a.RememberRevealed))
+                (ctx.remembered ??= []).push(x);
+              if (hit && a.ImprintFound === "True") host.imprinted.push(x);
+            }
+            continue;
           }
           if (a.RevealRandomOrder === "True") this.shuffle(rest);
           for (const [list, zone, pos, isFound] of [

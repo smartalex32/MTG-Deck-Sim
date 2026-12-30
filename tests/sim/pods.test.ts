@@ -6,7 +6,11 @@ import { lossInsights, summarize } from "../../src/sim/insights.ts";
 import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
+  castBeforeUntap,
+  tricks,
   mulligan,
+  main,
+  land as chooseLand,
   exploreDiscard,
   declineDraw,
   block,
@@ -462,7 +466,7 @@ test("the caster gets priority first, then the active player after resolution", 
 test("loss insights compare decided games with the seat count and retain early exits", () => {
   const { g, a, b, c, d } = pod();
   a.stats.t = 3;
-  a.observations.end(g, a, 0);
+  a.observations.end(g, a);
   a.life = b.life = c.life = 0;
   g.priority();
   d.stats.t = 14;
@@ -492,7 +496,7 @@ test("loss insights compare decided games with the seat count and retain early e
   );
   const duel = new Game([deck, deck], new Map(), 0);
   duel.active.stats.t = 3;
-  duel.active.observations.end(duel, duel.active, 0);
+  duel.active.observations.end(duel, duel.active);
   duel.active.life = 0;
   duel.state();
   assert.equal(
@@ -887,4 +891,393 @@ test("a temporary copy lasts through other seats' turns and expires at the depar
   g.expire("skipped");
   g.state();
   assert.equal(victim.def, bear);
+});
+
+test("printed and granted melee each count distinct attacked players, excluding walkers", () => {
+  const { g, a, b, c, d, add } = pod();
+  const leader = add(
+    a,
+    compile(
+      "Name:Captain\nManaCost:3\nTypes:Creature\nPT:3/3\nK:Melee\nS:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddKeyword$ Melee",
+    ),
+  );
+  const scout = add(
+    a,
+    compile("Name:Scout\nManaCost:2\nTypes:Creature\nPT:2/2\nK:Melee"),
+  );
+  const bear = add(),
+    guard = add();
+  const walker = add(d, compile("Name:Walker\nTypes:Planeswalker\nLoyalty:4"));
+  g.priority();
+  assert.deepEqual(leader.def.missing, []);
+  guard.walker = walker;
+  declare(g, [leader, scout, bear, guard], b, new Map([[scout, c]]));
+  assert.deepEqual(
+    [leader.power, scout.power, bear.power, guard.power],
+    [5, 6, 4, 4],
+  );
+  assert.equal(scout.toughness, 6);
+  endCombat(g);
+  g.expire("cleanup");
+  assert.equal(scout.power, 2);
+});
+
+test("the pod casts a matching permanent before combat for a battlefield BuffedBy hint", () => {
+  const { g, a, add } = pod();
+  const host = add(
+    a,
+    compile(
+      "Name:Champion\nTypes:Creature\nPT:2/2\nSVar:BuffedBy:Creature.cmcGE3\nT:Mode$ SpellCast | ValidCard$ Creature.cmcGE3 | ValidActivatingPlayer$ You | Execute$ Grow\nSVar:Grow:DB$ PutCounter | CounterType$ P1P1",
+    ),
+  );
+  for (let i = 0; i < 5; i++) add(a, land);
+  const small = g.card(
+    compile("Name:Small\nTypes:Creature\nManaCost:2\nPT:2/2"),
+    a,
+    "Hand",
+  );
+  const large = g.card(
+    compile("Name:Large\nTypes:Creature\nManaCost:3\nPT:3/3"),
+    a,
+    "Hand",
+  );
+  a.Hand.push(small, large);
+  main(g, a, true);
+  assert.deepEqual(a.Hand, [small]);
+  assert.equal(host.power, 3);
+});
+
+test("the pod plays creatures before combat with haste support or a smaller evolve creature", () => {
+  for (const ability of [
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddKeyword$ Haste",
+    "Types:Creature\nPT:1/1\nK:Evolve",
+  ]) {
+    const { g, a, b, add } = pod();
+    const host = add(a, compile("Name:Support\n" + ability));
+    add(a, land);
+    a.Hand.push(
+      g.card(
+        compile("Name:Ally\nTypes:Creature\nManaCost:1\nPT:2/2"),
+        a,
+        "Hand",
+      ),
+    );
+    main(g, a, true);
+    assert.equal(a.Hand.length, 0);
+    if (host.creature) assert.equal(host.power, 2);
+    else assert.equal(attack(g, a, b)[0]?.def.name, "Ally");
+  }
+});
+
+test("a lone pod attacker forecasts only group blocks the defender would make", () => {
+  const { g, a, b, add } = pod();
+  const attacker = add(
+    a,
+    compile("Name:Scout\nManaCost:3\nTypes:Creature\nPT:3/3"),
+  );
+  const left = add(b),
+    right = add(b);
+  assert.deepEqual(attack(g, a, b), [attacker]);
+  assert.equal(left.blocking, undefined);
+  assert.equal(right.blocking, undefined);
+  attacker.attacking = b;
+  assert.equal(block(g, b).size, 0);
+  attacker.attacking = undefined;
+  b.life = 5;
+  assert.deepEqual(attack(g, a, b), []);
+  attacker.attacking = b;
+  assert.ok(block(g, b).has(attacker));
+});
+
+test("pods keep a last spare land for discard only with enough mana and few spells", () => {
+  const { g, a, add } = pod();
+  add(
+    a,
+    compile(
+      "Name:Outlet\nTypes:Creature\nPT:1/1\nA:AB$ Draw | Cost$ T Discard<1/Card>",
+    ),
+  );
+  for (let i = 0; i < 5; i++) add(a, land);
+  const spare = g.card(land, a, "Hand");
+  a.Hand.push(spare);
+  assert.equal(chooseLand(g, a), spare);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
+  a.Hand.push(
+    g.card(
+      compile("Name:Giant\nTypes:Creature\nManaCost:7\nPT:7/7"),
+      a,
+      "Hand",
+    ),
+  );
+  assert.equal(chooseLand(g, a), spare);
+  a.Hand.pop();
+  for (let i = 0; i < 3; i++) a.Hand.push(g.card(bear, a, "Hand"));
+  assert.equal(chooseLand(g, a), spare);
+});
+
+test("pods save cycling and spell lands when the other mana needs are covered", () => {
+  const { g, a, add } = pod();
+  const cycling = g.card(
+    compile("Name:Steppe\nTypes:Land\nManaCost:no cost\nK:Cycling:W"),
+    a,
+    "Hand",
+  );
+  const modal = g.card(
+    compile(
+      "Name:Spell\nAlternateMode:Modal\nTypes:Creature\nManaCost:2\nPT:2/2\nALTERNATE\nName:Coast\nManaCost:no cost\nTypes:Land",
+    ),
+    a,
+    "Hand",
+  );
+  a.Hand.push(cycling, modal);
+  for (let i = 0; i < 4; i++) add(a, land);
+  assert.equal(chooseLand(g, a), cycling);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
+  a.Hand.shift();
+  assert.equal(chooseLand(g, a), modal);
+  add(a, land);
+  assert.equal(chooseLand(g, a), undefined);
+});
+
+test("the 100173 attack can pass a pair of valuable blockers at high life", () => {
+  // Log turn 25. Isolate the 5/5 vs 3/4 and 4/5 from the rest of the board.
+  const { g, a, b, add } = pod();
+  const attacker = add(
+    a,
+    compile("Name:Avenger\nManaCost:7\nTypes:Creature\nPT:5/5"),
+  );
+  add(b, compile("Name:Leader\nManaCost:4\nTypes:Creature\nPT:3/4"));
+  add(
+    b,
+    compile("Name:Diviner\nManaCost:5\nTypes:Creature\nPT:4/5\nK:Flying"),
+  );
+  assert.deepEqual(attack(g, a, b), [attacker]);
+  declare(g, [attacker], b);
+  assert.equal(block(g, b).size, 0);
+});
+
+test("an unused haste equipment makes a creature worth casting in main one", () => {
+  const { g, a, add } = pod();
+  add(
+    a,
+    compile(
+      "Name:Boots\nTypes:Artifact Equipment\nS:Mode$ Continuous | Affected$ Creature.EquippedBy | AddKeyword$ Haste",
+    ),
+  );
+  add(a, land);
+  a.Hand.push(
+    g.card(
+      compile("Name:Recruit\nTypes:Creature\nManaCost:1\nPT:2/1"),
+      a,
+      "Hand",
+    ),
+  );
+  main(g, a, true);
+  assert.equal(a.Hand.length, 0);
+});
+
+test("a walker can add different numbers of counters by recipient color before combat", () => {
+  const { g, a, b, add } = pod();
+  const walker = add(
+    a,
+    compile(
+      "Name:Artist\nTypes:Planeswalker\nManaCost:W U B R G\nLoyalty:5\nA:AB$ PutCounter | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | Defined$ Targeted | CounterType$ P1P1 | CounterNumPerDefined$ X | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2\nSVar:X:Count$CardNumColors",
+    ),
+  );
+  const first = add();
+  const second = add(
+    a,
+    compile("Name:Drake\nManaCost:W U R\nTypes:Creature\nPT:2/2"),
+  );
+  const enemy = add(b);
+  assert.deepEqual(walker.def.missing, []);
+  main(g, a, true);
+  assert.deepEqual([first.power, second.power, enemy.power], [3, 5, 2]);
+  assert.equal(walker.counters.LOYALTY, 2);
+});
+
+test("an unblocked attacker spends mana on repeatable firebreathing", () => {
+  const body = compile(
+    "Name:Dragon\nTypes:Creature Dragon\nPT:6/6\nManaCost:4 W W\n" +
+      "A:AB$ Pump | Cost$ W | Defined$ Self | NumAtt$ +1",
+  );
+  const { g, a, b, add } = pod();
+  const stopped = add(a, body);
+  const through = add(a, body);
+  for (let i = 0; i < 3; i++) add(a, land);
+  declare(g, [stopped, through], b);
+  tricks(g, a, new Set([stopped]));
+  assert.equal(stopped.power, 6);
+  assert.equal(through.power, 9);
+});
+
+test("a high-curve deck keeps a guard against the worst third-seat swing", () => {
+  for (const high of [true, false]) {
+    const { g, a, b, c, d, add } = pod();
+    const giant = compile(
+      "Name:Giant\nTypes:Creature Giant\nPT:6/6\nManaCost:4",
+    );
+    a.deck = { ...deck, main: high ? [giant] : [giant, bear] };
+    a.Library = Array(10).fill(g.card(land, a, "Library"));
+    const guard = add(a, compile("Name:Guard\nTypes:Creature Giant\nPT:2/7"));
+    add(c, giant);
+    add(d, giant);
+    assert.equal(attack(g, a, b).includes(guard), !high);
+  }
+});
+test("a lone attacker avoids a lethal single block even when trading up", () => {
+  const { g, a, b, add } = pod();
+  add(a);
+  add(b, compile("Name:Prince\nTypes:Creature Human\nPT:4/2\nManaCost:4"));
+  assert.equal(attack(g, a, b).length, 0);
+});
+
+test("hold flash bodies and instant draw for the last end step before untap", () => {
+  const { g, a, b, c, d, add } = pod();
+  const body = compile(
+    "Name:Sprite\nTypes:Creature Faerie\nPT:1/1\nManaCost:W\nK:Flash",
+  );
+  const draw = compile(
+    "Name:Peek\nTypes:Instant\nManaCost:W\nA:SP$ Draw | NumCards$ 1",
+  );
+  a.Hand = [draw, body].map((def) => g.card(def, a, "Hand"));
+  a.Library = Array.from({ length: 6 }, () => g.card(land, a, "Library"));
+  add(a, land);
+  add(a, land);
+  g.active = a;
+  main(g, a, false);
+  assert.equal(a.stats.cast.length, 0);
+  g.active = b;
+  castBeforeUntap(g);
+  assert.equal(a.stats.cast.length, 0);
+  g.active = c;
+  d.lost = true;
+  castBeforeUntap(g);
+  assert.deepEqual(
+    a.stats.cast.map((x) => x[1]),
+    ["Peek", "Sprite"],
+  );
+  assert.equal(a.Hand[0].def, land);
+});
+
+test("the pod default profile still redraws a landless four-card keep", () => {
+  const { g, a } = pod();
+  a.deck = { ...deck, main: [...Array(9).fill(land), ...Array(12).fill(bear)] };
+  a.Library = a.deck.main.map((d) => g.card(d, a, "Library"));
+  g.shuffle = () => {};
+  mulligan(g, a);
+  assert.equal(a.stats.keep, 3);
+  assert.equal(a.mulligans, 5);
+});
+test("wait for mana to kick a zero-cost mana rock", () => {
+  const { g, a, add } = pod();
+  const rock = compile(
+    "Name:Chalice\nTypes:Artifact\nManaCost:0\nK:Multikicker:2",
+  );
+  a.Hand.push(g.card(rock, a, "Hand"));
+  add(a, land);
+  main(g, a, true);
+  assert.equal(a.Hand.length, 1);
+  add(a, land);
+  main(g, a, true);
+  assert.equal(a.Hand.length, 0);
+});
+
+test("pod land choice checks untapped curve plays, then one-drop colors", () => {
+  const { g, a } = pod();
+  const tapland = compile(
+    "Name:Lagoon\nTypes:Land Island Plains\nManaCost:no cost\n" +
+      "R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ ETBTapped\n" +
+      "SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True",
+  );
+  const forest = compile(
+    "Name:Woods\nTypes:Basic Land Forest\nManaCost:no cost",
+  );
+  const one = compile("Name:Scout\nTypes:Creature Scout\nPT:1/1\nManaCost:W");
+  a.Hand = [tapland, forest, land, one].map((d) => g.card(d, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, land);
+  a.Hand.pop();
+  assert.equal(chooseLand(g, a)?.def, tapland);
+});
+test("pod land scoring prefers a new basic type and values utility lands", () => {
+  const { g, a, add } = pod();
+  add(a, land);
+  const forest = compile(
+    "Name:Woods\nTypes:Basic Land Forest\nManaCost:no cost",
+  );
+  const passage = compile(
+    "Name:Passage\nTypes:Land\nManaCost:no cost\n" +
+      "A:AB$ Mana | Cost$ T | Produced$ C\nA:AB$ Draw | Cost$ 4 T | NumCards$ 1",
+  );
+  a.Hand = [land, forest].map((d) => g.card(d, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, forest);
+  a.Hand.push(g.card(passage, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, passage);
+});
+
+test("a last-card dig and a flash creature with an enter trigger can be cast now", () => {
+  const { g, a, add } = pod();
+  const dig = compile(
+    "Name:Search\nTypes:Instant\nManaCost:W\nA:SP$ Dig | DigNum$ 1 | ChangeNum$ 1 | DestinationZone$ Hand",
+  );
+  const body = compile(
+    "Name:Healer\nTypes:Creature Spirit\nPT:1/1\nManaCost:W\nK:Flash\n" +
+      "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Heal\n" +
+      "SVar:Heal:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+  );
+  g.active = a;
+  a.Hand = [body, dig].map((def) => g.card(def, a, "Hand"));
+  a.Library = Array.from({ length: 6 }, () => g.card(land, a, "Library"));
+  add(a, land);
+  add(a, land);
+  main(g, a, false);
+  assert.deepEqual(
+    a.stats.cast.map((x) => x[1]),
+    ["Healer", "Search"],
+  );
+});
+
+test("defensive guards can still attack with vigilance or when another guard suffices", () => {
+  const { g, a, b, c, add } = pod();
+  a.deck = { ...deck, name: "Control" };
+  a.Library = Array.from({ length: 8 }, () => g.card(land, a, "Library"));
+  const vigilant = add(
+    a,
+    compile("Name:Keeper\nTypes:Creature Scout\nPT:2/7\nK:Vigilance"),
+  );
+  const regular = add();
+  add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
+  assert.deepEqual(attack(g, a, b), [vigilant, regular]);
+});
+
+test("expiring control cannot return a foreign permanent to a departed player", () => {
+  const { g, a, b, c, add } = pod();
+  const foreign = add(c);
+  foreign.base = foreign.ctrl = b;
+  g.effect(
+    { host: add(a), me: a, target: foreign },
+    effect("GainControl | ValidTgts$ Creature | LoseControl$ EOT"),
+  );
+  b.life = 0;
+  g.priority();
+  assert.equal(foreign.ctrl, a);
+  assert.ok(g.field.includes(foreign));
+  g.expire("cleanup");
+  g.priority();
+  assert.ok(!g.field.includes(foreign));
+  assert.equal(c.Exile[0].physical, foreign.physical);
+  assert.equal(c.Graveyard.length, 0);
+});
+
+test("the defensive forecast does not reserve a chump at high life", () => {
+  const { g, a, b, c, add } = pod();
+  a.deck = { ...deck, name: "Control" };
+  a.Library = Array.from({ length: 8 }, () => g.card(land, a, "Library"));
+  const guard = add();
+  add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
+  assert.deepEqual(attack(g, a, b), [guard]);
+  a.life = 6;
+  assert.deepEqual(attack(g, a, b), []);
 });

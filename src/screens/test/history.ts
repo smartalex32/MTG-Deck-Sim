@@ -6,7 +6,7 @@ import { percent } from "../../format.ts";
 import { outcomeTotals, wilson, type MatchSummary, type Metric, type OutcomeTotals, type Problem } from "../../game/simulate.ts";
 
 // Bump by hand when a release changes how games play or how results are counted.
-export const SIMULATOR_VERSION = 2;
+export const SIMULATOR_VERSION = 3;
 
 export type Mode = "duel" | "pod";
 export interface Match { readonly engine?: Simulator; readonly fallback?: boolean; readonly opponents: readonly { readonly id: string; readonly name: string }[]; readonly result: ScriptSummary | null }

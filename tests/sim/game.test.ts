@@ -5,7 +5,7 @@ import { compile, filter } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
 import { Card, layers, matches } from "../../src/sim/model.ts";
-import { damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
+import { canBlock, damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
 import { target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
@@ -3800,4 +3800,157 @@ test("merge: unified multi-seat static Goad, DefendingPlayerCtrl filter, elimina
   const exSorc = g.move(sorc, "Exile")!;
   assert.equal(g.move(exSorc, "Battlefield"), undefined);
   assert.ok(p.Exile.includes(exSorc) && !g.field.includes(exSorc));
+});
+
+test("graveyard strength counts distinct card types and evaluates nested SVar math", () => {
+  const { g, p, o, add } = setup(4);
+  g.move(add("Types:Legendary Artifact Creature Golem\nPT:1/1"), "Graveyard");
+  g.move(add(creature, o), "Graveyard");
+  g.move(add("Types:Kindred Instant Goblin", o), "Graveyard");
+  const body = add(
+    "Types:Creature\nManaCost:2 B\nPT:*/1+*\nS:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ Y\nSVar:X:Count$ValidGraveyard Card$CardTypes\nSVar:Y:SVar$X/Plus.1",
+  );
+  const permanent = add(
+    "Types:Creature\nPT:0/1\nS:Mode$ Continuous | SetPower$ X | SetToughness$ Y\nSVar:X:Count$ValidGraveyard Card.YouOwn$CardTypesPermanent/Plus.1\nSVar:Y:SVar$X/Twice",
+  );
+  layers(g);
+  assert.deepEqual(body.def.missing, []);
+  assert.deepEqual([body.power, body.toughness], [4, 5]);
+  assert.deepEqual([permanent.power, permanent.toughness], [3, 6]);
+  g.move(p.Graveyard[0], "Exile");
+  layers(g);
+  assert.deepEqual([body.power, body.toughness], [3, 4]);
+  assert.deepEqual([permanent.power, permanent.toughness], [1, 2]);
+});
+
+test("each exploration triggers pumps and tests the revealed card separately", () => {
+  const { g, p, o, add } = setup(4);
+  const diver = add(
+    creature +
+      "\nT:Mode$ Explores | ValidCard$ Creature.YouCtrl | Execute$ Boost\nSVar:Boost:DB$ Pump | NumAtt$ +1 | SubAbility$ Evade\nSVar:Evade:DB$ Effect | RememberObjects$ Self | StaticAbilities$ Slip\nSVar:Slip:Mode$ CantBlockBy | ValidAttacker$ Card.IsRemembered",
+  );
+  const scout = add(
+    creature +
+      "\nT:Mode$ Explores | ValidCard$ Creature.YouCtrl | ValidExplored$ Card.nonLand | Execute$ Gain\nSVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+  );
+  const blocker = add(creature, o);
+  add(
+    "Types:Enchantment\nR:Event$ AddCounter | ValidCard$ Creature.YouCtrl | ValidCounterType$ P1P1 | ReplaceWith$ More\nSVar:More:DB$ ReplaceCounter | Amount$ N\nSVar:N:ReplaceCount$CounterNum/Twice",
+  );
+  add(creature, p, "Library");
+  add("Types:Land", p, "Library");
+  g.exploreDiscard = () => true;
+  const explore = compile(
+    "Name:Journey\nTypes:Sorcery\nA:SP$ Explore | Num$ 3 | Defined$ Self",
+  ).rules[0];
+  g.effect({ host: scout, me: p }, explore);
+  g.priority();
+  assert.deepEqual([p.Hand.length, p.Graveyard.length, p.life], [1, 1, 41]);
+  assert.equal(scout.counters.P1P1, 4);
+  assert.equal(diver.power, 5);
+  assert.equal(canBlock(blocker, diver), false);
+  assert.equal(canBlock(blocker, scout), true);
+  g.expire("cleanup");
+  assert.equal(canBlock(blocker, diver), true);
+  assert.equal(diver.power, 2);
+});
+
+test("an animated land uses the highest owned commander mana value across zones", () => {
+  const commanders = [3, 8].map((mv) =>
+    compile("Name:Leader" + mv + "\n" + creature + "\nManaCost:" + mv),
+  );
+  const g = new Game([{ ...deck, commanders }, deck, deck, deck], new Map(), 0);
+  const [p] = g.players;
+  const land = g.card(
+    compile(
+      "Name:Preserve\nTypes:Land Desert\nManaCost:no cost\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ X | Toughness$ X | Types$ Creature,Plant\nSVar:X:Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost",
+    ),
+    p,
+    "Battlefield",
+  );
+  g.enter(land);
+  g.move(p.Command[1], "Battlefield");
+  assert.deepEqual(land.def.missing, []);
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.deepEqual([land.power, land.toughness], [8, 8]);
+});
+
+test("vanishing copies enter with fresh time counters and only copy on expiry", () => {
+  const { g, p, o, add } = setup(4);
+  const original = add(
+    creature +
+      "\nManaCost:3 U\nK:Vanishing:2\nT:Mode$ ChangesZone | ValidCard$ Card.Self+counters_EQ0_TIME | Origin$ Battlefield | Destination$ Graveyard | Execute$ Split\nSVar:Split:DB$ CopyPermanent | Defined$ TriggeredCardLKICopy | NumCopies$ 2",
+  );
+  assert.deepEqual(original.def.missing, []);
+  const upkeep = (player = p) => {
+    g.emit("Phase", { phase: "Upkeep", player });
+    g.priority();
+  };
+  upkeep(o);
+  assert.equal(original.counters.TIME, 2);
+  upkeep();
+  assert.equal(original.counters.TIME, 1);
+  upkeep();
+  assert.deepEqual(g.field.map((c) => c.counters.TIME), [2, 2]);
+  g.die([g.field[0]]);
+  g.priority();
+  assert.equal(g.field.length, 1);
+  const remove = compile(
+    "Name:Skip\nTypes:Instant\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ All | CounterNum$ All",
+  ).rules[0];
+  g.effect({ host: g.field[0], me: p }, remove);
+  g.priority();
+  assert.deepEqual(g.field.map((c) => c.counters.TIME), [2, 2]);
+});
+
+test("unnumbered vanishing waits for removal of the last time counter as a cost", () => {
+  const { g, p, add } = setup();
+  const card = add(
+    creature +
+      "\nK:Vanishing\nA:AB$ GainLife | Cost$ SubCounter<1/TIME> | LifeAmount$ 1",
+  );
+  g.emit("Phase", { phase: "Upkeep", player: p });
+  g.priority();
+  assert.ok(g.field.includes(card));
+  g.addCounter(card, "TIME", 1, p);
+  assert.ok(g.play(card, card.rules.find((r) => r.args.AB)!));
+  g.priority();
+  assert.equal(p.life, 41);
+  assert.equal(g.field.includes(card), false);
+});
+
+test("cascade and exile-until trigger once per card but an ordinary dig exiles in one batch", () => {
+  const { g, p, add } = setup(4);
+  const watcher = add(
+    creature +
+      "\nT:Mode$ ChangesZoneAll | Origin$ Library,Graveyard | Destination$ Exile | ValidCards$ Card.YouOwn | Execute$ Grow\nSVar:Grow:DB$ PutCounter | Defined$ Self | CounterType$ P1P1",
+  );
+  for (const [effect, total] of [
+    ["K:Cascade", 3],
+    ["A:SP$ DigUntil | Valid$ Creature | FoundDestination$ Exile | RevealedDestination$ Exile", 6],
+    ["A:SP$ Dig | DigNum$ 3 | ChangeNum$ All | DestinationZone$ Exile", 7],
+  ] as const) {
+    add(creature + "\nManaCost:1", p, "Library");
+    add("Types:Land", p, "Library");
+    add("Types:Land", p, "Library");
+    const c = add("Types:Sorcery\nManaCost:2\n" + effect, p, "Hand");
+    p.pool.C = 2;
+    assert.ok(g.play(c));
+    g.priority();
+    assert.equal(watcher.counters.P1P1, total);
+  }
+});
+
+test("attack pumps count other attackers sharing a creature subtype exactly once", () => {
+  const { g, o, add } = setup(4);
+  add(
+    "Types:Enchantment\nManaCost:2 R\nT:Mode$ Attacks | ValidCard$ Creature.YouCtrl | Execute$ Boost\nSVar:Boost:DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ +X\nSVar:X:Count$Valid Creature.attacking+!TriggeredAttacker+sharesCreatureTypeWith TriggeredAttacker",
+  );
+  const wave = ["Goblin Warrior", "Goblin Warrior", "Human Warrior", "Dragon"]
+    .map((types) => add("Types:Creature " + types + "\nPT:1/1"));
+  add("Types:Creature Goblin\nPT:1/1");
+  for (const c of wave) c.sick = false;
+  declare(g, wave, o);
+  assert.deepEqual(wave.map((c) => c.power), [3, 3, 3, 1]);
 });

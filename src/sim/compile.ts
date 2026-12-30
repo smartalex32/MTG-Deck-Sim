@@ -79,6 +79,8 @@ const SPECIAL_FILTER_KEYS = new Set([
   "ThisTurnEnteredFrom_Library",
   "ThisTurnEnteredFrom_Command",
   "sharesCreatureTypeWith Commander",
+  "TriggeredAttacker",
+  "sharesCreatureTypeWith TriggeredAttacker",
   "IsGoaded",
   "kicked",
   "TopLibrary",
@@ -150,6 +152,7 @@ export type Amount =
       mask?: number;
       op?: string;
       by?: Amount;
+      base?: Amount;
       value?: number;
       yes?: number;
       otherwise?: number;
@@ -272,6 +275,7 @@ export interface Script {
   mv: number;
   loyalty: number;
   main1?: string;
+  buffedBy?: Filter;
   combatEffect?: boolean;
   forceAttack?: boolean;
   priority: number;
@@ -299,13 +303,13 @@ const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
   fx: "Vote AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
-  on: "Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
+  on: "LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -785,6 +789,8 @@ export function compile(text: string): Script {
       extra.length ||
       (aggregate &&
         ![
+          "CardTypes",
+          "CardTypesPermanent",
           "DifferentCardNames",
           "DifferentCardPower",
           "CardPower",
@@ -796,6 +802,16 @@ export function compile(text: string): Script {
           (!Number.isFinite(+by) && !vars[by])))
     )
       missing.add("math " + raw);
+    // AbilityUtils.calculateAmount evaluates the referenced SVar before
+    // the outer operator. The referenced amount can have its own math.
+    if (prefix === "SVar" && body && vars[body])
+      return {
+        kind: "SVar",
+        arg: "",
+        base: amount(body, depth + 1),
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     if (body?.startsWith("ThisTurnCast_")) {
       block("count ThisTurnCast");
       return {
@@ -820,6 +836,15 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
+    // AbilityUtils.xCount searches all zones for owned commanders.
+    // This specific query needs only the public commander definitions.
+    if (base === "Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost")
+      return {
+        kind: "GreatestCommanderManaCost",
+        arg: "",
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     const valid = kind.match(/^Valid(Graveyard|Hand|Exile)? (.+)$/);
     if (valid) {
       if (
@@ -934,6 +959,7 @@ export function compile(text: string): Script {
         "TriggeredCard",
         "TriggeredCardLKICopy",
         "TriggeredAttackerLKICopy",
+        "TriggeredPlayersDefenders",
         "TriggeredSpellAbility",
         "TriggeredDamageAmount",
         "TriggeredLifeAmount",
@@ -994,6 +1020,18 @@ export function compile(text: string): Script {
     visiting.delete(key);
     cache.set(key, result);
     return result;
+  }
+  // CardFactoryUtil builds the same attack trigger for each instance of
+  // melee, including ones granted by another permanent.
+  function melee() {
+    const trigger = rule("on", { Mode: "Attacks", ValidCard: "Card.Self" });
+    trigger.run = rule("fx", {
+      DB: "Pump",
+      Defined: "TriggeredAttackerLKICopy",
+      NumAtt: "TriggeredPlayersDefenders$Amount",
+      NumDef: "TriggeredPlayersDefenders$Amount",
+    });
+    return trigger;
   }
   function rule(kind: string, a: Record<string, string>, level = 1): Rule {
     const op = a.AB ?? a.SP ?? a.DB ?? a.Mode ?? a.Event ?? "?";
@@ -1113,6 +1151,10 @@ export function compile(text: string): Script {
     if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
     if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
     if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
+    if (op === "PutCounter" && a.CounterNumPerDefined) {
+      allow("CounterNumPerDefined");
+      r.nums.CounterNumPerDefined = amount(a.CounterNumPerDefined);
+    }
     if (op === "ChangeTargets") allow("Optional");
     if ((op === "DealDamage" || op === "PutCounter") && a.DividedAsYouChoose)
       allow("DividedAsYouChoose");
@@ -1942,7 +1984,11 @@ export function compile(text: string): Script {
         allow("ActivationPhases", "ActivationFirstCombat", "PlayerTurn");
       } else r.blocked = true;
     }
-    if (["Amass", "Discover", "Earthbend"].includes(op)) {
+    if (op === "Explores" && a.ValidExplored) {
+      allow("ValidExplored");
+      r.filters.ValidExplored = filter(a.ValidExplored);
+    }
+    if (["Amass", "Discover", "Earthbend", "Explore"].includes(op)) {
       if (a.Num) {
         allow("Num");
         r.nums.Num = amount(a.Num);
@@ -2927,6 +2973,8 @@ export function compile(text: string): Script {
       "AddKWs",
     ])
       for (const kw of r.lists[key] ?? []) {
+        if (key === "AddKeyword" && kw === "Melee" && op === "Continuous")
+          (r.grants ??= []).push(melee());
         if (kw.startsWith("Affinity:")) block("kw Affinity");
         else if (kw.startsWith("Ward:")) {
           const wcost = price(kw.split(":")[1]);
@@ -2985,6 +3033,8 @@ export function compile(text: string): Script {
               "wasCastFromCommand",
               "wasCastFromLibrary",
               "sharesCreatureTypeWith Commander",
+              "TriggeredAttacker",
+              "sharesCreatureTypeWith TriggeredAttacker",
               "withoutDecayed",
               "modified",
               "faceDown",
@@ -3865,6 +3915,8 @@ export function compile(text: string): Script {
         protection.push(filter(arg ?? "Card"));
         if (!arg || !/^([A-Z][a-zA-Z-]*)(\.[A-Z][a-zA-Z-]*)?$/.test(arg))
           missing.add("protection variant");
+      } else if (kw === "Melee") {
+        rules.push(melee());
       } else if (kw === "Exalted") {
         const t = rule("on", {
           Mode: "Attacks",
@@ -3990,6 +4042,36 @@ export function compile(text: string): Script {
           continue;
         }
         if (child) rules.push({ ...child, kind: "enter" });
+      } else if (kw === "Vanishing") {
+        // CardFactoryUtil creates an entry replacement only for numbered
+        // vanishing. Both forms remove a counter and watch for the last one.
+        if (arg)
+          rules.push(
+            rule("enter", {
+              DB: "PutCounter",
+              Defined: "Self",
+              CounterType: "TIME",
+              CounterNum: arg,
+            }),
+          );
+        const upkeep = rule("on", {
+          Mode: "Phase",
+          Phase: "Upkeep",
+          ValidPlayer: "You",
+          IsPresent: "Card.Self+counters_GE1_TIME",
+        });
+        upkeep.run = rule("fx", {
+          DB: "RemoveCounter",
+          Defined: "Self",
+          CounterType: "TIME",
+          CounterNum: "1",
+        });
+        const last = rule("on", {
+          Mode: "LastTimeCounterRemoved",
+          ValidCard: "Card.Self",
+        });
+        last.run = rule("fx", { DB: "Sacrifice", Defined: "Self" });
+        rules.push(upkeep, last);
       } else if (kw === "etbCounter") {
         if (
           extra &&
@@ -4165,6 +4247,7 @@ export function compile(text: string): Script {
     mv: costSize(cost.mana),
     loyalty: Number(data.Loyalty) || 0,
     main1: vars.PlayMain1,
+    buffedBy: vars.BuffedBy ? filter(vars.BuffedBy) : undefined,
     curseAura: vars.AttachAILogic === "Curse" || undefined,
     combatEffect:
       vars.HasAttackEffect === "TRUE" ||
