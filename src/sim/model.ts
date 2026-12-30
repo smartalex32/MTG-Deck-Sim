@@ -584,7 +584,12 @@ export function matches(
     for (let ti = 0; ti < group.length; ti++) {
       const term = group[ti];
       const { key, not } = term;
-      if (!isSeat && ti === 0 && key === "Targeted" && !not) {
+      if (
+        !isSeat &&
+        ti === 0 &&
+        (key === "Targeted" || key === "TargetedCard") &&
+        !not
+      ) {
         const tgt =
           ctx.target instanceof Card
             ? ctx.target
@@ -613,6 +618,7 @@ export function matches(
             (key === "withMostLife" &&
               (!board ||
                 board.players.every((pl) => pl.lost || pl.life <= c.life))) ||
+            (key === "isMonarch" && c === board?.monarch) ||
             (key === "ActivePlayer" && c.active) ||
             (key === "LostLifeThisTurn" && c.lifeLostThisTurn > 0) ||
             (key === "You" && c === me)
@@ -753,6 +759,7 @@ export function matches(
           ok = c.attacking === me;
           break;
         case "Targeted":
+        case "TargetedCard":
           ok =
             c === ctx.target ||
             !!ctx.targets?.includes(c) ||

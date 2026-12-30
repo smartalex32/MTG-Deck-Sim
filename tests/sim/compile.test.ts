@@ -36,3 +36,22 @@ test("diagnostics count a name once per deck card and bound cycles", () => {
   );
   assert.ok(c.missing.includes("reference Again"));
 });
+
+test("compile reports unsupported filter properties and parameters as missing instead of full", () => {
+  const silver = compile(
+    "Name:Silver\nManaCost:1\nTypes:Instant\nA:SP$ Destroy | ValidTgts$ Permanent.BorderColorSilver",
+  );
+  assert.ok(silver.missing.includes("filter BorderColorSilver"));
+  const kickedMana = compile(
+    "Name:Druid\nManaCost:1 G\nTypes:Creature Elf\nPT:0/2\nA:AB$ Mana | Cost$ T | Produced$ G | Amount$ 2 | RestrictValid$ Spell.Kicked",
+  );
+  assert.ok(kickedMana.missing.includes("filter Kicked"));
+  const nat = compile(
+    "Name:Crit\nManaCost:1 R\nTypes:Instant\nA:SP$ RollDice | Sides$ 20 | Natural$ True",
+  );
+  assert.ok(nat.missing.includes("param Natural"));
+  const numFilter = compile(
+    "Name:Ghoul\nManaCost:3 B\nTypes:Creature Zombie\nPT:3/1\nS:Mode$ Continuous | AddPower$ X\nSVar:X:Count$ValidGraveyard Creature.Above",
+  );
+  assert.ok(numFilter.missing.includes("filter Above"));
+});

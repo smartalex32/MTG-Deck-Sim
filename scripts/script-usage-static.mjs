@@ -45,7 +45,7 @@ const fields = captures(runtime, /\.([A-Z][A-Za-z0-9_]*)\b/g);
 // These are transformed into other fields or script graph edges during
 // compilation, enforced by compile.ts, or pure UI/visibility flags in Forge.
 const compiled = new Set(
-  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects TriggersWhenSpent VoteTiedAbility Separator ChosenPile UnchosenPile UntapUpTo ExtraPhase AfterPhase FollowedBy MayLookAt WithMayLook ExileFaceDown NoLooking NoPeek ShuffleNonMandatory ChooseCounter RevealOptional Reorder".split(
+  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects TriggersWhenSpent VoteSubAbility VoteTiedAbility VoteMessage Separator ChosenPile UnchosenPile UntapUpTo ExtraPhase AfterPhase FollowedBy MayLookAt WithMayLook ExileFaceDown NoLooking NoPeek ShuffleNonMandatory ChooseCounter RevealOptional Reorder".split(
     " ",
   ),
 );
@@ -60,6 +60,7 @@ const players = new Set([
   "ChosenPlayer",
   "EnchantedBy",
   "withMostLife",
+  "isMonarch",
   "ActivePlayer",
   "IsPoisoned",
   "IsCorrupted",
@@ -195,6 +196,16 @@ export function findings(def, types) {
     }
     for (const key of Object.keys(a)) {
       if (key === "Controller" && r.op === "Play" && a[key] === "You") continue;
+      if (key === "Skip" && r.op === "BeginPhase" && a[key] === "True")
+        continue;
+      if (key === "AnyNumber" && r.op === "ChangeZone" && a.WithTotalCMC)
+        continue;
+      if (
+        key === "RemoveKeywords" &&
+        r.op === "Animate" &&
+        a[key]?.startsWith("Enchant:Creature.inZoneGraveyard")
+      )
+        continue;
       if (
         !compiled.has(key) &&
         !metadata.test(key) &&
@@ -212,7 +223,7 @@ export function findings(def, types) {
 function run() {
   const root = process.env.FORGE_TOOLS ?? ".tools";
   const files = [...scriptFiles(join(root, "forge-scripts"))];
-  const types = new Set(["Emblem", "Effect"]);
+  const types = new Set(["Emblem", "Effect", "Nautilid"]);
   for (const line of readFileSync(
     join(root, "forge-2.0.14/res/lists/TypeLists.txt"),
     "utf8",

@@ -125,13 +125,12 @@ Types:Creature
 ManaCost:1
 PT:1/1
 T:Mode$ Phase | Phase$ Upkeep | Execute$ X
-SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1 | Natural$ True
+SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1
 S:Mode$ Continuous | Affected$ Creature.BogusFilter | AddPower$ 1 | CheckSVar$ 0 | SVarCompare$ GE1`);
   assert.deepEqual(def.missing, []);
   const issues = findings(def, new Set(["Creature"]));
   for (const issue of [
     "defined player Self",
-    "review parameter Natural",
     "filter BogusFilter",
     "condition CheckSVar",
   ])

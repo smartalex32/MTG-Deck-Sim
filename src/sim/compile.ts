@@ -48,6 +48,50 @@ const TERM_COLOR_MASK: Record<string, number> = {
   Green: 16,
   GreenSource: 16,
 };
+const UNSUPPORTED_FILTER_KEYS = new Set([
+  "BorderColorSilver",
+  "BorderColorBlack",
+  "BorderColorWhite",
+  "Above",
+  "DirectlyAbove",
+  "PairedWith",
+  "foretold",
+  "suspended",
+  "withFlashback",
+  "withFreerunning",
+  "EquippedByEnchanted",
+  "Chosen",
+  "Remembered",
+  "RememberedPlayerOwn",
+  "Triggered",
+  "TriggeredDefendingPlayer",
+  "Defined",
+  "SharesColorWith",
+  "SharesColorWith MostProminentColor",
+  "canProduceManaColor Colorless",
+  "ControllerControlsIsland",
+  "ControllerControlsMoreLand",
+  "CrewedBySourceThisTurn",
+  "DrawnThisTurn",
+  "EnteredSinceYourLastTurn",
+  "ThisTurnEnteredYourHand",
+  "CostsPhyrexianMana",
+  "SecondSpellCastThisTurn",
+  "CanEnchantEquippedBy",
+  "NotDefinedReplacedSimultaneousETB",
+  "NotDefinedOriginalHost",
+  "ExiledWith",
+  "Sacrificed",
+  "greatestCMC_Artifact",
+  "attacking RememberedPlayer",
+  "EnchantedPlayerCtr",
+  "Kicked",
+  "ClassLevelUp",
+  "Equip",
+  "Disturb",
+  "PowerUp",
+  "Ability",
+]);
 const SPECIAL_FILTER_KEYS = new Set([
   "EnchantedBy Aura.YouCtrl",
   "EnchantedBy Aura.Other",
@@ -57,6 +101,7 @@ const SPECIAL_FILTER_KEYS = new Set([
   "AttachedTo Player",
   "AttachedTo Player.EnchantedBy",
   "Targeted",
+  "TargetedCard",
   "blockingTriggeredAttacker",
   "NotDefinedTargeted",
   "NotDefinedTriggeredCard",
@@ -415,7 +460,7 @@ export function normalizeCounter(name: string): string {
 }
 const knownFields = new Set(
   words(`
-CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult Natural ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
+CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
 );
 const definitions = new Set(
   words(
@@ -1300,7 +1345,7 @@ export function compile(text: string): Script {
     }
     if (op === "DigUntil") allow("RevealRandomOrder", "NoReveal");
     if (op === "RearrangeTopOfLibrary") allow("MayShuffle");
-    if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
+    if (op === "Phases") allow("AllValid", "PhaseInOrOut");
     if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
     if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
     if (op === "MoveCounter" && (!a.Source || definitions.has(a.Source)))
@@ -2853,7 +2898,7 @@ export function compile(text: string): Script {
       }
     }
     if (op === "UntapAll") allow("RememberUntapped");
-    if (op === "TapAll") allow("RememberTapped", "TapperController");
+    if (op === "TapAll") allow("RememberTapped");
     if (
       a.UnlessSwitched === "True" &&
       a.UnlessPayer === "You" &&
@@ -3177,7 +3222,7 @@ export function compile(text: string): Script {
       !a.DividedAsYouChoose
     )
       r.filters.Choices = filter(a.Choices);
-    for (const group of Object.values(r.filters))
+    const checkFilter = (group: Filter, skipAbility = false) => {
       for (const clause of group)
         for (const t of clause) {
           const dyn = t.key.match(
@@ -3189,62 +3234,43 @@ export function compile(text: string): Script {
             t.tk = 19;
             t.threshold = amount(dyn[3]);
           } else if (
+            !skipAbility &&
+            UNSUPPORTED_FILTER_KEYS.has(t.key)
+          ) {
+            missing.add("filter " + t.key);
+          } else if (
             !t.op &&
             !/^[A-Z][a-zA-Z-]*$/.test(t.key) &&
+            !SPECIAL_FILTER_KEYS.has(t.key) &&
+            !(t.key.startsWith("named") && t.key.length > 5) &&
             ![
-              "EnchantedBy Aura.YouCtrl",
-              "EnchantedBy Aura.Other",
               "token",
-              "inZoneStack",
-              "kicked",
-              "equipped",
-              "enchanted",
-              "hasABasicLandType",
-              "hasXCost",
-              "cmcM20",
-              "cmcM21",
-              "sharesCardTypeWith TriggeredCard",
-              "ControlledBy TriggeredDefendingPlayer",
-              "ControlledBy TriggeredTarget",
-              "wasCastFromYourHandByYou",
-              "wasCastFromYourGraveyard",
-              "CastSa Spell.MayPlaySource",
-              "ThisTurnEnteredFrom_Battlefield",
-              "ThisTurnEnteredFrom_Graveyard",
-              "ThisTurnEnteredFrom_Exile",
-              "ThisTurnEnteredFrom_Hand",
-              "ThisTurnEnteredFrom_Library",
-              "ThisTurnEnteredFrom_Command",
-              "wasCast",
-              "wasCastByYou",
-              "wasCastFromHand",
-              "wasCastFromYourHand",
-              "wasCastFromGraveyard",
-              "wasCastFromCommand",
-              "wasCastFromLibrary",
-              "sharesCreatureTypeWith Commander",
-              "TriggeredAttacker",
-              "sharesCreatureTypeWith TriggeredAttacker",
-              "withoutDecayed",
-              "modified",
-              "faceDown",
-              "turnedFaceUpThisTurn",
+              "withMostLife",
+              "isMonarch",
               "attacking",
               "withFlying",
               "withoutFlying",
-              "withDefender",
-              "attackedThisTurn",
-              "wasCastFromExile",
-              "inZoneGraveyard",
               "blocking",
               "tapped",
               "untapped",
-              "inZoneBattlefield",
               "counters_GE1_P1P1",
             ].includes(t.key)
           )
             missing.add("filter " + t.key);
         }
+    };
+    const checkAmountFilters = (a: Amount | undefined) => {
+      if (!a || typeof a === "number") return;
+      if (a.filter) checkFilter(a.filter);
+      checkAmountFilters(a.base);
+      checkAmountFilters(a.by);
+    };
+    for (const [k, group] of Object.entries(r.filters))
+      checkFilter(
+        group,
+        k === "ValidSA" || k === "ValidSpell" || k === "RestrictValid",
+      );
+    for (const val of Object.values(r.nums)) checkAmountFilters(val);
     if (
       a.ValidResult &&
       !r.results?.every(Number.isFinite) &&
@@ -3491,7 +3517,9 @@ export function compile(text: string): Script {
       for (const group of restrictions) {
         const role = group[0].key;
         if (role !== "Activated" && role !== "Spell") continue;
-        (r.filters[role] ??= []).push(group.slice(1));
+        const rest = group.slice(1);
+        if (rest.length) checkFilter([rest]);
+        (r.filters[role] ??= []).push(rest);
       }
     }
     if (op === "Mana" && a.RestrictValid)
