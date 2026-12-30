@@ -655,13 +655,16 @@ function helpsCombat(g: Game, p: Seat, spell: Card) {
   }
   return false;
 }
-// DrawAi, DigAi and PermanentCreatureAi wait until the last end step
-// before untapping. Keep spell-specific timing and enter triggers separate.
+// DrawAi, DigAi, ScryAi, SurveilAi and PermanentCreatureAi wait until the
+// last end step before untapping. Keep spell-specific timing and enter triggers separate.
 function endStepSpell(c: Card, r: Rule | undefined) {
   if (c.zone !== "Hand" || c.commander) return false;
   if (c.is("Instant"))
     return (
-      (r?.op === "Draw" || r?.op === "Dig") &&
+      (r?.op === "Draw" ||
+        r?.op === "Dig" ||
+        r?.op === "Scry" ||
+        r?.op === "Surveil") &&
       !r.args.PlayerTurn &&
       !r.args.ActivationPhases &&
       !r.args.AILogic
@@ -682,8 +685,15 @@ export function castBeforeUntap(g: Game) {
   for (const c of next.Hand.slice()) {
     if (next.lost || !g.opponents(next).length) return;
     const r = spell(c);
-    if (endStepSpell(c, r) && worth(g, next, c, r, false) && g.play(c))
-      g.priority();
+    if (!endStepSpell(c, r) || !worth(g, next, c, r, false)) continue;
+    // ScryAi.checkApiLogic and SurveilAi.checkApiLogic roll 40% for instant speed.
+    if (
+      g.cardUse === "forge" &&
+      (r?.op === "Scry" || r?.op === "Surveil") &&
+      (!quote(g, next, c) || g.random(1000) >= 400)
+    )
+      continue;
+    if (g.play(c)) g.priority();
   }
 }
 function worth(
@@ -881,6 +891,18 @@ function worth(
     return false;
   if (
     g.players.length > 2 &&
+    g.cardUse === "forge" &&
+    (r?.op === "Scry" || r?.op === "Surveil")
+  ) {
+    // ScryAi and SurveilAi refuse with an empty library, hold instants off
+    // own main phases, and restrict sorcery-speed casts to Main1.
+    if (!p.Library.length) return false;
+    if (g.active === p && c.is("Instant") && !r.args.ActivationPhases && !r.args.AILogic)
+      return false;
+    if (g.active === p && !c.is("Instant") && !before) return false;
+  }
+  if (
+    g.players.length > 2 &&
     g.active === p &&
     (c.creature ? p.Hand.length <= 7 : p.Hand.length > 1) &&
     endStepSpell(c, r)
@@ -1010,6 +1032,10 @@ function worth(
     );
   return (
     (r?.op === "ChangeZone" && r.args.Origin === "Library") ||
+    (g.players.length > 2 &&
+      g.cardUse === "forge" &&
+      (r?.op === "Scry" || r?.op === "Surveil") &&
+      !c.is("Instant")) ||
     (!c.creature && mine.some((x) => x.has("Prowess")))
   );
 }
@@ -1052,7 +1078,18 @@ export function main(g: Game, p: Seat, before: boolean) {
           return false;
         return g.playOther(c);
       }) ||
-      options.some((c) => g.play(c)) ||
+      options.some((c) => {
+        const r = spell(c);
+        if (
+          g.players.length > 2 &&
+          g.cardUse === "forge" &&
+          (r?.op === "Scry" || r?.op === "Surveil") &&
+          !c.is("Instant")
+        ) {
+          if (!quote(g, p, c) || g.random(1000) >= 667) return false;
+        }
+        return g.play(c);
+      }) ||
       (!before &&
         p.Hand.some(
           (c) => allowed(g, c) && c.def.morph && g.playOther(c, true),

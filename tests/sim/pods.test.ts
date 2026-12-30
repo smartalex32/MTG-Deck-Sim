@@ -1946,3 +1946,38 @@ test("pods avoid overdrawing past max hand size and keep self-sac draw rocks unt
   assert.ok(!g.field.includes(rock));
   assert.equal(a.Hand.length, 1);
 });
+
+test("pods hold instant scry and surveil for opponent end step with Forge chance", () => {
+  const consider = compile(
+    "Name:Consider\nManaCost:W\nTypes:Instant\nA:SP$ Surveil | Amount$ 1 | SubAbility$ DBDraw\nSVar:DBDraw:DB$ Draw | Defined$ You | NumCards$ 1",
+  );
+  const opt = compile(
+    "Name:Opt\nManaCost:W\nTypes:Instant\nA:SP$ Scry | ScryNum$ 1 | SubAbility$ DBDraw\nSVar:DBDraw:DB$ Draw | Defined$ You | NumCards$ 1",
+  );
+  const { g, a, d, add } = pod();
+  a.Library = Array.from({ length: 10 }, () => g.card(land, a, "Library"));
+  a.Hand = [g.card(consider, a, "Hand"), g.card(opt, a, "Hand")];
+  add(a, land);
+  add(a, land);
+  g.active = a;
+  // Never cast instant Scry/Surveil in own Main1 or Main2, even with 1-2 cards.
+  main(g, a, true);
+  main(g, a, false);
+  assert.equal(a.stats.cast.length, 0);
+  // At opponent end step before untap, roll Forge's 40% chance per spell.
+  let castCount = 0;
+  for (let i = 0; i < 50; i++) {
+    const g2 = new Game(Array(4).fill(deck), new Map(), 1 + i * 100000007);
+    g2.cardUse = "forge";
+    const [a2, , , d2] = g2.players;
+    a2.Library = Array.from({ length: 10 }, () => g2.card(land, a2, "Library"));
+    a2.Hand = [g2.card(consider, a2, "Hand")];
+    const l = g2.card(land, a2, "Battlefield");
+    g2.enter(l);
+    g2.active = d2;
+    castBeforeUntap(g2);
+    if (a2.stats.cast.length) castCount++;
+  }
+  assert.ok(castCount > 5 && castCount < 35, `expected ~40%, got ${castCount}/50`);
+  void d;
+});
