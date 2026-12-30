@@ -1981,3 +1981,34 @@ test("pods hold instant scry and surveil for opponent end step with Forge chance
   assert.ok(castCount > 5 && castCount < 35, `expected ~40%, got ${castCount}/50`);
   void d;
 });
+
+test("pods refuse Fog effects, zero-token instants, and targetless zero-min counter spells", () => {
+  const { g, a, b, add } = pod();
+  const fog = compile(
+    "Name:Haze\nManaCost:2 W\nTypes:Instant\nA:SP$ Effect | ReplacementEffects$ RPrevent | AILogic$ Fog\n" +
+      "SVar:RPrevent:Event$ DamageDone | ActiveZones$ Command | ValidSource$ Creature | IsCombat$ True | Prevent$ True",
+  );
+  const spiders = compile(
+    "Name:Webs\nManaCost:2 W\nTypes:Instant\nA:SP$ Token | TokenAmount$ X | TokenScript$ w_1_1_soldier\nSVar:X:Count$Valid Creature.attackingYou",
+  );
+  const silk = compile(
+    "Name:Silk\nManaCost:X W\nTypes:Instant\nA:SP$ PutCounter | CounterNum$ 1 | CounterType$ P1P1 | TargetMin$ 0 | TargetMax$ X | ValidTgts$ Creature.YouCtrl",
+  );
+  a.Hand = [fog, spiders, silk].map((d) => g.card(d, a, "Hand"));
+  for (let i = 0; i < 4; i++) add(a, land);
+  main(g, a, false);
+  // None are cast in main phase with no attackers and no friendly creatures.
+  assert.equal(a.Hand.length, 3);
+  // Adding a friendly creature unlocks Silk; an enemy attacker unlocks Fog in tricks.
+  add(a, bear);
+  main(g, a, false);
+  assert.deepEqual(
+    a.Hand.map((c) => c.def.name),
+    ["Haze", "Webs"],
+  );
+  for (const c of g.field) c.tapped = false;
+  const attacker = add(b, bear);
+  attacker.attacking = a;
+  tricks(g, a, new Set());
+  assert.ok(!a.Hand.some((c) => c.def === fog));
+});

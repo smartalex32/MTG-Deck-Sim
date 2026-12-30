@@ -886,9 +886,30 @@ function worth(
     r?.op === "ChangeTargets" ||
     r?.op === "Regenerate" ||
     r?.op === "PreventDamage" ||
-    r?.op === "CopySpellAbility"
+    r?.op === "CopySpellAbility" ||
+    (g.players.length > 2 &&
+      g.cardUse === "forge" &&
+      r?.op === "Effect" &&
+      r.args.AILogic === "Fog")
   )
     return false;
+  if (g.players.length > 2 && g.cardUse === "forge") {
+    // TokenAi.checkApiLogic refuses when TokenAmount evaluates to <= 0.
+    if (
+      r?.op === "Token" &&
+      r.nums.TokenAmount !== undefined &&
+      !c.def.cost.x &&
+      amount(g, { host: c, me: p }, r.nums.TokenAmount, 1) <= 0
+    )
+      return false;
+    // CountersPutAi requires at least one chosen target even with TargetMin 0.
+    if (
+      r?.op === "PutCounter" &&
+      r.filters.ValidTgts &&
+      !target(g, g.legal({ host: c, me: p }, r), r, { host: c, me: p })
+    )
+      return false;
+  }
   if (
     g.players.length > 2 &&
     g.cardUse === "forge" &&
@@ -2165,9 +2186,27 @@ export function tricks(g: Game, p: Seat, blocked: Set<Card>) {
     if (!allowed(g, c)) continue;
     const r = spell(c);
     if (!c.is("Instant") || !r || r.blocked) continue;
-    if (r.op === "PreventDamage") {
+    if (
+      r.op === "PreventDamage" ||
+      (g.players.length > 2 &&
+        g.cardUse === "forge" &&
+        r.op === "Effect" &&
+        r.args.AILogic === "Fog")
+    ) {
       if (
         !g.field.some((c) => c.attacking === p || (c.ctrl === p && c.blocking))
+      )
+        continue;
+    } else if (
+      g.players.length > 2 &&
+      g.cardUse === "forge" &&
+      r.op === "Token" &&
+      r.nums.TokenAmount !== undefined &&
+      !c.def.cost.x
+    ) {
+      if (
+        !g.field.some((x) => x.attacking === p) ||
+        amount(g, { host: c, me: p }, r.nums.TokenAmount, 1) <= 0
       )
         continue;
     } else if (r.op === "Pump" || r.op === "PumpAll") {
