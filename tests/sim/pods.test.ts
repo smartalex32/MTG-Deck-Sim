@@ -1737,6 +1737,35 @@ SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
   }
 });
 
+test("loyalty prioritizes useful spending and can build with a lasting pump", () => {
+  const { g, a, add } = pod();
+  const def = compile(`Name:Captain
+Types:Planeswalker
+ManaCost:3
+Loyalty:5
+A:AB$ Pump | Cost$ AddCounter<2/LOYALTY> | Planeswalker$ True | Duration$ UntilYourNextTurn | KW$ Vigilance | TargetMin$ 0 | ValidTgts$ Creature.Legendary
+A:AB$ Dig | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | DigNum$ 1`);
+  const host = add(a, def);
+  const hero = add(
+    a,
+    compile("Name:Hero\nTypes:Legendary Creature\nPT:2/2\nManaCost:1"),
+  );
+  a.Library.push(g.card(bear, a, "Library"));
+  g.phase = "Main1";
+  main(g, a, true);
+  assert.equal(host.counters.LOYALTY, 5);
+  g.phase = "Main2";
+  main(g, a, false);
+  assert.equal(host.counters.LOYALTY, 2);
+  host.used.clear();
+  g.activated.clear();
+  main(g, a, false);
+  assert.equal(host.counters.LOYALTY, 4);
+  assert.ok(hero.has("Vigilance"));
+  g.expire("cleanup");
+  assert.ok(hero.has("Vigilance"));
+});
+
 test("negative loyalty untaps need a tapped target before outranking a plus", () => {
   for (const tapped of [true, false]) {
     const { g, a, add } = pod();

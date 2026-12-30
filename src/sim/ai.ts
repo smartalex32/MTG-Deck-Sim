@@ -916,6 +916,11 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "Counter"
         )
           continue;
+        const loyaltyPump =
+          g.players.length > 2 &&
+          loyalty &&
+          r.price.isLoyalty &&
+          r.op === "Pump";
         if (
           (r.op === "Attach" && c.attached) ||
           r.op === "Regenerate" ||
@@ -931,8 +936,12 @@ export function main(g: Game, p: Seat, before: boolean) {
             r.op !== "Mana" &&
             !(
               g.players.length > 2 &&
-              r.op === "PutCounter" &&
-              r.args.CounterType === "P1P1" &&
+              ((r.op === "PutCounter" && r.args.CounterType === "P1P1") ||
+                // ComputerUtilCard.shouldPumpCard only gives an automatic
+                // precombat yes to a power increase on a likely attacker.
+                // Leave keyword-only buffs for the second main priority.
+                (loyaltyPump &&
+                  amount(g, { host: c, me: p }, r.nums.NumAtt) > 0)) &&
               r.filters.ValidTgts &&
               g.field.some(
                 (x) =>
@@ -941,7 +950,11 @@ export function main(g: Game, p: Seat, before: boolean) {
                   matches(x, r.filters.ValidTgts, { host: c, me: p }, g),
               )
             )) ||
-          r.op === "Pump" ||
+          // PumpAi permits a lasting pump after combat too. A zero-target
+          // plus ability can still build loyalty (ComputerUtil.activateForCost).
+          (r.op === "Pump" &&
+            (!loyaltyPump ||
+              (!before && r.args.Duration !== "UntilYourNextTurn"))) ||
           r.op === "PumpAll"
         )
           continue;
