@@ -3943,7 +3943,7 @@ test("cascade and exile-until trigger once per card but an ordinary dig exiles i
 });
 
 test("attack pumps count other attackers sharing a creature subtype exactly once", () => {
-  const { g, p, o, add } = setup(4);
+  const { g, o, add } = setup(4);
   add(
     "Types:Enchantment\nManaCost:2 R\nT:Mode$ Attacks | ValidCard$ Creature.YouCtrl | Execute$ Boost\nSVar:Boost:DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ +X\nSVar:X:Count$Valid Creature.attacking+!TriggeredAttacker+sharesCreatureTypeWith TriggeredAttacker",
   );

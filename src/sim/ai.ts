@@ -392,9 +392,114 @@ export function cycleAtEnd(g: Game, p: Seat) {
       g.priority();
   }
 }
+// AiController.chooseBestLandToPlay and GameStateEvaluator.evaluateLand.
+// Count literal pips, including the colors in Combo ColorIdentity. "Any"
+// gets flexibility credit but is not five separate printed mana symbols.
+const landColors = [1, 2, 4, 8, 16, 32];
+function landPips(c: Card, p: Seat) {
+  const pips = landColors.map((bit) => Number(!!(c.def.basicMana & bit)));
+  for (const r of c.rules) {
+    if (r.op !== "Mana" || !r.args.AB || r.args.Produced === "Any") continue;
+    for (const m of r.produce) {
+      const mask = m === 64 ? p.deck.identity : m;
+      for (let i = 0; i < pips.length; i++) if (mask & landColors[i]) pips[i]++;
+    }
+  }
+  return pips;
+}
+function podLand(g: Game, p: Seat, owned: Card[], choices: Card[]) {
+  if (choices.length < 2) return choices[0];
+  const direct = choices.filter(
+    (c) => !c.rules.some((r) => r.op === "ManaReflected"),
+  );
+  if (direct.length) choices = direct;
+  const spells = p.Hand.filter((c) => !c.is("Land"));
+  const options = choices.map((c) => {
+    const ctx = { host: c, me: p };
+    let output = Number(!!c.def.basicMana);
+    let net = output;
+    let utility = 0;
+    let slow = false;
+    let any = false;
+    for (const r of c.rules) {
+      if (
+        r.kind === "replace" &&
+        r.run?.op === "Tap" &&
+        condition(g, ctx, r) &&
+        condition(g, ctx, r.run)
+      )
+        slow = true;
+      if (r.kind === "static") utility += 6;
+      if (!r.args.AB) continue;
+      if (r.op === "Mana" || r.op === "ManaReflected") {
+        const n =
+          amount(g, ctx, r.nums.Amount, 1) * Math.max(1, r.produce.length);
+        output = Math.max(output, n);
+        net = Math.max(
+          net,
+          n - r.price.mana.generic - r.price.mana.pips.length,
+        );
+        any ||= r.args.Produced === "Any";
+      } else
+        utility += !r.price.tap
+          ? 25
+          : r.price.sac || r.price.sacrifice
+            ? 10
+            : 50;
+    }
+    const pips = landPips(c, p);
+    const variety = Math.max(any ? 5 : 0, pips.filter(Boolean).length);
+    return {
+      c,
+      pips,
+      output,
+      slow,
+      score: 3 + 100 * net + 3 * variety + utility,
+    };
+  });
+  let pool = options;
+  if (spells.length && options.some((x) => x.slow)) {
+    const untapped = options.filter((x) => !x.slow);
+    if (untapped.length) {
+      const mana = manaCapacity(p.pool, sources(g, p));
+      const gain = Math.max(...untapped.map((x) => x.output));
+      if (
+        mana > 6 ||
+        (gain &&
+          spells.some(
+            ({ def }) =>
+              (def.mv > mana && def.mv <= mana + gain) ||
+              (def.cost.x && def.mv >= mana),
+          ))
+      )
+        pool = untapped;
+    }
+  }
+  if (pool.length === 1) return pool[0].c;
+  if (!owned.some((c) => c.is("Land"))) {
+    for (const bit of [1, 2, 4, 8, 16]) {
+      if (!spells.some((c) => c.def.mv === 1 && c.def.colors & bit)) continue;
+      const match = pool.find(({ c }) => colors(c.def, p) & bit);
+      if (match) return match.c;
+    }
+  }
+  const counts = landColors.map(() => 0);
+  let basics = 0;
+  for (const c of owned) {
+    basics |= c.def.basicMana;
+    if (c.def.basicMana || c.def.hasMana || c.rules !== c.def.rules)
+      landPips(c, p).forEach((n, i) => (counts[i] += n));
+  }
+  for (const option of pool) {
+    for (let i = 0; i < counts.length; i++) {
+      if (option.c.def.basicMana & ~basics & landColors[i]) option.score += 25;
+      option.score += Math.floor((option.pips[i] * 50) / (counts[i] + 1));
+    }
+  }
+  return pool.reduce((best, x) => (x.score > best.score ? x : best)).c;
+}
 export function land(g: Game, p: Seat) {
   const owned = g.field.filter((c) => c.ctrl === p);
-  const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
   const available = g.available(p);
   const lands = owned.filter((c) => c.is("Land")).length;
   let choices = available.filter(
@@ -427,7 +532,12 @@ export function land(g: Game, p: Seat) {
     // available lands already cover the most expensive card in hand.
     if (lands + held >= enough)
       choices = choices.filter((c) => c.is("Land") && !c.has("Cycling"));
+    const ordinary = choices.filter((c) => c.is("Land"));
+    return (
+      podLand(g, p, owned, ordinary) ?? choices.find((c) => c.def.landFace)
+    );
   }
+  const have = owned.reduce((m, c) => m | colors(c.def, p), 0);
   const spells = [...available, ...p.Command].filter((c) => !c.is("Land"));
   const need = spells.reduce((m, c) => m | c.def.colors, 0) & ~have;
   const score = (c: Card) => {
@@ -512,11 +622,7 @@ export function castBeforeUntap(g: Game) {
   for (const c of next.Hand.slice()) {
     if (next.lost || !g.opponents(next).length) return;
     const r = spell(c);
-    if (
-      endStepSpell(c, r) &&
-      worth(g, next, c, r, false) &&
-      g.play(c)
-    )
+    if (endStepSpell(c, r) && worth(g, next, c, r, false) && g.play(c))
       g.priority();
   }
 }
@@ -786,11 +892,22 @@ export function main(g: Game, p: Seat, before: boolean) {
           (r.op === "Animate" && !before && !loyalty) ||
           // CountersPutAi allows +1/+1 counters before combat. Spend
           // loyalty on a useful attack before considering main-two plays.
-          (before && loyalty && !removal(r) && r.op !== "Mana" &&
-            !(g.players.length > 2 && r.op === "PutCounter" &&
-              r.args.CounterType === "P1P1" && r.filters.ValidTgts &&
-              g.field.some((x) => x.ctrl === p && canAttack(x) &&
-                matches(x, r.filters.ValidTgts, { host: c, me: p }, g)))) ||
+          (before &&
+            loyalty &&
+            !removal(r) &&
+            r.op !== "Mana" &&
+            !(
+              g.players.length > 2 &&
+              r.op === "PutCounter" &&
+              r.args.CounterType === "P1P1" &&
+              r.filters.ValidTgts &&
+              g.field.some(
+                (x) =>
+                  x.ctrl === p &&
+                  canAttack(x) &&
+                  matches(x, r.filters.ValidTgts, { host: c, me: p }, g),
+              )
+            )) ||
           r.op === "Pump" ||
           r.op === "PumpAll"
         )
@@ -1228,7 +1345,14 @@ function defensiveProfile(deck: Deck) {
     if (
       d.types.includes("Land") ||
       !d.types.some((t) =>
-        ["Artifact", "Creature", "Enchantment", "Planeswalker", "Instant", "Sorcery"].includes(t),
+        [
+          "Artifact",
+          "Creature",
+          "Enchantment",
+          "Planeswalker",
+          "Instant",
+          "Sorcery",
+        ].includes(t),
       )
     )
       continue;
@@ -1247,13 +1371,15 @@ function retainGuards(
   reserved: Set<string>,
   allOut: boolean,
 ) {
-  const waves = g.opponents(p).map((o) =>
-    g.field.filter((c) => c.ctrl === o && futureAttacker(c)),
-  );
+  const waves = g
+    .opponents(p)
+    .map((o) => g.field.filter((c) => c.ctrl === o && futureAttacker(c)));
   const worst = (home: Card[]) =>
     Math.max(0, ...waves.map((wave) => projected(g, wave, home)));
   const allowance = 3 - Math.min(p.Library.length, 3) + Number(allOut);
-  let home = guards.filter((c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack);
+  let home = guards.filter(
+    (c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack,
+  );
   let risk = worst(home);
   for (const c of home.slice().sort((a, b) => power(b) - power(a))) {
     if (!canAttack(c) || c.has("Vigilance") || reserved.has(c.id)) continue;
@@ -1408,12 +1534,14 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
     // shouldAttack at aggression 2 requires survival against every
     // single blocker, even if trading up would otherwise be attractive.
-    const cautious = g.players.length > 2 && (attackers.length === 1 || lead < 0);
+    const cautious =
+      g.players.length > 2 && (attackers.length === 1 || lead < 0);
     if (
       blocks.some(
         (b) =>
           kills(b, projectedAttacker) &&
-          (cautious || !kills(projectedAttacker, b) ||
+          (cautious ||
+            !kills(projectedAttacker, b) ||
             (!race && combatValue(c) >= combatValue(b))),
       )
     )
@@ -1626,7 +1754,8 @@ function pumpUnblocked(g: Game, p: Seat, c: Card, blocked: Set<Card>) {
       const gain = bonus * (c.has("Double Strike") ? 2 : 1);
       if (gain * bonus < cost) {
         const face = g.field.reduce(
-          (n, x) => n + (x.attacking === c.attacking && !blocked.has(x) ? power(x) : 0),
+          (n, x) =>
+            n + (x.attacking === c.attacking && !blocked.has(x) ? power(x) : 0),
           0,
         );
         if (face + gain < c.attacking.life && g.random(cost) >= gain * bonus)

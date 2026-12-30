@@ -1080,11 +1080,17 @@ test("an unused haste equipment makes a creature worth casting in main one", () 
 
 test("a walker can add different numbers of counters by recipient color before combat", () => {
   const { g, a, b, add } = pod();
-  const walker = add(a, compile(
-    "Name:Artist\nTypes:Planeswalker\nManaCost:W U B R G\nLoyalty:5\nA:AB$ PutCounter | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | Defined$ Targeted | CounterType$ P1P1 | CounterNumPerDefined$ X | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2\nSVar:X:Count$CardNumColors",
-  ));
+  const walker = add(
+    a,
+    compile(
+      "Name:Artist\nTypes:Planeswalker\nManaCost:W U B R G\nLoyalty:5\nA:AB$ PutCounter | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | Defined$ Targeted | CounterType$ P1P1 | CounterNumPerDefined$ X | ValidTgts$ Creature | TargetMin$ 0 | TargetMax$ 2\nSVar:X:Count$CardNumColors",
+    ),
+  );
   const first = add();
-  const second = add(a, compile("Name:Drake\nManaCost:W U R\nTypes:Creature\nPT:2/2"));
+  const second = add(
+    a,
+    compile("Name:Drake\nManaCost:W U R\nTypes:Creature\nPT:2/2"),
+  );
   const enemy = add(b);
   assert.deepEqual(walker.def.missing, []);
   main(g, a, true);
@@ -1110,7 +1116,9 @@ test("an unblocked attacker spends mana on repeatable firebreathing", () => {
 test("a high-curve deck keeps a guard against the worst third-seat swing", () => {
   for (const high of [true, false]) {
     const { g, a, b, c, d, add } = pod();
-    const giant = compile("Name:Giant\nTypes:Creature Giant\nPT:6/6\nManaCost:4");
+    const giant = compile(
+      "Name:Giant\nTypes:Creature Giant\nPT:6/6\nManaCost:4",
+    );
     a.deck = { ...deck, main: high ? [giant] : [giant, bear] };
     a.Library = Array(10).fill(g.card(land, a, "Library"));
     const guard = add(a);
@@ -1128,8 +1136,12 @@ test("a lone attacker avoids a lethal single block even when trading up", () => 
 
 test("hold flash bodies and instant draw for the last end step before untap", () => {
   const { g, a, b, c, d, add } = pod();
-  const body = compile("Name:Sprite\nTypes:Creature Faerie\nPT:1/1\nManaCost:W\nK:Flash");
-  const draw = compile("Name:Peek\nTypes:Instant\nManaCost:W\nA:SP$ Draw | NumCards$ 1");
+  const body = compile(
+    "Name:Sprite\nTypes:Creature Faerie\nPT:1/1\nManaCost:W\nK:Flash",
+  );
+  const draw = compile(
+    "Name:Peek\nTypes:Instant\nManaCost:W\nA:SP$ Draw | NumCards$ 1",
+  );
   a.Hand = [draw, body].map((def) => g.card(def, a, "Hand"));
   a.Library = Array.from({ length: 6 }, () => g.card(land, a, "Library"));
   add(a, land);
@@ -1143,7 +1155,10 @@ test("hold flash bodies and instant draw for the last end step before untap", ()
   g.active = c;
   d.lost = true;
   castBeforeUntap(g);
-  assert.deepEqual(a.stats.cast.map((x) => x[1]), ["Peek", "Sprite"]);
+  assert.deepEqual(
+    a.stats.cast.map((x) => x[1]),
+    ["Peek", "Sprite"],
+  );
   assert.equal(a.Hand[0].def, land);
 });
 
@@ -1158,7 +1173,9 @@ test("the pod default profile still redraws a landless four-card keep", () => {
 });
 test("wait for mana to kick a zero-cost mana rock", () => {
   const { g, a, add } = pod();
-  const rock = compile("Name:Chalice\nTypes:Artifact\nManaCost:0\nK:Multikicker:2");
+  const rock = compile(
+    "Name:Chalice\nTypes:Artifact\nManaCost:0\nK:Multikicker:2",
+  );
   a.Hand.push(g.card(rock, a, "Hand"));
   add(a, land);
   main(g, a, true);
@@ -1166,4 +1183,36 @@ test("wait for mana to kick a zero-cost mana rock", () => {
   add(a, land);
   main(g, a, true);
   assert.equal(a.Hand.length, 0);
+});
+
+test("pod land choice checks untapped curve plays, then one-drop colors", () => {
+  const { g, a } = pod();
+  const tapland = compile(
+    "Name:Lagoon\nTypes:Land Island Plains\nManaCost:no cost\n" +
+      "R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ ETBTapped\n" +
+      "SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True",
+  );
+  const forest = compile(
+    "Name:Woods\nTypes:Basic Land Forest\nManaCost:no cost",
+  );
+  const one = compile("Name:Scout\nTypes:Creature Scout\nPT:1/1\nManaCost:W");
+  a.Hand = [tapland, forest, land, one].map((d) => g.card(d, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, land);
+  a.Hand.pop();
+  assert.equal(chooseLand(g, a)?.def, tapland);
+});
+test("pod land scoring prefers a new basic type and values utility lands", () => {
+  const { g, a, add } = pod();
+  add(a, land);
+  const forest = compile(
+    "Name:Woods\nTypes:Basic Land Forest\nManaCost:no cost",
+  );
+  const passage = compile(
+    "Name:Passage\nTypes:Land\nManaCost:no cost\n" +
+      "A:AB$ Mana | Cost$ T | Produced$ C\nA:AB$ Draw | Cost$ 4 T | NumCards$ 1",
+  );
+  a.Hand = [land, forest].map((d) => g.card(d, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, forest);
+  a.Hand.push(g.card(passage, a, "Hand"));
+  assert.equal(chooseLand(g, a)?.def, passage);
 });
