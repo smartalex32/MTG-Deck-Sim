@@ -1601,11 +1601,11 @@ T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ Raise
 SVar:Raise:DB$ ChangeZone | ValidTgts$ Creature.OppOwn+ThisTurnEnteredFrom_Library | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True`),
   );
   b.Library = [g.card(bear, b, "Library"), g.card(bear, b, "Library")];
-  g.mill([b], 1);
+  g.move(b.Library.at(-1)!, "Graveyard");
   g.expire("cleanup");
   b.Hand.push(g.card(bear, b, "Hand"));
   g.discard(b.Hand[0]);
-  const [fresh] = g.mill([b], 1);
+  const fresh = g.move(b.Library.at(-1)!, "Graveyard");
   assert.deepEqual(g.legal({ host, me: a }, host.rules[0].run!), [fresh]);
   g.emit("Phase", { phase: "End of Turn", player: a });
   g.priority();
