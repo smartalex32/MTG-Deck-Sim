@@ -4225,3 +4225,40 @@ SVar:X:Count$YourLifeTotal`,
   declare(g, tokens, o);
   assert.equal(new Set(tokens.map((t) => t.attacking)).size, 3);
 });
+
+test("Graft enters with +1/+1 counters and follows Forge CountersMoveAi on transfers", () => {
+  const { g, p, o, add } = setup();
+  const spider = add(`Name:Aquastrand Spider
+ManaCost:1 G
+Types:Creature Spider Mutant
+PT:0/0
+K:Graft:2
+SVar:AIGraftPreference:DontMoveCounterIfLethal`);
+  assert.deepEqual(spider.def.missing, []);
+  assert.equal(spider.counters.P1P1, 2);
+  // Opponent's creature triggers Graft, AI declines moving counter to opponent.
+  const oppBear = add(creature, o);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 2);
+  assert.equal(oppBear.counters.P1P1 ?? 0, 0);
+  // Controller's creature receives one counter (leaving spider alive at 1/1).
+  const bear1 = add(creature, p);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 1);
+  assert.equal(bear1.counters.P1P1, 1);
+  // Second creature would kill spider (DontMoveCounterIfLethal declines).
+  const bear2 = add(creature, p);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 1);
+  assert.equal(bear2.counters.P1P1 ?? 0, 0);
+
+  // Llanowar Reborn lacks AIGraftPreference: in Forge 2.0.14 CountersMoveAi
+  // declines the transfer so the counter remains on the land.
+  const land = add("Name:Llanowar Reborn\nManaCost:no cost\nTypes:Land\nK:Graft:1");
+  assert.deepEqual(land.def.missing, []);
+  assert.equal(land.counters.P1P1, 1);
+  const bear3 = add(creature, p);
+  g.priority();
+  assert.equal(land.counters.P1P1, 1);
+  assert.equal(bear3.counters.P1P1 ?? 0, 0);
+});

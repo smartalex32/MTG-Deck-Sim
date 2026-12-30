@@ -312,14 +312,14 @@ export interface Script {
 const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
-  fx: "Radiation Vote AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
+  fx: "MoveCounter Radiation Vote AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
   on: "BecomeMonstrous Evolved DamageAll MilledAll LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared AttackersDeclaredOneTarget SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "GainLifeRadiation CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Encore Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Graft Encore Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal LowestLifeTotal HasPropertyIsCorrupted YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -508,7 +508,7 @@ export function parseColorMask(s: string): number {
 }
 const aiOnlySVars = new Set(
   words(
-    "HasAttackEffect HasBlockEffect EquipMe EnchantMe AITapDown SacMe MustBeBlocked DestroyWhenDamaged DontEquip BuffedBy NonStackingEffect NonStackingAttachEffect RemAIDeck PlayMain1 AttachAILogic AttachAIValid AIRemoveDeck",
+    "HasAttackEffect HasBlockEffect EquipMe EnchantMe AITapDown SacMe MustBeBlocked DestroyWhenDamaged DontEquip BuffedBy NonStackingEffect NonStackingAttachEffect RemAIDeck PlayMain1 AttachAILogic AttachAIValid AIRemoveDeck AIGraftPreference",
   ),
 );
 export function compile(text: string): Script {
@@ -1240,6 +1240,8 @@ export function compile(text: string): Script {
     if (op === "Phases") allow("AllValid", "AnyNumber", "PhaseInOrOut");
     if (op === "Destroy" || op === "DestroyAll") allow("RememberDestroyed");
     if (op === "PutCounter" || op === "PutCounterAll") allow("Adapt");
+    if (op === "MoveCounter" && (!a.Source || definitions.has(a.Source)))
+      allow("Source");
     if (op === "PutCounter" && a.Monstrosity) {
       allow("Monstrosity");
       a.CounterType ??= "P1P1";
@@ -4087,6 +4089,40 @@ export function compile(text: string): Script {
               AtEOT: "Sacrifice",
             }),
           );
+      } else if (kw === "Graft") {
+        if (!/^\d+$/.test(arg ?? "") || value) missing.add("kw " + v);
+        else {
+          rules.push(
+            rule("enter", {
+              DB: "PutCounter",
+              Defined: "Self",
+              CounterType: "P1P1",
+              CounterNum: arg,
+            }),
+          );
+          const t = rule("on", {
+            Mode: "ChangesZone",
+            ValidCard: "Creature.Other",
+            Origin: "Any",
+            Destination: "Battlefield",
+            TriggerZones: "Battlefield",
+            OptionalDecider: "You",
+            IsPresent: "Card.Self+counters_GE1_P1P1",
+            TriggerDescription:
+              "Whenever another creature enters, you may move a +1/+1 counter from this permanent onto it.",
+          });
+          t.run = rule("fx", {
+            DB: "MoveCounter",
+            Source: "Self",
+            Defined: "TriggeredCardLKICopy",
+            CounterType: "P1P1",
+            CounterNum: "1",
+            ...(vars.AIGraftPreference
+              ? { AILogic: vars.AIGraftPreference }
+              : {}),
+          });
+          rules.push(t);
+        }
       } else if (kw === "Protection") {
         protection.push(filter(arg ?? "Card"));
         if (!arg || !/^([A-Z][a-zA-Z-]*)(\.[A-Z][a-zA-Z-]*)?$/.test(arg))

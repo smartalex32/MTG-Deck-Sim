@@ -5798,6 +5798,41 @@ export class Game {
         for (const m of entry.modes ?? []) retarget(m.ctx, m.rule);
         break;
       }
+      case "MoveCounter": {
+        const src = (
+          a.Source ? this.recipients(ctx, a.Source) : [host]
+        ).find((x): x is Card => x instanceof Card && this.field.includes(x));
+        const dest = chosen.find((c) => this.field.includes(c));
+        const ctype = a.CounterType;
+        if (!src || !dest || !ctype || ctype === "Any" || ctype === "All")
+          break;
+        const have = src.counters[ctype] ?? 0;
+        const amt = Math.min(have, num("CounterNum", 1));
+        if (amt <= 0) break;
+        if (
+          (ctx as Item).trigger?.args.OptionalDecider === "You" ||
+          a.Optional
+        ) {
+          // CountersMoveAi.doTriggerNoCost declines moving to opponents or
+          // expiring bodies, and in Forge 2.0.14 only confirms untargeted
+          // moves with AILogic DontMoveCounterIfLethal when non-lethal.
+          if (dest.ctrl !== me || dest.expires) break;
+          if (this.cardUse === "forge") {
+            if (a.AILogic !== "DontMoveCounterIfLethal") break;
+            if (ctype === "P1P1" && src.creature && src.toughness - amt <= 0)
+              break;
+          } else if (
+            ctype === "P1P1" &&
+            src.creature &&
+            src.toughness - amt <= 0
+          )
+            break;
+        }
+        this.removeCounters(src, ctype, amt);
+        this.addCounter(dest, ctype, amt, me);
+        if (r.next) layers(this);
+        break;
+      }
       case "PutCounter":
       case "PutCounterAll":
         if (a.CounterType === "Experience")
