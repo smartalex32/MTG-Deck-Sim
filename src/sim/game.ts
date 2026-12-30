@@ -1094,24 +1094,17 @@ export class Game {
       )
         return;
       if (mode === "SpellCast" || mode === "SpellCopy") {
-        if (a.ValidSA === "Spell.ManaSpent EQ0" && event.card?.manaSpent !== 0)
-          return;
-        else if (
-          a.ValidSA === "Spell.ManaFromTreasure" &&
-          !event.card?.manaFromTreasure
-        )
-          return;
-        else if (
-          a.ValidSA === "Spell.ManaFromCard.StrictlySelf" &&
-          !event.card?.manaSources?.has(host)
-        )
-          return;
-        else if (a.ValidSA?.startsWith("Spell.ManaSpent ")) {
+        if (a.ValidSA === "Spell.ManaSpent EQ0") {
+          if (event.card?.manaSpent !== 0) return;
+        } else if (a.ValidSA === "Spell.ManaFromTreasure") {
+          if (!event.card?.manaFromTreasure) return;
+        } else if (a.ValidSA === "Spell.ManaFromCard.StrictlySelf") {
+          if (!event.card?.manaSources?.has(host)) return;
+        } else if (a.ValidSA?.startsWith("Spell.ManaSpent ")) {
           const m = a.ValidSA.match(/^Spell\.ManaSpent (GE|GT|LE|LT|EQ)(\d+)$/);
           if (m && !compare(event.card?.manaSpent ?? 0, [m[1], +m[2]])) return;
         } else if (
           a.ValidSA &&
-          a.ValidSA !== "Spell.ManaSpent EQ0" &&
           (!event.card || !matches(event.card, f.ValidSA, ctx, this))
         )
           return;
@@ -1314,7 +1307,24 @@ export class Game {
             (x): x is Seat => x instanceof Seat,
           ) ?? me)
         : me;
-      this.pending.push({ ...ctx, me: trigMe, rule: r.run, trigger: r });
+      const trigEvent =
+        mode === "AttackersDeclared" && !ctx.event?.changed
+          ? {
+              ...ctx.event,
+              changed: this.field.filter(
+                (c) =>
+                  c.attacking &&
+                  (!f.ValidAttackers || matches(c, f.ValidAttackers, ctx)),
+              ),
+            }
+          : ctx.event;
+      this.pending.push({
+        ...ctx,
+        event: trigEvent,
+        me: trigMe,
+        rule: r.run,
+        trigger: r,
+      });
       // StaticAbilityPanharmonicon excludes delayed and activation-limited triggers.
       if (
         !fromEffect &&
@@ -1356,7 +1366,13 @@ export class Game {
                       matches(c, mod.filters.ValidCause, scope),
                   ))
             )
-              this.pending.push({ ...ctx, me: trigMe, rule: r.run, trigger: r });
+              this.pending.push({
+                ...ctx,
+                event: trigEvent,
+                me: trigMe,
+                rule: r.run,
+                trigger: r,
+              });
           }
     };
     for (const host of observers)
@@ -1435,7 +1451,11 @@ export class Game {
       if (r.kind !== "static" || r.op !== "CastWithFlash" || r.blocked)
         return false;
       if (r.level > host.level) return false;
-      if (host === c && r.args.EffectZone !== "All" && r.args.EffectZone !== c.zone)
+      if (
+        host === c &&
+        r.args.EffectZone !== "All" &&
+        !r.args.EffectZone?.split(",").includes(c.zone)
+      )
         return false;
       const ctx: Context = { host, me, remembered };
       if (!condition(this, ctx, r)) return false;
@@ -1462,7 +1482,11 @@ export class Game {
       if (r.kind !== "static" || r.op !== "CantBeCast" || r.blocked)
         return false;
       if (r.level > host.level) return false;
-      if (host === c && r.args.EffectZone !== "All" && r.args.EffectZone !== c.zone)
+      if (
+        host === c &&
+        r.args.EffectZone !== "All" &&
+        !r.args.EffectZone?.split(",").includes(c.zone)
+      )
         return false;
       const ctx: Context = { host, me, remembered };
       if (!condition(this, ctx, r)) return false;
@@ -2296,8 +2320,14 @@ export class Game {
       }
       if (picked.length < min) return false;
       (item.announced ??= new Map()).set(part, picked);
-      if (part.op === "Counter" || part.op === "ChangeTargets") {
-        const entry = this.stackTargets(part).find((i) => i.host === picked[0]);
+      if (
+        part.op === "Counter" ||
+        part.op === "ChangeTargets" ||
+        part.op === "CopySpellAbility"
+      ) {
+        const entry = this.stackTargets(part, item).find(
+          (i) => i.host === picked[0],
+        );
         if (entry) (item.countered ??= new Map()).set(part, entry);
       }
       if (part === r) {
@@ -3382,6 +3412,25 @@ export class Game {
         return event?.card ? [event.card] : [];
       case "TriggeredSpellAbility":
         return event?.card ? [event.card] : [];
+      case "Targeted": {
+        if (
+          ctx.announced &&
+          (ctx.announced.size > 1 || (!ctx.targets?.length && !target))
+        ) {
+          const out: (Card | Seat)[] = [];
+          for (
+            let part: Rule | undefined = ctx.rootRule;
+            part;
+            part = part.next
+          ) {
+            for (const t of ctx.announced.get(part) ?? [])
+              if (!out.includes(t)) out.push(t);
+            if (part === ctx.rule) break;
+          }
+          if (out.length) return out;
+        }
+        return ctx.targets ?? (target ? [target] : []);
+      }
       case "TargetedAndYou": {
         const list = [...(ctx.targets ?? (target ? [target] : []))];
         if (!list.includes(me)) list.push(me);
@@ -3523,19 +3572,24 @@ export class Game {
       : baseTargets;
     const players = targets.filter((x): x is Seat => x instanceof Seat);
     if (!players.length && !a.Defined && !f.ValidTgts) players.push(me);
-    const targetPlayer =
-      f.ValidTgts &&
+    const targetPlayers =
+      (f.ValidTgts || a.Defined) &&
+      players.length &&
       (op === "DestroyAll" ||
         op === "DamageAll" ||
         op === "PutCounterAll" ||
-        op === "RemoveCounterAll")
-        ? players[0]
+        op === "RemoveCounterAll" ||
+        op === "AnimateAll" ||
+        op === "PumpAll" ||
+        op === "TapAll" ||
+        op === "TapOrUntap")
+        ? players
         : undefined;
     const cards =
       f.ValidCards || f.Valid
         ? this.field.filter(
             (c) =>
-              (!targetPlayer || c.ctrl === targetPlayer) &&
+              (!targetPlayers || targetPlayers.includes(c.ctrl)) &&
               matches(c, f.ValidCards ?? f.Valid, ctx),
           )
         : targets.filter((x): x is Card => x instanceof Card);
@@ -4633,7 +4687,7 @@ export class Game {
           if (a.RememberUntapped || a.RememberTapped)
             (ctx.remembered ??= []).push(c);
           if (tap && this.field.includes(c))
-            this.emit("Taps", { card: c, player: c.ctrl });
+            this.emit("Taps", { card: c, player: me });
         }
         break;
       case "MultiplyCounter":
@@ -4650,7 +4704,7 @@ export class Game {
             else c.tapped = false;
           } else if (c.ctrl !== me && !c.tapped) {
             c.tapped = true;
-            this.emit("Taps", { card: c, player: c.ctrl });
+            this.emit("Taps", { card: c, player: me });
           }
         }
         break;
@@ -5600,41 +5654,65 @@ export class Game {
         break;
       }
       case "CopySpellAbility": {
-        for (const card of cards) {
-          const original = this.stack.find((i) => i.host === card && i.spell);
-          if (!original) continue;
+        const direct = ctx.countered?.get(r);
+        const originals = direct
+          ? [direct]
+          : cards
+              .map((card) =>
+                this.stack.find((i) => i.host === card && i.spell),
+              )
+              .filter((x): x is Item => !!x);
+        for (const original of originals) {
+          const card = original.host;
           for (let i = 0; i < num("Amount"); i++) {
             this.budget();
-            const copyDef =
-              l.AddTypes?.length || l.AddKeywords?.length || a.NonLegendary
-                ? {
-                    ...card.def,
-                    types: card.def.types
-                      .filter((t) => !a.NonLegendary || t !== "Legendary")
-                      .concat(l.AddTypes ?? []),
-                    keywords: l.AddKeywords?.length
-                      ? card.def.keywords.concat(l.AddKeywords)
-                      : card.def.keywords,
-                  }
-                : card.def;
-            const copy = this.card(copyDef, me, "Stack");
-            copy.token = true;
-            copy.x = card.x;
-            const duplicate: Item = {
-              ...original,
-              host: copy,
-              me,
-              announced: new Map(original.announced),
-              modes: original.modes?.map((m) => ({
-                ...m,
-                ctx: {
-                  ...m.ctx,
-                  host: copy,
-                  me,
-                  announced: new Map(m.ctx.announced),
-                },
-              })),
-            };
+            let duplicate: Item;
+            if (original.spell) {
+              const copyDef =
+                l.AddTypes?.length || l.AddKeywords?.length || a.NonLegendary
+                  ? {
+                      ...card.def,
+                      types: card.def.types
+                        .filter((t) => !a.NonLegendary || t !== "Legendary")
+                        .concat(l.AddTypes ?? []),
+                      keywords: l.AddKeywords?.length
+                        ? card.def.keywords.concat(l.AddKeywords)
+                        : card.def.keywords,
+                    }
+                  : card.def;
+              const copy = this.card(copyDef, me, "Stack");
+              copy.token = true;
+              copy.x = card.x;
+              duplicate = {
+                ...original,
+                host: copy,
+                me,
+                announced: new Map(original.announced),
+                modes: original.modes?.map((m) => ({
+                  ...m,
+                  ctx: {
+                    ...m.ctx,
+                    host: copy,
+                    me,
+                    announced: new Map(m.ctx.announced),
+                  },
+                })),
+              };
+            } else {
+              duplicate = {
+                ...original,
+                me,
+                announced: new Map(original.announced),
+                modes: original.modes?.map((m) => ({
+                  ...m,
+                  ctx: {
+                    ...m.ctx,
+                    me,
+                    announced: new Map(m.ctx.announced),
+                  },
+                })),
+              };
+            }
             if (a.MayChooseTarget && duplicate.rule?.filters.ValidTgts) {
               const retarget: Item = {
                 ...duplicate,
@@ -5644,7 +5722,8 @@ export class Game {
               if (this.aim(retarget)) Object.assign(duplicate, retarget);
             }
             this.stack.push(duplicate);
-            this.emit("SpellCopy", { card: copy, player: me });
+            if (original.spell)
+              this.emit("SpellCopy", { card: duplicate.host, player: me });
           }
         }
         break;

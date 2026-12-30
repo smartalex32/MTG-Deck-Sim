@@ -105,6 +105,7 @@ export interface Rule {
 export interface Script {
   creatureTypes?: Set<string>;
   removedFromAI: boolean;
+  curseAura?: boolean;
   printedName?: string;
   name: string;
   transform?: Script;
@@ -683,7 +684,18 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
-    if (prefix === "Number") return Number.isFinite(+kind) ? +kind : 0;
+    if (prefix === "Number") {
+      const val = Number.isFinite(+kind) ? +kind : 0;
+      return op
+        ? {
+            kind: "Number",
+            arg: "",
+            value: val,
+            op,
+            by: by ? amount(by, depth + 1) : undefined,
+          }
+        : val;
+    }
     if (
       prefix === "ReplaceCount" &&
       ["DamageAmount", "LifeGained", "NumCards", "CounterNum"].includes(kind)
@@ -1300,16 +1312,27 @@ export function compile(text: string): Script {
             "End of Turn",
           ].includes(p.trim()),
         );
-      if (
-        okCaster &&
-        okPhases &&
-        !a.cmcGT &&
-        (!a.EffectZone || ["All", "Battlefield"].includes(a.EffectZone))
-      ) {
+      const okZone =
+        !a.EffectZone ||
+        a.EffectZone.split(",").every((z) =>
+          [
+            "All",
+            "Battlefield",
+            "Graveyard",
+            "Hand",
+            "Exile",
+            "Library",
+            "Command",
+            "Stack",
+          ].includes(z.trim()),
+        );
+      if (okCaster && okPhases && !a.cmcGT && okZone) {
         allow("Caster", "NumLimitEachTurn", "OnlySorcerySpeed", "Phases");
       } else {
         if (!okCaster) missing.add("caster " + a.Caster);
         if (!okPhases) missing.add("phases " + a.Phases);
+        if (!okZone) missing.add("zone " + a.EffectZone);
+        if (a.cmcGT) missing.add("cmcGT");
         r.blocked = true;
       }
     }
@@ -3740,6 +3763,7 @@ export function compile(text: string): Script {
     mv: costSize(cost.mana),
     loyalty: Number(data.Loyalty) || 0,
     main1: vars.PlayMain1,
+    curseAura: vars.AttachAILogic === "Curse" || undefined,
     priority: Number(vars.AIPriorityModifier) || 0,
     basicMana: types.reduce((n, t) => n | (basics[t] ?? 0), 0),
     needsLand: !!vars.NeedsToPlay,

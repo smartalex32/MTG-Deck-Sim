@@ -85,7 +85,10 @@ const removal = (r: Rule) =>
     "SacrificeAll",
   ].includes(r.op) ||
   (r.op === "ChangeZone" && r.args.Origin === "Battlefield") ||
-  (r.op === "Pump" && Number(r.nums.NumDef) < 0);
+  (r.op === "Pump" && Number(r.nums.NumDef) < 0) ||
+  (r.op === "AnimateAll" &&
+    (r.args.RemoveAllAbilities === "True" ||
+      (r.args.Power !== undefined && Number(r.nums.Power) <= 1)));
 const spell = (c: Card) => c.rules.find((r) => r.args.SP);
 export function target(
   g: Game,
@@ -97,12 +100,38 @@ export function target(
     const preferred = options.filter((t) => matches(t, r.filters.AITgts, ctx));
     if (preferred.length) options = preferred;
   }
+  const markHarmful =
+    r.op === "Pump" &&
+    !r.args.NumAtt &&
+    !r.args.NumDef &&
+    !r.args.KW &&
+    (() => {
+      for (let sub = r.next; sub; sub = sub.next)
+        if (
+          (sub.args.Defined === "Targeted" ||
+            sub.args.Defined === "ParentTarget") &&
+          (removal(sub) ||
+            (sub.op === "ChangeZone" &&
+              (sub.args.Destination === "Exile" ||
+                sub.args.Destination === "Graveyard")))
+        )
+          return true;
+      return false;
+    })();
   const bad =
     removal(r) ||
+    markHarmful ||
     r.op === "Reveal" ||
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
+    (r.op === "Attach" && !!ctx.host.def.curseAura) ||
     r.args.IsCurse === "True" ||
     (r.op === "Pump" && amount(g, ctx, r.nums.NumDef) < 0);
+  if (
+    r.args.Defined === "TargetedAndYou" &&
+    !bad &&
+    options.every((t) => t instanceof Seat && t !== ctx.me)
+  )
+    return options[0];
   if (
     (r.op === "Attach" && r.args.TgtZone === "Graveyard") ||
     (r.op === "ChangeZone" &&

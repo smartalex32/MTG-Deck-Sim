@@ -390,15 +390,30 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
     case "YourCountersExperience":
       n = me.experience;
       break;
+    case "Number":
+      n = a.value ?? 0;
+      break;
     case "CardManaCost":
     case "CardManaCostLKI":
-      n = ref.def.mv;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + c.def.mv, 0)
+          : ref.def.mv;
       break;
     case "CardPower":
-      n = ref.power;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + Math.max(0, c.power), 0)
+          : ref.power;
       break;
     case "CardToughness":
-      n = ref.toughness;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce(
+              (s, c) => s + Math.max(0, c.toughness),
+              0,
+            )
+          : ref.toughness;
       break;
     case "CardCounters":
       n =
@@ -482,7 +497,7 @@ export function matches(
           !not &&
           (key === "Player" ||
             key === "Any" ||
-            (key === "Opponent" && c !== me) ||
+            ((key === "Opponent" || key === "Other") && c !== me) ||
             (key === "You" && c === me))
         );
       let ok: boolean;
@@ -522,6 +537,11 @@ export function matches(
         case "hasXCost":
           ok = c.def.cost.x > 0;
           break;
+        case "greatestPower": {
+          const creatures = (board?.field ?? []).filter((x) => x.creature);
+          ok = c.creature && !creatures.some((x) => x.power > c.power);
+          break;
+        }
         case "cmcM20":
           ok = c.def.mv % 2 === 0;
           break;
@@ -1023,9 +1043,15 @@ export function amount(
                   : valid.length;
       break;
     }
+    case "Number":
+      n = a.value ?? 0;
+      break;
     case "CardManaCost":
     case "CardManaCostLKI":
-      n = ref.def.mv;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + c.def.mv, 0)
+          : ref.def.mv;
       break;
     case "TotalCommanderCastFromCommandZone":
       n = me.commandCasts;
@@ -1038,10 +1064,19 @@ export function amount(
         : (a.otherwise ?? 1);
       break;
     case "CardPower":
-      n = ref.power;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce((s, c) => s + Math.max(0, c.power), 0)
+          : ref.power;
       break;
     case "CardToughness":
-      n = ref.toughness;
+      n =
+        a.arg === "TriggerObjectsAttackers"
+          ? (event?.changed ?? []).reduce(
+              (s, c) => s + Math.max(0, c.toughness),
+              0,
+            )
+          : ref.toughness;
       break;
     case "CardCounters":
       n =
