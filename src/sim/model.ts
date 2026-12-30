@@ -1971,6 +1971,23 @@ export function layers(b: Board) {
           } else hasCombatStatic = true;
         }
       }
+    if (c.rules !== c.def.rules)
+      for (let ri = c.def.rules.length; ri < c.rules.length; ri++) {
+        const r = c.rules[ri];
+        if (
+          r.kind === "static" &&
+          !r.blocked &&
+          r.args.EffectZone !== "Graveyard" &&
+          r.level <= c.level &&
+          (r.op === "Continuous" || COMBAT_STATIC_OPS.has(r.op))
+        ) {
+          effects.push({ host: c, r });
+          if (r.op === "Continuous") {
+            layerUsed |= r.layerMask ?? 0;
+            if (r.args.AffectedZone === "Graveyard") hasGraveyardAff = true;
+          } else hasCombatStatic = true;
+        }
+      }
   }
   for (let pi = 0; pi < b.players.length; pi++) {
     const gy = b.players[pi].Graveyard;

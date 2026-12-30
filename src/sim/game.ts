@@ -1709,30 +1709,10 @@ export class Game {
         for (const c of owner.Exile)
           if (c.permission?.me === p && c.playUntil >= p.stats.t) cards.push(c);
     for (const c of p.Graveyard)
-      if (
-        !cards.includes(c) &&
-        c.rules.some(
-          (r) =>
-            r.args.MayPlay === "True" &&
-            r.args.EffectZone === "Graveyard" &&
-            !r.blocked &&
-            condition(this, { host: c, me: c.owner }, r) &&
-            matches(c, r.filters.Affected, { host: c, me: c.owner }),
-        )
-      )
+      if (c.def.hasMayPlay && !cards.includes(c) && this.mayPlayGrant(p, c))
         cards.push(c);
     for (const c of p.Exile)
-      if (
-        !cards.includes(c) &&
-        c.rules.some(
-          (r) =>
-            r.args.MayPlay === "True" &&
-            r.args.EffectZone === "Exile" &&
-            !r.blocked &&
-            condition(this, { host: c, me: c.ctrl }, r) &&
-            matches(c, r.filters.Affected, { host: c, me: c.ctrl }),
-        )
-      )
+      if (c.def.hasMayPlay && !cards.includes(c) && this.mayPlayGrant(p, c))
         cards.push(c);
     const checkGrant = (
       host: Card,
@@ -1766,12 +1746,26 @@ export class Game {
           for (const pl of this.players)
             if (pl.Library.length) candidates.push(pl.Library.at(-1)!);
         } else if (zone === "Exile") {
-          candidates.push(
-            ...(remembered ?? [
+          const aff = r.args.Affected ?? "";
+          if (
+            remembered ||
+            aff.includes("ExiledWithSource") ||
+            aff.includes("IsRemembered") ||
+            aff.includes("IsImprinted")
+          ) {
+            const pool = remembered ?? [
               ...(host.hidden ? [host.hidden] : []),
               ...host.linked,
-            ]).filter((x) => x.zone === "Exile" && x.owner.Exile.includes(x)),
-          );
+              ...host.exiled,
+              ...host.imprinted,
+              ...host.remembered,
+            ];
+            for (const x of pool)
+              if (x.zone === "Exile" && x.owner.Exile.includes(x))
+                candidates.push(x);
+          } else {
+            for (const pl of this.players) candidates.push(...pl.Exile);
+          }
         } else if (zone === "Hand") candidates.push(...p.Hand);
       }
       for (const c of candidates)
@@ -1786,11 +1780,7 @@ export class Game {
       const host = this.field[i];
       if (!host.def.hasMayPlay && host.rules === host.def.rules) continue;
       for (const r of host.rules)
-        if (
-          r.args.MayPlay === "True" &&
-          !r.args.Affected?.includes("IsRemembered")
-        )
-          checkGrant(host, r, host.ctrl);
+        if (r.args.MayPlay === "True") checkGrant(host, r, host.ctrl);
     }
     for (const e of this.effects)
       if (e.r.args.MayPlay === "True")
@@ -5279,10 +5269,15 @@ export class Game {
               c.expires = a.AtEOT ?? (a.AddTriggers ? "ExileCombat" : undefined);
               if (a.AtEOT === "YourSacrificeUpkeep") c.upkeepSacrifice = me;
               if (a.WithCountersType === "FINALITY") c.finality = true;
-              else if (a.WithCountersType)
+              else if (a.WithCountersType) {
                 c.counters[a.WithCountersType] =
                   (c.counters[a.WithCountersType] ?? 0) +
                   num("WithCountersAmount");
+                if (KEYWORD_COUNTERS.has(a.WithCountersType))
+                  c.hasKwCounter = true;
+                else if (EXTRA_PT_COUNTERS.has(a.WithCountersType))
+                  c.hasExtraPtCounter = true;
+              }
               this.enter(c);
               owner.tokensCreatedThisTurn++;
               const firstToken = owner.tokensCreatedThisTurn === 1;
