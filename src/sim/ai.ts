@@ -1119,14 +1119,30 @@ function combatValue(c: Card) {
       : 0)
   );
 }
-function projected(g: Game, attackers: Card[], defenders: Card[]) {
+function projected(
+  g: Game,
+  attackers: Card[],
+  defenders: Card[],
+  guarding?: Seat,
+) {
   // Simulate the best obvious blocks before declaring an all-out attack.
   // Attackers tied up by a blocker do not count toward a lethal race.
   const remaining = defenders.slice();
+  // predictNextCombatsRemainingLife asks AiBlockController to assign
+  // guards. Away from danger it declines chumps and unfavorable trades.
+  const safe =
+    guarding && !dangerLife(guarding, attackers.reduce((n, a) => n + power(a), 0));
   let face = 0;
   for (const a of attackers.slice().sort((a, b) => power(b) - power(a))) {
     const options = remaining
-      .filter((b) => canBlock(b, a, g.field))
+      .filter(
+        (b) =>
+          canBlock(b, a, g.field) &&
+          (!safe ||
+            !kills(a, b) ||
+            (kills(b, a) &&
+              combatValue(b) + 2 * guarding.life - 5 < blockThreat(a, guarding))),
+      )
       .sort((x, y) => y.toughness - x.toughness);
     const n = a.has("Menace") ? 2 : 1;
     if (options.length < n) {
@@ -1375,7 +1391,7 @@ function retainGuards(
     .opponents(p)
     .map((o) => g.field.filter((c) => c.ctrl === o && futureAttacker(c)));
   const worst = (home: Card[]) =>
-    Math.max(0, ...waves.map((wave) => projected(g, wave, home)));
+    Math.max(0, ...waves.map((wave) => projected(g, wave, home, p)));
   const allowance = 3 - Math.min(p.Library.length, 3) + Number(allOut);
   let home = guards.filter(
     (c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack,

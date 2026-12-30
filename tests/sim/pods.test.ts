@@ -1121,7 +1121,7 @@ test("a high-curve deck keeps a guard against the worst third-seat swing", () =>
     );
     a.deck = { ...deck, main: high ? [giant] : [giant, bear] };
     a.Library = Array(10).fill(g.card(land, a, "Library"));
-    const guard = add(a);
+    const guard = add(a, compile("Name:Guard\nTypes:Creature Giant\nPT:2/7"));
     add(c, giant);
     add(d, giant);
     assert.equal(attack(g, a, b).includes(guard), !high);
@@ -1245,7 +1245,7 @@ test("defensive guards can still attack with vigilance or when another guard suf
   a.Library = Array.from({ length: 8 }, () => g.card(land, a, "Library"));
   const vigilant = add(
     a,
-    compile("Name:Keeper\nTypes:Creature Scout\nPT:2/2\nK:Vigilance"),
+    compile("Name:Keeper\nTypes:Creature Scout\nPT:2/7\nK:Vigilance"),
   );
   const regular = add();
   add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
@@ -1269,4 +1269,15 @@ test("expiring control cannot return a foreign permanent to a departed player", 
   assert.ok(!g.field.includes(foreign));
   assert.equal(c.Exile[0].physical, foreign.physical);
   assert.equal(c.Graveyard.length, 0);
+});
+
+test("the defensive forecast does not reserve a chump at high life", () => {
+  const { g, a, b, c, add } = pod();
+  a.deck = { ...deck, name: "Control" };
+  a.Library = Array.from({ length: 8 }, () => g.card(land, a, "Library"));
+  const guard = add();
+  add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
+  assert.deepEqual(attack(g, a, b), [guard]);
+  a.life = 6;
+  assert.deepEqual(attack(g, a, b), []);
 });
