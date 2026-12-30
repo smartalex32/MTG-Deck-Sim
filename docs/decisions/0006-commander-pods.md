@@ -31,6 +31,10 @@ Simulator version 3 changed bot attacks, spell timing and several card rules. It
 
 **Released.** The paired log loss gain is 0.028 (95% interval −0.001 to +0.054). This set was much harder than the first. Across both sets, 64 decks, version 3 misses by 8.5 points on average, so the result screen now says about 9 instead of 7. The largest misses underrate decks that goad or reward opponents for attacking each other (Killian, Breena).
 
+### Version 4, 2026-12-30
+
+Version 4 implements rules missing from the worst decks of the second comparison, so that set is now development data and its improvement (9.62 to 7.86 points, log loss 1.348 to 1.299) is not independent evidence. On 450 lineups whose results were not used for these fixes, versions 3 and 4 tie: log loss changes by 0.0001 (95% interval −0.006 to +0.007). The stated error stays at about 9 points until another unseen comparison.
+
 ## Decision
 
 Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.
