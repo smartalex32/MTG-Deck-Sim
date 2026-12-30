@@ -821,6 +821,15 @@ export function matches(
         case "StrictlySelf":
           ok = c === host;
           break;
+        case "EnchantedBy Aura.YouCtrl":
+        case "EnchantedBy Aura.Other":
+          ok = !!board?.field.some(
+            (aura) =>
+              aura.attached === c &&
+              aura.is("Aura") &&
+              (key === "EnchantedBy Aura.Other" ? aura !== host : aura.ctrl === me),
+          );
+          break;
         case "enchanted":
           ok = c.enchanted;
           break;

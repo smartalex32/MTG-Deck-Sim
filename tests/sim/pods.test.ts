@@ -1300,3 +1300,26 @@ SVar:Cache:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ 
     assert.equal(g.field.length, 1);
   }
 });
+
+test("a declaration checks the Aura controller, even on somebody else's attackers", () => {
+  const { g, a, b, c, add } = pod();
+  const observer = add(a, compile(`Name:Patron
+ManaCost:0
+Types:Creature
+PT:2/3
+T:Mode$ AttackersDeclared | ValidAttackers$ Creature.EnchantedBy Aura.YouCtrl | Execute$ Reward
+SVar:Reward:DB$ GainLife | LifeAmount$ 1`));
+  assert.deepEqual(observer.def.missing, []);
+  const aura = compile("Name:Blessing\nTypes:Enchantment Aura\nK:Enchant:Creature");
+  const first = add(b), second = add(b);
+  add(b, aura).attached = first;
+  g.active = b;
+  declare(g, [first], c);
+  assert.equal(a.life, 40);
+  endCombat(g);
+  first.tapped = false;
+  add(a, aura).attached = first;
+  add(a, aura).attached = second;
+  declare(g, [first, second], c);
+  assert.equal(a.life, 41);
+});

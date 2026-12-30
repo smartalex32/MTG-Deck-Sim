@@ -49,6 +49,8 @@ const TERM_COLOR_MASK: Record<string, number> = {
   GreenSource: 16,
 };
 const SPECIAL_FILTER_KEYS = new Set([
+  "EnchantedBy Aura.YouCtrl",
+  "EnchantedBy Aura.Other",
   "ActivePlayerCtrl",
   "DefendingPlayerCtrl",
   "RememberedPlayerCtrl",
@@ -372,12 +374,14 @@ export function filter(s: string): Filter {
     part
       .trim()
       .replaceAll("CastSa Spell.MayPlaySource", "CastSaSpellMayPlaySource")
+      // The qualifier describes the attached Aura, not its recipient.
+      .replace(/EnchantedBy Aura\.(YouCtrl|Other)/g, "EnchantedBy Aura:$1")
       .split(/[.+]/)
       .map((rawKey) => {
         let key =
           rawKey === "CastSaSpellMayPlaySource"
             ? "CastSa Spell.MayPlaySource"
-            : rawKey;
+            : rawKey.replace("EnchantedBy Aura:", "EnchantedBy Aura.");
         const not = key.startsWith("!") || /^non[A-Z]/.test(key);
         if (not) key = key.replace(/^!|^non/, "");
         const counters = key.match(/^counters_(GE|LE|EQ|GT|LT)(\d+)_(.+)$/);
@@ -3004,6 +3008,8 @@ export function compile(text: string): Script {
             !t.op &&
             !/^[A-Z][a-zA-Z-]*$/.test(t.key) &&
             ![
+              "EnchantedBy Aura.YouCtrl",
+              "EnchantedBy Aura.Other",
               "token",
               "inZoneStack",
               "kicked",
