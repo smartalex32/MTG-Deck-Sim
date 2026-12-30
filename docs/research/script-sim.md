@@ -4,7 +4,7 @@ The experiments below used a local, headless runner. The later [decision for Com
 
 ## Run it
 
-Use Node 22.6 or newer and the project's dependencies. Set `FORGE_TOOLS` to a local directory containing `forge-scripts/**/*.txt` and `forge-2.0.14/res/tokenscripts/*.txt`. The default is `.tools`. The input directory holds `decks.json`, an array of objects with a `name` and a DeckLab game deck copy in `game`. An optional `pairs.json` is an array of zero-based index pairs such as `[[0,1],[0,2]]`. Without pairs the runner plays every compatible unordered pair. It assumes prepared, legal decks. The Commander color mask comes from the union of commander color identities.
+Use Node 22.6 or newer and the project's dependencies. Set `FORGE_TOOLS` to a local directory containing `forge-scripts/**/*.txt` and `forge-2.0.14/res/tokenscripts/*.txt`. The default is `.tools`. The input directory holds `decks.json`, an array of objects with a `name` and a DeckLab game deck copy in `game`. An optional `pairs.json` is an array of zero-based index pairs such as `[[0,1],[0,2]]`. Without a pod or pair schedule the runner plays every compatible unordered pair. It assumes prepared, legal decks. The Commander color mask comes from the union of commander color identities.
 
 ```sh
 export FORGE_TOOLS=/path/to/local/tools
@@ -16,7 +16,7 @@ The loader scans every script subdirectory including upcoming cards, and indexes
 
 Keep output outside the checkout for private decks. The coverage report, records, traces and encounters contain names. Scripts and results stay local. The runner only reads the input directories. For a replay set `SEED` and `TRACE=1`, supply a one-pair file and change 100 to 1. Each pair starts at seed 1 by default and advances by 7919. The starting seat uses the seed modulo the number of seats, giving each side 50 starts in a 100-game pair. The summary on stderr measures the game loop, excluding input, compilation and JSON output.
 
-Each stdout line has `a`, `b`, `win` (seat or null), `status`, `first` and seat records in `s`. Seat turns, land plays, casts, combat damage, kept hand size and end hand sizes use the local benchmark conventions. The baseline runner measures net combat life loss, whereas this interpreter logs individual combat hits. In a separate results directory with `forge.jsonl`, `current.jsonl` and `script.jsonl`, run the local benchmark's `python3 /path/to/report.py current script`. The report excludes games without winners. For aggregate Java files with only wins and losses, compare predicted first-seat win rates to wins divided by wins plus losses per ordered pair. For a deck's rate sum its wins in both seats and divide by its decided games. Report mean absolute differences in percentage points across decks and across pairs.
+Each duel stdout line has `a`, `b`, `win` (seat or null), `status`, `first` and seat records in `s`. Seat turns, land plays, casts, combat damage, kept hand size and end hand sizes use the local benchmark conventions. The baseline runner measures net combat life loss, whereas this interpreter logs individual combat hits. In a separate results directory with `forge.jsonl`, `current.jsonl` and `script.jsonl`, run the local benchmark's `python3 /path/to/report.py current script`. The report excludes games without winners. For aggregate Java files with only wins and losses, compare predicted first-seat win rates to wins divided by wins plus losses per ordered pair. For a deck's rate sum its wins in both seats and divide by its decided games. Report mean absolute differences in percentage points across decks and across pairs.
 
 ## What the counters mean
 
@@ -30,7 +30,7 @@ The implementation adapts the semantics and decision rules of [Forge 2.0.14](htt
 
 - The rules loop uses a stack, active-player ordering, state checks, fresh identities after zone changes, a subset of layers, and entry and die replacements. Ordinary targets and Charm modes are announced before payment. Legal targets are rechecked on resolution. Generated branches such as die results choose later. Dependencies, simultaneous events, replacement ordering, divided damage and delayed effects remain approximate.
 - The policy uses its hand, known deck composition, public cards and legal choices. It scores London mulligans, missing land colors, spell timing, activations, removal, mana reservations, blocks, trades and combat tricks. It does not reproduce Java profiles, full memory, threat forecasts, all response windows, hidden-card inference or individual ability AIs. It takes one fixed path in each of two dungeons, uses simplified initiative handling and usually activates each ability at most once per turn.
-- The simulator models two-seat matchups. Several seats can participate in combat and Myriad, but elimination cleanup, opponent selection and multiplayer politics are incomplete. Commander tax and damage, command-zone returns and color-identity mana are modeled. It does not revalidate deck construction. Some conditional costs, copied abilities, protection, type predicates, face changes, effects granting play permissions and planeswalker combat remain incomplete. Use Java for rulings.
+- The simulator models duels and [four-player free-for-all Commander](#four-player-commander-development-baseline). The browser integration remains limited to duels. Commander tax and damage, command-zone returns and color-identity mana are modeled. It does not revalidate deck construction. Some conditional costs, copied abilities, protection, type predicates, face changes, effects granting play permissions and planeswalker combat remain incomplete. Use Java for rulings.
 - Measurements on decks used during implementation are development results. Test on untouched decks with more Java games before changing the default. Do not fit scoring constants to deck names or match records.
 
 ## Pool coverage and audit
@@ -336,6 +336,183 @@ Every one of the 29 previous limit records completed on replay. Among 54,400 fin
 
 **Recommendation — retain the existing default pending a fresh independent evaluation.** Both policies outperform main on matchup error in these two sets. The Forge policy improved precon deck error from 7.44 to 7.23, still above main's 7.15, and matchup error rose 0.17 points from round three on each set. The unrestricted mode did better here on win-rate errors but departs from the verified Forge action filter. The unseen-deck question remains open. Remaining commander gaps, timing differences, extreme board costs and actual browser loading need attention before a default switch.
 
+## Four-player Commander development baseline
+
+Use four independent seats for new headless Commander research. Browser Matchups still uses duels. A directory with both files defaults to `pods.json`. An explicit path selects the desired schedule. Each pod row is `[a,b,c,d,seed]` with deck indices in seat order. Example commands with `FORGE_TOOLS` already set are below.
+
+```sh
+nice -n 15 node --experimental-strip-types scripts/script-sim.mjs play "$FORGE_TOOLS/pod-dev" 20 > /tmp/pods.jsonl
+nice -n 15 node --experimental-strip-types scripts/script-pool.mjs stress 3000 20270105 4
+```
+
+The pod runner preserves the input `seed` for scoring, starts game `i` at `gameSeed = 1 + 31 * seed + 7919 * i` and rotates the start using the unsigned game seed modulo four. That gives each seat five starts in 20 games. Java picks its own start. Use a one-row schedule, one game and `SEED=<gameSeed>` for a replay. The emitted `p`, `names`, `win`, `status`, `first`, global `turns` and four `s` entries follow the table runner. Each `dmg` entry is an own turn, amount and defending seat. The script runner also includes final `life` and `lost` with the **game end** turn and cause. Use `s[i].t` for personal turns. A draw or safeguard produces a null winner.
+
+### Rules and policy
+
+- Forge 2.0.14's `mulligan/MulliganService.java:29–40`, `LondonMulligan.java:35–40` and `phase/PhaseHandler.java:219–223` give pods one free redraw and the first player a draw. The first redraw still counts in mulligan observations. The stack queues active-player triggers first and other seats' triggers around the table. Responses start with the caster after casting and the active player after resolution. Surviving seats keep their original indices.
+- `Game.java:859–1011` and rule 800.4 guide simultaneous departures. Owned objects disappear, control grants end, foreign objects still controlled by the departing player go to exile, and spells and abilities are removed as appropriate. Surviving controllers see leave events without a graveyard move. The active player or next survivor inherits the monarch and initiative. Commander damage uses the physical commander and victim across zone and controller changes. Empty draws, life and commander damage are checked together. Next-turn durations expire as skipped seats pass.
+- `TriggerAttacks`, `TriggerAttackersDeclared`, `AttackRequirement`, `ChooseGenericEffect.resolve` and `VoteEffect.java:52–178` inform defender-specific triggers, goad, choices and votes. Attack costs are paid by defender group. Each defender blocks its own attackers. Myriad copies enter attacking the other opponents without being declared again. Player targeting checks hexproof separately from effects for each opponent.
+- `AiAttackController.java:198–238,768–838,889–938,1279–1338` and `ComputerUtil.java:2928–2970` score public boards, forecast loss, low life, monarch and initiative. The seeded choice is among opponents within 10 plus the global turn of the best score. The normal plan focuses on one defender, with planeswalker assignments, forced attacks and creatures entering combat able to split damage. `ComputerUtilCard.getBestPlaneswalkerToDamage` guides walker priority. `AiAttackController.notNeededAsBlockers` and `ComputerUtil.predictNextCombatsRemainingLife` motivate checking each possible counterattack separately. The port reserves blockers greedily and omits Java's full search and deck profiles.
+- `ComputerUtilCard.evaluateRemovalTargetPriority`, `DamageDealAi`, `DestroyAllAi.doMassRemovalLogic`, `ChoosePlayerAi`, `VoteAi` and `ComputerUtil.vote` guide removal, lethal damage, sweeper timing and supported political hints. Forge's mass removal path returns on its first opponent comparison. Comparing one army with all three opposing armies together would overvalue symmetric wipes. Random voting without a hint and random choices use the game generator. No deck identities or measured win rates affect decisions.
+- `play(...).result.perSeat` freezes observations at elimination, including `ownTurns`, cause and board. Unreached checkpoints such as turn-four lands remain null. `lossInsights(results, seat)` reports decided games, wins and win-rate shortfall per observed problem against the equal-seat rate (25% in pods, 50% in duels). These are associations. Problems overlap and the observations cannot establish causation.
+
+### Development comparison
+
+The development schedule contains 600 lineups from 40 decks. The initial script run used the instrumented original rules at `4a0a2f0`. It attempted 20 games per lineup and recorded 11,957 wins, 35 draws and seven limits. One crash left no record. Replaying that seed showed that sacrificing the permanent granting exile permission returned the spell before it could reach the stack. The updated run uses the same schedule and seeds. The table runner played 5,600 games across 280 lineups (every third plus the rest of the first 120), covering all available reference seeds. Both runners followed the same seed schedule, with different starting-player logic.
+
+The following tables use only decided games for lineups with a decided Java result. I checked all four deck indices and names in seat order for every matched record. The local `pod.py` scorer pools wins by deck for mean absolute gap in percentage points. For log loss and multiclass Brier score it adds one win per seat within each lineup before normalizing. Lower is better for all three measures. A tied favourite counts as a hit. The uniform baseline has no unique favourite. The single-observation variance correction was guarded against division by zero and the corrected RMS estimate is omitted. The Java run was still in progress, so these scores are provisional.
+
+At the scoring cutoff Java had 45 decided games across 45 different lineups and all 40 decks. The mean Java time was 115.4 seconds per game. Every Java result has one observed winner, so using it to predict itself would be misleading.
+
+| Prediction | Matched games | Deck gap | Log loss | Brier | Favourite hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Even seats | — | 13.00 | 1.3863 | 0.7500 | — |
+| Table engine | 900 | 16.39 | 1.4356 | 0.7856 | 24% |
+| Scripts before | 895 | 14.59 | 1.4676 | 0.7604 | 36% |
+| Scripts after | 900 | 15.19 | 1.4100 | 0.7486 | 51% |
+
+Rounds are the largest personal turn count. The first two exits are estimated with the two smallest personal counts, including ties. First win means the starting player's share of wins. The last two columns give cumulative lands played, spells cast and combat damage dealt for seats reaching the listed turn.
+
+| Engine | Global turns | Rounds | First exit | Second exit | First win | Keep | Through 6 | Through 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Java | 46.04 | 13.49 | 8.93 | 10.76 | 22.22% | 6.96 | 5.15 / 4.72 / 6.77 | 7.31 / 9.89 / 29.53 |
+| Table | 44.35 | 13.44 | 7.90 | 10.10 | 27.78% | 6.69 | 5.19 / 5.40 / 7.56 | 7.39 / 10.53 / 33.04 |
+| Before | 42.30 | 12.99 | 7.16 | 9.68 | 28.27% | 6.73 | 5.15 / 4.81 / 7.81 | 7.55 / 10.38 / 36.97 |
+| After | 50.87 | 14.80 | 9.62 | 12.14 | 24.22% | 6.95 | 5.18 / 4.82 / 5.65 | 7.56 / 10.14 / 22.67 |
+
+Mean land plays, casts and combat damage **on** each personal turn among seats that reached it are below. Later turns have fewer observations. The table adapter measures net combat life loss and estimates kept size from mulligan count. Java and the script runner log individual damage and actual kept size.
+
+| Turn | Java | Table | Before | After |
+| ---: | --- | --- | --- | --- |
+| 2 | 1.02 / 0.52 / 0.04 | 1.00 / 0.63 / 0.05 | 1.00 / 0.56 / 0.05 | 1.00 / 0.56 / 0.05 |
+| 4 | 0.82 / 0.96 / 1.32 | 0.84 / 1.12 / 1.20 | 0.83 / 0.96 / 1.27 | 0.84 / 0.95 / 0.97 |
+| 6 | 0.66 / 1.23 / 3.04 | 0.66 / 1.29 / 3.54 | 0.67 / 1.20 / 3.60 | 0.68 / 1.18 / 2.52 |
+| 8 | 0.55 / 1.30 / 4.48 | 0.55 / 1.31 / 6.13 | 0.59 / 1.33 / 6.17 | 0.61 / 1.34 / 3.85 |
+| 10 | 0.50 / 1.47 / 7.89 | 0.51 / 1.26 / 7.78 | 0.58 / 1.39 / 11.01 | 0.59 / 1.42 / 5.76 |
+| 12 | 0.57 / 1.54 / 6.92 | 0.47 / 1.15 / 7.51 | 0.61 / 1.35 / 8.96 | 0.59 / 1.36 / 7.04 |
+| 14 | 0.40 / 1.20 / 8.76 | 0.48 / 1.08 / 6.54 | 0.59 / 1.28 / 8.55 | 0.58 / 1.35 / 11.40 |
+
+The Java records lack board snapshots and a running life log. The **leader proxy** starts each seat at 40, subtracts only recorded combat hits in turn order and credits damage aimed at the highest estimated life among opponents at the start of that attack. Ties give fractional credit. Repeat damage hits a victim of that seat's preceding damaging turn, conditional on a prior hit. Both shares use only the common window through the smallest personal turn count. They measure damage destinations, so blocked attacks are invisible. Opponents hit counts distinct victims over the whole game, averaged across all seats.
+
+| Engine | Leader proxy | Repeat damage | Opponents hit | Losses by life / commander / library / other |
+| --- | ---: | ---: | ---: | --- |
+| Java | 26.8% | 59.6% | 1.83 | 129 / 5 / 0 / 1 |
+| Table | 15.5% | 57.8% | 2.15 | No cause field. 2,667 ended at zero life or less, 33 above zero |
+| Before | 5.7% | 91.2% | 1.80 | 2,614 / 58 / 13 / 0 |
+| After | 20.0% | 60.5% | 1.85 | 2,578 / 94 / 28 / 0 |
+
+The original plan kept attacking the same opponent and eliminated the first seat early. Forge's threat choice and independent counterattack estimates brought repeated damage and opponent counts close to Java. The free mulligan brought kept size close. Damage now builds too slowly through turn ten and the second exit is late. Some attacks depend on unsupported evasion, team buffs or triggers. The logs cannot separate those effects from the port's simplified trades and blocker forecasts.
+
+### Duel regression
+
+Each version played 100 games per pair at identical seeds. The wide set has 90 pairs and 900 Java games. The older comparison set has 46 pairs and 920 Java games. Every script game completed. Errors are mean absolute win-rate gaps in percentage points, using decided games.
+
+| Set | Script games | Deck gap before → after | Pair gap before → after | Mean own turns before → after | Changed records | Changed winners |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| engine-wide | 9,000 | 7.327 → 6.927 | 12.475 → 12.347 | 10.83 → 10.77 | 630 | 138 |
+| engine-compare | 4,600 | 5.612 → 5.594 | 8.835 → 8.814 | 9.09 → 9.09 | 28 | 5 |
+
+Duels keep the same random start, mulligan cost, first draw skip, target scoring, attack policy and output format. They share rules fixes. Traces showed an opponent-only damage alias hitting the caster (comparison pair 39, seed 158381), a skipped second library search (wide pair 12, seed 783982) and a missing player choice followed by effects on the chosen player (wide pair 19, seed 79191). Other shared corrections cover attack and defending-player predicates, scoped mass effects, token recipients, group choices, physical commander identity, empty draws, flip returns, copy retargeting and moving an exiled spell onto the stack before sacrificing its source of permission. The counts above compare complete JSON records. Only selected differences were traced individually.
+
+### Limits and recommendation
+
+All runs used the Forge action filter. The first checked 3,000-game run found seven action limits. Replays exposed a returning creature that needed its flipped face and copies retargeting a pending copy spell. The interpreter now supports one-way flip and uses the exclusion in `CopySpellAbilityAi.java:61`. The manifest check stamps each physical card in its final zone at stable priority boundaries and after departure. A card with a departed owner must be absent. A surviving physical card must appear once and keep its owner and underlying definition. The check also rejects abilities and battlefield objects controlled by departed seats.
+
+The cumulative work budget scales from 8 to 16 million and the action budget from 12,000 to 24,000 for twice as many seats. The global turn ceiling is 60 per initial seat. The 2,048 battlefield and 4,096 stack-plus-pending ceilings stay fixed because mass events and combat searches can grow quadratically. These are deterministic work limits. They do not guarantee a wall-clock deadline. The common filter and continuous-effect paths avoid redundant scans, including full-board scans for single-object attachments.
+
+The final checked stress run completed 3,000 of 3,000 random four-deck games at seed 20270105. It had zero crashes, invariant failures and limits, averaging 20.17 ms with a 365.43 ms maximum. The extra zone checks exceed the 15 ms target. The timings below measure the ordinary game loop on the development schedule, excluding loading, compilation and output. The initial run's crash interrupted timing, so its 19.69 ms figure covers only the remaining 6,119 games.
+
+The final run averaged **14.03 ms/game** with a 2,023 ms maximum. Of 12,000 games, 11,989 had a winner, one drew, two reached the work limit and eight reached the object limit. The limit rate was 0.083%. No game crashed. Each seat started 3,000 games. These low-priority timings include contention from concurrent work.
+
+**Use pods as the headless development baseline and keep them out of the UI for now.** The new policy improved log loss, Brier score and favourite hits against the initial simulator and table engine on this sample. The deck gap grew compared with the initial simulator, and uniform predictions still have a smaller deck gap and lower log loss. One Java game per lineup makes these rankings fragile. Re-score after the reference run finishes and check unseen decks before relying on pod probabilities. Remaining gaps include unsupported card scripts and alternative wins, extra votes and uncommon political choices, simplified replacement and trigger ordering, limited response windows, approximated block and sweeper decisions, and long tails on large token boards.
+
+## Four-player follow-up • Forge attack decisions and the runtime tail
+
+This follow-up compares the same 600 four-seat lineups and 20 seeds per lineup with the previous script baseline at `f3632f4`. It leaves the UI alone. The policy does not inspect opposing hands or use deck names, card names or parameters fitted to the reference wins.
+
+### Source audit and behavior
+
+- In Forge 2.0.14, `SimulateMatch.java:115–153` names the seats Ai(1) through Ai(4) and accepts per-seat `-a` overrides. The seat number supplies the avatar index. With no override, `GamePlayerUtil.java:72–99` uses the saved `UI_CURRENT_AI_PROFILE`, whose shipped preference is Default. The reference records do not report command-line overrides or preferences. The port assumes the shipped profile for all seats.
+- `forge-gui/res/ai/Default.ai` sets PLAY_AGGRO false and CHANCE_TO_ATTACK_INTO_TRADE to **0**, overriding the 40 in `AiProps`. Its tapped-out flag is false, its lower-pressure check true and the extra chance against open mana 30%. The latter checks cannot enable a trade with a zero initial chance. Both evasion predictions are on. The profile also avoids certain blocks, reserves postcombat mana at 100%, and has a 65% chance to delay eligible tricks. The port reserves mana for a postcombat play and still simplifies trick timing.
+- `Match.java:327`, `PlayerControllerAi.java:72–73` and `Deck.java:785–805` identify slower decks by a nonland average above three. Java divides integers and counts distinct entries in main and command. The simulator uses compiled definitions and omits the deck-name shortcut.
+- `AiAttackController.java:347–497,578–765,1007–1266,1369–1550` covers strongest-first blocker release, lethal assaults, lone exalted attacks and five ordinary aggression levels. Races compare life divided by projected damage. Attrition pairs potential blockers including tapped creatures that can untap, with evasion considered first. There is no method named `doesHumanHaveEnoughBlockers` in this source tree. The corresponding decisions are in `doAssault`, `declareAttackers` and `SpellAbilityFactors`. `ComputerUtilCombat.java:171–190,1141–1250,2367` motivates forecasting attack-only stat changes and untargeted attack pumps before committing. Forecasts leave the real attackers unchanged.
+- `ComputerUtil.java:2928–2970,3181–3235` evaluates a public board and checks **separate** possible attacks, reusing defenders across hypothetical combats. The threatening opponent contributes squared projected life loss, with lethal danger capped at 20 below zero. The port considers commander danger and public creature modifiers from `CreatureEvaluator.java:31–223`. It uses greedy block forecasts. It does not simulate every activation, attack cost, stack response or gang block in each hypothetical combat.
+- `AiBlockController.java:610–644,1275–1361` allows seeded defensive trades for eligible blockers with enough creatures or a replacement in hand. Java integer division makes the nominal 30–70% profile range yield 35% at 40 life and 65% at ten life or less. The separate planeswalker save roll is 70%. The port matches these probabilities, without attempting to reproduce Java's RNG stream.
+
+### Library losses
+
+Replaying the previous run's 393 library losses across all 12,000 games gave a median of 16 personal turns and 60 global turns at game end. The earliest losses occurred before turn ten. Of those losing seats, 116 had moved cards out of the library through Explore. A draw outside a script effect was the final failed draw in 154 cases. The other common final sources included Kindred Discovery (49), Tatyova, Benthic Druid (28) and Teval's Judgment (22). Those are trace labels, not policy rules. A final failed draw does not establish which earlier effect depleted the library.
+
+`ExploreAi.shouldPutInGraveyard` and `ComputerUtilMana.getAvailableManaSources` now guide pod Explore decisions. A full hand alone no longer causes discards. With two or fewer producing lands and none in hand, dig for land. Otherwise compare mana value to predicted sources plus two. Following `DrawAi.java:505–513`, voluntary direct draws that would leave three or fewer cards are declined. Mandatory draws still happen. Compound effects, repeated draws during one resolution, self-mill and opposing effects can still empty a library.
+
+Across the full schedule, library losses fell from 393 to 335. The median personal count remained 16. Explorers of the Deep fell from 113 to 53 library losses, while Teval accounted for 66 in the revised run. These describe the full schedule. The smaller Java-matched subset saw a slight increase.
+
+### Development comparison
+
+At the cutoff there were 74 decided Java games from 74 different lineups covering 40 decks. The table engine's existing 5,600-game run covered every one. Both script versions played all 12,000 games. Each predictor had exactly 1,480 decided games on those 74 lineups. All names and deck indices matched in order. Java averaged 146.4 seconds per game. Scoring uses the same per-seat add-one smoothing, tied-favourite convention and deck gap in percentage points as above.
+
+| Prediction | Deck gap | Log loss | Brier | Favourite hit |
+| --- | ---: | ---: | ---: | ---: |
+| Uniform | 14.78 | 1.3863 | 0.7500 | — |
+| Table | 16.57 | 1.4859 | 0.7958 | 31% |
+| Previous scripts | 12.98 | 1.3765 | 0.7287 | 50% |
+| Revised scripts | 14.12 | 1.4027 | 0.7546 | 34% |
+
+Each bootstrap sample draws 74 Java games with replacement and uses the same draws for every predictor. The intervals are the 2.5th and 97.5th percentiles of 10,000 paired resamples with seed 20270105. They condition on the simulated probabilities, so they omit Monte Carlo uncertainty in the 20 predictions per lineup and do not correct for shared decks. A negative difference favours the revised scripts.
+
+| Comparison | Log loss [95% interval] | Brier [95% interval] |
+| --- | --- | --- |
+| Revised | 1.4027 [1.2658, 1.5469] | 0.7546 [0.6863, 0.8239] |
+| Revised minus uniform | +0.0164 [−0.1205, +0.1606] | +0.0046 [−0.0637, +0.0739] |
+| Revised minus table | −0.0831 [−0.2058, +0.0441] | −0.0412 [−0.0970, +0.0161] |
+| Revised minus previous | +0.0262 [−0.0545, +0.1095] | +0.0259 [−0.0135, +0.0648] |
+
+The exit estimates use the two smallest own-turn counts. The last two columns give cumulative land plays, spells cast and combat damage among surviving seats.
+
+| Engine | Turns | Rounds | First exit | Second exit | Starter wins | Keep | Through 6 | Through 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| Java | 47.27 | 13.70 | 9.30 | 11.16 | 29.73% | 6.96 | 5.18 / 4.78 / 6.90 | 7.37 / 10.01 / 27.29 |
+| Table | 44.39 | 13.50 | 7.86 | 10.05 | 26.76% | 6.68 | 5.18 / 5.39 / 7.58 | 7.37 / 10.48 / 33.48 |
+| Previous | 51.51 | 14.98 | 9.77 | 12.30 | 25.07% | 6.95 | 5.20 / 4.82 / 5.53 | 7.57 / 10.15 / 21.59 |
+| Revised | 52.84 | 15.34 | 10.03 | 12.65 | 26.01% | 6.95 | 5.20 / 4.82 / 5.01 | 7.58 / 10.16 / 20.59 |
+
+Per-turn land plays, casts and combat damage use the same survival condition.
+
+| Own turn | Java | Table | Previous | Revised |
+| ---: | --- | --- | --- | --- |
+| 2 | 1.01 / 0.53 / 0.04 | 1.00 / 0.64 / 0.05 | 1.00 / 0.56 / 0.05 | 1.00 / 0.56 / 0.05 |
+| 4 | 0.84 / 0.96 / 1.24 | 0.84 / 1.11 / 1.21 | 0.84 / 0.96 / 0.94 | 0.84 / 0.96 / 0.86 |
+| 6 | 0.66 / 1.23 / 3.07 | 0.65 / 1.28 / 3.57 | 0.68 / 1.19 / 2.46 | 0.68 / 1.18 / 2.24 |
+| 8 | 0.56 / 1.30 / 4.25 | 0.55 / 1.29 / 6.20 | 0.61 / 1.35 / 3.65 | 0.61 / 1.36 / 3.44 |
+| 10 | 0.53 / 1.46 / 7.30 | 0.50 / 1.25 / 7.89 | 0.58 / 1.42 / 5.40 | 0.58 / 1.42 / 4.99 |
+| 12 | 0.59 / 1.46 / 5.58 | 0.48 / 1.15 / 7.51 | 0.58 / 1.37 / 6.64 | 0.57 / 1.39 / 6.66 |
+| 14 | 0.48 / 1.26 / 9.04 | 0.48 / 1.07 / 6.48 | 0.59 / 1.31 / 10.43 | 0.57 / 1.31 / 8.08 |
+
+The leader proxy still uses only combat damage through the common turn window. The Java records omit 5 loss causes.
+
+| Engine | Leader proxy | Repeat damage | Opponents hit | Life / commander / library / other / unknown |
+| --- | ---: | ---: | ---: | --- |
+| Java | 24.2% | 57.9% | 1.83 | 207 / 9 / 0 / 1 / 5 |
+| Table | 15.4% | 58.4% | 2.14 | 4,385 at nonpositive life and 55 above zero, no cause field |
+| Previous | 20.2% | 61.1% | 1.84 | 4,258 / 140 / 42 / 0 / 0 |
+| Revised | 20.3% | 62.7% | 1.79 | 4,277 / 120 / 43 / 0 / 0 |
+
+The revised policy moved the leader proxy slightly closer. The midgame gap grew even though land and spell counts stayed close. A separate 1,200-game experiment with `ComputerUtilCard.useRemovalNow` also failed to close the gap and was dropped. The reference data cannot distinguish missing attackers from profitable blocks, damage prevention or missing script effects. Record declared attackers, eligible creatures, blockers and combat power in a later Java run to separate those causes.
+
+### Duel checks and runtime
+
+The paired duel regression at 100 games per pair was byte-for-byte identical to `f3632f4`. All 9,000 wide and 4,600 comparison games completed. The wide deck and pair gaps remained 6.927 and 12.347 percentage points against 900 Java games. The comparison gaps remained 5.594 and 8.814 against 920 Java games. The respective mean personal turn counts remained 10.77 and 9.09.
+
+Profiling identified repeated layer scans during landfall copies, repeated trigger-multiplier searches and validity checks on entire token armies. The interpreter now distinguishes grants that can observe entry from other abilities, reuses the trigger-multiplier list per event, skips known-inapplicable land triggers and counts common validity expressions without allocating a filtered list. It checks every alternative for a required controller before excluding an opponent. Counter activations use a single battlefield scan per response window. The action, work and object budgets are unchanged.
+
+The separate checked stress run at seed 20270105 completed 3,000 four-deck games with no crashes, invariant failures or limits. It averaged 20.26 ms and peaked at 497.51 ms including zone checks.
+
+The full development run averaged **14.78 ms/game** (median 11.58, p95 29.90, p99 54.13, maximum 722.10). Completed games peaked at 569.84 ms. The preceding version averaged 14.03 ms and peaked at 2,023 ms. The game loop excludes startup, compilation and output. The machine was shared, so these are observations, not wall-clock guarantees. The 120 consecutive batches of 100 games averaged 1.478 seconds serially. Assigning the measured durations to the next available one of four workers gives an idealized mean of 0.402 seconds and a maximum of 0.960 seconds. This excludes startup, scheduling, serialization and contention. No four-worker test was run because of the three-core limit.
+
+All seats started exactly 3,000 times. There were 11,977 wins, three draws, 17 object limits and three work limits. The 20 limits (0.167%) exceed the 0.1% goal and the previous ten. Nineteen involved Desert Bloom, which had the longest mean games at 25.50 ms, followed by Painbow at 17.06 and Growing Threat at 16.72. Replays showed exponential landfall copies. The remaining limit at seed 3106449 came from a Goblin army exceeding 2,048 permanents. The pre-declaration forecast can apply opposing attack penalties too broadly when a third party owns the effect. Forge's `ComputerUtilCombat.combatTriggerWillTrigger` at lines 732–787 also has limited defender information before declaration. The actual trigger checks the attacked player.
+
+**Recommendation.** Keep the prior policy as the prediction benchmark. The revised port is useful for testing specific Forge decisions, and the runtime optimizations brought the observed maximum under one second without reducing the budgets. Revised point estimates beat the table engine on both probability scores, but every paired interval for the revised policy spans zero. Damage through turn ten remains too low, and the first two exits are later. Reassess with at least 200 Java games and independent decks before using four-seat win estimates in the UI.
+
 ## Commander coverage round
 
 This round added mechanics by general mechanism, ranked over the whole script pool with commanders first. Commanders without a diagnostic rose from 36.65% to 60.24% (2,091 of 3,471) and all card fronts from 50.21% to 66.72% (21,206 of 31,782). Seven audits of 60 newly recognized cards each found 10, 8, 10, 7, 5, 5 and a few more errors. Their causes are fixed and described in the commits, but the last audit was not repeated, so expect several percent of recognized cards to still behave wrongly in some situation.
@@ -349,3 +526,177 @@ Mean absolute matchup error against Java Forge, one-on-one, 100 games per pair, 
 | Decks not used for development | 253 | 14.64 | 13.64 |
 
 The gain is largest on unseen decks, which suggests it comes from coverage and not from fitting. A stress run of 2,000 random two-seat games had no crash and one turn limit. Games take roughly twice as long, 5 to 18 ms at low priority depending on the decks. The largest remaining single blockers are Suspend, `GainControl` parameters, Shadow, counter removal costs and Foretell.
+
+## Four-player Commander after the coverage merge
+
+The new baseline is the round-one attack and block policy on top of the expanded script interpreter from `a6c9c57`. The round-two voluntary draw checks and Explore decisions remain in pods. This section supersedes the policy recommendation above. It describes the headless runner only.
+
+### Reproducing the combat comparison
+
+```sh
+nice -n 15 node scripts/script-sim.mjs combat "$FORGE_TOOLS/pod-dev" 3 > /tmp/combat.jsonl
+nice -n 15 node scripts/script-combat.mjs < /tmp/combat.jsonl
+```
+
+The first command reads only the lineups with a completed `logs/<seed>.log.gz` in that input directory. It emits one JSON record per game, with the lineup seed and a row per observed combat turn. A count of zero reads only the Forge logs. The second command accumulates raw numerators and denominators for each group. Use `active / n`, `sent / eligible`, `blocked / attackers`, `damage / attackers`, `deaths / attackers`, `creatures / known` and `power / known`. No division by zero is necessary when a group has no observations.
+
+- Forge 2.0.14 `GameLogFormatter.visit(GameEventAttackersDeclared)` and `visit(GameEventBlockersDeclared)` emit just one Combat prefix for a multiline event. The parser reads all continuation lines, including split attacks, multiple blockers, face-down IDs and explicit unblocked attackers. It counts direct combat damage to players and participating creatures put into the graveyard during combat. This includes removal during combat. It excludes extra-combat turns and turns that never reached declaration.
+- The diagnostic observer snapshots all four armies immediately before declarations. It records actual declarations after attack costs, then blocks, damage and deaths. Creatures that enter attacking can deal damage without being declared. Power is printed or at resolution, **not** a reconstruction of counters, equipment and continuous effects.
+- Ordinary Java creature resolutions usually omit IDs. The parser links casting seats to resolutions and binds IDs when an object first attacks, blocks, taps for mana or leaves. It handles fixed-size creature token batches. Ambiguous duplicate names, tokens of unknown quantity, uncertain control changes and untracked combatants exclude affected armies from subsequent inferred counts. Eligibility approximates sickness, haste, defender and visible mana taps. Silent entries, other taps and temporary effects can still be missed. Living opponents are estimated from logged life, so commander damage, alternate losses and players surviving at zero can affect those buckets.
+- Direct counts remain usable when an army is unknown. Relative size compares creature count to the largest opposing army, only when all remaining armies are known. Those rows disproportionately describe earlier turns and simpler boards. Differences in total board size on this subset cannot establish a general shortage of creatures.
+
+### Mechanic and policy checks
+
+Seat-scoped searches use the relevant library for each player. A multi-target sweeper uses all selected seats. `AbilityUtils.getDefinedPlayers` distinguishes the current mode's targets from its parent's. `TriggerAttackersDeclared.setTriggeringObjects` keeps just the matching attackers and their defenders. A player leaving ends their grants of control, removes their owned phased-out cards and prevents command-zone triggers from reappearing under their control. Effects with an ordinary duration can outlive them and expire at their skipped turn. A single-faced copy of a transforming permanent retains its physical identity.
+
+On turns 5–8, the simulator sent fewer attackers and dealt less damage per attacker. In the initial read of 113 Java logs, eligible flyers went in 75.1% of the time versus 75.8% here. Among creatures matched to deck scripts with implemented attack triggers, it was 52.6% of 171 eligible observations versus 45.5% of 885. The Java denominator excludes uncertain boards and the sample is small. Haste creatures attacked at least as often here. Block rates and deaths per attacker were close. There was no support for relaxing the block policy or making every deck more aggressive.
+
+For the narrower test, `ComputerUtilCombat.predictPowerBonusOfAttacker` and `predictToughnessBonusOfAttacker` prompted a change to consider non-targeted attack pumps and attacking-only statics when comparing a possible trade. This uses a temporary view and leaves actual triggers to resolve once. `AiAttackController.declareAttackers` and `SpellAbilityFactors.calculate` supply forced-attack and combat-effect hints. The simulator still approximates conditional buffs, gang blocks and counterattacks. It does not see hidden opposing cards. The earlier broad aggression rewrite stayed out.
+
+The **113 common log seeds** below have 337 completed simulator games per build from three attempts per lineup. The merged diagnostic run includes the elimination fixes and performance changes made before testing the narrow combat change. Its decisions use the restored round-one AI. The later run also includes rules fixes. The initial read omitted a few face-down IDs, which the final parser represents as opaque IDs. Java direct counts here use the corrected parser. Early means personal turns 1–4, middle 5–8 and late 9 onward.
+
+| Group | Turns | Known boards | Attack % | Sent % | Blocked % | Damage/attacker | Deaths/attacker | Creatures | Power | Attackers/turn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| all · Java | 5346 | 3276 | 35.5 | 43.5 | 21.3 | 3.74 | 0.18 | 1.06 | 2.64 | 1.00 |
+| all · Merged | 17167 | 17167 | 34.2 | 41.9 | 19.8 | 3.49 | 0.18 | 2.51 | 5.88 | 0.97 |
+| all · Final | 17093 | 17093 | 34.4 | 42.6 | 19.4 | 3.36 | 0.19 | 2.49 | 5.83 | 0.98 |
+| early · Java | 1808 | 1754 | 11.7 | 63.5 | 2.3 | 2.33 | 0.03 | 0.23 | 0.44 | 0.14 |
+| early · Merged | 5391 | 5391 | 12.7 | 58.2 | 3.6 | 2.28 | 0.01 | 0.33 | 0.54 | 0.15 |
+| early · Final | 5391 | 5391 | 12.8 | 58.4 | 3.9 | 2.28 | 0.01 | 0.33 | 0.54 | 0.15 |
+| middle · Java | 1761 | 1124 | 46.6 | 45.1 | 12.3 | 3.85 | 0.15 | 1.67 | 4.17 | 0.89 |
+| middle · Merged | 5246 | 5246 | 41.2 | 39.8 | 11.7 | 3.45 | 0.14 | 2.20 | 5.07 | 0.79 |
+| middle · Final | 5246 | 5246 | 41.3 | 40.1 | 11.7 | 3.46 | 0.14 | 2.20 | 5.07 | 0.79 |
+| late · Java | 1777 | 398 | 48.7 | 34.9 | 26.6 | 3.79 | 0.21 | 2.97 | 8.01 | 1.99 |
+| late · Merged | 6530 | 6530 | 46.3 | 41.8 | 23.8 | 3.59 | 0.21 | 4.55 | 10.95 | 1.78 |
+| late · Final | 6456 | 6456 | 46.8 | 42.8 | 23.2 | 3.40 | 0.21 | 4.53 | 10.87 | 1.81 |
+| opponents 3 · Java | 4197 | 3036 | 31.0 | 45.0 | 17.4 | 3.48 | 0.20 | 0.91 | 2.20 | 0.62 |
+| opponents 3 · Merged | 13241 | 13241 | 29.2 | 37.3 | 17.3 | 3.18 | 0.19 | 1.73 | 3.94 | 0.58 |
+| opponents 3 · Final | 13206 | 13206 | 29.4 | 38.0 | 17.3 | 3.14 | 0.19 | 1.71 | 3.89 | 0.59 |
+| opponents 2 · Java | 733 | 177 | 50.2 | 36.3 | 24.8 | 3.91 | 0.19 | 2.90 | 8.15 | 1.83 |
+| opponents 2 · Merged | 2462 | 2462 | 46.7 | 39.9 | 24.2 | 3.62 | 0.21 | 4.48 | 11.01 | 1.69 |
+| opponents 2 · Final | 2431 | 2431 | 47.1 | 40.7 | 24.1 | 3.57 | 0.21 | 4.51 | 11.05 | 1.73 |
+| opponents 1 · Java | 416 | 63 | 54.1 | 41.7 | 25.0 | 4.03 | 0.14 | 2.95 | 8.19 | 3.45 |
+| opponents 1 · Merged | 1464 | 1464 | 58.1 | 55.5 | 20.0 | 3.89 | 0.15 | 6.22 | 14.88 | 3.24 |
+| opponents 1 · Final | 1456 | 1456 | 58.6 | 56.4 | 18.6 | 3.54 | 0.15 | 6.13 | 14.74 | 3.24 |
+| behind · Java | 942 | 942 | 10.2 | 40.1 | 5.2 | 4.27 | 0.06 | 0.35 | 0.87 | 0.12 |
+| behind · Merged | 10144 | 10144 | 26.4 | 27.3 | 25.8 | 3.75 | 0.30 | 1.82 | 4.64 | 0.46 |
+| behind · Final | 10106 | 10106 | 26.7 | 28.0 | 25.8 | 3.72 | 0.31 | 1.79 | 4.57 | 0.47 |
+| equal · Java | 990 | 990 | 10.0 | 49.6 | 5.9 | 3.64 | 0.06 | 0.29 | 0.64 | 0.12 |
+| equal · Merged | 4147 | 4147 | 25.2 | 39.8 | 18.8 | 3.50 | 0.19 | 1.18 | 2.73 | 0.42 |
+| equal · Final | 4112 | 4112 | 25.2 | 40.1 | 18.0 | 3.48 | 0.19 | 1.15 | 2.67 | 0.42 |
+| ahead · Java | 189 | 189 | 76.2 | 72.1 | 4.0 | 2.78 | 0.04 | 2.38 | 5.11 | 1.33 |
+| ahead · Merged | 2876 | 2876 | 74.4 | 56.3 | 17.1 | 3.37 | 0.13 | 6.85 | 14.80 | 3.53 |
+| ahead · Final | 2875 | 2875 | 74.5 | 57.0 | 16.7 | 3.18 | 0.13 | 6.85 | 14.77 | 3.57 |
+
+Values in the next table are Java / merged / final. Turns are personal. Known is the number of usable Java armies. Simulator armies are fully observed.
+
+| Turn | Known | Attack % | Sent % | Blocked % | Damage/attacker | Deaths/attacker | Creatures | Power |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 452/452 | 0.4 / 0.4 / 0.4 | 100.0 / 85.7 / 85.7 | 0.0 / 0.0 / 0.0 | 1.50 / 1.50 / 1.50 | 0.00 / 0.00 / 0.00 | 0.01 / 0.01 / 0.01 | 0.01 / 0.01 / 0.01 |
+| 2 | 447/452 | 5.1 / 4.7 / 4.7 | 75.0 / 77.4 / 77.4 | 0.0 / 4.6 / 4.6 | 1.31 / 1.25 / 1.25 | 0.00 / 0.00 / 0.00 | 0.06 / 0.07 / 0.07 | 0.07 / 0.07 / 0.07 |
+| 3 | 438/452 | 14.6 / 15.6 / 15.7 | 67.1 / 62.0 / 62.3 | 2.6 / 3.8 / 4.2 | 1.87 / 1.87 / 1.86 | 0.05 / 0.02 / 0.02 | 0.27 / 0.37 / 0.37 | 0.44 / 0.52 / 0.52 |
+| 4 | 417/452 | 26.5 / 30.2 / 30.4 | 60.4 / 54.7 / 54.9 | 2.6 / 3.5 / 3.6 | 2.74 / 2.61 / 2.60 | 0.02 / 0.01 / 0.01 | 0.63 / 0.87 / 0.87 | 1.29 / 1.55 / 1.55 |
+| 5 | 369/451 | 35.9 / 35.9 / 35.8 | 52.7 / 46.4 / 46.4 | 4.7 / 5.5 / 5.7 | 3.31 / 3.16 / 3.15 | 0.06 / 0.07 / 0.07 | 1.03 / 1.40 / 1.40 | 2.40 / 2.81 / 2.81 |
+| 6 | 309/448 | 48.7 / 42.0 / 41.9 | 50.1 / 41.9 / 42.1 | 8.3 / 7.7 / 7.7 | 3.56 / 3.55 / 3.56 | 0.10 / 0.11 / 0.11 | 1.50 / 1.96 / 1.96 | 3.61 / 4.46 / 4.45 |
+| 7 | 253/444 | 48.0 / 42.6 / 42.7 | 40.0 / 37.8 / 38.2 | 12.4 / 11.9 / 12.2 | 3.95 / 3.58 / 3.57 | 0.16 / 0.16 / 0.16 | 2.07 / 2.48 / 2.47 | 5.28 / 5.84 / 5.83 |
+| 8 | 193/418 | 54.3 / 44.3 / 45.0 | 40.9 / 37.2 / 37.5 | 18.3 / 17.9 / 17.6 | 4.21 / 3.44 / 3.49 | 0.21 / 0.20 / 0.20 | 2.66 / 3.03 / 3.03 | 6.98 / 7.35 / 7.35 |
+| 9 | 137/380 | 49.5 / 43.6 / 43.7 | 32.8 / 36.2 / 36.5 | 20.9 / 17.9 / 17.6 | 3.35 / 3.60 / 3.57 | 0.22 / 0.20 / 0.19 | 2.91 / 3.54 / 3.55 | 7.84 / 8.47 / 8.51 |
+| 10 | 90/334 | 50.6 / 44.5 / 44.6 | 38.7 / 38.1 / 38.7 | 21.4 / 21.2 / 21.7 | 3.86 / 3.45 / 3.42 | 0.20 / 0.22 / 0.23 | 3.00 / 4.07 / 4.07 | 7.92 / 9.75 / 9.76 |
+| 11 | 67/296 | 45.6 / 46.5 / 46.9 | 36.0 / 39.7 / 40.3 | 21.3 / 23.8 / 22.6 | 3.43 / 3.84 / 3.74 | 0.16 / 0.23 / 0.23 | 2.75 / 4.26 / 4.30 | 7.67 / 10.13 / 10.12 |
+| 12 | 37/221 | 44.8 / 46.5 / 48.2 | 45.8 / 43.8 / 45.9 | 27.8 / 24.2 / 24.4 | 4.13 / 4.24 / 3.75 | 0.23 / 0.21 / 0.20 | 3.57 / 4.86 / 4.88 | 10.00 / 11.47 / 11.38 |
+| 13 | 22/168 | 47.0 / 47.7 / 47.8 | 33.3 / 42.0 / 43.7 | 27.1 / 27.3 / 26.2 | 4.35 / 3.63 / 3.43 | 0.17 / 0.23 / 0.23 | 2.95 / 4.83 / 4.85 | 7.73 / 11.98 / 11.87 |
+| 14 | 14/116 | 50.9 / 48.7 / 49.8 | 15.2 / 45.3 / 47.4 | 29.4 / 26.1 / 26.9 | 5.26 / 4.02 / 3.35 | 0.25 / 0.22 / 0.24 | 2.79 / 5.19 / 5.08 | 7.50 / 12.62 / 12.46 |
+
+### Prediction and pace
+
+The final snapshot has **196 decided Java games**, one per lineup across 40 decks. The merged runner attempted 12,000 games across all 600 scheduled lineups. The final runner attempted 4,800 across the first 240, including every reference lineup. The table engine also covers every scored lineup. All comparisons use 20 attempts per matched lineup. The supplied scorer excludes draws and limits, uses one pseudo-win per seat for probability scores and counts a tied favourite as a hit. The deck gap is the mean absolute difference in win rate in percentage points. Uniform has no unique favourite.
+
+| Prediction | Decisions | Deck gap | Log loss | Brier | Favourite hit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Uniform | — | 10.66 | 1.3863 | 0.7500 | — |
+| Table | 3919 | 12.27 | 1.4326 | 0.7668 | 34% |
+| Merged | 3909 | 8.80 | 1.3727 | 0.7322 | 37% |
+| Final | 3908 | 8.82 | 1.3881 | 0.7380 | 38% |
+
+Exits use the two lowest own-turn counts. First win is the starting player’s win rate. The last two columns are mean land plays / casts / player combat damage through that personal turn among seats that reached it.
+
+| Engine | Global turns | Rounds | First exit | Second exit | First win | Keep | Through 6 | Through 10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Java | 47.68 | 13.78 | 9.28 | 11.37 | 23.98% | 6.96 | 5.15 / 4.75 / 6.23 | 7.39 / 10.11 / 25.92 |
+| Table | 44.41 | 13.49 | 7.89 | 10.06 | 26.74% | 6.68 | 5.16 / 5.37 / 7.49 | 7.34 / 10.49 / 32.50 |
+| Merged | 51.09 | 14.81 | 9.78 | 12.20 | 26.38% | 6.95 | 5.19 / 4.88 / 5.63 | 7.54 / 10.37 / 21.15 |
+| Final | 50.91 | 14.76 | 9.75 | 12.16 | 26.46% | 6.95 | 5.19 / 4.88 / 5.66 | 7.54 / 10.37 / 21.33 |
+
+The same three quantities **on** each turn, with no imputation after elimination, are below.
+
+| Turn | Java | Table | Merged | Final |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 1.01 / 0.52 / 0.06 | 1.00 / 0.64 / 0.05 | 1.00 / 0.57 / 0.06 | 1.00 / 0.57 / 0.06 |
+| 4 | 0.83 / 0.96 / 1.03 | 0.84 / 1.11 / 1.23 | 0.84 / 0.98 / 0.98 | 0.84 / 0.98 / 0.98 |
+| 6 | 0.65 / 1.22 / 2.96 | 0.65 / 1.28 / 3.51 | 0.67 / 1.20 / 2.51 | 0.67 / 1.20 / 2.52 |
+| 8 | 0.59 / 1.34 / 4.97 | 0.54 / 1.31 / 6.11 | 0.60 / 1.39 / 3.70 | 0.60 / 1.39 / 3.74 |
+| 10 | 0.53 / 1.48 / 6.66 | 0.50 / 1.25 / 7.84 | 0.58 / 1.46 / 5.29 | 0.58 / 1.46 / 5.36 |
+| 12 | 0.57 / 1.41 / 6.83 | 0.49 / 1.15 / 7.62 | 0.57 / 1.46 / 7.24 | 0.58 / 1.46 / 7.26 |
+| 14 | 0.51 / 1.35 / 10.95 | 0.49 / 1.07 / 7.07 | 0.59 / 1.42 / 8.40 | 0.59 / 1.42 / 8.16 |
+
+The life-leader proxy and repeat share use the combat-only method above through the first exit. Opponents hit counts distinct players per seat over the whole game.
+
+| Engine | Leader proxy | Repeat damage | Opponents hit |
+| --- | ---: | ---: | ---: |
+| Java | 22.6% | 59.7% | 1.84 |
+| Table | 15.4% | 59.1% | 2.15 |
+| Merged | 21.1% | 58.7% | 1.83 |
+| Final | 21.1% | 58.7% | 1.84 |
+
+### Duel verification
+
+Both branches replayed 100 seeds per pair against the same local Java results. Mean absolute errors are in percentage points.
+
+| Set | Java games | Replays each | Main pair | Final pair | Main deck | Final deck | Changed wins |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| engine-wide | 900 | 9,000 | 12.032 | 12.072 | 5.885 | 6.007 | 36 |
+| engine-compare | 920 | 4,600 | 8.382 | 8.382 | 4.045 | 4.045 | 0 |
+
+The wide run hit one work limit on each version. There were 258 changed wide records and three changed comparison records. The new combat forecast and multiplayer opponent selection are disabled in duels. To check the other differences, the first diverging action was traced in each changed wide game. Of the 36 winner changes, 16 first diverged at modes of Prismari Command, whose player-targeted effects now resolve using the current mode. Six diverged at Genestealer Locus, whose “attacked you” and “attacked an opponent” triggers now check different defenders. Both are examples of general script semantics. Other differences included giving every searcher the library search specified by the effect. The wide run is close to main but is not seed-identical.
+
+### Runtime and safeguards
+
+The merged CPU profile showed repeated layer evaluation, trigger dispatch and checks for permission to play from other zones. In particular, enumerating playable cards scanned the entire battlefield separately for each graveyard and exiled card, then scanned it again for top-of-library effects. The optimized path gathers granting permanents once per enumeration. It avoids enumerating all those zones again for an ordinary card in hand, narrows trigger dispatch and short-circuits the creature-type lookup. The combat forecast shares a prototype across its temporary card views.
+
+A sequential check used the same 60 lineups and ten seeds per lineup for each build. It excludes catalog compilation and includes one work limit in every run.
+
+| 600 games per build | Mean ms | Slowest ms |
+| --- | ---: | ---: |
+| Merge | 27.65 | 534 |
+| With only the speed changes | 26.07 | 523 |
+| New rules and forecast, before changing the view prototype | 40.61 | 951 |
+| Final | 27.32 | 553 |
+
+All 600 merge records were byte-identical after the isolated speed changes. All 600 forecast records were byte-identical after changing the prototype. Time varied considerably under concurrent reference work. These sequential samples are more comparable than the longer runs. The **15 ms target is unmet**.
+
+For the first 240 lineups at 20 games each, the original merge averaged 53.56 ms, median 39.83, p95 116.27, maximum 2,785. The prediction run with the narrow forecast, before the prototype optimization, averaged 38.72 ms, median 29.74, p95 70.77, maximum 1,833. The two runs differed in load. They had 14 and 15 limits respectively, with two additional draws in the latter. Across all 600 lineups the merge had 16 object and five work limits, five draws and one game taking 9.34 seconds. Large waves of copies still exceed the desired limit rate on the development schedules.
+
+The random-deck test initially exposed stale triggers, control grants to victims of lethal damage and transformation of a single-faced copy. The invariant check caught the last case when the card no longer matched its original physical definition. Three slow games reached the old 60-turn-per-seat cutoff. A pod now allows 100 turns per seat, enough draw steps to exhaust a normal Commander deck in a stall. This changes neither duel turns nor the independent work, action, live-object and queue caps. Those are bounds on interpreter work, not a wall-clock guarantee.
+
+The final random-deck run used seed 20270105 and checked card-zone invariants, including after eliminations. Timing includes those checks.
+
+| Seats | Games | Crashes | Limits | Mean ms | Slowest ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 3,000 | 0 | 0 | 45.48 | 761 |
+| 2 | 2,000 | 0 | 0 | 8.78 | 135 |
+
+### Interpretation and recommendation
+
+Through turn ten the narrow change recovered 0.18 damage per seat of the 4.77 gap to Java. The final simulator still runs about one personal turn long. In the 196 Java games there were 548 life losses, 15 commander kills, four spell-effect losses, one poison loss and one empty-library loss. Nineteen losers lacked a recorded reason. In the 3,908 matched final decisions the counts in the same order were 11,233, 388, eight, four and 91. The table engine did not supply comparable reasons.
+
+Paired percentile intervals use 10,000 resamples of the 196 Java lineups, holding the predictions from the 20 attempts fixed. Final minus merged log loss was +0.0154 (95% interval −0.0025 to +0.0339), and Brier was +0.0058 (−0.0018 to +0.0133). Lower is better for both. Even the merged log loss advantage over uniform was uncertain (−0.0136, interval −0.0922 to +0.0682). These intervals omit simulation noise from rerunning the same lineups and cannot establish generalization to new decks.
+
+Use the merged round-one attack policy as the prediction baseline. Keep the rules fixes, performance work and diagnostics. The branch includes the narrow attack forecast for evaluation, but its small improvement in midgame pace does not justify promoting it on these results. Keep pods out of the UI pending independent testing, more complete board observations and further work on expensive copy chains.
+
+## Matchups integration candidate
+
+A subsequent development rescore by the project owner used 100 attempts per lineup and 199 Java outcomes. It found log loss of 1.338 for the final forecast, 0.006 lower than the merged policy. With more attempts the preferred candidate changed to `e5c3345`. This is still a development comparison. The browser implementation keeps that candidate fixed, with no fitted shrinkage, pending the [independent evaluation in ADR 0006](../decisions/0006-commander-pods.md).
+
+For the integration check, the first 25 development lineups ran with their first two seats and with all four seats. Each had ten seeds per size, using `1 + 31 * lineupSeed + 7919 * gameIndex`. Both the archived revision and the candidate loaded the same local packed scripts, then played with Forge-style card use. The JSON lines containing each seed, the complete game record and the complete per-seat result matched byte for byte. Both 500-line files were 1,585,204 bytes with SHA-256 `1c049f4830f667ebca8679b2586273eef50271493b118758c62321d2859d701b`. The worker pool tests separately check that one and four workers aggregate by seed index.
+
+The history adapter pools the counts for each observed problem. With a fixed table size this preserves the per-game calculation exactly. For example, one win and nine losses with a problem in a four-seat game give a win rate of 10% and a shortfall of 15 points relative to 25%. Winner and loser observations exclude draws, limits and timeouts. Alternative costs can invalidate a printed-mana comparison, so the script summary removes flags for unused cards and missing colors, and omits the estimate of unspent mana.

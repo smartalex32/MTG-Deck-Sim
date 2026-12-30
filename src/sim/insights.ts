@@ -1,13 +1,14 @@
 // Match the sampling windows and problem definitions in game/simulate.ts.
 // No imports of table state or executable dependencies on the table simulator.
-import type { GameResult, Problem, SeatStats } from "../game/simulate.ts";
+import type { GameResult, OutcomeTotals, Problem, SeatStats } from "../game/simulate.ts";
 import { costSize, manaCapacity, solve } from "../game/mana.ts";
 import type { Game } from "./game.ts";
 import type { Seat } from "./model.ts";
 import { quote, sources } from "./mana.ts";
 
-type End = "life" | "commander damage" | "library";
+type End = "life" | "commander damage" | "library" | "poison" | "effect";
 export interface SimSeatStats extends SeatStats {
+  ownTurns: number;
   eliminatedBy: End | null;
   removed: number;
   lostToRemoval: number;
@@ -20,11 +21,14 @@ export interface SimSeatStats extends SeatStats {
   };
 }
 export interface SimResult extends GameResult {
+  /** Equal-strength reference for comparing a seat's observed win rate. */
+  baselineWinRate: number;
   perSeat: SimSeatStats[];
   limit?: string;
 }
 export class Observations {
   eliminatedBy: End | null = null;
+  atElimination?: SimSeatStats;
   damage = 0;
   removed = 0;
   lostToRemoval = 0;
@@ -110,6 +114,7 @@ export class Observations {
     this.previous = unused;
   }
   finish(g: Game, p: Seat): SimSeatStats {
+    if (this.atElimination) return this.atElimination;
     const issues: Problem[] = [];
     if (this.lands !== null && this.lands < 3) issues.push("short");
     if (this.flood) issues.push("flood");
@@ -129,7 +134,8 @@ export class Observations {
         if (c.is("Land")) board.lands++;
       }
     return {
-      mulligans: 7 - p.stats.keep,
+      ownTurns: p.stats.t,
+      mulligans: p.mulligans,
       landsByTurn4: this.lands,
       commanderTurn: this.commanderTurn,
       damageDealt: this.damage,
@@ -162,7 +168,8 @@ export function summarize(g: Game, status: string): SimResult {
     status === "completed" && living.length === 1 ? [living[0].id] : [];
   return {
     winners,
-    turns: Math.min(120, g.turn),
+    baselineWinRate: 1 / g.players.length,
+    turns: Math.min(g.maxTurns, g.turn),
     reason:
       status === "completed"
         ? winners.length
@@ -175,4 +182,50 @@ export function summarize(g: Game, status: string): SimResult {
     refused: 0,
     perSeat: g.players.map((p) => p.observations.finish(g, p)),
   };
+}
+
+/** Observed win rate when each problem occurred, for a fixed seat.
+ * Positive shortfalls mean wins were less common than the equal-seat rate.
+ * These associations are descriptive. A single loss can have several flags. */
+export function lossInsights(
+  ...input:
+    | [results: readonly SimResult[], seat: number]
+    | [totals: { won: OutcomeTotals; lost: OutcomeTotals; baselineWinRate: number }]
+) {
+  const counts = new Map<
+    Problem,
+    { games: number; wins: number; expected: number }
+  >();
+  // Browser history retains per-problem win/loss counts, not individual games.
+  // Each run uses a single table size, including when pooling repeated opponents.
+  if (input.length === 1) {
+    const { won, lost, baselineWinRate } = input[0];
+    for (const problem of Object.keys(won.problems) as Problem[]) {
+      const wins = won.problems[problem];
+      const games = wins + lost.problems[problem];
+      if (games) counts.set(problem, { games, wins, expected: games * baselineWinRate });
+    }
+  } else {
+    const [results, seat] = input;
+    for (const game of results) {
+      if (game.winners.length !== 1 || !game.perSeat[seat]) continue;
+      for (const problem of game.perSeat[seat].problems) {
+        const row = counts.get(problem) ?? { games: 0, wins: 0, expected: 0 };
+        row.games++;
+        row.wins += Number(game.winners[0] === seat);
+        row.expected += game.baselineWinRate;
+        counts.set(problem, row);
+      }
+    }
+  }
+  return [...counts]
+    .map(([problem, { games, wins, expected }]) => ({
+      problem,
+      games,
+      wins,
+      winRate: wins / games,
+      baselineWinRate: expected / games,
+      shortfall: (expected - wins) / games,
+    }))
+    .sort((a, b) => b.shortfall - a.shortfall);
 }

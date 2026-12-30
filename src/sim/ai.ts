@@ -1,7 +1,14 @@
 // A small deterministic policy after Forge 2.0.14 ComputerUtil.scoreHand,
 // PlayerControllerAi, AiController, AiAttackController and AiBlockController.
 // Card-Forge contributors, GPL-3.0. No opponent hand or library inspection.
-import { Card, Seat, amount, matches, type Context } from "./model.ts";
+import {
+  Card,
+  Seat,
+  amount,
+  condition,
+  matches,
+  type Context,
+} from "./model.ts";
 import { canAttack, canBlock, first, lethal } from "./combat.ts";
 import { colors, quote } from "./mana.ts";
 import type { Game, Item } from "./game.ts";
@@ -56,7 +63,8 @@ export function mulligan(g: Game, p: Seat) {
     }
     p.Library.push(...hand);
     g.shuffle(p.Library);
-    bottom++;
+    p.mulligans++;
+    if (g.players.length === 2 || p.mulligans > 1) bottom++;
   }
 }
 export function value(c: Card) {
@@ -97,8 +105,31 @@ export function target(
     const preferred = options.filter((t) => matches(t, r.filters.AITgts, ctx));
     if (preferred.length) options = preferred;
   }
+  if (r.op === "ChoosePlayer") {
+    const seats = options.filter((x): x is Seat => x instanceof Seat);
+    switch (r.args.AILogic) {
+      case "MostCardsInHand":
+        return seats.reverse().sort((a, b) => b.Hand.length - a.Hand.length)[0];
+      case "LeastCreatures": {
+        const count = (p: Seat) =>
+          g.field.filter((x) => x.ctrl === p && x.creature).length;
+        return seats.reverse().sort((a, b) => count(a) - count(b))[0];
+      }
+      case "Curse":
+        return (
+          seats
+            .filter((p) => p !== ctx.me)
+            .sort((a, b) => board(g, b) - board(g, a))[0] ?? seats[0]
+        );
+      default:
+        return seats.includes(ctx.me) ? ctx.me : seats[0];
+    }
+  }
+  const pod = g.players.length > 2;
   const bad =
     removal(r) ||
+    (pod &&
+      (r.op === "Goad" || r.op === "DestroyAll" || r.op === "DamageAll")) ||
     r.op === "Reveal" ||
     (r.op === "Dig" && r.args.ValidTgts === "Opponent") ||
     r.args.IsCurse === "True" ||
@@ -118,13 +149,28 @@ export function target(
       const entry = g.stackTargets(r).find((i) => i.host === t);
       return !entry || !g.cantBeCountered(entry, ctx.host);
     });
-  if (r.op === "CopySpellAbility")
-    return (
-      options.find((x) => x instanceof Card && x.ctrl === ctx.me) ?? options[0]
+  if (r.op === "CopySpellAbility") {
+    // CopySpellAbilityAi excludes copy effects. Otherwise a storm copy
+    // can retarget its still-pending original forever.
+    const eligible = options.filter(
+      (x) => x instanceof Card && spell(x)?.op !== "CopySpellAbility",
     );
+    return (
+      eligible.find((x) => x instanceof Card && x.ctrl === ctx.me) ??
+      eligible[0]
+    );
+  }
   const damage = r.op === "DealDamage" ? amount(g, ctx, r.nums.NumDmg) : 0;
+  // ComputerUtilCard.evaluateRemovalTargetPriority evaluates the controller
+  // once per choice. DamageDealAi first looks for a lethal player target.
+  const boards = new Map<Seat, number>();
   const score = (t: Card | Seat) => {
-    if (t instanceof Seat) return damage >= t.life ? 100 : 1;
+    if (t instanceof Seat) {
+      if (!pod) return damage >= t.life ? 100 : 1;
+      if (damage >= t.life) return Infinity;
+      if (r.op === "Discard" && !t.Hand.length) return -1;
+      return 1;
+    }
     if (
       (r.op === "Tap" && t.tapped) ||
       (r.op === "Untap" && !t.tapped) ||
@@ -147,8 +193,41 @@ export function target(
       !ctx.host.has("Deathtouch")
     )
       return -1;
+    if (
+      pod &&
+      bad &&
+      ["Destroy", "ChangeZone", "DealDamage", "GainControl", "Goad"].includes(
+        r.op,
+      )
+    ) {
+      if (!boards.has(t.ctrl)) boards.set(t.ctrl, board(g, t.ctrl, ctx.me));
+      const base = t.creature
+        ? combatValue(t)
+        : 50 + t.def.mv * 30 + (t.counters.LOYALTY ?? 0) * 10;
+      return base + (t.token ? 30 : 0) + Math.trunc(boards.get(t.ctrl)! / 4);
+    }
     return value(t);
   };
+  if (pod) {
+    let best: Card | Seat | undefined,
+      high = -1;
+    for (const t of options) {
+      if (((t instanceof Seat ? t : t.ctrl) === ctx.me) === bad) continue;
+      const n = score(t);
+      if (
+        n > high ||
+        (n === high &&
+          t instanceof Seat &&
+          best instanceof Seat &&
+          r.op !== "LoseLife" &&
+          t.life < best.life)
+      ) {
+        high = n;
+        best = t;
+      }
+    }
+    return best;
+  }
   return options
     .filter((t) => ((t instanceof Seat ? t : t.ctrl) === ctx.me) !== bad)
     .filter((t) => score(t) >= 0)
@@ -181,6 +260,39 @@ export function modeValue(g: Game, r: Rule, ctx: Context) {
     return 0;
   return 1;
 }
+// ExploreAi.shouldPutInGraveyard and Default.ai. Count potential
+// sources even when tapped, including mana sources still in hand.
+export function exploreDiscard(g: Game, p: Seat, top: Card) {
+  const mana = (c: Card) =>
+    c.def.basicMana || c.rules.some((r) => r.op === "Mana" && !r.blocked);
+  let sources = 0,
+    lands = 0,
+    held = false;
+  for (const c of g.field)
+    if (c.ctrl === p && mana(c)) {
+      sources++;
+      if (c.is("Land")) lands++;
+    }
+  for (const c of p.Hand)
+    if (mana(c)) {
+      sources++;
+      if (c.is("Land")) held = true;
+    }
+  return (!held && lands <= 2) || top.def.mv - 2 >= sources;
+}
+
+// DrawAi.targetAI reserves three cards for voluntary draws. This never
+// suppresses mandatory triggers or a spell making an opponent draw.
+export function declineDraw(g: Game, ctx: Context, r: Rule) {
+  if (
+    r.op !== "Draw" ||
+    r.filters.ValidTgts ||
+    (r.args.Defined && r.args.Defined !== "You" && r.args.Defined !== "Player")
+  )
+    return false;
+  const n = amount(g, ctx, r.nums.NumCards, 1);
+  return n >= ctx.me.Library.length - 3;
+}
 // ComputerUtil.isWorseThanDraw, also used by DrawAi and ChangeZoneAi.
 export function cycleAtEnd(g: Game, p: Seat) {
   if (p.lost || p.Library.length < 2) return;
@@ -189,6 +301,8 @@ export function cycleAtEnd(g: Game, p: Seat) {
   ).length;
   for (const c of p.Hand.slice()) {
     if (!allowed(g, c) || !c.def.cycle || p.lost || !p.Hand.includes(c))
+      continue;
+    if (g.players.length > 2 && declineDraw(g, { me: p, host: c }, c.def.cycle))
       continue;
     const inHand = p.Hand.filter((x) => x.is("Land")).length,
       spells = p.Hand.filter((x) => !x.is("Land"));
@@ -268,6 +382,8 @@ function worth(
     r?.op === "CopySpellAbility"
   )
     return false;
+  if (g.players.length > 2 && r && declineDraw(g, { me: p, host: c }, r))
+    return false;
   // PumpAllAi.checkApiLogic and ComputerUtilCard.shouldPumpCard:
   // a sorcery needs a likely attacker now. Only instants can wait for blocks.
   if (
@@ -278,7 +394,7 @@ function worth(
     !r.filters.ValidTgts
   ) {
     const ctx = { host: c, me: p },
-      opponent = g.opponents(p).sort((a, b) => a.life - b.life)[0];
+      opponent = chooseDefender(g, p, true);
     const bonus = amount(g, ctx, r.nums.NumAtt, 0);
     if (!opponent || (bonus <= 0 && r.args.NumAtt !== "Double")) return false;
     const defense = amount(g, ctx, r.nums.NumDef, 0);
@@ -293,18 +409,62 @@ function worth(
     );
   }
   if (c.is("Instant") && r && removal(r) && !before) return false;
+  if (g.players.length > 2 && r?.op === "Vote") {
+    return (
+      r.args.AILogic === "Always" ||
+      (r.args.AILogic === "Torture" && !before) ||
+      (r.args.AILogic === "Judgment" &&
+        g.field.some((x) => matches(x, r.filters.VoteCard, { me: p, host: c })))
+    );
+  }
   if (
     r?.op === "DestroyAll" ||
     r?.op === "DamageAll" ||
     r?.op === "ChangeZoneAll"
   ) {
     const ctx = { host: c, me: p };
-    const impact = g.field
-      .filter((x) =>
-        matches(x, r.filters.ValidCards ?? r.filters.ChangeType, ctx),
+    if (
+      g.players.length > 2 &&
+      (r.op === "DestroyAll" ||
+        (r.op === "ChangeZoneAll" && r.args.Origin === "Battlefield"))
+    ) {
+      // DestroyAllAi.doMassRemovalLogic returns from its first opponent
+      // comparison. Do not sum three opposing armies against one.
+      const opponents = g.opponents(p),
+        other = opponents[0];
+      if (!other) return false;
+      if (r.args.AILogic === "Always") return true;
+      const hits = g.field.filter(
+        (x) =>
+          (x.ctrl === p || x.ctrl === other) &&
+          matches(x, r.filters.ValidCards ?? r.filters.ChangeType, ctx) &&
+          !(r.op === "DestroyAll" && x.has("Indestructible")),
+      );
+      if (!hits.some((x) => x.ctrl === other)) return false;
+      const creatures = hits.every((x) => x.creature);
+      const edge = hits.reduce(
+        (n, x) =>
+          n +
+          (x.ctrl !== p ? 1 : r.filters.ValidTgts ? 0 : -1) *
+            (creatures ? combatValue(x) : x.def.mv + 1),
+        0,
+      );
+      if (
+        edge <=
+          (creatures
+            ? Math.trunc(200 / (r.filters.ValidTgts ? 1 : opponents.length))
+            : 3) &&
+        !(creatures && !before && incoming(g, p, other) >= p.life)
       )
-      .reduce((sum, x) => sum + (x.ctrl === p ? -1 : 1) * value(x), 0);
-    if (impact <= 0) return false;
+        return false;
+    } else {
+      const impact = g.field
+        .filter((x) =>
+          matches(x, r.filters.ValidCards ?? r.filters.ChangeType, ctx),
+        )
+        .reduce((sum, x) => sum + (x.ctrl === p ? -1 : 1) * value(x), 0);
+      if (impact <= 0) return false;
+    }
   }
   if (
     ((r?.op === "Pump" || r?.op === "PumpAll") && r.args.IsCurse !== "True") ||
@@ -480,6 +640,8 @@ export function main(g: Game, p: Seat, before: boolean) {
           )
         )
           continue;
+        if (g.players.length > 2 && declineDraw(g, { me: p, host: c }, r))
+          continue;
         if (g.play(c, r)) {
           used = true;
           break;
@@ -491,22 +653,40 @@ export function main(g: Game, p: Seat, before: boolean) {
     g.priority();
   }
 }
-export function response(g: Game, item: Item) {
-  if (
-    item.spell &&
-    (item.host.is("Instant") || item.host.is("Sorcery")) &&
-    !item.host.token
-  ) {
-    for (const c of item.me.Hand)
+export function response(g: Game, item: Item, priority?: Seat) {
+  // After a cast the caster retains priority. After resolution or APNAP
+  // trigger placement the active player receives it first.
+  const order =
+    g.players.length > 2
+      ? g.order(
+          priority ??
+            (item.trigger || (!item.spell && !item.rule?.args.AB)
+              ? g.active
+              : item.me),
+        )
+      : [item.me, ...g.opponents(item.me)];
+  // Counter abilities are uncommon. Scan the battlefield once per window,
+  // not once per opponent, and preserve the battlefield-before-hand order.
+  let counters: Card[] | undefined;
+  for (const p of order) {
+    if (p === item.me) {
       if (
-        allowed(g, c) &&
-        c.is("Instant") &&
-        spell(c)?.op === "CopySpellAbility" &&
-        g.play(c)
-      )
-        return true;
-  }
-  for (const p of g.opponents(item.me)) {
+        item.spell &&
+        (item.host.is("Instant") || item.host.is("Sorcery")) &&
+        !item.host.token
+      ) {
+        for (const c of item.me.Hand)
+          if (
+            allowed(g, c) &&
+            c.is("Instant") &&
+            spell(c)?.op === "CopySpellAbility" &&
+            g.play(c)
+          )
+            return true;
+      }
+      continue;
+    }
+
     if (
       item.rule?.op === "Destroy" &&
       item.target instanceof Card &&
@@ -525,7 +705,10 @@ export function response(g: Game, item: Item) {
         )
           return true;
     }
-    for (const c of [...g.field, ...p.Hand]) {
+    counters ??= g.field.filter((c) =>
+      c.rules.some((r) => r.op === "Counter" && r.args.AB),
+    );
+    for (const c of counters.length ? counters.concat(p.Hand) : p.Hand) {
       if (c.ctrl !== p) continue;
       for (const r of c.rules)
         if (
@@ -630,27 +813,7 @@ function combatValue(c: Card) {
       : 0)
   );
 }
-export function attack(g: Game, p: Seat, o: Seat) {
-  return attackPlan(g, p, o, false);
-}
-function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
-  const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
-  const defenders = g.field.filter(
-    (c) => c.ctrl === o && c.creature && !c.tapped,
-  );
-  // Reserve the mana creatures needed for the most expensive postcombat play.
-  const reserved = new Set<string>();
-  if (attackers.some((c) => c.rules.some((r) => r.op === "Mana"))) {
-    for (const c of [...g.available(p), ...p.Command].sort(
-      (a, b) => b.def.mv - a.def.mv,
-    )) {
-      if (!worth(g, p, c, spell(c), false)) continue;
-      const q = quote(g, p, c);
-      if (!q) continue;
-      for (const t of q.pay.taps) reserved.add(t.card);
-      break;
-    }
-  }
+function projected(g: Game, attackers: Card[], defenders: Card[]) {
   // Simulate the best obvious blocks before declaring an all-out attack.
   // Attackers tied up by a blocker do not count toward a lethal race.
   const remaining = defenders.slice();
@@ -672,6 +835,219 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
       );
     for (const b of assigned) remaining.splice(remaining.indexOf(b), 1);
   }
+  return face;
+}
+const futureAttacker = (c: Card) =>
+  c.creature &&
+  !c.cantAttack &&
+  (!c.has("Defender") || c.ignoreDefender) &&
+  power(c) > 0;
+function incoming(g: Game, p: Seat, o: Seat) {
+  return projected(
+    g,
+    g.field.filter((c) => c.ctrl === o && futureAttacker(c)),
+    g.field.filter((c) => c.ctrl === p && c.creature && !c.tapped),
+  );
+}
+// ComputerUtil.evaluateBoardPositionChanged. Use only public counts and
+// model each possible counterattack separately, as in predictNextCombatsRemainingLife.
+function board(g: Game, o: Seat, p?: Seat) {
+  let rating = o.Hand.length * 15;
+  for (const c of g.field) if (c.ctrl === o && c.is("Land")) rating += 8;
+  if (o.Library.length < 3) rating = Math.trunc(rating / 5);
+  for (const c of g.field)
+    if (c.ctrl === o) {
+      if (c.creature) rating += Math.trunc(combatValue(c) / 2);
+      else if (c.is("Planeswalker"))
+        rating += 50 + c.def.mv * 20 + c.counters.LOYALTY * 10;
+      else if (!c.is("Land")) rating += 25 + c.def.mv * 15;
+    }
+  if (!p) return rating + 3 * o.life;
+  const loss = incoming(g, p, o);
+  return rating + (loss >= p.life ? p.life + 20 : loss) ** 2;
+}
+function walkerScore(c: Card) {
+  const loyalty = c.counters.LOYALTY;
+  const ultimate = c.rules.find((r) => r.args.Ultimate);
+  if (!ultimate) return -1;
+  return (
+    loyalty * 10 +
+    (ultimate.price.loyalty < 0 && -ultimate.price.loyalty - loyalty <= 1
+      ? 10000
+      : 0)
+  );
+}
+const byWalker = (a: Card, b: Card) =>
+  walkerScore(b) - walkerScore(a) || b.def.mv - a.def.mv;
+// AiAttackController.choosePreferredDefenderPlayer and chooseDefender.
+// Forecasting a pump must not consume the random draw for actual combat.
+export function chooseDefender(g: Game, p: Seat, forecast = false) {
+  const opponents = g.opponents(p);
+  if (opponents.length <= 1) return opponents[0];
+  const scores = opponents.map(
+    (o) =>
+      board(g, o, p) +
+      Math.max(0, 20 - o.life) ** 2 +
+      (o === g.monarch ? 80 : 0) +
+      (o === g.initiative ? 80 : 0),
+  );
+  const threshold = Math.max(...scores) - 10 - g.turn;
+  const choices = opponents.filter((_, i) => scores[i] >= threshold);
+  const preferred = forecast
+    ? opponents[scores.indexOf(Math.max(...scores))]
+    : choices[g.random(choices.length)];
+  const walker = g.field
+    .filter((c) => c.ctrl !== p && c.is("Planeswalker"))
+    .sort(byWalker)[0];
+  if (
+    walker &&
+    walker.ctrl !== preferred &&
+    projected(
+      g,
+      g.field.filter((c) => c.ctrl === p && canAttack(c)),
+      g.field.filter((c) => c.ctrl === preferred && c.creature && !c.tapped),
+    ) < preferred.life
+  )
+    return walker.ctrl;
+  return preferred;
+}
+// PlayerControllerAi.vote delegates to ComputerUtil.vote. The default
+// without a voting hint is random. Judgment's later voters follow the first.
+export function vote(
+  g: Game,
+  voter: Seat,
+  options: (Rule | Card | Seat)[],
+  r: Rule,
+  first?: Rule | Card | Seat,
+) {
+  switch (r.args.AILogic) {
+    case "Judgment": {
+      if (first && options.includes(first)) return first;
+      const cards = options.filter((t): t is Card => t instanceof Card);
+      const rate = cards.every((c) => c.creature)
+        ? combatValue
+        : (c: Card) => c.def.mv;
+      return cards.sort((a, b) => rate(b) - rate(a))[0] ?? options[0];
+    }
+    case "Torture":
+      return options[1] ?? options[0];
+    case "GraceOrCondemnation": {
+      const cards = [
+        ...g.field,
+        ...g.players.flatMap((p) => p.Graveyard),
+      ].filter((c) => c.creature);
+      return (
+        options[
+          cards.filter((c) => c.ctrl === voter).length * 2 > cards.length
+            ? 0
+            : 1
+        ] ?? options[0]
+      );
+    }
+    default:
+      return options[g.random(options.length)];
+  }
+}
+// ComputerUtilCombat.predictPowerBonusOfAttacker and its toughness
+// counterpart. Consider automatic bonuses when judging a possible block.
+// This is a read-only view. Real triggers still resolve after declaration.
+function attackBonuses(g: Game, o: Seat) {
+  const bonuses: { host: Card; r: Rule }[] = [];
+  for (const host of g.field)
+    for (const r of host.rules) {
+      if (r.blocked || r.level > host.level) continue;
+      if (
+        (r.op === "Continuous" &&
+          r.args.Affected?.includes("attacking") &&
+          (r.args.AddPower || r.args.AddToughness)) ||
+        (r.op === "Attacks" &&
+          !r.args.Alone &&
+          !r.args.AttackDifferentPlayers &&
+          r.run &&
+          !r.run.blocked &&
+          !r.run.filters.ValidTgts &&
+          !r.run.args.Cost &&
+          (r.run.op === "Pump" || r.run.op === "PumpAll"))
+      )
+        bonuses.push({ host, r });
+    }
+  if (!bonuses.length) return;
+  return (attacker: Card) => {
+    // Share a prototype across forecasts. Using each attacker as a prototype
+    // creates a different object shape for every combat in a long batch.
+    const view: Card = Object.assign(Object.create(Card.prototype), attacker, {
+      attacking: o,
+    });
+    for (const { host, r } of bonuses) {
+      const ctx = {
+        host: host === attacker ? view : host,
+        me: host.ctrl,
+        event: {
+          card: view,
+          player: attacker.ctrl,
+          defendingPlayer: o,
+          victim: o,
+        },
+        affected: view,
+      };
+      if (!condition(g, ctx, r)) continue;
+      if (r.op === "Continuous") {
+        if (!matches(view, r.filters.Affected, ctx, g)) continue;
+        view.power += amount(g, ctx, r.nums.AddPower);
+        view.toughness += amount(g, ctx, r.nums.AddToughness);
+        continue;
+      }
+      const pump = r.run!;
+      if (
+        !matches(view, r.filters.ValidCard, ctx, g) ||
+        !matches(o, r.filters.Attacked, ctx, g) ||
+        (r.args.FirstAttack && attacker.attacks > 0) ||
+        !condition(g, ctx, pump)
+      )
+        continue;
+      const filter =
+        pump.filters.ValidCards ?? pump.filters.Valid ?? pump.filters.Defined;
+      if (
+        filter
+          ? !matches(view, filter, ctx, g)
+          : !(
+              pump.args.Defined?.startsWith("TriggeredAttacker") ||
+              (pump.args.Defined === "Self" && host === attacker)
+            )
+      )
+        continue;
+      view.power +=
+        pump.args.NumAtt === "Double"
+          ? attacker.power
+          : amount(g, ctx, pump.nums.NumAtt);
+      view.toughness += amount(g, ctx, pump.nums.NumDef);
+    }
+    return view;
+  };
+}
+export function attack(g: Game, p: Seat, o: Seat) {
+  return attackPlan(g, p, o, false);
+}
+function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
+  const attackers = g.field.filter((c) => c.ctrl === p && canAttack(c));
+  if (!attackers.length) return [];
+  const defenders = g.field.filter(
+    (c) => c.ctrl === o && c.creature && !c.tapped,
+  );
+  // Reserve the mana creatures needed for the most expensive postcombat play.
+  const reserved = new Set<string>();
+  if (attackers.some((c) => c.rules.some((r) => r.op === "Mana"))) {
+    for (const c of [...g.available(p), ...p.Command].sort(
+      (a, b) => b.def.mv - a.def.mv,
+    )) {
+      if (!worth(g, p, c, spell(c), false)) continue;
+      const q = quote(g, p, c);
+      if (!q) continue;
+      for (const t of q.pay.taps) reserved.add(t.card);
+      break;
+    }
+  }
+  const face = projected(g, attackers, defenders);
   if (face >= o.life) return attackers;
   const threats = g.field
     .filter(
@@ -721,60 +1097,100 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
       surplus.length = Math.max(0, surplus.length - attrition);
     }
   }
-  const guards = g.field
+  const allGuards = g.field
     .filter((c) => c.ctrl === p && c.creature && !c.tapped && !c.cantBlock)
     .sort(
       (x, y) =>
         Number(canAttack(x) && !x.has("Vigilance")) -
           Number(canAttack(y) && !y.has("Vigilance")) || value(x) - value(y),
     );
-  for (const threat of threats) {
-    if (!dangerLife(p, exposure)) break;
-    const options = guards.filter((c) => canBlock(c, threat, g.field));
-    const need = threat.has("Menace") ? 2 : 1;
-    if (options.length < need) continue;
-    const picked = options.slice(0, need);
-    for (const c of picked) {
-      reserved.add(c.id);
-      guards.splice(guards.indexOf(c), 1);
+  // notNeededAsBlockers checks every opponent. A guard can be available
+  // in each hypothetical combat. Never add all opponent damage together.
+  for (const opponent of g.opponents(p)) {
+    const wave =
+      opponent === o
+        ? threats
+        : g.field
+            .filter((c) => c.ctrl === opponent && futureAttacker(c))
+            .sort((a, b) => power(b) - power(a));
+    let risk = wave.reduce((s, c) => s + power(c), 0);
+    const guards = allGuards.slice();
+    for (const threat of wave) {
+      const commanderDanger =
+        g.players.length > 2 &&
+        threat.commander &&
+        (p.damage.get(threat.physical) ?? 0) + power(threat) >= 21;
+      if (!dangerLife(p, risk) && !commanderDanger) continue;
+      const options = guards.filter((c) => canBlock(c, threat, g.field));
+      const need = threat.has("Menace") ? 2 : 1;
+      if (options.length < need) continue;
+      const picked = options.slice(0, need);
+      for (const c of picked) {
+        reserved.add(c.id);
+        guards.splice(guards.indexOf(c), 1);
+      }
+      risk -= threat.has("Trample")
+        ? Math.min(
+            power(threat),
+            picked.reduce((s, c) => s + lethal(threat, c), 0),
+          )
+        : power(threat);
     }
-    exposure -= threat.has("Trample")
-      ? Math.min(
-          power(threat),
-          picked.reduce((s, c) => s + lethal(threat, c), 0),
-        )
-      : power(threat);
+    if (opponent === o) exposure = risk;
   }
+  const predict =
+    g.players.length > 2 && defenders.length ? attackBonuses(g, o) : undefined;
   const send = attackers.filter((c) => {
-    if (c.goadedBy || c.goadSource) return true;
-    if (allOut) return true;
+    // AiAttackController.declareAttackers handles forced attacks first.
+    if (
+      c.goadedBy ||
+      c.goadSource ||
+      (g.players.length > 2 && c.def.forceAttack)
+    )
+      return true;
+    if (allOut && (g.players.length === 2 || !reserved.has(c.id))) return true;
     if (reserved.has(c.id) && !c.has("Vigilance")) return false;
     const trigger =
-      c.attackHint || c.rules.some((r) => r.op === "Attacks" && !r.blocked);
-    if (!power(c) && !trigger) return false;
+      c.attackHint ||
+      c.rules.some((r) => r.op === "Attacks" && !r.blocked) ||
+      (g.players.length > 2 &&
+        (c.def.combatEffect ||
+          c.has("Myriad") ||
+          c.has("Lifelink") ||
+          c.has("Wither")));
+    const projectedAttacker = predict?.(c) ?? c;
+    if (!power(projectedAttacker) && !trigger) return false;
     const blocks = defenders.filter((b) => canBlock(b, c, g.field));
     if (!blocks.length || (c.has("Menace") && blocks.length < 2)) return true;
     if (
       blocks.some(
         (b) =>
-          kills(b, c) &&
-          (!kills(c, b) || (!race && combatValue(c) >= combatValue(b))),
+          kills(b, projectedAttacker) &&
+          (!kills(projectedAttacker, b) ||
+            (!race && combatValue(c) >= combatValue(b))),
       )
     )
       return false;
     // With one attacker or a losing race Forge also anticipates a group block.
     const gang = blocks.filter(
-      (b) => !c.protectsFrom(b) && !(first(c) && !first(b) && kills(c, b)),
+      (b) =>
+        !c.protectsFrom(b) &&
+        !(first(c) && !first(b) && kills(projectedAttacker, b)),
     );
     if (
       !race &&
       !c.has("Indestructible") &&
       gang.length > 1 &&
       (attackers.length === 1 || lead < 0) &&
-      gang.reduce((sum, b) => sum + power(b), 0) >= lethal(gang[0], c)
+      gang.reduce((sum, b) => sum + power(b), 0) >=
+        lethal(gang[0], projectedAttacker)
     )
       return false;
-    if (trigger || c.has("Trample") || blocks.every((b) => kills(c, b)))
+    if (
+      trigger ||
+      c.has("Trample") ||
+      blocks.every((b) => kills(projectedAttacker, b))
+    )
       return true;
     return !exposure || attackers.length > defenders.length;
   });
@@ -782,7 +1198,11 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   // AiAttackController prioritizes threatened ultimates unless the player dies.
   const walkers = g.field
     .filter((c) => c.ctrl === o && c.is("Planeswalker"))
-    .sort((x, y) => y.counters.LOYALTY - x.counters.LOYALTY);
+    .sort(
+      g.players.length > 2
+        ? byWalker
+        : (x, y) => y.counters.LOYALTY - x.counters.LOYALTY,
+    );
   let assigned = 0;
   for (const a of send) {
     if (!walkers.length) break;
@@ -801,6 +1221,7 @@ export function block(g: Game, defender: Seat) {
     .sort(
       (a, b) => Number(!!a.walker) - Number(!!b.walker) || power(b) - power(a),
     );
+  if (!attackers.length) return new Set<Card>();
   const available = g.field
     .filter((c) => c.ctrl === defender && c.creature && !c.tapped)
     .sort((a, b) => value(a) - value(b));
@@ -833,7 +1254,7 @@ export function block(g: Game, defender: Seat) {
         : dangerLife(defender, incoming)) ||
       (!a.walker &&
         a.commander &&
-        (defender.damage.get(a.def) ?? 0) + power(a) >= 21);
+        (defender.damage.get(a.physical) ?? 0) + power(a) >= 21);
     // Consider a gang block when no individual blocker can kill the attacker.
     if (
       !trade &&

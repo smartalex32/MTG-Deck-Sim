@@ -29,7 +29,7 @@ function original(job: Job, onProgress: (progress: Progress) => void, signal: Ab
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
 export function usesScripts(job: Job) {
-  return job.type === "match" && job.decks.length === 2 && job.decks.every(deck => deck.format === "commander");
+  return job.type === "match" && (job.decks.length === 2 || job.decks.length === 4) && job.decks.every(deck => deck.format === "commander");
 }
 
 // Retry the entire matchup on failure. Never combine two simulators' games.
@@ -48,7 +48,8 @@ export async function simulate(job: Job, onProgress: (progress: Progress) => voi
     } catch {
       if (signal.aborted) return latest;
       // Clear any provisional result before a retry, even if Stop follows immediately.
-      onProgress({done:0, engine:"table", fallback:true});
+      latest = { done: 0, engine: "table", fallback: true };
+      onProgress(latest);
     }
   }
   if(signal.aborted) return latest;

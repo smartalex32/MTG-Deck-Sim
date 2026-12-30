@@ -1,6 +1,12 @@
 // Simplified Forge 2.0.14 game objects and validity expressions (GPL-3.0).
 import { Observations } from "./insights.ts";
-import { parseColorMask, type Script, type Rule, type Filter, type Amount } from "./compile.ts";
+import {
+  parseColorMask,
+  type Script,
+  type Rule,
+  type Filter,
+  type Amount,
+} from "./compile.ts";
 import type { Deck } from "./deck.ts";
 import { emptyPool } from "../game/mana.ts";
 
@@ -16,7 +22,7 @@ export interface Stats {
   t: number;
   land: number[];
   cast: [number, string][];
-  dmg: [number, number][];
+  dmg: [number, number, number?][];
   keep: number;
   hand: number[];
 }
@@ -39,7 +45,9 @@ export class Seat {
   Command: Card[] = [];
   Graveyard: Card[] = [];
   Exile: Card[] = [];
-  damage = new Map<Script, number>();
+  damage = new Map<number, number>();
+  failedDraw = false;
+  mulligans = 0;
   lost = false;
   gained = 0;
   lifeLostThisTurn = 0;
@@ -77,7 +85,8 @@ export class Seat {
           c.playUntil >= this.stats.t,
       ),
       this.Graveyard.filter(
-        (c) => !!c.def.flashback || c.tempFlashback || c.playUntil >= this.stats.t,
+        (c) =>
+          !!c.def.flashback || c.tempFlashback || c.playUntil >= this.stats.t,
       ),
     );
   }
@@ -96,7 +105,9 @@ export class Card {
   physical: number;
   def: Script;
   owner: Seat;
+  // Controller on entry. Gain-control effects are separate (CR 800.4a).
   base: Seat;
+  control?: Seat[];
   ctrl: Seat;
   zone: Zone;
   commander = false;
@@ -123,8 +134,10 @@ export class Card {
   turnedUp = false;
   uncounterable = false;
   manifested = false;
-  revert?: { def: Script; front?: Script };
+  revert?: { def: Script; front?: Script; expires: Expiry };
   goadedBy?: Seat;
+  goaders?: Set<Seat>;
+  staticGoaders?: Set<Seat>;
   goadSource?: Seat;
   manaSpent = 0;
   mainCast = false;
@@ -167,7 +180,7 @@ export class Card {
   }
   protectsFrom(c: Card): boolean {
     if (this.has("Protection from everything")) return true;
-    if (this.has("Protection from each color") && (c.colors & 31)) return true;
+    if (this.has("Protection from each color") && c.colors & 31) return true;
     if (
       this.def.protection?.some((f) =>
         matches(c, f, { host: this, me: this.ctrl }),
@@ -251,8 +264,9 @@ export class Card {
     return (
       this.types.includes(type) ||
       !!(
-        this.def.creatureTypes?.has(type) &&
-        (this.has("Changeling") || this.allCreatureTypes)
+        (this.allCreatureTypes ||
+          (this.keys.length && this.has("Changeling"))) &&
+        this.def.creatureTypes?.has(type)
       )
     );
   }
@@ -277,6 +291,8 @@ export interface Event {
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
+  defenders?: (Seat | Card)[];
+  defendingPlayer?: Seat;
   amount?: number;
   origin?: Zone;
   destination?: Zone;
@@ -299,6 +315,7 @@ export interface Context {
   parent?: (Card | Seat)[];
   kicked?: number;
   rememberedPlayer?: Seat;
+  rememberedPlayers?: Seat[];
   sacrificed?: Card;
   tappedHelper?: Card;
   replaced?: Card;
@@ -359,6 +376,11 @@ export function compare(n: number, [op, v]: [string, number] = ["GE", 1]) {
     default:
       return n === v;
   }
+}
+function ownOnly(filter?: Filter) {
+  return filter?.every((group) =>
+    group.some((k) => !k.not && k.key === "YouCtrl"),
+  );
 }
 function evalLocalAmount(a: Amount, ctx: Context): number {
   if (typeof a === "number") return a;
@@ -475,18 +497,60 @@ export function matches(
   if (!f) return true;
   const { me, host } = ctx;
   const board = b ?? ctx.board;
-  return f.some((group) =>
-    group.every(({ key, not, op, value, counter, threshold }) => {
-      if (c instanceof Seat)
-        return (
-          !not &&
-          (key === "Player" ||
+  groups: for (const group of f) {
+    for (const part of group) {
+      const { key, not } = part;
+      if (c instanceof Seat) {
+        if (
+          not ||
+          !(
+            key === "Player" ||
             key === "Any" ||
-            (key === "Opponent" && c !== me) ||
-            (key === "You" && c === me))
-        );
+            ((key === "Opponent" || key === "Other") && c !== me) ||
+            (key === "DefendingPlayer" &&
+              c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
+            (key === "ChosenPlayer" && c === host.chosenPlayer) ||
+            (key === "ActivePlayer" && c.active) ||
+            (key === "You" && c === me)
+          )
+        )
+          continue groups;
+        continue;
+      }
+      // Type, controller and self clauses dominate continuous effects.
+      // Avoid the general property dispatch for every permanent in each layer.
+      if (
+        key === "Creature" ||
+        key === "Land" ||
+        key === "Artifact" ||
+        key === "Enchantment"
+      ) {
+        if (c.is(key) === not) continue groups;
+        continue;
+      }
+      if (key === "Card") {
+        if (not) continue groups;
+        continue;
+      }
+      if (key === "Self" || key === "YouCtrl" || key === "OppCtrl") {
+        if (
+          (key === "Self"
+            ? c === host
+            : key === "YouCtrl"
+              ? c.ctrl === me
+              : c.ctrl !== me) === not
+        )
+          continue groups;
+        continue;
+      }
       let ok: boolean;
       switch (key) {
+        case "DefendingPlayerCtrl":
+          ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
+          break;
+        case "ChosenPlayerCtrl":
+          ok = c.ctrl === host.chosenPlayer;
+          break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
           break;
@@ -655,9 +719,7 @@ export function matches(
         case "withDevoid":
           ok = c.has("Devoid");
           break;
-        case "Card":
-          ok = true;
-          break;
+
         case "inZoneBattlefield":
           ok = c.zone === "Battlefield";
           break;
@@ -683,10 +745,8 @@ export function matches(
           ok = !c.is("Instant") && !c.is("Sorcery");
           break;
         case "YourTeamCtrl":
-        case "YouCtrl":
           ok = c.ctrl === me;
           break;
-        case "OppCtrl":
         case "YouDontCtrl":
           ok = c.ctrl !== me;
           break;
@@ -697,9 +757,7 @@ export function matches(
         case "YouDontOwn":
           ok = c.owner !== me;
           break;
-        case "Self":
-          ok = c === host;
-          break;
+
         case "Other":
         case "StrictlyOther":
           ok = c !== host;
@@ -794,11 +852,12 @@ export function matches(
           ok = c.has("Flying");
           break;
         case "counters":
-          ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
+          ok = compare(c.counters[part.counter!] ?? 0, [part.op!, part.value!]);
           break;
         case "power":
         case "toughness":
-        case "cmc":
+        case "cmc": {
+          const { op, value, threshold } = part;
           ok =
             !!op &&
             compare(key === "cmc" ? c.def.mv : c[key], [
@@ -810,6 +869,7 @@ export function matches(
                   : evalLocalAmount(threshold, ctx),
             ]);
           break;
+        }
         case "White":
         case "WhiteSource":
         case "Blue":
@@ -836,9 +896,11 @@ export function matches(
         default:
           ok = c.is(key);
       }
-      return ok !== not;
-    }),
-  );
+      if (ok === not) continue groups;
+    }
+    return true;
+  }
+  return false;
 }
 export function amount(
   b: Board,
@@ -1008,6 +1070,28 @@ export function amount(
                   : a.zone === "Exile"
                     ? b.players.flatMap((p) => p.Exile)
                     : b.field;
+      // Simple counts dominate token and land triggers. Reject controllers
+      // before card types, and avoid materializing a list just to count it.
+      if (!a.arg || a.arg === "Amount") {
+        const own = ownOnly(a.filter);
+        const clause = a.filter?.length === 1 ? a.filter[0] : undefined;
+        const type = clause?.[0];
+        if (
+          own &&
+          clause?.length === 2 &&
+          type &&
+          !type.not &&
+          (type.key === "Land" ||
+            type.key === "Artifact" ||
+            type.key === "Creature")
+        ) {
+          for (const c of cards) if (c.ctrl === me && c.is(type.key)) n++;
+        } else {
+          for (const c of cards)
+            if ((!own || c.ctrl === me) && matches(c, a.filter, ctx, b)) n++;
+        }
+        break;
+      }
       const valid = cards.filter((c) => matches(c, a.filter, ctx, b));
       n =
         a.arg === "DifferentCardNames"
@@ -1098,8 +1182,9 @@ export function amount(
     case "HasPropertyLostLifeThisTurn":
       n =
         a.arg === "PlayerCountOpponents"
-          ? b.players.filter((p) => p !== me && !p.lost && p.lifeLostThisTurn > 0)
-              .length
+          ? b.players.filter(
+              (p) => p !== me && !p.lost && p.lifeLostThisTurn > 0,
+            ).length
           : a.arg === "PlayerCountPlayers"
             ? b.players.filter((p) => !p.lost && p.lifeLostThisTurn > 0).length
             : me.lifeLostThisTurn > 0
@@ -1175,14 +1260,14 @@ export function amount(
         a.arg === "DungeonsCompleted"
           ? me.completed
           : a.arg === "TriggerCount" || a.arg === "TriggerObjectsAttackers"
-          ? (event?.changed?.length ?? event?.amount ?? 0)
-          : a.arg === "Imprinted"
-            ? host.imprinted.length
-            : a.arg === "PlayerCountOpponents"
-              ? b.players.filter((p) => p !== me && !p.lost).length
-              : a.arg === "PlayerCountPlayers"
-                ? b.players.filter((p) => !p.lost).length
-                : (ctx.remembered?.length ?? 0);
+            ? (event?.changed?.length ?? event?.amount ?? 0)
+            : a.arg === "Imprinted"
+              ? host.imprinted.length
+              : a.arg === "PlayerCountOpponents"
+                ? b.players.filter((p) => p !== me && !p.lost).length
+                : a.arg === "PlayerCountPlayers"
+                  ? b.players.filter((p) => !p.lost).length
+                  : (ctx.remembered?.length ?? 0);
       break;
     case "DamageAmount":
     case "LifeAmount":
@@ -1234,7 +1319,9 @@ function checkFlagCondition(b: Board, p: Seat, key: string): boolean {
     case "Hellbent":
       return p.Hand.length === 0;
     case "Metalcraft":
-      return b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length >= 3;
+      return (
+        b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length >= 3
+      );
     case "Delirium":
       return (
         [
@@ -1327,7 +1414,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     !r.lists.ActivationPhases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
-  if (r.args.ActivationFirstCombat === "True" && b.active.combatsThisTurn > 1)
+  if (
+    (r.args.ActivationFirstCombat === "True" ||
+      r.args.ConditionFirstCombat === "True" ||
+      r.args.FirstCombat === "True") &&
+    b.active.combatsThisTurn > 1
+  )
     return false;
   for (const condKey of [
     "Revolt",
@@ -1377,7 +1469,9 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     } else if (cdp === "You.committedCrimeThisTurn") {
       if (!ctx.me.committedCrimeThisTurn) return false;
     } else if (cdp.startsWith("You.damageDoneSingleSource ")) {
-      const m = cdp.match(/^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)(\d+)$/);
+      const m = cdp.match(
+        /^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)(\d+)$/,
+      );
       if (m && !compare(ctx.me.maxSingleDamageThisTurn, [m[1], +m[2]]))
         return false;
     } else {
@@ -1417,23 +1511,23 @@ export function condition(b: Board, ctx: Context, r: Rule) {
               r.args.PresentDefined === "ChosenCards"
             ? ctx.host.chosenCards
             : r.args.PresentDefined === "Targeted"
-          ? ctx.target
-            ? [ctx.target]
-            : []
-          : r.args.PresentDefined === "Self"
-            ? [ctx.host]
-            : r.args.PresentDefined === "TriggeredCard" ||
-                r.args.PresentDefined === "TriggeredCardLKICopy"
-              ? ctx.event?.card
-                ? [ctx.event.card]
+              ? ctx.target
+                ? [ctx.target]
                 : []
-              : ["Enchanted", "Equipped", "Attached"].includes(
-                    r.args.PresentDefined ?? "",
-                  )
-                ? ctx.host.attached
-                  ? [ctx.host.attached]
-                  : []
-                : presentCards(b, r.args.PresentZone);
+              : r.args.PresentDefined === "Self"
+                ? [ctx.host]
+                : r.args.PresentDefined === "TriggeredCard" ||
+                    r.args.PresentDefined === "TriggeredCardLKICopy"
+                  ? ctx.event?.card
+                    ? [ctx.event.card]
+                    : []
+                  : ["Enchanted", "Equipped", "Attached"].includes(
+                        r.args.PresentDefined ?? "",
+                      )
+                    ? ctx.host.attached
+                      ? [ctx.host.attached]
+                      : []
+                    : presentCards(b, r.args.PresentZone);
     if (
       !compare(
         scope.filter((x) => matches(x, f.IsPresent, ctx, b)).length,
@@ -1453,12 +1547,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
               r.args.ConditionDefined === "ChosenCards"
             ? ctx.host.chosenCards
             : r.args.ConditionDefined === "Targeted"
-          ? ctx.target
-            ? [ctx.target]
-            : []
-          : r.args.ConditionDefined === "Self"
-            ? [ctx.host]
-            : presentCards(b, r.args.ConditionPresentZone)
+              ? ctx.target
+                ? [ctx.target]
+                : []
+              : r.args.ConditionDefined === "Self"
+                ? [ctx.host]
+                : presentCards(b, r.args.ConditionPresentZone)
       ).filter((x) => matches(x, f.ConditionPresent, ctx, b)).length,
       cmpPair("ConditionCompare"),
     )
@@ -1474,10 +1568,15 @@ export function matchesPlayer(
 ): boolean {
   if (!spec || spec === "Player") return true;
   if (spec === "You") return p === ctx.me;
-  if (spec === "Opponent" || spec === "Player.Opponent" || spec === "Player.Other")
+  if (
+    spec === "Opponent" ||
+    spec === "Player.Opponent" ||
+    spec === "Player.Other"
+  )
     return p !== ctx.me;
   if (spec === "Opponent.Active") return p !== ctx.me && p === b.active;
-  if (spec === "Player.IsRemembered") return p === ctx.rememberedPlayer;
+  if (spec === "Player.IsRemembered")
+    return ctx.rememberedPlayers?.includes(p) ?? p === ctx.rememberedPlayer;
   if (spec === "Player.Chosen") return p === ctx.host.chosenPlayer;
   if (spec === "Player.NotChosen") return p !== ctx.host.chosenPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
@@ -1514,7 +1613,10 @@ export function matchesAbility(
         !(ability.price.isLoyalty || ability.args.Planeswalker)
       )
         return false;
-      if (part.includes("Equip") && !(ability.op === "Attach" && c.is("Equipment")))
+      if (
+        part.includes("Equip") &&
+        !(ability.op === "Attach" && c.is("Equipment"))
+      )
         return false;
       return true;
     }
@@ -1558,8 +1660,7 @@ export function cantBeActivated(
     return matchesAbility(r.args.ValidSA, c, ability, ctx, r.filters.ValidSA);
   };
   for (const host of b.field)
-    for (const r of host.rules)
-      if (check(host, r, host.ctrl)) return true;
+    for (const r of host.rules) if (check(host, r, host.ctrl)) return true;
   for (const e of b.effects ?? [])
     if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
   return false;
@@ -1666,26 +1767,34 @@ function resolveColorMask(spec: string | undefined, host: Card): number {
 export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
   const effects: Continuous[] = [];
+  const buffed: Card[] = [],
+    setters: Card[] = [],
+    attachments: Card[] = [];
   for (const c of b.field) {
+    if (c.buffs.length) buffed.push(c);
+    if (c.setBy) setters.push(c);
+    if (c.attached) attachments.push(c);
     c.goadSource = undefined;
     c.allCreatureTypes = false;
     c.cantChangeControl = false;
-    c.ctrl = c.base;
+    c.staticGoaders?.clear();
+    c.ctrl = c.control?.at(-1) ?? c.base;
     c.attackHint = false;
     c.cantAttack = false;
     c.cantBlock = c.has("Decayed") || c.suspected;
     c.equipped = false;
     c.enchanted = false;
     c.modified = false;
-    c.blockedBy.length = 0;
+    if (c.blockedBy.length) c.blockedBy.length = 0;
     c.rules = c.def.rules;
-    for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
+    if (c.buffs.length)
+      for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
     c.damageToughness = c.ignoreDefender = false;
     c.colors = c.def.colors;
     c.keys = c.suspected ? c.def.keywords.concat("Menace") : c.def.keywords;
-    for (const [key, n] of Object.entries(c.counters))
+    for (const key in c.counters)
       if (
-        n > 0 &&
+        c.counters[key] > 0 &&
         [
           "Flying",
           "Vigilance",
@@ -1750,8 +1859,8 @@ export function layers(b: Board) {
         effects.push({ host: c, r });
   }
   for (const p of b.players) {
-    for (const c of p.Graveyard) c.types = c.def.types;
-    for (const host of p.Graveyard)
+    for (const host of p.Graveyard) {
+      host.types = host.def.types;
       for (const r of host.rules)
         if (
           r.kind === "static" &&
@@ -1760,8 +1869,9 @@ export function layers(b: Board) {
           !r.blocked
         )
           effects.push({ host, r });
+    }
   }
-  for (const c of b.field) {
+  for (const c of attachments) {
     if (c.attached && c.is("Aura")) c.attached.enchanted = true;
     if (c.attached && (c.is("Equipment") || c.ctrl === c.attached.ctrl)) {
       c.attached.modified = true;
@@ -1792,7 +1902,9 @@ export function layers(b: Board) {
                 types = types.filter((k) => !r.lists.RemoveType.includes(k));
               if (r.lists.AddType)
                 types = types.concat(
-                  r.lists.AddType.map((t) => (t === "ChosenType" ? host.chosen : t)),
+                  r.lists.AddType.map((t) =>
+                    t === "ChosenType" ? host.chosen : t,
+                  ),
                 );
               c.types = types;
             }
@@ -1837,9 +1949,29 @@ export function layers(b: Board) {
           if (l.AddKeyword?.includes("Shroud")) p.shroud = true;
           if (l.RemoveKeyword?.includes("Shroud")) p.shroud = false;
         }
-      for (const c of b.field) {
-        if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host) continue;
-        const local = { ...ctx, affected: c };
+      // A self or attachment restriction has at most one candidate. This
+      // matters when many copies of the same effect share a battlefield.
+      const clause = f.Affected?.length === 1 ? f.Affected[0] : undefined;
+      const single =
+        !f.Affected || clause?.some((k) => !k.not && k.key === "Self")
+          ? host
+          : clause?.some(
+                (k) =>
+                  !k.not &&
+                  (k.key === "EquippedBy" ||
+                    k.key === "AttachedBy" ||
+                    k.key === "EnchantedBy"),
+              )
+            ? (host.attached ?? null)
+            : undefined;
+      if (single === null || (single && !b.field.includes(single))) continue;
+      // Reject a different controller before checking types and keywords.
+      // Token waves can otherwise repeat every anthem check for every copy.
+      const own = ownOnly(f.Affected);
+      for (const c of single ? [single] : b.field) {
+        if ((own && c.ctrl !== ctx.me) || !matches(c, f.Affected, ctx, b))
+          continue;
+
         if (layer === 0) c.ctrl = ctx.me;
         if (layer === 1) {
           let types = c.types;
@@ -1878,7 +2010,8 @@ export function layers(b: Board) {
           c.keys = [];
         }
         if (layer === 2 && a.AddHiddenKeyword) {
-          if (a.AddHiddenKeyword === "CARDNAME can't block.") c.cantBlock = true;
+          if (a.AddHiddenKeyword === "CARDNAME can't block.")
+            c.cantBlock = true;
           else if (a.AddHiddenKeyword === "CARDNAME can't attack or block.")
             c.cantAttack = c.cantBlock = true;
           else if (
@@ -1892,7 +2025,10 @@ export function layers(b: Board) {
           )
             c.cantChangeControl = true;
         }
-        if (layer === 2 && a.Goad) c.goadSource = ctx.me;
+        if (layer === 2 && a.Goad) {
+          c.goadSource = ctx.me;
+          (c.staticGoaders ??= new Set()).add(ctx.me);
+        }
         if (layer === 2 && r.attackHint) c.attackHint = true;
         if (layer === 2 && r.grants) {
           c.rules = c.rules.concat(r.grants);
@@ -1910,15 +2046,13 @@ export function layers(b: Board) {
             ...c.keys.filter((k) => !l.RemoveKeyword?.includes(k)),
             ...(l.AddKeyword ?? []),
           ];
-        if (layer === 0)
-      for (const c of b.field)
-        for (const buff of c.buffs)
-          if (buff.controller) c.ctrl = buff.controller;
-    if (layer === 3) {
+        if (layer === 3) {
+          const local = { ...ctx, affected: c };
           c.power = amount(b, local, n.SetPower, c.power);
           c.toughness = amount(b, local, n.SetToughness, c.toughness);
         }
         if (layer === 4) {
+          const local = { ...ctx, affected: c };
           const pCtx =
             a.AddPower === "AffectedX" ? { ...local, host: c } : local;
           const tCtx =
@@ -1928,12 +2062,8 @@ export function layers(b: Board) {
         }
       }
     }
-    if (layer === 0)
-      for (const c of b.field)
-        for (const buff of c.buffs)
-          if (buff.controller) c.ctrl = buff.controller;
     if (layer === 3)
-      for (const c of b.field)
+      for (const c of setters)
         if (c.setBy) {
           const ctx = { host: c, me: c.ctrl };
           c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
@@ -1962,17 +2092,17 @@ export function layers(b: Board) {
         }
       }
     if (layer === 0)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const buff of c.buffs)
           if (buff.controller) c.ctrl = buff.controller;
     if (layer === 3)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const buff of c.buffs) {
           c.power = buff.setPower ?? c.power;
           c.toughness = buff.setToughness ?? c.toughness;
         }
     if (layer === 2)
-      for (const c of b.field)
+      for (const c of buffed)
         for (const v of c.buffs) {
           if (v.removeAllAbilities) {
             c.rules = v.grants ? v.grants.slice() : [];
@@ -1982,11 +2112,7 @@ export function layers(b: Board) {
           }
           if (v.grants)
             for (const gr of v.grants)
-              if (
-                gr.kind === "static" &&
-                gr.op === "Continuous" &&
-                !gr.blocked
-              )
+              if (gr.kind === "static" && gr.op === "Continuous" && !gr.blocked)
                 effects.push({ host: c, r: gr });
           if (v.keys.length) c.keys = c.keys.concat(v.keys);
         }
@@ -2040,9 +2166,10 @@ export function layers(b: Board) {
     if (r.kind !== "static" || r.op === "Continuous") continue;
     const ctx = { host, me: me ?? host.ctrl, remembered };
     if (!condition(b, ctx, r)) continue;
+    const filter = r.filters.ValidAttacker ?? r.filters.ValidCard;
+    const own = ownOnly(filter);
     for (const c of b.field) {
-      if (!matches(c, r.filters.ValidAttacker ?? r.filters.ValidCard, ctx))
-        continue;
+      if ((own && c.ctrl !== ctx.me) || !matches(c, filter, ctx, b)) continue;
       if (r.op === "CantBlockBy")
         c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
       if (r.op === "CantBlock" || r.op === "CantAttack,CantBlock")
