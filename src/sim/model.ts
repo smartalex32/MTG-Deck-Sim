@@ -1185,7 +1185,8 @@ export function amount(
           : b.players.reduce((s, p) => s + p.discardedThisTurn, 0);
       break;
     case "LifeLostThisTurn":
-      n = me.lifeLostThisTurn;
+      n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
+        .lifeLostThisTurn;
       break;
     case "LandsPlayed":
       n = me.landsPlayedThisTurn;

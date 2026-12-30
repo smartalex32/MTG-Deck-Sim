@@ -3658,3 +3658,45 @@ test("audit round 10: Effect RememberObjects forward target & ETB replacement, S
   g.priority();
   assert.equal(o.life, ol0 - 3);
 });
+
+test("audit round 11: TargetedPlayer LifeLostThisTurn, GainControl ValidTgts Opponent, CopyPermanent avoids legend rule", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // TargetedPlayer$LifeLostThisTurn (Astarion)
+  g.loseLife(o, 6, p);
+  const feed = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ LoseLife | ValidTgts$ Opponent | LifeAmount$ X\nSVar:X:TargetedPlayer$LifeLostThisTurn",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(feed));
+  g.priority();
+  assert.equal(o.life, 28);
+
+  // GainControl Defined$ Self | ValidTgts$ Opponent (Measure of Wickedness)
+  const gift = add(
+    "Types:Enchantment\nA:AB$ GainControl | Cost$ 0 | Defined$ Self | ValidTgts$ Opponent",
+    p,
+  );
+  assert.ok(g.play(gift, gift.rules[0]));
+  g.priority();
+  assert.equal(gift.ctrl, o);
+
+  // CopyPermanent AI prefers nonlegendary over legendary self (Saheeli)
+  const leg = add("Types:Legendary Creature\nPT:5/5\nK:Flying", p);
+  const nonLeg = add("Types:Creature\nPT:2/2", p);
+  const copier = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ CopyPermanent | ValidTgts$ Creature.YouCtrl | SetPower$ 5 | SetToughness$ 5",
+    p,
+    "Hand",
+  );
+  assert.ok(g.play(copier));
+  g.priority();
+  assert.ok(g.field.includes(leg));
+  assert.ok(
+    g.field.some((c) => c.token && c.def.name === nonLeg.def.name && c.power === 5),
+  );
+});

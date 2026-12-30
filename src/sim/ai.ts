@@ -167,6 +167,14 @@ export function target(
     )
       return -1;
     if (r.op === "Regenerate" && t.regenerate) return -1;
+    if (
+      r.op === "CopyPermanent" &&
+      !r.args.NonLegendary &&
+      !r.args.NewName &&
+      t.is("Legendary") &&
+      t.ctrl === ctx.me
+    )
+      return 0;
     if (r.price.sac && !bad && t === ctx.host) return -1;
     if (
       r.op === "PutCounter" &&

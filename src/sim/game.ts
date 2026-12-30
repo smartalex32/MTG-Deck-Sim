@@ -4542,7 +4542,9 @@ export class Game {
             ? this.recipients(ctx, a.NewController).find(
                 (x): x is Seat => x instanceof Seat,
               )
-            : undefined) ?? me;
+            : f.ValidTgts
+              ? (ctx.targets ?? []).find((x): x is Seat => x instanceof Seat)
+              : undefined) ?? me;
         const dur = !lose
           ? undefined
           : lose.includes("EOT")
