@@ -1177,6 +1177,14 @@ export function main(g: Game, p: Seat, before: boolean) {
             !r.price.isLoyalty &&
             !(
               r.manualMana &&
+              // ManaAi.checkApiLogic refuses mana-costed AB$ Mana without an AILogic.
+              !(
+                g.cardUse === "forge" &&
+                (r.price.mana.generic > 0 ||
+                  r.price.mana.pips.length > 0 ||
+                  r.price.x) &&
+                !r.args.AILogic
+              ) &&
               options.some(
                 (x) =>
                   x.def.cost.mana.pips.some((pip) =>

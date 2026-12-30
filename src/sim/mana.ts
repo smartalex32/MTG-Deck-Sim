@@ -180,6 +180,11 @@ export function sources(
         !r.args.AB ||
         r.price.isLoyalty ||
         r.manualMana ||
+        // ComputerUtilMana.getAIPlayableMana skips every mana ability with a mana cost.
+        (b.cardUse === "forge" &&
+          (r.price.mana.generic > 0 ||
+            r.price.mana.pips.length > 0 ||
+            r.price.x)) ||
         (r.args.ActivationZone && r.args.ActivationZone !== "Battlefield") ||
         (r.price.tap && !c.ready) ||
         r.price.invalid ||
