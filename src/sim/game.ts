@@ -3921,6 +3921,9 @@ export class Game {
         return this.players.length > 2
           ? this.order()
           : this.players.filter((p) => !p.lost);
+      case "Opponent.IsCorrupted":
+      case "Player.Opponent+IsCorrupted":
+        return this.order().filter((p) => p !== me && p.corrupted);
       case "Player.Other":
       case "Player.Opponent":
       case "Opponent":

@@ -1413,3 +1413,28 @@ test("proliferation picks players once and increments all their existing counter
   g.effect({ host: add(), me: a }, effect("Proliferate"));
   assert.deepEqual([a.rad, a.energy, b.rad, b.energy, b.poison, c.rad], [2,3,2,3,4,1]);
 });
+
+test("corrupted effects count living opponents and grant access to each exiled card", () => {
+  const { g, a, b, c, d, add } = pod();
+  a.poison = b.poison = 3;
+  c.poison = 2;
+  d.poison = 4;
+  for (const p of g.players) p.Library.push(g.card(bear, p, "Library"));
+  const host = add(a, compile(`Name:Infiltrator
+ManaCost:0
+Types:Creature
+PT:2/5
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ Take
+SVar:Take:DB$ Dig | DigNum$ 1 | ChangeNum$ All | Defined$ Opponent.IsCorrupted | DestinationZone$ Exile | RememberChanged$ True | SubAbility$ Grant
+SVar:Grant:DB$ Effect | RememberObjects$ Remembered | StaticAbilities$ Play | Duration$ Permanent | ForgetOnMoved$ Exile | SubAbility$ Count
+SVar:Play:Mode$ Continuous | MayPlay$ True | MayPlayIgnoreColor$ True | Affected$ Card.IsRemembered | AffectedZone$ Exile
+SVar:Count:DB$ GainLife | LifeAmount$ X
+SVar:X:PlayerCountOpponents$HasPropertyIsCorrupted`));
+  assert.deepEqual(host.def.missing, []);
+  g.emit("Phase", { player: a, phase: "End of Turn" });
+  g.priority();
+  assert.equal(a.life, 42);
+  assert.deepEqual(g.players.map(p => p.Exile.length), [0,1,0,1]);
+  assert.deepEqual(g.available(a).map(x => x.owner.id), [b.id, d.id]);
+  assert.ok(g.available(a).every(x => x.ignoreColorOnly));
+});

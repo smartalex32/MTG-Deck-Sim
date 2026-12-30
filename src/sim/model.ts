@@ -35,6 +35,9 @@ export class Seat {
   protEverything = false;
   protExpires?: Expiry;
   poison = 0;
+  get corrupted() {
+    return this.poison >= 3;
+  }
   rad = 0;
   energy = 0;
   id: number;
@@ -567,6 +570,8 @@ export function matches(
           !(
             key === "Player" ||
             key === "Any" ||
+            (key === "IsPoisoned" && c.poison > 0) ||
+            (key === "IsCorrupted" && c.corrupted) ||
             (key === "life" && board && term.op &&
               compare(c.life, [term.op, amount(board, ctx, term.threshold)])) ||
             ((key === "Opponent" || key === "Other") && c !== me) ||
@@ -1372,6 +1377,10 @@ export function amount(
       );
       break;
     }
+    case "HasPropertyIsCorrupted":
+      n = b.players.filter((p) => !p.lost && p.corrupted &&
+        (a.arg === "PlayerCountPlayers" || p !== me)).length;
+      break;
     case "RadCounters":
       n = a.arg === "PlayerCountPlayers"
         ? b.players.reduce((sum, p) => sum + (p.lost ? 0 : p.rad), 0)
