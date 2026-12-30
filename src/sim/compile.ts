@@ -273,6 +273,7 @@ export interface Script {
   mv: number;
   loyalty: number;
   main1?: string;
+  buffedBy?: Filter;
   combatEffect?: boolean;
   forceAttack?: boolean;
   priority: number;
@@ -4208,6 +4209,7 @@ export function compile(text: string): Script {
     mv: costSize(cost.mana),
     loyalty: Number(data.Loyalty) || 0,
     main1: vars.PlayMain1,
+    buffedBy: vars.BuffedBy ? filter(vars.BuffedBy) : undefined,
     curseAura: vars.AttachAILogic === "Curse" || undefined,
     combatEffect:
       vars.HasAttackEffect === "TRUE" ||

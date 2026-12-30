@@ -7,6 +7,7 @@ import { play } from "../../src/sim/play.ts";
 import { declare, damage, endCombat } from "../../src/sim/combat.ts";
 import {
   mulligan,
+  main,
   exploreDiscard,
   declineDraw,
   block,
@@ -906,4 +907,34 @@ test("printed and granted melee each count distinct attacked players, excluding 
   endCombat(g);
   g.expire("cleanup");
   assert.equal(scout.power, 2);
+});
+
+test("the pod casts a matching permanent before combat for a battlefield BuffedBy hint", () => {
+  const { g, a, add } = pod();
+  const host = add(a, compile(
+    "Name:Champion\nTypes:Creature\nPT:2/2\nSVar:BuffedBy:Creature.cmcGE3\nT:Mode$ SpellCast | ValidCard$ Creature.cmcGE3 | ValidActivatingPlayer$ You | Execute$ Grow\nSVar:Grow:DB$ PutCounter | CounterType$ P1P1",
+  ));
+  for (let i = 0; i < 5; i++) add(a, land);
+  const small = g.card(compile("Name:Small\nTypes:Creature\nManaCost:2\nPT:2/2"), a, "Hand");
+  const large = g.card(compile("Name:Large\nTypes:Creature\nManaCost:3\nPT:3/3"), a, "Hand");
+  a.Hand.push(small, large);
+  main(g, a, true);
+  assert.deepEqual(a.Hand, [small]);
+  assert.equal(host.power, 3);
+});
+
+test("the pod plays creatures before combat with haste support or a smaller evolve creature", () => {
+  for (const ability of [
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.YouCtrl | AddKeyword$ Haste",
+    "Types:Creature\nPT:1/1\nK:Evolve",
+  ]) {
+    const { g, a, b, add } = pod();
+    const host = add(a, compile("Name:Support\n" + ability));
+    add(a, land);
+    a.Hand.push(g.card(compile("Name:Ally\nTypes:Creature\nManaCost:1\nPT:2/2"), a, "Hand"));
+    main(g, a, true);
+    assert.equal(a.Hand.length, 0);
+    if (host.creature) assert.equal(host.power, 2);
+    else assert.equal(attack(g, a, b)[0]?.def.name, "Ally");
+  }
 });

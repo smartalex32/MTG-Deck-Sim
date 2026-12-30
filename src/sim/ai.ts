@@ -424,6 +424,39 @@ export function land(g: Game, p: Seat) {
     g.available(p).find((c) => c.def.landFace && !g.cantPlayLand(p, c))
   );
 }
+// ComputerUtil.castPermanentInMain1 and hasACardGivingHaste. A permanent
+// already in play can make this spell useful before declaring attackers.
+function helpsCombat(g: Game, p: Seat, spell: Card) {
+  const canUseHaste = spell.creature && !spell.has("Defender");
+  for (const host of g.field) {
+    if (host.ctrl !== p) continue;
+    if (
+      host.def.buffedBy &&
+      matches(spell, host.def.buffedBy, { host, me: p }, g)
+    )
+      return true;
+    if (
+      spell.creature &&
+      host.has("Evolve") &&
+      (host.power < spell.power || host.toughness < spell.toughness)
+    )
+      return true;
+    if (!canUseHaste) continue;
+    for (const r of host.rules) {
+      if (r.blocked || r.level > host.level) continue;
+      if (
+        r.op === "Continuous" &&
+        r.lists.AddKeyword?.includes("Haste") &&
+        ((host.is("Equipment") && !host.attached) ||
+          (r.args.Affected?.startsWith("Creature") &&
+            (r.args.Affected.includes("YouCtrl") ||
+              r.args.Affected === "Creature")))
+      )
+        return true;
+    }
+  }
+  return false;
+}
 function worth(
   g: Game,
   p: Seat,
@@ -551,6 +584,13 @@ function worth(
     return g.field.some((x) => x.ctrl !== p && x.creature);
   if (c.def.main1 && mine.length) return true;
   if (r && removal(r)) return mine.some(canAttack);
+  if (
+    g.players.length > 2 &&
+    !c.is("Instant") &&
+    !c.is("Sorcery") &&
+    helpsCombat(g, p, c)
+  )
+    return true;
   if (c.is("Equipment"))
     return (
       mine.length > 0 &&
