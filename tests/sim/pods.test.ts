@@ -893,17 +893,27 @@ test("a temporary copy lasts through other seats' turns and expires at the depar
 
 test("printed and granted melee each count distinct attacked players, excluding walkers", () => {
   const { g, a, b, c, d, add } = pod();
-  const leader = add(a, compile(
-    "Name:Captain\nManaCost:3\nTypes:Creature\nPT:3/3\nK:Melee\nS:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddKeyword$ Melee",
-  ));
-  const scout = add(a, compile("Name:Scout\nManaCost:2\nTypes:Creature\nPT:2/2\nK:Melee"));
-  const bear = add(), guard = add();
+  const leader = add(
+    a,
+    compile(
+      "Name:Captain\nManaCost:3\nTypes:Creature\nPT:3/3\nK:Melee\nS:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddKeyword$ Melee",
+    ),
+  );
+  const scout = add(
+    a,
+    compile("Name:Scout\nManaCost:2\nTypes:Creature\nPT:2/2\nK:Melee"),
+  );
+  const bear = add(),
+    guard = add();
   const walker = add(d, compile("Name:Walker\nTypes:Planeswalker\nLoyalty:4"));
   g.priority();
   assert.deepEqual(leader.def.missing, []);
   guard.walker = walker;
   declare(g, [leader, scout, bear, guard], b, new Map([[scout, c]]));
-  assert.deepEqual([leader.power, scout.power, bear.power, guard.power], [5, 6, 4, 4]);
+  assert.deepEqual(
+    [leader.power, scout.power, bear.power, guard.power],
+    [5, 6, 4, 4],
+  );
   assert.equal(scout.toughness, 6);
   endCombat(g);
   g.expire("cleanup");
@@ -912,12 +922,23 @@ test("printed and granted melee each count distinct attacked players, excluding 
 
 test("the pod casts a matching permanent before combat for a battlefield BuffedBy hint", () => {
   const { g, a, add } = pod();
-  const host = add(a, compile(
-    "Name:Champion\nTypes:Creature\nPT:2/2\nSVar:BuffedBy:Creature.cmcGE3\nT:Mode$ SpellCast | ValidCard$ Creature.cmcGE3 | ValidActivatingPlayer$ You | Execute$ Grow\nSVar:Grow:DB$ PutCounter | CounterType$ P1P1",
-  ));
+  const host = add(
+    a,
+    compile(
+      "Name:Champion\nTypes:Creature\nPT:2/2\nSVar:BuffedBy:Creature.cmcGE3\nT:Mode$ SpellCast | ValidCard$ Creature.cmcGE3 | ValidActivatingPlayer$ You | Execute$ Grow\nSVar:Grow:DB$ PutCounter | CounterType$ P1P1",
+    ),
+  );
   for (let i = 0; i < 5; i++) add(a, land);
-  const small = g.card(compile("Name:Small\nTypes:Creature\nManaCost:2\nPT:2/2"), a, "Hand");
-  const large = g.card(compile("Name:Large\nTypes:Creature\nManaCost:3\nPT:3/3"), a, "Hand");
+  const small = g.card(
+    compile("Name:Small\nTypes:Creature\nManaCost:2\nPT:2/2"),
+    a,
+    "Hand",
+  );
+  const large = g.card(
+    compile("Name:Large\nTypes:Creature\nManaCost:3\nPT:3/3"),
+    a,
+    "Hand",
+  );
   a.Hand.push(small, large);
   main(g, a, true);
   assert.deepEqual(a.Hand, [small]);
@@ -932,7 +953,13 @@ test("the pod plays creatures before combat with haste support or a smaller evol
     const { g, a, b, add } = pod();
     const host = add(a, compile("Name:Support\n" + ability));
     add(a, land);
-    a.Hand.push(g.card(compile("Name:Ally\nTypes:Creature\nManaCost:1\nPT:2/2"), a, "Hand"));
+    a.Hand.push(
+      g.card(
+        compile("Name:Ally\nTypes:Creature\nManaCost:1\nPT:2/2"),
+        a,
+        "Hand",
+      ),
+    );
     main(g, a, true);
     assert.equal(a.Hand.length, 0);
     if (host.creature) assert.equal(host.power, 2);
@@ -942,8 +969,12 @@ test("the pod plays creatures before combat with haste support or a smaller evol
 
 test("a lone pod attacker forecasts only group blocks the defender would make", () => {
   const { g, a, b, add } = pod();
-  const attacker = add(a, compile("Name:Scout\nManaCost:3\nTypes:Creature\nPT:3/3"));
-  const left = add(b), right = add(b);
+  const attacker = add(
+    a,
+    compile("Name:Scout\nManaCost:3\nTypes:Creature\nPT:3/3"),
+  );
+  const left = add(b),
+    right = add(b);
   assert.deepEqual(attack(g, a, b), [attacker]);
   assert.equal(left.blocking, undefined);
   assert.equal(right.blocking, undefined);
@@ -958,14 +989,25 @@ test("a lone pod attacker forecasts only group blocks the defender would make", 
 
 test("pods keep a last spare land for discard only with enough mana and few spells", () => {
   const { g, a, add } = pod();
-  add(a, compile("Name:Outlet\nTypes:Creature\nPT:1/1\nA:AB$ Draw | Cost$ T Discard<1/Card>"));
+  add(
+    a,
+    compile(
+      "Name:Outlet\nTypes:Creature\nPT:1/1\nA:AB$ Draw | Cost$ T Discard<1/Card>",
+    ),
+  );
   for (let i = 0; i < 5; i++) add(a, land);
   const spare = g.card(land, a, "Hand");
   a.Hand.push(spare);
   assert.equal(chooseLand(g, a), spare);
   add(a, land);
   assert.equal(chooseLand(g, a), undefined);
-  a.Hand.push(g.card(compile("Name:Giant\nTypes:Creature\nManaCost:7\nPT:7/7"), a, "Hand"));
+  a.Hand.push(
+    g.card(
+      compile("Name:Giant\nTypes:Creature\nManaCost:7\nPT:7/7"),
+      a,
+      "Hand",
+    ),
+  );
   assert.equal(chooseLand(g, a), spare);
   a.Hand.pop();
   for (let i = 0; i < 3; i++) a.Hand.push(g.card(bear, a, "Hand"));
@@ -974,8 +1016,18 @@ test("pods keep a last spare land for discard only with enough mana and few spel
 
 test("pods save cycling and spell lands when the other mana needs are covered", () => {
   const { g, a, add } = pod();
-  const cycling = g.card(compile("Name:Steppe\nTypes:Land\nManaCost:no cost\nK:Cycling:W"), a, "Hand");
-  const modal = g.card(compile("Name:Spell\nAlternateMode:Modal\nTypes:Creature\nManaCost:2\nPT:2/2\nALTERNATE\nName:Coast\nManaCost:no cost\nTypes:Land"), a, "Hand");
+  const cycling = g.card(
+    compile("Name:Steppe\nTypes:Land\nManaCost:no cost\nK:Cycling:W"),
+    a,
+    "Hand",
+  );
+  const modal = g.card(
+    compile(
+      "Name:Spell\nAlternateMode:Modal\nTypes:Creature\nManaCost:2\nPT:2/2\nALTERNATE\nName:Coast\nManaCost:no cost\nTypes:Land",
+    ),
+    a,
+    "Hand",
+  );
   a.Hand.push(cycling, modal);
   for (let i = 0; i < 4; i++) add(a, land);
   assert.equal(chooseLand(g, a), cycling);
@@ -985,4 +1037,41 @@ test("pods save cycling and spell lands when the other mana needs are covered", 
   assert.equal(chooseLand(g, a), modal);
   add(a, land);
   assert.equal(chooseLand(g, a), undefined);
+});
+
+test("the 100173 attack can pass a pair of valuable blockers at high life", () => {
+  // Log turn 25. Isolate the 5/5 vs 3/4 and 4/5 from the rest of the board.
+  const { g, a, b, add } = pod();
+  const attacker = add(
+    a,
+    compile("Name:Avenger\nManaCost:7\nTypes:Creature\nPT:5/5"),
+  );
+  add(b, compile("Name:Leader\nManaCost:4\nTypes:Creature\nPT:3/4"));
+  add(
+    b,
+    compile("Name:Diviner\nManaCost:5\nTypes:Creature\nPT:4/5\nK:Flying"),
+  );
+  assert.deepEqual(attack(g, a, b), [attacker]);
+  declare(g, [attacker], b);
+  assert.equal(block(g, b).size, 0);
+});
+
+test("an unused haste equipment makes a creature worth casting in main one", () => {
+  const { g, a, add } = pod();
+  add(
+    a,
+    compile(
+      "Name:Boots\nTypes:Artifact Equipment\nS:Mode$ Continuous | Affected$ Creature.EquippedBy | AddKeyword$ Haste",
+    ),
+  );
+  add(a, land);
+  a.Hand.push(
+    g.card(
+      compile("Name:Recruit\nTypes:Creature\nManaCost:1\nPT:2/1"),
+      a,
+      "Hand",
+    ),
+  );
+  main(g, a, true);
+  assert.equal(a.Hand.length, 0);
 });
