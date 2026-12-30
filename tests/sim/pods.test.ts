@@ -1730,3 +1730,21 @@ SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
     assert.equal(target.rules, target.def.rules);
   }
 });
+
+test("negative loyalty untaps need a tapped target before outranking a plus", () => {
+  for (const tapped of [true,false]) {
+    const { g, a, add } = pod();
+    const host = add(a,compile(`Name:Builder
+Types:Planeswalker
+ManaCost:3
+Loyalty:5
+A:AB$ GainLife | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | LifeAmount$ 1
+A:AB$ Untap | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | TargetMin$ 0 | TargetMax$ 4 | ValidTgts$ Permanent`));
+    const helper = add();
+    helper.tapped = tapped;
+    g.phase = "Main2";
+    main(g,a,false);
+    assert.equal(host.counters.LOYALTY, tapped ? 4 : 6);
+    assert.equal(helper.tapped,false);
+  }
+});

@@ -878,8 +878,12 @@ export function main(g: Game, p: Seat, before: boolean) {
       const loyalty = c.is("Planeswalker");
       const abilities = loyalty
         ? c.rules.slice().sort((a, b) => {
+            // ComputerUtilAbility.getSpellAbilityPriority adds loyalty
+            // spent, subtracts loyalty gained and adds nine for ultimates.
             const rank = (r: Rule) =>
-              r.args.Ultimate
+              g.players.length > 2
+                ? (r.args.Ultimate ? 9 : 0) - r.price.loyalty
+                : r.args.Ultimate
                 ? 3
                 : removal(r) && r.filters.ValidTgts
                   ? 2
@@ -940,6 +944,13 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "Pump" ||
           r.op === "PumpAll"
         )
+          continue;
+        // UntapAi requires a useful tapped permanent before spending
+        // loyalty, even when the printed minimum target count is zero.
+        if (g.players.length > 2 && loyalty && r.op === "Untap" &&
+            r.price.loyalty < 0 && r.filters.ValidTgts &&
+            !g.legal({host: c, me: p}, r).some(t => t instanceof Card &&
+              t.ctrl === p && t.tapped && (t.creature || t.is("Land") || t.is("Artifact"))))
           continue;
         if (
           before &&
