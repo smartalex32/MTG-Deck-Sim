@@ -362,7 +362,7 @@ export class Game {
   initiative?: Seat;
   monarch?: Seat;
   extra = 0;
-  activated = new Map<Rule, Set<number>>();
+  activated = new Map<Rule, Map<number, number>>();
   serial = 0;
   check?: () => void;
   // A new rules object still represents the same physical card. The only
@@ -3553,8 +3553,9 @@ export class Game {
     } else {
       c.used.add(r!);
       if (r!.args.Exhaust === "True") c.exhausted.add(r!);
-      if (!this.activated.has(r!)) this.activated.set(r!, new Set());
-      this.activated.get(r!)!.add(c.physical);
+      if (!this.activated.has(r!)) this.activated.set(r!, new Map());
+      const counts = this.activated.get(r!)!;
+      counts.set(c.physical, (counts.get(c.physical) ?? 0) + 1);
       this.emit("AbilityCast", {
         card: c,
         player: p,

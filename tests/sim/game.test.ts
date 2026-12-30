@@ -6,7 +6,7 @@ import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
 import { Card, layers, matches } from "../../src/sim/model.ts";
 import { canBlock, damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
-import { target } from "../../src/sim/ai.ts";
+import { main, target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
 const creature = "Types:Creature Scout\nPT:2/2";
@@ -3997,4 +3997,24 @@ test("characteristic-defining P/T applies in layer 7a before non-CDA base P/T se
   layers(g);
   assert.equal(cda.power, p.life);
   assert.equal(cda.toughness, p.life);
+});
+
+test("tap-type costs can activate repeatedly per turn with separate untapped helpers", () => {
+  const { g, p, o, add } = setup();
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  g.phase = "Main2";
+  const colossus = add(
+    "Name:Colossus\nManaCost:5 U U\nTypes:Creature Giant Wizard\nPT:7/4\nA:AB$ ChangeZone | Cost$ tapXType<1/Wizard> | ValidTgts$ Permanent.nonLand+YouDontCtrl | Origin$ Battlefield | Destination$ Hand",
+  );
+  add("Types:Creature Wizard\nPT:1/1");
+  add("Types:Creature Wizard\nPT:1/1");
+  const t1 = add("Types:Creature Bear\nPT:2/2", o);
+  const t2 = add("Types:Creature Bear\nPT:2/2", o);
+  const t3 = add("Types:Creature Bear\nPT:2/2", o);
+  assert.deepEqual(colossus.def.missing, []);
+  main(g, p, false);
+  assert.equal(g.field.includes(t1), false);
+  assert.equal(g.field.includes(t2), false);
+  assert.equal(g.field.includes(t3), false);
+  assert.equal(o.Hand.length, 3);
 });

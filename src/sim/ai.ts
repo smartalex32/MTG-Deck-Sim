@@ -894,11 +894,24 @@ export function main(g: Game, p: Seat, before: boolean) {
           })
         : c.rules;
       for (const r of abilities) {
+        const repeatTap = Boolean(
+          r.price.tapOthers &&
+            !r.price.tap &&
+            !r.price.isLoyalty &&
+            !r.price.crew &&
+            !r.args.ActivationLimit &&
+            !r.args.Exhaust &&
+            r.op !== "Untap" &&
+            r.op !== "UntapAll" &&
+            r.op !== "TapOrUntap",
+        );
+        const uses = g.activated.get(r)?.get(c.physical) ?? 0;
         if (
           !r.args.AB ||
           r.blocked ||
-          (c.zone === "Battlefield" && c.used.has(r)) ||
-          g.activated.get(r)?.has(c.physical) ||
+          (repeatTap
+            ? uses >= 20
+            : (c.zone === "Battlefield" && c.used.has(r)) || uses > 0) ||
           (r.op === "Mana" &&
             !r.price.isLoyalty &&
             !(
