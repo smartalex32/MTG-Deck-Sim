@@ -209,6 +209,7 @@ export class Card {
   skipUntap = false;
   sick = true;
   enteredThisTurn = false;
+  crewedThisTurn = false;
   damage = 0;
   deadly = false;
   counters: Record<string, number> = {};
@@ -613,6 +614,7 @@ export function matches(
               (!board ||
                 board.players.every((pl) => pl.lost || pl.life <= c.life))) ||
             (key === "ActivePlayer" && c.active) ||
+            (key === "LostLifeThisTurn" && c.lifeLostThisTurn > 0) ||
             (key === "You" && c === me)
           )
         )
@@ -808,6 +810,137 @@ export function matches(
           break;
         case "AttachedTo Player.EnchantedBy":
           ok = !!host.attachedPlayer && c.attachedPlayer === host.attachedPlayer;
+          break;
+        case "MonoColor": {
+          const m = c.colors & 31;
+          ok = m !== 0 && (m & (m - 1)) === 0;
+          break;
+        }
+        case "AllColors":
+          ok = (c.colors & 31) === 31;
+          break;
+        case "ColorlessSource":
+          ok = (c.colors & 31) === 0;
+          break;
+        case "sharesNameWith TriggeredCard":
+          ok = !!ctx.event?.card && c.def.name === ctx.event.card.def.name;
+          break;
+        case "sharesNameWith Imprinted":
+          ok = host.imprinted.some((x) => x.def.name === c.def.name);
+          break;
+        case "sharesNameWith Targeted": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.def.name === refCard.def.name;
+          break;
+        }
+        case "sharesNameWith NonToken":
+          ok = (board?.field ?? []).some(
+            (x) => !x.token && x.def.name === c.def.name,
+          );
+          break;
+        case "sharesNameWith Graveyard":
+          ok = (board?.players ?? []).some((pl) =>
+            pl.Graveyard.some((x) => x.def.name === c.def.name),
+          );
+          break;
+        case "CanEnchantSource": {
+          const att = c.rules.find(
+            (x) => x.op === "Attach" && x.filters.ValidTgts,
+          );
+          ok =
+            !!att && matches(host, att.filters.ValidTgts, { host: c, me }, board);
+          break;
+        }
+        case "CrewedThisTurn":
+          ok = c.crewedThisTurn;
+          break;
+        case "SaddledThisTurn":
+          ok = c.saddled;
+          break;
+        case "tokenCreated":
+          ok = c.token;
+          break;
+        case "sharesCreatureTypeWith":
+        case "sharesCreatureTypeWith TriggeredCard": {
+          const refCard =
+            key === "sharesCreatureTypeWith TriggeredCard"
+              ? ctx.event?.card
+              : localHost;
+          ok =
+            !!refCard &&
+            ((refCard.changeling && c.changeling) ||
+              (refCard.changeling ? c : refCard).types.some(
+                (type) =>
+                  !NON_CREATURE_SUBTYPES.has(type) &&
+                  (refCard.changeling ? refCard : c).is(type),
+              ));
+          break;
+        }
+        case "ChosenCardStrict":
+          ok = host.chosenCards.includes(c);
+          break;
+        case "NoAbilities":
+          ok = !c.rules.length && !c.keys.length;
+          break;
+        case "TopGraveyard":
+          ok = c.zone === "Graveyard" && c.owner.Graveyard.at(-1) === c;
+          break;
+        case "BottomGraveyard":
+          ok = c.zone === "Graveyard" && c.owner.Graveyard[0] === c;
+          break;
+        case "TopGraveyardCreature": {
+          const gy = c.owner.Graveyard;
+          let topCreature: Card | undefined;
+          for (let i = gy.length - 1; i >= 0; i--)
+            if (gy[i].creature) {
+              topCreature = gy[i];
+              break;
+            }
+          ok = c.zone === "Graveyard" && topCreature === c;
+          break;
+        }
+        case "IsNotChosenType":
+          ok = !c.is(host.chosen);
+          break;
+        case "IsRingbearer":
+          ok = c.ctrl.ringBearer === c;
+          break;
+        case "withCycling":
+        case "withTypeCycling":
+          ok = !!c.def.cycle;
+          break;
+        case "Transformed":
+          ok = !!c.front && c.def !== c.front;
+          break;
+        case "DoubleFaced":
+          ok = !!(c.front ?? c.def).transform || !!(c.front ?? c.def).landFace;
+          break;
+        case "DiscardedThisTurn":
+          ok = c.discardedThisTurn;
+          break;
+        case "powerLTtoughness":
+          ok = c.power < c.toughness;
+          break;
+        case "basePowerEQ1":
+          ok = c.def.power === 1;
+          break;
+        case "baseToughnessEQ1":
+          ok = c.def.toughness === 1;
+          break;
+        case "Damaged":
+          ok = c.damage > 0;
+          break;
+        case "LostLifeThisTurn":
+          ok = c.ctrl.lifeLostThisTurn > 0;
+          break;
+        case "ThisTurnCast":
+          ok = (board?.players ?? []).some((pl) => pl.castThisTurn.includes(c));
+          break;
+        case "withVigilance":
+          ok = c.has("Vigilance");
           break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
@@ -1198,7 +1331,13 @@ export function matches(
           ok = !!(c.colors & (c.colors - 1));
           break;
         default:
-          ok = c.is(key);
+          if (key.startsWith("named") && key.length > 5) {
+            const targetName = key
+              .slice(5)
+              .replaceAll(";", ",")
+              .replaceAll("_", " ");
+            ok = c.def.name === targetName;
+          } else ok = c.is(key);
       }
       if (ok === not) continue groups;
     }

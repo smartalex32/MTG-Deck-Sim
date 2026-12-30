@@ -3690,6 +3690,7 @@ export class Game {
     }
     for (const helper of q.helpers) {
       helper.tapped = true;
+      if (price.crew) helper.crewedThisTurn = true;
       this.emit("Taps", { card: helper, player: p });
     }
     if (price.discardSelf) this.discard(c);

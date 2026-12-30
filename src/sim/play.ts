@@ -121,6 +121,7 @@ export function play(
         x.drawsThisTurn = 0;
         x.castThisTurn = [];
         x.transitions = [];
+        for (const gy of x.Graveyard) gy.discardedThisTurn = false;
       }
       g.activated.clear();
       const skipUntap = g.field.some((c) =>
@@ -133,6 +134,7 @@ export function play(
       );
       for (const c of g.field) {
         c.enteredThisTurn = false;
+        c.crewedThisTurn = false;
         c.turnedUp = false;
         c.attacks = 0;
         c.used.clear();

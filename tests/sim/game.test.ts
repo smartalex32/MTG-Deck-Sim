@@ -4398,3 +4398,22 @@ test("combat, targeting, and attachment filters match Forge CardProperty rules",
   assert.equal(matches(o, filter("Player.withMostLife"), { host: attacker, me: p }, g), true);
   assert.equal(matches(p, filter("Player.withMostLife"), { host: attacker, me: p }, g), false);
 });
+
+test("card property, name, subtype, and zone-state filters match Forge CardProperty rules", () => {
+  const { g, p, add } = setup();
+  const mono = add("Name:Bear\nManaCost:1 G\nTypes:Creature Bear\nPT:2/2", p);
+  const multi = add("Name:Gold\nManaCost:G W\nTypes:Creature Bear Warrior\nPT:3/3", p);
+  assert.equal(matches(mono, filter("Creature.MonoColor"), { host: mono, me: p }, g), true);
+  assert.equal(matches(multi, filter("Creature.MonoColor"), { host: mono, me: p }, g), false);
+  assert.equal(matches(mono, filter("Card.namedBear"), { host: multi, me: p }, g), true);
+  assert.equal(matches(multi, filter("Card.namedBear"), { host: multi, me: p }, g), false);
+  assert.equal(matches(multi, filter("Creature.sharesCreatureTypeWith+Other"), { host: mono, me: p }, g), true);
+  assert.equal(matches(mono, filter("Creature.NoAbilities"), { host: mono, me: p }, g), true);
+  const gy1 = g.move(add("Name:First\nManaCost:1\nTypes:Creature Goblin\nPT:1/1", p), "Graveyard")!;
+  const gy2 = g.move(add("Name:Second\nManaCost:1\nTypes:Artifact", p), "Graveyard")!;
+  assert.equal(matches(gy1, filter("Creature.TopGraveyardCreature"), { host: mono, me: p }, g), true);
+  assert.equal(matches(gy2, filter("Card.TopGraveyard"), { host: mono, me: p }, g), true);
+  assert.equal(matches(gy1, filter("Card.BottomGraveyard"), { host: mono, me: p }, g), true);
+  mono.token = true;
+  assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), true);
+});

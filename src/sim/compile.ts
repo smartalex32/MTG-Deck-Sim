@@ -69,6 +69,39 @@ const SPECIAL_FILTER_KEYS = new Set([
   "OwnedBy TriggeredAttackingPlayer",
   "TargetedPlayerOwn",
   "EnchantedControllerCtrl",
+  "MonoColor",
+  "sharesNameWith TriggeredCard",
+  "sharesNameWith Imprinted",
+  "sharesNameWith Targeted",
+  "sharesNameWith NonToken",
+  "sharesNameWith Graveyard",
+  "CanEnchantSource",
+  "CrewedThisTurn",
+  "SaddledThisTurn",
+  "tokenCreated",
+  "sharesCreatureTypeWith",
+  "sharesCreatureTypeWith TriggeredCard",
+  "ChosenCardStrict",
+  "NoAbilities",
+  "TopGraveyardCreature",
+  "TopGraveyard",
+  "BottomGraveyard",
+  "IsNotChosenType",
+  "IsRingbearer",
+  "withCycling",
+  "withTypeCycling",
+  "Transformed",
+  "DiscardedThisTurn",
+  "powerLTtoughness",
+  "basePowerEQ1",
+  "baseToughnessEQ1",
+  "Damaged",
+  "AllColors",
+  "ColorlessSource",
+  "DoubleFaced",
+  "LostLifeThisTurn",
+  "ThisTurnCast",
+  "withVigilance",
   "ActivePlayerCtrl",
   "DefenderCtrl",
   "DefenderCtrlForRemembered",
@@ -494,6 +527,7 @@ export function filter(s: string): Filter {
             break;
           default:
             if (key.startsWith("ChosenMode")) tk = 0;
+            else if (key.startsWith("named") && key.length > 5) tk = 20;
             else if (TERM_COLOR_MASK[key]) {
               tk = 13;
               cm = TERM_COLOR_MASK[key];

@@ -100,7 +100,12 @@ export function findings(def, types) {
           !t.cm
         )
           issues.add("filter " + t.key);
-        if (t.tk === 20 && !properties.has(t.key) && !players.has(t.key))
+        if (
+          t.tk === 20 &&
+          !properties.has(t.key) &&
+          !players.has(t.key) &&
+          !(t.key.startsWith("named") && t.key.length > 5)
+        )
           issues.add("filter " + t.key);
         if (group.some((x) => x.key === t.key && x.not !== t.not))
           issues.add("contradiction " + t.key);
