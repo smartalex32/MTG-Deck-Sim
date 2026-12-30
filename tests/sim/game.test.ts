@@ -3875,3 +3875,47 @@ test("an animated land uses the highest owned commander mana value across zones"
   layers(g);
   assert.deepEqual([land.power, land.toughness], [8, 8]);
 });
+
+test("vanishing copies enter with fresh time counters and only copy on expiry", () => {
+  const { g, p, o, add } = setup(4);
+  const original = add(
+    creature +
+      "\nManaCost:3 U\nK:Vanishing:2\nT:Mode$ ChangesZone | ValidCard$ Card.Self+counters_EQ0_TIME | Origin$ Battlefield | Destination$ Graveyard | Execute$ Split\nSVar:Split:DB$ CopyPermanent | Defined$ TriggeredCardLKICopy | NumCopies$ 2",
+  );
+  assert.deepEqual(original.def.missing, []);
+  const upkeep = (player = p) => {
+    g.emit("Phase", { phase: "Upkeep", player });
+    g.priority();
+  };
+  upkeep(o);
+  assert.equal(original.counters.TIME, 2);
+  upkeep();
+  assert.equal(original.counters.TIME, 1);
+  upkeep();
+  assert.deepEqual(g.field.map((c) => c.counters.TIME), [2, 2]);
+  g.die([g.field[0]]);
+  g.priority();
+  assert.equal(g.field.length, 1);
+  const remove = compile(
+    "Name:Skip\nTypes:Instant\nA:SP$ RemoveCounter | Defined$ Self | CounterType$ All | CounterNum$ All",
+  ).rules[0];
+  g.effect({ host: g.field[0], me: p }, remove);
+  g.priority();
+  assert.deepEqual(g.field.map((c) => c.counters.TIME), [2, 2]);
+});
+
+test("unnumbered vanishing waits for removal of the last time counter as a cost", () => {
+  const { g, p, add } = setup();
+  const card = add(
+    creature +
+      "\nK:Vanishing\nA:AB$ GainLife | Cost$ SubCounter<1/TIME> | LifeAmount$ 1",
+  );
+  g.emit("Phase", { phase: "Upkeep", player: p });
+  g.priority();
+  assert.ok(g.field.includes(card));
+  g.addCounter(card, "TIME", 1, p);
+  assert.ok(g.play(card, card.rules.find((r) => r.args.AB)!));
+  g.priority();
+  assert.equal(p.life, 41);
+  assert.equal(g.field.includes(card), false);
+});

@@ -1031,6 +1031,15 @@ export class Game {
       sourcePlayer,
     });
   }
+  private removeCounters(c: Card, key: string, amount: number) {
+    const before = c.counters[key] ?? 0;
+    if (!before || amount <= 0) return;
+    c.counters[key] = Math.max(0, before - amount);
+    // Vanishing uses CounterRemoved with NewCounterAmount$ 0. It also
+    // triggers when an effect or a cost removes the last time counter.
+    if (key === "TIME" && c.counters[key] === 0 && this.field.includes(c))
+      this.emit("LastTimeCounterRemoved", { card: c, player: c.ctrl });
+  }
   addCounter(
     c: Card,
     counter: string,
@@ -3495,9 +3504,11 @@ export class Game {
 
     if (price.loyalty) c.counters.LOYALTY += price.loyalty;
     if (price.counter) {
-      c.counters[price.counter.name] =
-        (c.counters[price.counter.name] ?? 0) + price.counter.delta;
-      if (price.counter.delta > 0) {
+      if (price.counter.delta < 0)
+        this.removeCounters(c, price.counter.name, -price.counter.delta);
+      else if (price.counter.delta > 0) {
+        c.counters[price.counter.name] =
+          (c.counters[price.counter.name] ?? 0) + price.counter.delta;
         if (KEYWORD_COUNTERS.has(price.counter.name)) c.hasKwCounter = true;
         else if (EXTRA_PT_COUNTERS.has(price.counter.name))
           c.hasExtraPtCounter = true;
@@ -3519,7 +3530,7 @@ export class Game {
           const have = perm.counters[cname] ?? 0;
           if (have > 0) {
             const take = Math.min(have, left);
-            perm.counters[cname] -= take;
+            this.removeCounters(perm, cname, take);
             left -= take;
           }
         } else {
@@ -3528,7 +3539,7 @@ export class Game {
             const have = perm.counters[k] ?? 0;
             if (have > 0) {
               const take = Math.min(have, left);
-              perm.counters[k] -= take;
+              this.removeCounters(perm, k, take);
               left -= take;
             }
           }
@@ -5391,8 +5402,7 @@ export class Game {
         for (const c of chosen) {
           if (a.CounterType === "All") {
             for (const k of Object.keys(c.counters))
-              if (c.counters[k] > 0)
-                c.counters[k] = Math.max(0, c.counters[k] - amt);
+              this.removeCounters(c, k, amt);
           } else if (a.CounterType === "Any") {
             const keys = Object.keys(c.counters).filter(
               (k) => c.counters[k] > 0,
@@ -5403,13 +5413,8 @@ export class Game {
                   ? ["M1M1", "STUN", "AGE", "FINALITY"].includes(k)
                   : ["P1P1", "LOYALTY", "SHIELD", "Indestructible"].includes(k),
               ) ?? keys[0];
-            if (pick) c.counters[pick] = Math.max(0, c.counters[pick] - amt);
-          } else if (a.CounterType && (c.counters[a.CounterType] ?? 0) > 0) {
-            c.counters[a.CounterType] = Math.max(
-              0,
-              c.counters[a.CounterType] - amt,
-            );
-          }
+            if (pick) this.removeCounters(c, pick, amt);
+          } else if (a.CounterType) this.removeCounters(c, a.CounterType, amt);
         }
         break;
       }
