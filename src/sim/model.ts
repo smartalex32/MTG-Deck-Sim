@@ -216,6 +216,7 @@ export class Card {
   x = 0;
   attached?: Card;
   attachedPlayer?: Seat;
+  mustAttack?: Seat;
   attacking?: Seat;
   walker?: Card;
   blocking?: Card;

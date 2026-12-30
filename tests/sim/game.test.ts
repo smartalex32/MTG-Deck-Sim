@@ -4190,3 +4190,38 @@ SVar:CantBlock:Mode$ CantBlockBy | ValidAttacker$ Creature.EffectSource | ValidB
   assert.equal(canBlock(blocker, crawler, g.field), false);
   assert.equal(canBlock(blocker, other, g.field), true);
 });
+
+test("Encore exiles from graveyard in Main1 and creates hasty attacking copies for each opponent", () => {
+  const { g, p, o, add } = setup(4);
+  const soul = add(
+    `Name:Soul of Eternity
+ManaCost:5 W W
+Types:Creature Avatar
+PT:*/*
+K:Encore:7 W W
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X
+SVar:X:Count$YourLifeTotal`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(soul.def.missing, []);
+  const gy = g.move(soul, "Graveyard")!;
+  // CopyPermanentAi skips Encore in Main2.
+  g.phase = "Main2";
+  p.pool.W = 2;
+  p.pool.C = 7;
+  main(g, p, false);
+  assert.ok(p.Graveyard.includes(gy));
+  // Activates in Main1.
+  g.phase = "Main1";
+  main(g, p, true);
+  assert.equal(p.Graveyard.includes(gy), false);
+  assert.equal(p.Exile.length, 1);
+  const tokens = g.field.filter((c) => c.token && c.ctrl === p);
+  assert.equal(tokens.length, 3);
+  layers(g);
+  assert.ok(tokens.every((t) => t.has("Haste") && t.expires === "Sacrifice"));
+  assert.equal(new Set(tokens.map((t) => t.mustAttack)).size, 3);
+  declare(g, tokens, o);
+  assert.equal(new Set(tokens.map((t) => t.attacking)).size, 3);
+});

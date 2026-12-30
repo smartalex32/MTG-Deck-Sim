@@ -944,6 +944,8 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "CopySpellAbility" ||
           (r.price.crew && (!before || c.creature || c.sick)) ||
           (r.op === "Animate" && !before && !loyalty) ||
+          // CopyPermanentAi only activates AtEOT copy abilities (e.g. Encore) in Main1.
+          (r.op === "CopyPermanent" && !!r.args.AtEOT && !before) ||
           // CountersPutAi allows +1/+1 counters before combat. Spend
           // loyalty on a useful attack before considering main-two plays.
           (before &&
@@ -999,7 +1001,8 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op !== "Animate" &&
           r.op !== "Attach" &&
           r.op !== "Level" &&
-          r.op !== "ChangeZone"
+          r.op !== "ChangeZone" &&
+          !(r.op === "CopyPermanent" && r.args.AtEOT)
         )
           continue;
         if (
@@ -1475,7 +1478,11 @@ function retainGuards(
     Math.max(0, ...waves.map((wave) => projected(g, wave, home, p)));
   const allowance = 3 - Math.min(p.Library.length, 3) + Number(allOut);
   let home = guards.filter(
-    (c) => !c.goadedBy && !c.goadSource && !c.def.forceAttack,
+    (c) =>
+      !c.goadedBy &&
+      !c.goadSource &&
+      !c.mustAttack &&
+      !c.def.forceAttack,
   );
   let risk = worst(home);
   for (const c of home.slice().sort((a, b) => power(b) - power(a))) {
@@ -1612,6 +1619,7 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
     if (
       c.goadedBy ||
       c.goadSource ||
+      (c.mustAttack && !c.mustAttack.lost) ||
       (g.players.length > 2 && c.def.forceAttack)
     )
       return true;

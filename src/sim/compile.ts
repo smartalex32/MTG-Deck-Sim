@@ -319,7 +319,7 @@ for (const [family, names] of Object.entries({
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Encore Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal LowestLifeTotal HasPropertyIsCorrupted YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -1364,6 +1364,7 @@ export function compile(text: string): Script {
       }
     }
     if (op === "Token" || op === "CopyPermanent") {
+      if (op === "CopyPermanent" && a.ForEach === "Opponent") allow("ForEach");
       allow(
         "AddTypes",
         "AddKeywords",
@@ -4071,6 +4072,21 @@ export function compile(text: string): Script {
           Defined: "Self",
         });
         if (value) missing.add("unearth variant");
+      } else if (kw === "Encore") {
+        if (!arg || value || price(arg).invalid) missing.add("kw " + v);
+        else
+          rules.push(
+            rule("fx", {
+              AB: "CopyPermanent",
+              Cost: arg + " ExileFromGrave<1/CARDNAME>",
+              ActivationZone: "Graveyard",
+              SorcerySpeed: "True",
+              Defined: "Self",
+              PumpKeywords: "Haste",
+              ForEach: "Opponent",
+              AtEOT: "Sacrifice",
+            }),
+          );
       } else if (kw === "Protection") {
         protection.push(filter(arg ?? "Card"));
         if (!arg || !/^([A-Z][a-zA-Z-]*)(\.[A-Z][a-zA-Z-]*)?$/.test(arg))

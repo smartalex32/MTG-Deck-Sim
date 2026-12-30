@@ -147,7 +147,10 @@ export function declare(
   const reserved = new Set(attackers.map((c) => c.id));
   for (const c of attackers) {
     let player = c.walker?.ctrl ?? assignments?.get(c) ?? defender;
-    if (g.players.length > 2 && (c.goadedBy || c.goadSource)) {
+    if (c.mustAttack && !c.mustAttack.lost && c.mustAttack !== c.ctrl) {
+      player = c.mustAttack;
+      c.walker = undefined;
+    } else if (g.players.length > 2 && (c.goadedBy || c.goadSource)) {
       player = goadDefender(g, c, player);
       c.walker = undefined;
     }

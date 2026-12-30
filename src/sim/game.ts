@@ -6039,6 +6039,13 @@ export class Game {
               applyTokRep(source, rep, source.ctrl);
           for (const e of this.effects)
             applyTokRep(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+          const perOpp: (Seat | undefined)[] =
+            a.ForEach === "Opponent"
+              ? this.players.length > 2
+                ? this.order(owner).filter((o) => o !== owner)
+                : this.opponents(owner)
+              : [undefined];
+          for (const forceOpp of perOpp)
           for (const { d, count: total } of groups)
             for (let i = 0; i < total; i++) {
               const modify =
@@ -6110,6 +6117,7 @@ export class Game {
               const c = this.card(def, owner, "Battlefield");
               c.token = true;
               c.tapped = a.TokenTapped === "True";
+              if (forceOpp) c.mustAttack = forceOpp;
               if (attachTarget) c.attached = attachTarget;
               if (a.TokenAttacking && a.TokenAttacking !== "False")
                 this.joinAttack(c, ctx, a.TokenAttacking);
