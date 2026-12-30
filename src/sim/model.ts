@@ -566,6 +566,8 @@ export function matches(
           !(
             key === "Player" ||
             key === "Any" ||
+            (key === "life" && board && term.op &&
+              compare(c.life, [term.op, amount(board, ctx, term.threshold)])) ||
             ((key === "Opponent" || key === "Other") && c !== me) ||
             (key === "DefendingPlayer" &&
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
@@ -1369,12 +1371,23 @@ export function amount(
       );
       break;
     }
+    case "AttackedLife": {
+      const threshold = amount(b, ctx, a.base);
+      n = event?.defenders?.filter(
+        (p) => p instanceof Seat && !p.lost && compare(p.life, [a.arg, threshold]),
+      ).length ?? 0;
+      break;
+    }
+    case "LowestLifeTotal":
     case "HighestLifeTotal": {
       const targets =
         a.arg === "PlayerCountPlayers"
           ? b.players.filter((p) => !p.lost)
           : b.players.filter((p) => p !== me && !p.lost);
-      n = Math.max(0, ...targets.map((pl) => pl.life));
+      const totals = targets.map((pl) => pl.life);
+      n = a.kind === "LowestLifeTotal" && totals.length
+        ? Math.min(...totals)
+        : Math.max(0, ...totals);
       break;
     }
     case "YouDrewThisTurn":

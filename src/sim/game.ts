@@ -1367,7 +1367,7 @@ export class Game {
         return;
       // TriggerAttackersDeclared.setTriggeringObjects keeps the attackers
       // and defenders for this trigger, before attacking tokens are created.
-      if (mode === "AttackersDeclared") {
+      if (mode === "AttackersDeclared" || mode === "AttackersDeclaredOneTarget") {
         if (
           event.player &&
           !matchesPlayer(event.player, a.AttackingPlayer, ctx, this)
@@ -1377,7 +1377,7 @@ export class Game {
         const valid = f.ValidAttackers
           ? declared.filter((c) => matches(c, f.ValidAttackers, ctx, this))
           : declared;
-        if (!valid.length) return;
+        if (!compare(valid.length, r.comparisons.ValidAttackersAmount)) return;
         const defenders = [
           ...new Set(valid.map((c) => c.walker ?? c.attacking!)),
         ];
@@ -1396,7 +1396,7 @@ export class Game {
         return;
       if (
         f.AttackedTarget &&
-        !event.defenders?.some((t) => matches(t, f.AttackedTarget, ctx))
+        !ctx.event?.defenders?.length
       )
         return;
       if (
@@ -3960,6 +3960,7 @@ export class Game {
       case "TriggeredCardController":
       case "TriggeredSourceController":
         return [event?.card?.ctrl ?? me];
+      case "AttackingPlayer":
       case "TriggeredAttackingPlayer":
       case "TriggeredPlayer":
       case "ReplacedPlayer":
@@ -4013,7 +4014,9 @@ export class Game {
   }
   private joinAttack(card: Card, ctx: Context, destination: string) {
     const target =
-      destination === "TriggeredDefender" ? ctx.event?.victim : undefined;
+      destination === "TriggeredAttackedTarget"
+        ? ctx.event?.defenders?.[0]
+        : destination === "TriggeredDefender" ? ctx.event?.victim : undefined;
     const player =
       target instanceof Card
         ? target.ctrl
@@ -4172,8 +4175,15 @@ export class Game {
               matches(c, f.ValidCards ?? f.Valid, ctx),
           )
         : targets.filter((x): x is Card => x instanceof Card);
+    // PutCounterEffect chooses at resolution without targeting (shroud
+    // and hexproof do not apply). An empty choice never defaults to Self.
+    if (op === "PutCounter" && f.Choices) {
+      const options = this.field.filter((c) => matches(c, f.Choices, ctx, this));
+      const pick = this.choose(options, r, ctx) ?? options[0];
+      if (pick instanceof Card) cards.push(pick);
+    }
     const chosen =
-      cards.length || f.ValidTgts || a.Defined || f.ValidCards || f.Valid
+      (op === "PutCounter" && f.Choices) || cards.length || f.ValidTgts || a.Defined || f.ValidCards || f.Valid
         ? cards
         : [host];
     if (a.RememberTargets) ctx.remembered = cards.slice();

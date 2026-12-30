@@ -1323,3 +1323,45 @@ SVar:Reward:DB$ GainLife | LifeAmount$ 1`));
   declare(g, [first, second], c);
   assert.equal(a.life, 41);
 });
+
+test("declarations group attackers by defender before testing group size and token destination", () => {
+  const { g, a, b, c, add } = pod();
+  g.tokens.set("scout", bear);
+  const source = add(a, compile(`Name:Scouts
+Types:Enchantment
+ManaCost:0
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Player | ValidAttackers$ Creature.YouCtrl | ValidAttackersAmount$ GE2 | Execute$ Squad
+SVar:Squad:DB$ Token | TokenScript$ scout | TokenAttacking$ TriggeredAttackedTarget | TokenOwner$ TriggeredAttackingPlayer`));
+  assert.deepEqual(source.def.missing, []);
+  const attackers = [add(), add(), add()];
+  declare(g, attackers, b, new Map([[attackers[1], c], [attackers[2], c]]));
+  assert.deepEqual(g.field.filter(x => x.token).map(x => x.attacking?.id), [c.id]);
+});
+
+test("a higher-life opponent rewards the attacker and chooses a friendly creature without targeting", () => {
+  const { g, a, b, c, d, add } = pod();
+  const source = add(a, compile(`Name:Patron
+Types:Enchantment
+ManaCost:0
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Opponent.lifeGTX | Execute$ Reward
+SVar:X:PlayerCountOpponents$LowestLifeTotal
+SVar:Reward:DB$ Draw | Defined$ AttackingPlayer | ConditionCheckSVar$ PlayerCountDefinedTriggeredAttackedTarget$HasPropertylifeGTX | SubAbility$ Grow
+SVar:Grow:DB$ PutCounter | Choices$ Creature.YouCtrl | CounterType$ P1P1 | CounterNum$ 2 | ConditionCheckSVar$ PlayerCountDefinedTriggeredAttackedTarget$HasPropertylifeGTX`));
+  assert.deepEqual(source.def.missing, []);
+  const creature = add(a, compile("Name:Guard\nTypes:Creature\nK:Shroud\nPT:1/1"));
+  g.active = b;
+  d.life = 30;
+  b.Library.push(g.card(land, b, "Library"));
+  const attackers = [add(b), add(b), add(b), add(b)];
+  declare(g, attackers, c, new Map([[attackers[2], d], [attackers[3], a]]));
+  assert.equal(creature.counters.P1P1, 2);
+  assert.equal(b.Hand.length, 1);
+  assert.equal(a.Hand.length, 0);
+  assert.equal(b.failedDraw, false);
+  g.emit("AttackersDeclaredOneTarget", { player: b, changed: [attackers[0]], defenders: [c] });
+  assert.equal(g.pending.length, 1);
+  c.life = 29;
+  g.priority();
+  assert.equal(creature.counters.P1P1, 2);
+  assert.equal(b.failedDraw, false);
+});
