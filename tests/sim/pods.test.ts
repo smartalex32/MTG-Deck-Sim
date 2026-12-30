@@ -1588,3 +1588,27 @@ test("repeated target checks on a copy board consume work without adding actions
   }, /work/);
   assert.equal(g.actions, actions);
 });
+
+test("an end step can steal a freshly milled creature but not a discard or yesterday's mill", () => {
+  const { g, a, b, add } = pod();
+  const host = add(
+    a,
+    compile(`Name:Salvager
+Types:Creature
+PT:3/6
+ManaCost:2 U
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ Raise
+SVar:Raise:DB$ ChangeZone | ValidTgts$ Creature.OppOwn+ThisTurnEnteredFrom_Library | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True`),
+  );
+  b.Library = [g.card(bear, b, "Library"), g.card(bear, b, "Library")];
+  g.mill([b], 1);
+  g.expire("cleanup");
+  b.Hand.push(g.card(bear, b, "Hand"));
+  g.discard(b.Hand[0]);
+  const [fresh] = g.mill([b], 1);
+  assert.deepEqual(g.legal({ host, me: a }, host.rules[0].run!), [fresh]);
+  g.emit("Phase", { phase: "End of Turn", player: a });
+  g.priority();
+  assert.ok(g.field.some((c) => c.owner === b && c.ctrl === a));
+  assert.equal(b.Graveyard.length, 2);
+});

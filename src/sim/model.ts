@@ -773,7 +773,10 @@ export function matches(
         case "ThisTurnEnteredFrom_Hand":
         case "ThisTurnEnteredFrom_Library":
         case "ThisTurnEnteredFrom_Command":
-          ok = c.enteredFrom === key.slice(20);
+          // CardProperty requires a move into the current zone this turn.
+          ok =
+            c.enteredThisTurn &&
+            c.enteredFrom === key.slice("ThisTurnEnteredFrom_".length);
           break;
         case "TriggeredAttacker":
           ok = c === ctx.event?.card;

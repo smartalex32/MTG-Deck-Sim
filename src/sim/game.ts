@@ -2206,6 +2206,7 @@ export class Game {
     after.physical = c.physical;
     after.token = c.token;
     after.enteredThisTurn = true;
+    after.enteredFrom = from;
     if (to === "Battlefield" && from === "Stack") after.front = c.front;
     const forgetEffects = () => {
       for (const e of this.effects)
@@ -2253,7 +2254,6 @@ export class Game {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
       after.attached = attach;
-      after.enteredFrom = from;
       if ((entry?.transformed || after.converted) && after.def.transform) {
         after.front = after.def;
         after.def = after.def.transform;
