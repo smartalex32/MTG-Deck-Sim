@@ -1,4 +1,4 @@
-// Worker protocol for the two-seat Forge script interpreter (Card-Forge, GPL-3.0).
+// Worker protocol for the Commander Forge script interpreter (Card-Forge, GPL-3.0).
 import type { GameDeckCopy } from "../deck/types.ts";
 import { fetchScripts } from "./pack.ts";
 import { play } from "./play.ts";

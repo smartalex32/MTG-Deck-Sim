@@ -23,7 +23,7 @@ export interface Stats {
   t: number;
   land: number[];
   cast: [number, string][];
-  dmg: [number, number][];
+  dmg: [number, number, number?][];
   keep: number;
   hand: number[];
 }
@@ -46,7 +46,9 @@ export class Seat {
   Command: Card[] = [];
   Graveyard: Card[] = [];
   Exile: Card[] = [];
-  damage = new Map<Script, number>();
+  damage = new Map<number, number>();
+  failedDraw = false;
+  mulligans = 0;
   lost = false;
   gained = 0;
   lifeLostThisTurn = 0;
@@ -84,7 +86,8 @@ export class Seat {
           c.playUntil >= this.stats.t,
       ),
       this.Graveyard.filter(
-        (c) => !!c.def.flashback || c.tempFlashback || c.playUntil >= this.stats.t,
+        (c) =>
+          !!c.def.flashback || c.tempFlashback || c.playUntil >= this.stats.t,
       ),
     );
   }
@@ -103,7 +106,9 @@ export class Card {
   physical: number;
   def: Script;
   owner: Seat;
+  // Controller on entry. Gain-control effects are separate (CR 800.4a).
   base: Seat;
+  control?: Seat[];
   ctrl: Seat;
   zone: Zone;
   commander = false;
@@ -131,8 +136,10 @@ export class Card {
   turnedUp = false;
   uncounterable = false;
   manifested = false;
-  revert?: { def: Script; front?: Script };
+  revert?: { def: Script; front?: Script; expires: Expiry };
   goadedBy?: Seat;
+  goaders?: Set<Seat>;
+  staticGoaders?: Set<Seat>;
   goadSource?: Seat;
   manaSpent = 0;
   mainCast = false;
@@ -175,7 +182,7 @@ export class Card {
   }
   protectsFrom(c: Card): boolean {
     if (this.has("Protection from everything")) return true;
-    if (this.has("Protection from each color") && (c.colors & 31)) return true;
+    if (this.has("Protection from each color") && c.colors & 31) return true;
     if (
       this.def.protection?.some((f) =>
         matches(c, f, { host: this, me: this.ctrl }),
@@ -291,6 +298,8 @@ export interface Event {
   card?: Card;
   player?: Seat;
   victim?: Seat | Card;
+  defenders?: (Seat | Card)[];
+  defendingPlayer?: Seat;
   amount?: number;
   origin?: Zone;
   destination?: Zone;
@@ -313,6 +322,7 @@ export interface Context {
   parent?: (Card | Seat)[];
   kicked?: number;
   rememberedPlayer?: Seat;
+  rememberedPlayers?: Seat[];
   sacrificed?: Card;
   tappedHelper?: Card;
   replaced?: Card;
@@ -373,6 +383,11 @@ export function compare(n: number, [op, v]: [string, number] = ["GE", 1]) {
     default:
       return n === v;
   }
+}
+function ownOnly(filter?: Filter) {
+  return filter?.every((group) =>
+    group.some((k) => !k.not && k.key === "YouCtrl"),
+  );
 }
 function evalLocalAmount(a: Amount, ctx: Context): number {
   if (typeof a === "number") return a;
@@ -528,9 +543,8 @@ export function matches(
   const { me, host } = ctx;
   const board = b ?? ctx.board;
   const isSeat = c instanceof Seat;
-  for (let gi = 0; gi < f.length; gi++) {
+  groups: for (let gi = 0; gi < f.length; gi++) {
     const group = f[gi];
-    let all = true;
     for (let ti = 0; ti < group.length; ti++) {
       const term = group[ti];
       const { key, not } = term;
@@ -541,12 +555,14 @@ export function matches(
             key === "Player" ||
             key === "Any" ||
             ((key === "Opponent" || key === "Other") && c !== me) ||
+            (key === "DefendingPlayer" &&
+              c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
+            (key === "ChosenPlayer" && c === host.chosenPlayer) ||
+            (key === "ActivePlayer" && c.active) ||
             (key === "You" && c === me)
           )
-        ) {
-          all = false;
-          break;
-        }
+        )
+          continue groups;
         continue;
       }
       let ok: boolean;
@@ -631,14 +647,16 @@ export function matches(
             break;
           }
         }
-        if (ok === not) {
-          all = false;
-          break;
-        }
+        if (ok === not) continue groups;
         continue;
       }
-      const { op, value, counter, threshold } = term;
       switch (key) {
+        case "DefendingPlayerCtrl":
+          ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
+          break;
+        case "ChosenPlayerCtrl":
+          ok = c.ctrl === host.chosenPlayer;
+          break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
           break;
@@ -753,7 +771,12 @@ export function matches(
           );
           break;
         case "IsGoaded":
-          ok = !!(c.goadedBy || c.goadSource);
+          ok = !!(
+            c.goadedBy ||
+            c.goadSource ||
+            c.goaders?.size ||
+            c.staticGoaders?.size
+          );
           break;
         case "kicked":
           ok = c.kicked > 0;
@@ -819,9 +842,7 @@ export function matches(
         case "withDevoid":
           ok = c.has("Devoid");
           break;
-        case "Card":
-          ok = true;
-          break;
+
         case "inZoneBattlefield":
           ok = c.zone === "Battlefield";
           break;
@@ -847,10 +868,8 @@ export function matches(
           ok = !c.is("Instant") && !c.is("Sorcery");
           break;
         case "YourTeamCtrl":
-        case "YouCtrl":
           ok = c.ctrl === me;
           break;
-        case "OppCtrl":
         case "YouDontCtrl":
           ok = c.ctrl !== me;
           break;
@@ -861,9 +880,7 @@ export function matches(
         case "YouDontOwn":
           ok = c.owner !== me;
           break;
-        case "Self":
-          ok = c === host;
-          break;
+
         case "Other":
         case "StrictlyOther":
           ok = c !== host;
@@ -958,11 +975,12 @@ export function matches(
           ok = c.has("Flying");
           break;
         case "counters":
-          ok = compare(c.counters[counter!] ?? 0, [op!, value!]);
+          ok = compare(c.counters[term.counter!] ?? 0, [term.op!, term.value!]);
           break;
         case "power":
         case "toughness":
-        case "cmc":
+        case "cmc": {
+          const { op, value, threshold } = term;
           ok =
             !!op &&
             compare(key === "cmc" ? c.def.mv : c[key], [
@@ -974,6 +992,7 @@ export function matches(
                   : evalLocalAmount(threshold, ctx),
             ]);
           break;
+        }
         case "White":
         case "WhiteSource":
         case "Blue":
@@ -995,12 +1014,9 @@ export function matches(
         default:
           ok = c.is(key);
       }
-      if (ok === not) {
-        all = false;
-        break;
-      }
+      if (ok === not) continue groups;
     }
-    if (all) return true;
+    return true;
   }
   return false;
 }
@@ -1172,6 +1188,28 @@ export function amount(
                   : a.zone === "Exile"
                     ? b.players.flatMap((p) => p.Exile)
                     : b.field;
+      // Simple counts dominate token and land triggers. Reject controllers
+      // before card types, and avoid materializing a list just to count it.
+      if (!a.arg || a.arg === "Amount") {
+        const own = ownOnly(a.filter);
+        const clause = a.filter?.length === 1 ? a.filter[0] : undefined;
+        const type = clause?.[0];
+        if (
+          own &&
+          clause?.length === 2 &&
+          type &&
+          !type.not &&
+          (type.key === "Land" ||
+            type.key === "Artifact" ||
+            type.key === "Creature")
+        ) {
+          for (const c of cards) if (c.ctrl === me && c.is(type.key)) n++;
+        } else {
+          for (const c of cards)
+            if ((!own || c.ctrl === me) && matches(c, a.filter, ctx, b)) n++;
+        }
+        break;
+      }
       const valid = cards.filter((c) => matches(c, a.filter, ctx, b));
       n =
         a.arg === "DifferentCardNames"
@@ -1288,8 +1326,9 @@ export function amount(
     case "HasPropertyLostLifeThisTurn":
       n =
         a.arg === "PlayerCountOpponents"
-          ? b.players.filter((p) => p !== me && !p.lost && p.lifeLostThisTurn > 0)
-              .length
+          ? b.players.filter(
+              (p) => p !== me && !p.lost && p.lifeLostThisTurn > 0,
+            ).length
           : a.arg === "PlayerCountPlayers"
             ? b.players.filter((p) => !p.lost && p.lifeLostThisTurn > 0).length
             : me.lifeLostThisTurn > 0
@@ -1366,14 +1405,14 @@ export function amount(
         a.arg === "DungeonsCompleted"
           ? me.completed
           : a.arg === "TriggerCount" || a.arg === "TriggerObjectsAttackers"
-          ? (event?.changed?.length ?? event?.amount ?? 0)
-          : a.arg === "Imprinted"
-            ? host.imprinted.length
-            : a.arg === "PlayerCountOpponents"
-              ? b.players.filter((p) => p !== me && !p.lost).length
-              : a.arg === "PlayerCountPlayers"
-                ? b.players.filter((p) => !p.lost).length
-                : (ctx.remembered?.length ?? 0);
+            ? (event?.changed?.length ?? event?.amount ?? 0)
+            : a.arg === "Imprinted"
+              ? host.imprinted.length
+              : a.arg === "PlayerCountOpponents"
+                ? b.players.filter((p) => p !== me && !p.lost).length
+                : a.arg === "PlayerCountPlayers"
+                  ? b.players.filter((p) => !p.lost).length
+                  : (ctx.remembered?.length ?? 0);
       break;
     case "DamageAmount":
     case "LifeAmount":
@@ -1425,7 +1464,9 @@ function checkFlagCondition(b: Board, p: Seat, key: string): boolean {
     case "Hellbent":
       return p.Hand.length === 0;
     case "Metalcraft":
-      return b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length >= 3;
+      return (
+        b.field.filter((c) => c.ctrl === p && c.is("Artifact")).length >= 3
+      );
     case "Delirium":
       return (
         [
@@ -1531,7 +1572,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     !r.lists.ActivationPhases.some((ph) => matchPhase(ph, b.phase!))
   )
     return false;
-  if (r.args.ActivationFirstCombat === "True" && b.active.combatsThisTurn > 1)
+  if (
+    (r.args.ActivationFirstCombat === "True" ||
+      r.args.ConditionFirstCombat === "True" ||
+      r.args.FirstCombat === "True") &&
+    b.active.combatsThisTurn > 1
+  )
     return false;
   for (let i = 0; i < FLAG_COND_KEYS.length; i++) {
     const condKey = FLAG_COND_KEYS[i];
@@ -1571,7 +1617,9 @@ export function condition(b: Board, ctx: Context, r: Rule) {
     } else if (cdp === "You.committedCrimeThisTurn") {
       if (!ctx.me.committedCrimeThisTurn) return false;
     } else if (cdp.startsWith("You.damageDoneSingleSource ")) {
-      const m = cdp.match(/^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)(\d+)$/);
+      const m = cdp.match(
+        /^You\.damageDoneSingleSource (GE|GT|EQ|LE|LT)(\d+)$/,
+      );
       if (m && !compare(ctx.me.maxSingleDamageThisTurn, [m[1], +m[2]]))
         return false;
     } else {
@@ -1611,23 +1659,23 @@ export function condition(b: Board, ctx: Context, r: Rule) {
               r.args.PresentDefined === "ChosenCards"
             ? ctx.host.chosenCards
             : r.args.PresentDefined === "Targeted"
-          ? ctx.target
-            ? [ctx.target]
-            : []
-          : r.args.PresentDefined === "Self"
-            ? [ctx.host]
-            : r.args.PresentDefined === "TriggeredCard" ||
-                r.args.PresentDefined === "TriggeredCardLKICopy"
-              ? ctx.event?.card
-                ? [ctx.event.card]
+              ? ctx.target
+                ? [ctx.target]
                 : []
-              : ["Enchanted", "Equipped", "Attached"].includes(
-                    r.args.PresentDefined ?? "",
-                  )
-                ? ctx.host.attached
-                  ? [ctx.host.attached]
-                  : []
-                : presentCards(b, r.args.PresentZone);
+              : r.args.PresentDefined === "Self"
+                ? [ctx.host]
+                : r.args.PresentDefined === "TriggeredCard" ||
+                    r.args.PresentDefined === "TriggeredCardLKICopy"
+                  ? ctx.event?.card
+                    ? [ctx.event.card]
+                    : []
+                  : ["Enchanted", "Equipped", "Attached"].includes(
+                        r.args.PresentDefined ?? "",
+                      )
+                    ? ctx.host.attached
+                      ? [ctx.host.attached]
+                      : []
+                    : presentCards(b, r.args.PresentZone);
     if (
       !compare(
         scope.filter((x) => matches(x, f.IsPresent, ctx, b)).length,
@@ -1647,12 +1695,12 @@ export function condition(b: Board, ctx: Context, r: Rule) {
               r.args.ConditionDefined === "ChosenCards"
             ? ctx.host.chosenCards
             : r.args.ConditionDefined === "Targeted"
-          ? ctx.target
-            ? [ctx.target]
-            : []
-          : r.args.ConditionDefined === "Self"
-            ? [ctx.host]
-            : presentCards(b, r.args.ConditionPresentZone)
+              ? ctx.target
+                ? [ctx.target]
+                : []
+              : r.args.ConditionDefined === "Self"
+                ? [ctx.host]
+                : presentCards(b, r.args.ConditionPresentZone)
       ).filter((x) => matches(x, f.ConditionPresent, ctx, b)).length,
       cmpPair("ConditionCompare"),
     )
@@ -1668,10 +1716,15 @@ export function matchesPlayer(
 ): boolean {
   if (!spec || spec === "Player") return true;
   if (spec === "You") return p === ctx.me;
-  if (spec === "Opponent" || spec === "Player.Opponent" || spec === "Player.Other")
+  if (
+    spec === "Opponent" ||
+    spec === "Player.Opponent" ||
+    spec === "Player.Other"
+  )
     return p !== ctx.me;
   if (spec === "Opponent.Active") return p !== ctx.me && p === b.active;
-  if (spec === "Player.IsRemembered") return p === ctx.rememberedPlayer;
+  if (spec === "Player.IsRemembered")
+    return ctx.rememberedPlayers?.includes(p) ?? p === ctx.rememberedPlayer;
   if (spec === "Player.Chosen") return p === ctx.host.chosenPlayer;
   if (spec === "Player.NotChosen") return p !== ctx.host.chosenPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
@@ -1708,7 +1761,10 @@ export function matchesAbility(
         !(ability.price.isLoyalty || ability.args.Planeswalker)
       )
         return false;
-      if (part.includes("Equip") && !(ability.op === "Attach" && c.is("Equipment")))
+      if (
+        part.includes("Equip") &&
+        !(ability.op === "Attach" && c.is("Equipment"))
+      )
         return false;
       return true;
     }
@@ -1752,8 +1808,7 @@ export function cantBeActivated(
     return matchesAbility(r.args.ValidSA, c, ability, ctx, r.filters.ValidSA);
   };
   for (const host of b.field)
-    for (const r of host.rules)
-      if (check(host, r, host.ctrl)) return true;
+    for (const r of host.rules) if (check(host, r, host.ctrl)) return true;
   for (const e of b.effects ?? [])
     if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
   return false;
@@ -1896,29 +1951,32 @@ const COMBAT_STATIC_OPS = new Set([
 export function layers(b: Board) {
   for (const p of b.players) p.hexproof = p.shroud = false;
   const effects: Continuous[] = [];
-  let hasBuffs = false,
-    hasSetBy = false,
-    hasLivingMetal = false,
+  const buffed: Card[] = [],
+    setters: Card[] = [],
+    attachments: Card[] = [];
+  let hasLivingMetal = false,
     layerUsed = 0,
     hasGraveyardAff = false,
     hasCombatStatic = false;
   for (let fi = 0; fi < b.field.length; fi++) {
     const c = b.field[fi];
+    if (c.buffs.length) buffed.push(c);
+    if (c.setBy) setters.push(c);
+    if (c.attached) attachments.push(c);
     c.goadSource = undefined;
     c.allCreatureTypes = false;
     c.cantChangeControl = false;
-    c.ctrl = c.base;
+    c.staticGoaders?.clear();
+    c.ctrl = c.control?.at(-1) ?? c.base;
     c.attackHint = false;
     c.cantAttack = false;
     c.equipped = false;
     c.enchanted = false;
     c.modified = false;
-    c.blockedBy.length = 0;
+    if (c.blockedBy.length) c.blockedBy.length = 0;
     c.rules = c.def.rules;
-    if (c.buffs.length) {
-      hasBuffs = true;
+    if (c.buffs.length)
       for (const v of c.buffs) if (v.grants) c.rules = c.rules.concat(v.grants);
-    }
     c.damageToughness = c.ignoreDefender = false;
     c.colors = c.def.colors;
     c.keys = c.suspected ? c.def.keywords.concat("Menace") : c.def.keywords;
@@ -1931,10 +1989,8 @@ export function layers(b: Board) {
       for (const key in c.counters)
         if (c.counters[key] > 0 && KEYWORD_COUNTERS.has(key))
           c.keys = c.keys.concat(key);
-    c.changeling = c.keys.length > 0 && c.keys.includes("Changeling");
     c.types = c.def.types;
     if (c.setBy) {
-      hasSetBy = true;
       const sa = c.setBy.args,
         sl = c.setBy.lists;
       if (sa.RemoveCardTypes || sa.RemoveCreatureTypes || sa.RemoveLandTypes)
@@ -1957,6 +2013,7 @@ export function layers(b: Board) {
         c.colors = sa.OverwriteColors === "True" ? mask : c.colors | mask;
       }
     }
+    c.changeling = c.keys.length > 0 && c.keys.includes("Changeling");
     c.power = c.def.power;
     c.toughness = c.def.toughness;
     const ls = c.def.layerStatics;
@@ -2008,14 +2065,13 @@ export function layers(b: Board) {
           }
     }
   }
-  for (let fi = 0; fi < b.field.length; fi++) {
-    const c = b.field[fi];
-    if (c.attached) {
-      if (c.is("Aura")) c.attached.enchanted = true;
-      if (c.is("Equipment") || c.ctrl === c.attached.ctrl) {
-        c.attached.modified = true;
-        if (c.is("Equipment")) c.attached.equipped = true;
-      }
+  for (let ai = 0; ai < attachments.length; ai++) {
+    const c = attachments[ai];
+    const att = c.attached!;
+    if (c.is("Aura")) att.enchanted = true;
+    if (c.is("Equipment") || c.ctrl === att.ctrl) {
+      att.modified = true;
+      if (c.is("Equipment")) att.equipped = true;
     }
   }
   if (b.effects?.length) {
@@ -2030,7 +2086,13 @@ export function layers(b: Board) {
       }
     }
   }
-  if (layerUsed || hasGraveyardAff || hasBuffs || hasSetBy || hasLivingMetal) {
+  if (
+    layerUsed ||
+    hasGraveyardAff ||
+    buffed.length ||
+    setters.length ||
+    hasLivingMetal
+  ) {
     let grantedStatics: Set<string> | undefined;
     for (let layer = 0; layer < 5; layer++) {
       const bit = 1 << layer;
@@ -2046,7 +2108,7 @@ export function layers(b: Board) {
           if (r.args.AffectedZone === "Graveyard") {
             if (layer === 1 && (r.lists.AddType || r.lists.RemoveType)) {
               const ctx = { host, me: me ?? host.ctrl, remembered };
-              if (!condition(b, ctx, r)) continue;
+              if (r.hasCondition !== false && !condition(b, ctx, r)) continue;
               for (const pl of b.players)
                 for (const c of pl.Graveyard) {
                   if (
@@ -2084,13 +2146,17 @@ export function layers(b: Board) {
             }
           let targets: Card[];
           if (!f.Affected || r.selfOnly) {
-            if (host.zone === "Battlefield") {
+            if (host.zone === "Battlefield" && b.field.includes(host)) {
               ONE_CARD.length = 1;
               ONE_CARD[0] = host;
               targets = ONE_CARD;
             } else targets = EMPTY_CARDS;
           } else if (r.attachedOnly) {
-            if (host.attached && host.attached.zone === "Battlefield") {
+            if (
+              host.attached &&
+              host.attached.zone === "Battlefield" &&
+              b.field.includes(host.attached)
+            ) {
               ONE_CARD.length = 1;
               ONE_CARD[0] = host.attached;
               targets = ONE_CARD;
@@ -2100,7 +2166,7 @@ export function layers(b: Board) {
           for (let ci = 0; ci < targets.length; ci++) {
             const c = targets[ci];
             if (yc && c.ctrl !== ctx.me) continue;
-            if (f.Affected ? !matches(c, f.Affected, ctx) : c !== host)
+            if (f.Affected ? !matches(c, f.Affected, ctx, b) : c !== host)
               continue;
             if (layer === 0) c.ctrl = ctx.me;
             if (layer === 1) {
@@ -2148,6 +2214,7 @@ export function layers(b: Board) {
               if (a.RemoveAllAbilities === "True") {
                 c.rules = [];
                 c.keys = [];
+                c.changeling = c.allCreatureTypes;
               }
               if (a.AddHiddenKeyword) {
                 if (a.AddHiddenKeyword === "CARDNAME can't block.")
@@ -2167,7 +2234,10 @@ export function layers(b: Board) {
                 )
                   c.cantChangeControl = true;
               }
-              if (a.Goad) c.goadSource = ctx.me;
+              if (a.Goad) {
+                c.goadSource = ctx.me;
+                (c.staticGoaders ??= new Set()).add(ctx.me);
+              }
               if (r.attackHint) c.attackHint = true;
               if (r.grants) {
                 c.rules = c.rules.concat(r.grants);
@@ -2234,19 +2304,19 @@ export function layers(b: Board) {
           }
         }
       }
-      if (layer === 0 && hasBuffs)
-        for (const c of b.field)
+      if (layer === 0 && buffed.length)
+        for (const c of buffed)
           for (const buff of c.buffs)
             if (buff.controller) c.ctrl = buff.controller;
-      if (layer === 3 && hasSetBy)
-        for (const c of b.field)
+      if (layer === 3 && setters.length)
+        for (const c of setters)
           if (c.setBy) {
             const ctx = { host: c, me: c.ctrl };
             c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
             c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
           }
-      if (layer === 1 && (hasBuffs || hasLivingMetal))
-        for (const c of b.field) {
+      if (layer === 1 && (buffed.length || hasLivingMetal))
+        for (const c of hasLivingMetal ? b.field : buffed) {
           if (
             hasLivingMetal &&
             c.has("Living metal") &&
@@ -2268,14 +2338,14 @@ export function layers(b: Board) {
             }
           }
         }
-      if (layer === 3 && hasBuffs)
-        for (const c of b.field)
+      if (layer === 3 && buffed.length)
+        for (const c of buffed)
           for (const buff of c.buffs) {
             c.power = buff.setPower ?? c.power;
             c.toughness = buff.setToughness ?? c.toughness;
           }
-      if (layer === 2 && hasBuffs)
-        for (const c of b.field)
+      if (layer === 2 && buffed.length)
+        for (const c of buffed)
           for (const v of c.buffs) {
             if (v.removeAllAbilities) {
               c.rules = v.grants ? v.grants.slice() : [];
@@ -2359,21 +2429,27 @@ export function layers(b: Board) {
       const vf = r.filters.ValidAttacker ?? r.filters.ValidCard;
       let targets: Card[];
       if (r.selfOnly) {
-        if (host.zone === "Battlefield") {
+        if (host.zone === "Battlefield" && b.field.includes(host)) {
           ONE_CARD.length = 1;
           ONE_CARD[0] = host;
           targets = ONE_CARD;
         } else targets = EMPTY_CARDS;
       } else if (r.attachedOnly) {
-        if (host.attached && host.attached.zone === "Battlefield") {
+        if (
+          host.attached &&
+          host.attached.zone === "Battlefield" &&
+          b.field.includes(host.attached)
+        ) {
           ONE_CARD.length = 1;
           ONE_CARD[0] = host.attached;
           targets = ONE_CARD;
         } else targets = EMPTY_CARDS;
       } else targets = b.field;
+      const yc = r.youCtrlOnly;
       for (let ci = 0; ci < targets.length; ci++) {
         const c = targets[ci];
-        if (!matches(c, vf, ctx)) continue;
+        if (yc && c.ctrl !== ctx.me) continue;
+        if (!matches(c, vf, ctx, b)) continue;
         if (r.op === "CantBlockBy")
           c.blockedBy.push({ filter: r.filters.ValidBlocker, ctx });
         if (r.op === "CantBlock" || r.op === "CantAttack,CantBlock")

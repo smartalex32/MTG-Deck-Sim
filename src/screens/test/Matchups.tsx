@@ -3,15 +3,20 @@ import { useEffect, useRef, useState } from "react";
 import { Button, IconButton, Segmented, toast } from "../../ui/index.tsx";
 import { defaultOpponents, findDeck, kindOf, loadGameDeck, type DeckInfo, type DeckKind } from "../shared/decks.ts";
 import { DeckArt, DeckPicker } from "../shared/DeckPicker.tsx";
-import { runsOf, saveRuns, splitRuns, type Match, type Mode, type Run } from "./history.ts";
+import { SIMULATOR_VERSION, runsOf, saveRuns, splitRuns, type Match, type Mode, type Run } from "./history.ts";
 import { Results } from "./Results.tsx";
 import { newSeed, simulate } from "./sim.ts";
 
 interface Prefs { readonly mode: Mode; readonly games: number; readonly opponents: Partial<Record<DeckKind, readonly string[]>> }
-const KEY = "decklab.gauntlet.v1";
-const FRESH: Prefs = { mode: "duel", games: 100, opponents: {} };
+const KEY = "decklab.gauntlet.v2";
+const FRESH: Prefs = { mode: "pod", games: 100, opponents: {} };
 function readPrefs(): Prefs {
-  try { return { ...FRESH, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") }; } catch { return FRESH; }
+  try {
+    const saved = localStorage.getItem(KEY);
+    if (saved) return { ...FRESH, ...JSON.parse(saved) };
+    // v1 saved the one-on-one default along with any other choice, so its mode is not a preference.
+    return { ...FRESH, ...JSON.parse(localStorage.getItem("decklab.gauntlet.v1") ?? "{}"), mode: FRESH.mode };
+  } catch { return FRESH; }
 }
 
 const POD = 3;
@@ -55,7 +60,7 @@ export function Matchups({ deck }: { deck: DeckInfo }) {
     abort.current = control;
     let matches: Match[] = groups.map((group) => ({ opponents: group.map(({ id, name }) => ({ id, name })), result: null }));
     let partial: readonly string[] | undefined;
-    const run: Run = { id: crypto.randomUUID(), at: new Date().toISOString(), version: deck.updatedAt, mode, games: prefs.games, matches };
+    const run: Run = { simulatorVersion: SIMULATOR_VERSION, id: crypto.randomUUID(), at: new Date().toISOString(), version: deck.updatedAt, mode, games: prefs.games, matches };
     setLive({ run, at: -1, done: 0 });
     // Lets Stop work while decks are still loading.
     const stopped = new Promise<never>((_, reject) => control.signal.addEventListener("abort", reject, { once: true }));

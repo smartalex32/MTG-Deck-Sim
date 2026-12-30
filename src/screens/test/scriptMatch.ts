@@ -2,9 +2,9 @@ import type { GameDeckCopy } from "../../deck/types.ts";
 import {
   aggregate,
   gameSeed,
-  type GameResult,
   type MatchSummary,
 } from "../../game/simulate.ts";
+import type { SimResult } from "../../sim/insights.ts";
 import type { Prepared, Reply, Work } from "../../sim/match.worker.ts";
 
 export interface ScriptJob {
@@ -12,15 +12,22 @@ export interface ScriptJob {
   readonly games: number;
   readonly seed: number;
 }
+export interface ScriptSummary extends MatchSummary {
+  readonly averageOwnTurns?: number;
+}
 export interface ScriptProgress {
   done: number;
-  match: MatchSummary;
+  match: ScriptSummary;
   partial: readonly string[];
 }
 
 // A limit supplies no win, loss or observation. Preserve the total attempt
 // count in MatchSummary.games for progress and compatibility with old history.
-export function scriptSummary(results: readonly GameResult[]): MatchSummary {
+export function scriptSummary(
+  results: readonly SimResult[],
+  seats: number,
+  attempts = results.length,
+): ScriptSummary {
   const finished = results.filter(
     (r) => r.reason === "win" || r.reason === "draw",
   );
@@ -37,9 +44,13 @@ export function scriptSummary(results: readonly GameResult[]): MatchSummary {
     })),
   }));
   return {
-    ...aggregate(measured, 2),
-    games: results.length,
-    unfinished: results.length - finished.length,
+    ...aggregate(measured, seats),
+    // Global turns / seats undercounts rounds once a seat has left.
+    averageOwnTurns: finished.length
+      ? finished.reduce((sum, g) => sum + g.perSeat[0].ownTurns, 0) / finished.length
+      : undefined,
+    games: attempts,
+    unfinished: attempts - finished.length,
   };
 }
 
@@ -58,7 +69,7 @@ export const browserPool = (): PoolOptions => ({
     }),
 });
 
-// Load and verify the pair once. Clone the compiled graph once per additional
+// Load and verify the decks once. Clone the compiled graph once per additional
 // worker. Each worker has at most one game in flight, so a hung game is killable.
 export function scriptMatch(
   job: ScriptJob,
@@ -69,7 +80,9 @@ export function scriptMatch(
   return new Promise((resolve, reject) => {
     if (signal.aborted) return resolve();
     const workers = new Map<Worker, ReturnType<typeof setTimeout>>();
-    const results: GameResult[] = [];
+    // Sparse until each worker responds. A timed-out attempt has no record.
+    const results: SimResult[] = [];
+    let compiled: Prepared;
     let next = 0,
       done = 0,
       shown = 0,
@@ -96,37 +109,59 @@ export function scriptMatch(
         index,
       );
     }
+    function finish(index: number, result: SimResult | null, worker?: Worker) {
+      if (result) results[index] = result;
+      done++;
+      const now = performance.now();
+      if (done === 1 || done === job.games || now - shown >= 150) {
+        shown = now;
+        // Only received records have slots. Count timeouts in attempts.
+        progress({
+          done,
+          partial,
+          match: scriptSummary(results.filter(Boolean), job.decks.length, done),
+        });
+      }
+      if (done === job.games) end();
+      else if (!ended && next < job.games) {
+        if (worker) assign(worker);
+        else assign(pool.create(), compiled);
+      }
+    }
     function post(worker: Worker, message: Work, index = -1) {
       const fail = () => end(true);
-      workers.set(
-        worker,
-        setTimeout(fail, index < 0 ? 15000 : (pool.gameTimeout ?? 5000)),
-      );
-      worker.onerror = worker.onmessageerror = fail;
-      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
-        if (ended) return;
-        clearTimeout(workers.get(worker));
+      const loading = index < 0;
+      const pod = job.decks.length === 4;
+      const timeout = loading ? 15000 : (pool.gameTimeout ?? (pod ? 15000 : 5000));
+      const timer = setTimeout(() => {
+        if (ended || workers.get(worker) !== timer) return;
+        if (loading || !pod) return fail();
+        // A single complex game must not discard the rest of a pod. Replace
+        // this worker with a fresh copy of the already verified scripts.
+        workers.delete(worker);
+        worker.terminate();
         try {
-          if (data.type === "ready" && index < 0) {
+          finish(index, null);
+        } catch {
+          fail();
+        }
+      }, timeout);
+      workers.set(worker, timer);
+      worker.onerror = worker.onmessageerror = () => {
+        if (workers.get(worker) === timer) fail();
+      };
+      worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+        if (ended || workers.get(worker) !== timer) return;
+        clearTimeout(timer);
+        try {
+          if (data.type === "ready" && loading) {
             partial = data.partial;
+            compiled = data.prepared;
             assign(worker);
             for (let i = 1; i < Math.min(job.games, pool.count); i++)
-              assign(pool.create(), data.prepared);
-          } else if (data.type === "played" && index >= 0) {
-            results[index] = data.result;
-            done++;
-            const now = performance.now();
-            if (done === 1 || done === job.games || now - shown >= 150) {
-              shown = now;
-              // Aggregate in game index order regardless of which worker finished first.
-              progress({
-                done,
-                partial,
-                match: scriptSummary(results.filter(Boolean)),
-              });
-            }
-            if (done === job.games) end();
-            else if (!ended && next < job.games) assign(worker);
+              assign(pool.create(), compiled);
+          } else if (data.type === "played" && !loading) {
+            finish(index, data.result, worker);
           } else fail();
         } catch {
           fail();

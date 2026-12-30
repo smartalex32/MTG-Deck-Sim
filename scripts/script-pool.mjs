@@ -143,6 +143,8 @@ else if (mode === "audit") {
 } else if (mode === "stress") {
   const { play } = await import("../src/sim/play.ts");
   const count = Number(arg ?? 5000);
+  const seats = Number(process.argv[5] ?? 2);
+  if (![2, 4].includes(seats)) throw Error("Expected 2 or 4 seats");
   if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(+seed))
     throw Error("Expected stress <games> <seed>");
   // Include both faces, printed colored costs, color indicators, basic types
@@ -237,12 +239,13 @@ else if (mode === "audit") {
   }
   let crashes = 0,
     limits = 0,
-    elapsed = 0;
+    elapsed = 0,
+    worst = 0;
   const statuses = {};
   for (let i = 0; i < count; i++) {
     const gameSeed = (+seed + Math.imul(i, 7919)) >>> 0,
       pick = random(gameSeed);
-    const decks = [deck(pick, 0), deck(pick, 1)];
+    const decks = Array.from({ length: seats }, (_, seat) => deck(pick, seat));
     const start = performance.now();
     try {
       const { record } = play(
@@ -267,11 +270,15 @@ else if (mode === "audit") {
       crashes++;
       console.error(JSON.stringify({ gameSeed, error: e.stack }));
     }
-    elapsed += performance.now() - start;
+    const duration = performance.now() - start;
+    elapsed += duration;
+    worst = Math.max(worst, duration);
   }
   console.log(
     JSON.stringify({
       count,
+      seats,
+      worst,
       seed: +seed,
       crashes,
       limits,
@@ -282,5 +289,5 @@ else if (mode === "audit") {
   if (crashes || limits / count >= 0.001) process.exitCode = 1;
 } else
   throw Error(
-    "Expected rank, priority [snapshot], audit <before.json> [seed] or stress [games] [seed]",
+    "Expected rank, priority [snapshot], audit <before.json> [seed] or stress [games] [seed] [seats]",
   );

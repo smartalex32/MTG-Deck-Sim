@@ -1,11 +1,11 @@
 import { untapOthers } from "../../src/sim/play.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compile } from "../../src/sim/compile.ts";
+import { compile, filter } from "../../src/sim/compile.ts";
 import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
-import { Card } from "../../src/sim/model.ts";
-import { damage, declare, endCombat } from "../../src/sim/combat.ts";
+import { Card, layers, matches } from "../../src/sim/model.ts";
+import { damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
 import { target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
@@ -3713,4 +3713,72 @@ test("audit round 11: TargetedPlayer LifeLostThisTurn, GainControl ValidTgts Opp
   g.expire("cleanup");
   assert.equal(exCard.enteredThisTurn, false);
   assert.ok(!g.available(p).includes(exCard));
+});
+
+test("a first-combat trigger adds one combat, not an endless chain", () => {
+  const { g, p, o, add } = setup();
+  const c = add(
+    creature +
+      "\nManaCost:1\nK:Haste\nT:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | FirstCombat$ True | Execute$ Up\nSVar:Up:DB$ Untap | Defined$ Self | SubAbility$ More\nSVar:More:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat",
+  );
+  assert.deepEqual(c.def.missing, []);
+  for (const [combat, extra, tapped] of [[1, 1, false], [2, 1, true]] as const) {
+    g.emit("Phase", { player: p, phase: "BeginCombat" });
+    assert.equal(p.combatsThisTurn, combat);
+    declare(g, [c], o);
+    g.priority();
+    assert.equal(g.extra, extra);
+    assert.equal(c.tapped, tapped);
+    endCombat(g);
+  }
+});
+
+test("merge: unified multi-seat static Goad, DefendingPlayerCtrl filter, eliminated GainControl target, and pod TargetedAndYou", () => {
+  const { g, p, add } = setup(4);
+  const [, o1, o2, o3] = g.players;
+  // Static Goad from two different opponents populates staticGoaders, matches IsGoaded, and routes attacks to the remaining opponent.
+  const attacker = add("Types:Creature\nPT:2/2\nK:Haste", p);
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | Goad$ True",
+    o1,
+  );
+  add(
+    "Types:Enchantment\nS:Mode$ Continuous | Affected$ Creature.OppCtrl | Goad$ True",
+    o2,
+  );
+  layers(g);
+  assert.ok(attacker.staticGoaders?.has(o1) && attacker.staticGoaders?.has(o2));
+  assert.ok(matches(attacker, filter("Creature.IsGoaded"), { host: attacker, me: p }, g));
+  assert.equal(goadDefender(g, attacker, o1), o3);
+
+  // DefendingPlayerCtrl compiled filter term matches defending player's permanents only.
+  const defPerm = add("Types:Creature\nPT:1/1", o3);
+  const otherPerm = add("Types:Creature\nPT:1/1", o2);
+  attacker.attacking = o3;
+  const defFilter = filter("Creature.DefendingPlayerCtrl");
+  assert.ok(matches(defPerm, defFilter, { host: attacker, me: p }, g));
+  assert.ok(!matches(otherPerm, defFilter, { host: attacker, me: p }, g));
+
+  // GainControl Defined$ Self ValidTgts$ Opponent fizzles if the targeted opponent lost before resolution.
+  const gift = add(
+    "Types:Enchantment\nA:AB$ GainControl | Cost$ 0 | Defined$ Self | ValidTgts$ Opponent",
+    p,
+  );
+  const ab = gift.rules.find((r) => r.op === "GainControl")!;
+  o1.lost = true;
+  g.effect({ host: gift, me: p, target: o1, targets: [o1] }, ab);
+  layers(g);
+  assert.equal(gift.ctrl, p);
+
+  // Beneficial TargetedAndYou chooses the weakest living opponent in a 4-seat pod.
+  o1.lost = false;
+  add("Types:Creature\nPT:6/6", o1);
+  add("Types:Creature\nPT:5/5", o2);
+  const hug = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ Draw | Defined$ TargetedAndYou | ValidTgts$ Opponent | NumCards$ 2",
+    p,
+    "Hand",
+  );
+  const hugRule = hug.rules.find((r) => r.op === "Draw")!;
+  assert.equal(target(g, [o1, o2, o3], hugRule, { host: hug, me: p }), o3);
 });

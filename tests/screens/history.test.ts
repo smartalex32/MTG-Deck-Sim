@@ -120,3 +120,33 @@ test("only finished games contribute to the overall win rate", () => {
   assert.equal(report.games,6);
   near(report.rate,4/6);
 });
+
+test("unversioned and older histories remain readable but cannot compare to a new release", async () => {
+  const { SIMULATOR_VERSION, simulatorLabel, comparableRuns, evenRate } = await import("../../src/screens/test/history.ts");
+  assert.equal(evenRate("pod"), 0.25);
+  assert.equal(evenRate("duel"), 0.5);
+  for (const engine of ["script","table"] as const) {
+    const old = { ...run([3, 20]), engine, mode: "pod" as const, id: "old" };
+    const current = { ...old, id: "now", simulatorVersion: SIMULATOR_VERSION };
+    assert.ok(!comparableRuns(current, old));
+    assert.ok(!comparableRuns(old, current));
+    assert.ok(!comparableRuns(current, { ...old, simulatorVersion: SIMULATOR_VERSION + 1 }));
+    assert.ok(comparableRuns(current, { ...current, id: "other", version: "different deck edit" }));
+    assert.match(simulatorLabel(old), /older version/);
+    assert.equal(simulatorLabel(current), engine === "script" ? "Simulator" : "Basic simulator");
+  }
+});
+
+test("pod loss insights compare observed problem games to 25% and hide unreliable counts", async () => {
+  const { podReasons } = await import("../../src/screens/test/history.ts");
+  const won = outcomeTotals(), lost = outcomeTotals();
+  won.games = 12;
+  lost.games = 9;
+  assert.equal(podReasons(won, lost), null);
+  lost.games = 36;
+  Object.assign(won.problems, { short: 1, slow: 3, empty: 4 });
+  Object.assign(lost.problems, { short: 9, slow: 9, empty: 6, flood: 8, color: 12, stuck: 13 });
+  assert.deepEqual(podReasons(won, lost), [
+    { problem: "short", games: 10, wins: 1, winRate: 0.1, baselineWinRate: 0.25, shortfall: 0.15 },
+  ]);
+});
