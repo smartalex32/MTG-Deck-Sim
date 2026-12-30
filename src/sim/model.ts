@@ -693,6 +693,21 @@ export function matches(
         continue;
       }
       switch (key) {
+        case "DefenderCtrl": {
+          const def =
+            host.attacking ??
+            host.attached?.attacking ??
+            ctx.event?.defendingPlayer ??
+            ctx.event?.card?.attacking;
+          ok = !!def && c.ctrl === def;
+          break;
+        }
+        case "DefenderCtrlForRemembered": {
+          const rem = ctx.remembered?.[0] ?? host.remembered?.[0];
+          const def = rem?.attacking;
+          ok = !!def && c.ctrl === def;
+          break;
+        }
         case "DefendingPlayerCtrl":
           ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
           break;

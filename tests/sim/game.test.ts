@@ -4146,3 +4146,30 @@ A:AB$ PutCounter | Cost$ 2 | Monstrosity$ 3`);
   assert.equal(dragon.counters.P1P1, 3);
   assert.ok(matches(dragon, filter("Creature.isMonstrous"), { host: dragon, me: p }, g));
 });
+
+test("DefenderCtrl matches only the defending player's permanents during combat", () => {
+  const { g, p, o, add } = setup(4);
+  const third = g.players[2];
+  const hellkite = add(
+    "Name:Hellkite\nManaCost:4 R R\nTypes:Creature Dragon\nPT:6/6\nA:AB$ DealDamage | Cost$ R | ValidTgts$ Creature.DefenderCtrl | NumDmg$ 1",
+  );
+  const oBear = add(creature, o);
+  const thirdBear = add(creature, third);
+  const f = filter("Creature.DefenderCtrl");
+  // Outside combat, DefenderCtrl matches nothing.
+  assert.equal(matches(oBear, f, { host: hellkite, me: p }, g), false);
+  hellkite.sick = false;
+  declare(g, [hellkite], o);
+  assert.equal(matches(oBear, f, { host: hellkite, me: p }, g), true);
+  assert.equal(matches(thirdBear, f, { host: hellkite, me: p }, g), false);
+  // DefenderCtrlForRemembered checks the remembered attacker's defender.
+  const rf = filter("Creature.DefenderCtrlForRemembered");
+  assert.equal(
+    matches(oBear, rf, { host: thirdBear, me: p, remembered: [hellkite] }, g),
+    true,
+  );
+  assert.equal(
+    matches(thirdBear, rf, { host: thirdBear, me: p, remembered: [hellkite] }, g),
+    false,
+  );
+});

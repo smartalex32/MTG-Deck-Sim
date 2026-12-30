@@ -52,6 +52,8 @@ const SPECIAL_FILTER_KEYS = new Set([
   "EnchantedBy Aura.YouCtrl",
   "EnchantedBy Aura.Other",
   "ActivePlayerCtrl",
+  "DefenderCtrl",
+  "DefenderCtrlForRemembered",
   "DefendingPlayerCtrl",
   "EnchantedPlayerCtrl",
   "EnchantedPlayerOwn",
