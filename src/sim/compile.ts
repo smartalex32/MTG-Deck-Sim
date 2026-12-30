@@ -386,7 +386,10 @@ export interface Script {
   basicMana: number;
   baseTypeMask: number;
   needsLand: boolean;
+  needsToPlay?: Filter | "WillAttack";
   needsToPlayVar?: { left: Amount; op: string; right: Amount };
+  needsToPlayKicked?: Filter | "WillAttack";
+  needsToPlayKickedVar?: { left: Amount; op: string; right: Amount };
   rules: Rule[];
   layerStatics?: Rule[];
   hasGraveyardStatic?: boolean;
@@ -4566,8 +4569,32 @@ export function compile(text: string): Script {
     basicMana: types.reduce((n, t) => n | (basics[t] ?? 0), 0),
     baseTypeMask: types.reduce((n, t) => n | (CORE_TYPE_BIT[t] ?? 0), 0),
     needsLand: !!vars.NeedsToPlay,
+    needsToPlay: (() => {
+      const raw = vars.NeedsToPlay?.trim();
+      if (!raw) return undefined;
+      return raw.toLowerCase() === "willattack" ? "WillAttack" : filter(raw);
+    })(),
     needsToPlayVar: (() => {
       const m = vars.NeedsToPlayVar?.trim().match(
+        /^(\S+)\s+(GE|GT|LE|LT|EQ|NE)(.+)$/,
+      );
+      if (!m) return undefined;
+      const before = new Set(missing);
+      const left = amount(m[1]);
+      const right = amount(m[3]);
+      if (missing.size > before.size) {
+        for (const k of [...missing]) if (!before.has(k)) missing.delete(k);
+        return undefined;
+      }
+      return { left, op: m[2], right };
+    })(),
+    needsToPlayKicked: (() => {
+      const raw = vars.NeedsToPlayKicked?.trim();
+      if (!raw) return undefined;
+      return raw.toLowerCase() === "willattack" ? "WillAttack" : filter(raw);
+    })(),
+    needsToPlayKickedVar: (() => {
+      const m = vars.NeedsToPlayKickedVar?.trim().match(
         /^(\S+)\s+(GE|GT|LE|LT|EQ|NE)(.+)$/,
       );
       if (!m) return undefined;

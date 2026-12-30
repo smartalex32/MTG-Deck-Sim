@@ -644,14 +644,61 @@ function worth(
   )
     return false;
   if ((c.is("Instant") || c.is("Sorcery")) && (!r || r.blocked)) return false;
-  // ComputerUtilCard.checkNeedsToPlayReqs gates spells with NeedsToPlayVar.
-  if (g.cardUse === "forge" && c.def.needsToPlayVar) {
-    const { left, op, right } = c.def.needsToPlayVar;
+  // ComputerUtilCard.checkNeedsToPlayReqs gates spells with NeedsToPlay,
+  // NeedsToPlayVar, NeedsToPlayKicked, and NeedsToPlayKickedVar.
+  if (g.cardUse === "forge") {
     const reqCtx = { host: c, me: p };
-    if (
-      !compare(amount(g, reqCtx, left), [op, amount(g, reqCtx, right)])
-    )
+    const checkReq = (
+      filterReq: typeof c.def.needsToPlay,
+      varReq: typeof c.def.needsToPlayVar,
+    ) => {
+      if (g.players.length > 2 && filterReq) {
+        if (filterReq === "WillAttack") {
+          if (
+            g.active === p &&
+            (!c.creature || c.has("Defender") || !c.has("Haste"))
+          )
+            return false;
+        } else if (!g.field.some((x) => matches(x, filterReq, reqCtx, g)))
+          return false;
+      }
+      if (
+        varReq &&
+        !compare(amount(g, reqCtx, varReq.left), [
+          varReq.op,
+          amount(g, reqCtx, varReq.right),
+        ])
+      )
+        return false;
+      return true;
+    };
+    const canKick =
+      g.players.length > 2 &&
+      Boolean(c.def.kicker && quote(g, p, c, undefined, c.def.kicker));
+    const kickedOk =
+      canKick &&
+      checkReq(c.def.needsToPlayKicked, c.def.needsToPlayKickedVar);
+    if (kickedOk) {
+      // Kicked spell uses NeedsToPlayKicked* and locks out regular NeedsToPlay*.
+    } else if (
+      g.players.length > 2 &&
+      !c.def.mv &&
+      c.def.kicker &&
+      c.has("Multikicker")
+    ) {
+      // PermanentAi declines a zero-cost permanent without a paid multikicker.
       return false;
+    } else if (!checkReq(c.def.needsToPlay, c.def.needsToPlayVar)) {
+      return false;
+    }
+  } else if (
+    g.players.length > 2 &&
+    !c.def.mv &&
+    c.def.kicker &&
+    c.has("Multikicker") &&
+    !quote(g, p, c, undefined, c.def.kicker)
+  ) {
+    return false;
   }
   // AiController.checkETBEffectsPreparedCard walks ETB replacement abilities
   // and their subabilities via SpellAbilityAi.chkDrawbackWithSubs; ChooseCardAi
@@ -725,15 +772,6 @@ function worth(
           .some((option) => option instanceof Card && option.ctrl !== p)
       );
     })
-  )
-    return false;
-  // PermanentAi declines a zero-cost permanent without a paid multikicker.
-  if (
-    g.players.length > 2 &&
-    !c.def.mv &&
-    c.def.kicker &&
-    c.has("Multikicker") &&
-    !quote(g, p, c, undefined, c.def.kicker)
   )
     return false;
   if (

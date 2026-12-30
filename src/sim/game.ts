@@ -3307,7 +3307,31 @@ export class Game {
           offspring = true;
         }
       }
-      if (q && spell && c.def.kicker && !evoked) {
+      const kReq = c.def.needsToPlayKicked;
+      const canPayKicker =
+        !c.def.kicker ||
+        this.cardUse !== "forge" ||
+        this.players.length <= 2 ||
+        ((!kReq ||
+          (kReq === "WillAttack"
+            ? this.active !== p ||
+              (c.creature && !c.has("Defender") && c.has("Haste"))
+            : this.field.some((x) =>
+                matches(x, kReq, { host: c, me: p }, this),
+              ))) &&
+          (!c.def.needsToPlayKickedVar ||
+            compare(
+              amount(this, { host: c, me: p }, c.def.needsToPlayKickedVar.left),
+              [
+                c.def.needsToPlayKickedVar.op,
+                amount(
+                  this,
+                  { host: c, me: p },
+                  c.def.needsToPlayKickedVar.right,
+                ),
+              ],
+            )));
+      if (q && spell && c.def.kicker && !evoked && canPayKicker) {
         const k = c.def.kicker;
         const limit =
           c.has("Multikicker") && (k.mana.generic || k.mana.pips.length)

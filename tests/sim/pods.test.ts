@@ -1824,3 +1824,48 @@ SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
     assert.equal(a.life, seats === 2 ? 42 : 41);
   }
 });
+
+test("pods honor NeedsToPlay battlefield filters and NeedsToPlayKickedVar", () => {
+  const { g, a, b, add } = pod();
+  const chalice = compile(`Name:Everflowing Chalice
+ManaCost:0
+Types:Artifact
+K:Multikicker:2
+K:etbCounter:CHARGE:XKicked:no Condition:CARDNAME enters with a charge counter on it for each time it was kicked.
+A:AB$ Mana | Cost$ T | Produced$ C | Amount$ X
+SVar:X:Count$CardCounters.CHARGE
+SVar:XKicked:Count$TimesKicked
+SVar:NeedsToPlayKickedVar:Z GE4
+SVar:Z:Count$Valid Land.YouCtrl+untapped`);
+  const support = compile(`Name:Together
+ManaCost:W W
+Types:Enchantment
+SVar:NeedsToPlay:Creature.YouCtrl`);
+  const edict = compile(`Name:Marauder
+ManaCost:1 W
+Types:Creature Zombie
+PT:2/1
+SVar:NeedsToPlay:Creature.!token+OppCtrl`);
+  a.Hand = [chalice, support, edict].map((d) => g.card(d, a, "Hand"));
+  for (let i = 0; i < 3; i++) add(a, land);
+  main(g, a, false);
+  // With 3 untapped lands and no creatures on board, all three wait.
+  assert.equal(a.Hand.length, 3);
+  // Adding creatures unlocks the two NeedsToPlay spells while Chalice still waits for 4 untapped lands.
+  add(a, bear);
+  add(b, bear);
+  main(g, a, false);
+  for (const c of g.field) c.tapped = false;
+  main(g, a, false);
+  assert.deepEqual(
+    a.Hand.map((c) => c.def.name),
+    ["Everflowing Chalice"],
+  );
+  // Four untapped lands satisfy Everflowing Chalice's NeedsToPlayKickedVar.
+  for (const c of g.field) c.tapped = false;
+  add(a, land);
+  main(g, a, false);
+  assert.equal(a.Hand.length, 0);
+  const castChalice = g.field.find((c) => c.def === chalice);
+  assert.equal(castChalice?.counters.CHARGE, 2);
+});
