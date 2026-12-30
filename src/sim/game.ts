@@ -496,6 +496,13 @@ export class Game {
   // Bound cumulative work as well as live objects. A finite wave of
   // independent triggers can exceed the old field cap long before combat.
   private work = 0;
+  private layerWork = 0;
+  scanLayer(n: number) {
+    // A separate allowance keeps the action and object guards independent.
+    this.layerWork += n;
+    if (this.layerWork > 4_000_000 * this.players.length)
+      throw new Limit("work");
+  }
   budget(n = 1) {
     this.work +=
       n * (this.field.length + this.pending.length + this.stack.length);
@@ -1470,6 +1477,30 @@ export class Game {
           ))
       )
         return;
+      // TriggerDamageAll filters the damage table once per damage step.
+      // Only pairs that actually dealt damage supply sources and targets.
+      if (mode === "DamageAll") {
+        if (!this.damageBatch) return;
+        const sources = new Set<Card>(),
+          targets = new Set<Card | Seat>();
+        let amount = 0;
+        for (const [victim, hits] of this.damageBatch) {
+          if (!matches(victim, f.ValidTarget, ctx, this)) continue;
+          for (const [source, n] of hits) {
+            if (!matches(source, f.ValidSource, ctx, this)) continue;
+            sources.add(source);
+            targets.add(victim);
+            amount += n;
+          }
+        }
+        if (!amount) return;
+        ctx.event = {
+          ...event,
+          changed: [...sources],
+          targets: [...targets],
+          amount,
+        };
+      }
       // TriggerMilledAll supplies cards and a filtered amount, no single
       // player or card. TriggerCount therefore sees only matching cards.
       if (mode === "MilledAll") {
@@ -1488,6 +1519,7 @@ export class Game {
         return;
       if (
         mode !== "MilledAll" &&
+        mode !== "DamageAll" &&
         (f.ValidCard || (f.ValidSource && mode !== "CounterAddedOnce")) &&
         (!event.card ||
           !matches(event.card, f.ValidCard ?? f.ValidSource, ctx, this))
@@ -1500,6 +1532,7 @@ export class Game {
       )
         return;
       if (
+        mode !== "DamageAll" &&
         f.ValidTarget &&
         (!event.victim || !matches(event.victim, f.ValidTarget, ctx, this))
       )
@@ -2204,6 +2237,7 @@ export class Game {
     after.physical = c.physical;
     after.token = c.token;
     after.enteredThisTurn = true;
+    after.enteredFrom = from;
     if (to === "Battlefield" && from === "Stack") after.front = c.front;
     const forgetEffects = () => {
       for (const e of this.effects)
@@ -2251,7 +2285,6 @@ export class Game {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
       after.attached = attach;
-      after.enteredFrom = from;
       if ((entry?.transformed || after.converted) && after.def.transform) {
         after.front = after.def;
         after.def = after.def.transform;
@@ -2746,6 +2779,9 @@ export class Game {
           (x): x is Seat => x instanceof Seat,
         )
       : undefined;
+    // The field cannot change during a legal-target query. Find restrictions
+    // once instead of rescanning every copy's rules for every candidate.
+    let restrictions: Continuous[] | undefined;
     const cantBeTargeted = (t: Card | Seat) => {
       const check = (host: Card, st: Rule, me: Seat, remembered?: Card[]) => {
         if (st.kind !== "static" || st.op !== "CantTarget" || st.blocked)
@@ -2776,10 +2812,15 @@ export class Game {
           return false;
         return true;
       };
-      for (const host of this.field)
-        for (const st of host.rules)
-          if (check(host, st, host.ctrl)) return true;
-      for (const e of this.effects)
+      if (!restrictions) {
+        restrictions = [];
+        for (const host of this.field)
+          for (const r of host.rules)
+            if (r.op === "CantTarget") restrictions.push({ host, r });
+        for (const e of this.effects)
+          if (e.r.op === "CantTarget") restrictions.push(e);
+      }
+      for (const e of restrictions)
         if (check(e.host, e.r, e.me ?? e.host.ctrl, e.remembered)) return true;
       return false;
     };
@@ -3896,7 +3937,16 @@ export class Game {
         for (const c of exiled) this.bottom(c);
         continue;
       }
+      // Trigger checks evolve again on resolution. A previous trigger
+      // might already have made the host as large as the entrant.
+      const evolve = item.trigger?.args.EvolveCheck === "True";
+      const entrant = item.event?.card;
       const ok =
+        (!evolve ||
+          (entrant &&
+            this.field.includes(host) &&
+            (entrant.power > host.power ||
+              entrant.toughness > host.toughness))) &&
         this.recheck(item) &&
         (!item.trigger ||
           item.trigger.args.NoResolvingCheck === "True" ||
@@ -3938,7 +3988,11 @@ export class Game {
             item.x = q.x;
             this.pay(item.me, host, q);
           }
+          const before = host.counters.P1P1 ?? 0;
           this.effect(item, rule);
+          // Card.addCounter fires Evolved only for counters actually placed.
+          if (evolve && host.counters.P1P1 > before)
+            this.emit("Evolved", { card: host, player: item.me });
         }
         if (spell) {
           const movedAlready =
@@ -4079,6 +4133,10 @@ export class Game {
       case "TriggeredPlayer":
       case "ReplacedPlayer":
         return event?.player ? [event.player] : [];
+      case "TriggeredSourcesController & You":
+        return [...new Set([...(event?.changed ?? []).map((c) => c.ctrl), me])];
+      case "TriggeredTargets":
+        return event?.targets ?? [];
       case "TriggeredTarget":
       case "TriggeredTargetLKICopy":
         return event?.victim ? [event.victim] : [];
@@ -4460,9 +4518,16 @@ export class Game {
           const choice =
             a.AtRandom || a.AILogic === "Random"
               ? valid[this.random(valid.length)]
-              : valid.sort(
+              : (valid.find(
+                  (x) => a.AILogic && x.args.SpellDescription === a.AILogic,
+                ) ??
+                valid.sort(
                   (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
-                )[0];
+                )[0]);
+          // ChooseGenericEffect stores the chosen description on the
+          // permanent before the selected ability resolves.
+          if (a.SetChosenMode)
+            host.chosenMode = choice.args.SpellDescription ?? "";
           if (a.ChoiceRestriction === "ThisTurn") host.chosenTurn.add(choice);
           if (a.ChoiceRestriction === "ThisGame") host.chosenGame.add(choice);
           this.branch(

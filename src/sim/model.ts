@@ -221,6 +221,7 @@ export class Card {
   expires?: string;
   upkeepSacrifice?: Seat;
   chosen = "";
+  chosenMode = "";
   chosenColor = 0;
   chosenCards: Card[] = [];
   chosenPlayer?: Seat;
@@ -366,6 +367,7 @@ export interface Continuous {
   expires?: Expiry;
 }
 export interface Board {
+  scanLayer?(n: number): void;
   effects?: Continuous[];
   monarch?: Seat;
   initiative?: Seat;
@@ -476,6 +478,13 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
     case "YourLifeTotal":
       n = me.life;
       break;
+    case "HighestLifeLostThisTurn":
+      // AbilityUtils.playerXCount takes the maximum per registered
+      // player, including a seat eliminated by this turn's damage.
+      for (const p of ctx.board?.players ?? [])
+        if (p !== me || a.arg === "PlayerCountDefinedRegistered")
+          n = Math.max(n, p.lifeLostThisTurn);
+      break;
     case "YouDrewThisTurn":
       n = me.drawsThisTurn;
       break;
@@ -508,6 +517,10 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       n = event?.amount ?? 0;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersTargets") {
+        n = event?.targets?.filter((t) => t instanceof Seat).length ?? 0;
+        break;
+      }
       if (a.arg === "TriggeredPlayersDefenders") {
         n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
         break;
@@ -591,6 +604,9 @@ export function matches(
       const tk = term.tk;
       if (tk !== undefined && tk < 20) {
         switch (tk) {
+          case 0:
+            ok = c.chosenMode === key.slice("ChosenMode".length);
+            break;
           case 1:
             ok = c.creature;
             break;
@@ -773,7 +789,10 @@ export function matches(
         case "ThisTurnEnteredFrom_Hand":
         case "ThisTurnEnteredFrom_Library":
         case "ThisTurnEnteredFrom_Command":
-          ok = c.enteredFrom === key.slice(20);
+          // CardProperty requires a move into the current zone this turn.
+          ok =
+            c.enteredThisTurn &&
+            c.enteredFrom === key.slice("ThisTurnEnteredFrom_".length);
           break;
         case "TriggeredAttacker":
           ok = c === ctx.event?.card;
@@ -1421,6 +1440,13 @@ export function amount(
           : Math.max(0, ...totals);
       break;
     }
+    case "HighestLifeLostThisTurn":
+      // AbilityUtils.playerXCount takes the maximum per registered
+      // player, including a seat eliminated by this turn's damage.
+      for (const p of b.players)
+        if (p !== me || a.arg === "PlayerCountDefinedRegistered")
+          n = Math.max(n, p.lifeLostThisTurn);
+      break;
     case "YouDrewThisTurn":
       n = me.drawsThisTurn;
       break;
@@ -1502,6 +1528,10 @@ export function amount(
       n = ctx.x ?? host.x;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersTargets") {
+        n = event?.targets?.filter((t) => t instanceof Seat).length ?? 0;
+        break;
+      }
       if (a.arg === "TriggeredPlayersDefenders") {
         n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
         break;
@@ -2268,6 +2298,9 @@ export function layers(b: Board) {
               targets = ONE_CARD;
             } else targets = EMPTY_CARDS;
           } else targets = b.field;
+          // Count actual effect/recipient pairs, including the repeated
+          // layer passes between resolutions on a large copy board.
+          b.scanLayer?.(targets.length);
           const yc = r.youCtrlOnly;
           for (let ci = 0; ci < targets.length; ci++) {
             const c = targets[ci];
@@ -2451,30 +2484,26 @@ export function layers(b: Board) {
             c.toughness = buff.setToughness ?? c.toughness;
           }
       if (layer === 2 && buffed.length)
-        for (const c of buffed)
+        for (const c of buffed) {
+          // Grants were collected before the layer pass. Pods only need
+          // to rebuild them after a reset. Preserve the legacy second
+          // application for duel predictions (see script-usage.md).
+          let rebuildGrants = b.players.length === 2;
           for (const v of c.buffs) {
             if (v.removeAllAbilities) {
+              rebuildGrants = true;
               c.rules = v.grants ? v.grants.slice() : [];
               c.keys = [];
               c.changeling = c.allCreatureTypes;
-            } else if (v.grants) {
+            } else if (rebuildGrants && v.grants) {
               c.rules = c.rules.concat(v.grants);
             }
-            if (v.grants)
-              for (const gr of v.grants)
-                if (
-                  gr.kind === "static" &&
-                  gr.op === "Continuous" &&
-                  !gr.blocked
-                ) {
-                  effects.push({ host: c, r: gr });
-                  layerUsed |= gr.layerMask ?? 0;
-                }
             if (v.keys.length) {
               c.keys = c.keys.concat(v.keys);
               if (v.keys.includes("Changeling")) c.changeling = true;
             }
           }
+        }
     }
   }
   for (let fi = 0; fi < b.field.length; fi++) {

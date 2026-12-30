@@ -1573,3 +1573,254 @@ SVar:Individual:DB$ GainLife | LifeAmount$ 2`),
     assert.equal(a.life, seats === 2 ? 41 : 42);
   }
 });
+
+test("layer scans have a separate work allowance without adding actions", () => {
+  const { g, a, add } = pod();
+  const host = add(
+    a,
+    compile(`Name:Anthem
+Types:Enchantment
+ManaCost:1
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ 1`),
+  );
+  g.field = Array(1000).fill(host);
+  const actions = g.actions;
+  g.state();
+  assert.throws(() => {
+    for (let i = 0; i < 16; i++) g.state();
+  }, /work/);
+  assert.equal(g.actions, actions + 17);
+});
+
+test("an end step can steal a freshly milled creature but not a discard or yesterday's mill", () => {
+  const { g, a, b, add } = pod();
+  const host = add(
+    a,
+    compile(`Name:Salvager
+Types:Creature
+PT:3/6
+ManaCost:2 U
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ Raise
+SVar:Raise:DB$ ChangeZone | ValidTgts$ Creature.OppOwn+ThisTurnEnteredFrom_Library | Origin$ Graveyard | Destination$ Battlefield | GainControl$ True`),
+  );
+  b.Library = [g.card(bear, b, "Library"), g.card(bear, b, "Library")];
+  g.move(b.Library.at(-1)!, "Graveyard");
+  g.expire("cleanup");
+  b.Hand.push(g.card(bear, b, "Hand"));
+  g.discard(b.Hand[0]);
+  const fresh = g.move(b.Library.at(-1)!, "Graveyard");
+  assert.deepEqual(g.legal({ host, me: a }, host.rules[0].run!), [fresh]);
+  g.emit("Phase", { phase: "End of Turn", player: a });
+  g.priority();
+  assert.ok(g.field.some((c) => c.owner === b && c.ctrl === a));
+  assert.equal(b.Graveyard.length, 2);
+});
+
+test("highest registered life lost looks at one player, even after elimination", () => {
+  const { g, a, b, c, add } = pod();
+  for (const prefix of ["DefinedRegistered", "RegisteredOpponents"]) {
+    const def = compile(`Name:Watcher
+Types:Enchantment
+ManaCost:2
+T:Mode$ Phase | Phase$ End of Turn | CheckSVar$ X | SVarCompare$ GE4 | Execute$ Gain
+SVar:X:PlayerCount${prefix}$HighestLifeLostThisTurn
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+    assert.deepEqual(def.missing, []);
+    add(a, def);
+  }
+  const end = () => g.emit("Phase", { phase: "End of Turn", player: c });
+  b.lifeLostThisTurn = c.lifeLostThisTurn = 2;
+  end();
+  assert.equal(g.pending.length, 0);
+  a.lifeLostThisTurn = 4;
+  end();
+  assert.equal(g.pending.length, 1);
+  b.lifeLostThisTurn = 5;
+  b.lost = true;
+  end();
+  assert.equal(g.pending.length, 3);
+  g.expire("start");
+  end();
+  assert.equal(g.pending.length, 3);
+});
+
+test("combat damage batches filter both sides and draw once per controller", () => {
+  const { g, a, b, c, d, add } = pod();
+  const def = compile(`Name:Spectator
+Types:Enchantment
+ManaCost:1
+T:Mode$ DamageAll | CombatDamage$ True | ValidSource$ Creature.OppCtrl | ValidTarget$ Opponent | Execute$ Reward
+SVar:Reward:DB$ Draw | Defined$ TriggeredSourcesController & You`);
+  assert.deepEqual(def.missing, []);
+  add(b, def);
+  for (const p of g.players) p.Library = [g.card(bear, p, "Library")];
+  add(a).attacking = b;
+  damage(g, new Set());
+  assert.equal(b.Hand.length, 0);
+  add(a).attacking = c;
+  add(a).attacking = d;
+  damage(g, new Set());
+  assert.deepEqual(
+    g.players.map((p) => p.Hand.length),
+    [1, 1, 0, 0],
+  );
+});
+
+test("the AI's named entry choice grants only the corresponding trigger", () => {
+  const { g, a, b, add } = pod();
+  const def = compile(`Name:Modes
+Types:Enchantment
+ManaCost:1
+K:ETBReplacement:Other:Pick
+SVar:Pick:DB$ GenericChoice | Choices$ Left,Right | Defined$ You | SetChosenMode$ True | AILogic$ Right | ShowChoice$ ExceptSelf
+SVar:Left:DB$ Pump | SpellDescription$ Left
+SVar:Right:DB$ Pump | SpellDescription$ Right
+S:Mode$ Continuous | Affected$ Card.Self+ChosenModeLeft | AddTrigger$ One
+S:Mode$ Continuous | Affected$ Card.Self+ChosenModeRight | AddTrigger$ Two
+SVar:One:Mode$ Phase | Phase$ BeginCombat | Execute$ Gain
+SVar:Two:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ Opponent | Execute$ Drain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1
+SVar:Drain:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 2`);
+  assert.deepEqual(def.missing, []);
+  const card = add(a, def);
+  g.state();
+  assert.equal(card.chosenMode, "Right");
+  g.emit("Phase", { phase: "BeginCombat", player: b });
+  g.priority();
+  assert.deepEqual([a.life, b.life], [40, 38]);
+});
+
+test("evolve rechecks on resolution and only its own successful counters emit Evolved", () => {
+  const { g, a, add } = pod();
+  const def = compile(`Name:Seedling
+Types:Creature
+PT:1/1
+ManaCost:G
+K:Evolve
+T:Mode$ Evolved | ValidCard$ Card.Self | Execute$ Grow
+SVar:Grow:DB$ GainLife | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  const host = add(a, def);
+  add();
+  add();
+  assert.equal(g.pending.length, 2);
+  g.priority();
+  assert.equal(host.counters.P1P1, 1);
+  assert.equal(a.life, 41);
+  g.addCounter(host, "P1P1", 1, a);
+  g.priority();
+  assert.equal(a.life, 41);
+});
+
+test("backup always adds counters but only another creature gains the ability", () => {
+  const def = compile(`Name:Reinforcement
+Types:Creature
+PT:1/1
+ManaCost:1
+K:Backup:2:Grant
+SVar:Grant:DB$ Animate | Triggers$ Attack
+SVar:Attack:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Gain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  for (const other of [true, false]) {
+    const { g, a, b, add } = pod();
+    const recipient = other ? add() : undefined;
+    const host = add(a, def);
+    const target = recipient ?? host;
+    g.priority();
+    assert.equal(target.counters.P1P1, 2);
+    g.emit("Attacks", { player: a, card: target, victim: b });
+    g.priority();
+    assert.equal(a.life, other ? 41 : 40);
+    g.expire("cleanup");
+    assert.equal(target.rules, target.def.rules);
+  }
+});
+
+test("loyalty prioritizes useful spending and can build with a lasting pump", () => {
+  const { g, a, add } = pod();
+  const def = compile(`Name:Captain
+Types:Planeswalker
+ManaCost:3
+Loyalty:5
+A:AB$ Pump | Cost$ AddCounter<2/LOYALTY> | Planeswalker$ True | Duration$ UntilYourNextTurn | KW$ Vigilance | TargetMin$ 0 | ValidTgts$ Creature.Legendary
+A:AB$ Dig | Cost$ SubCounter<3/LOYALTY> | Planeswalker$ True | DigNum$ 1`);
+  const host = add(a, def);
+  const hero = add(
+    a,
+    compile("Name:Hero\nTypes:Legendary Creature\nPT:2/2\nManaCost:1"),
+  );
+  a.Library.push(g.card(bear, a, "Library"));
+  g.phase = "Main1";
+  main(g, a, true);
+  assert.equal(host.counters.LOYALTY, 5);
+  g.phase = "Main2";
+  main(g, a, false);
+  assert.equal(host.counters.LOYALTY, 2);
+  host.used.clear();
+  g.activated.clear();
+  main(g, a, false);
+  assert.equal(host.counters.LOYALTY, 4);
+  assert.ok(hero.has("Vigilance"));
+  g.expire("cleanup");
+  assert.ok(hero.has("Vigilance"));
+});
+
+test("negative loyalty untaps need a tapped target before outranking a plus", () => {
+  for (const tapped of [true, false]) {
+    const { g, a, add } = pod();
+    const host = add(
+      a,
+      compile(`Name:Builder
+Types:Planeswalker
+ManaCost:3
+Loyalty:5
+A:AB$ GainLife | Cost$ AddCounter<1/LOYALTY> | Planeswalker$ True | LifeAmount$ 1
+A:AB$ Untap | Cost$ SubCounter<1/LOYALTY> | Planeswalker$ True | TargetMin$ 0 | TargetMax$ 4 | ValidTgts$ Permanent`),
+    );
+    const helper = add();
+    helper.tapped = tapped;
+    g.phase = "Main2";
+    main(g, a, false);
+    assert.equal(host.counters.LOYALTY, tapped ? 4 : 6);
+    assert.equal(helper.tapped, false);
+  }
+});
+
+test("damage batches expose distinct players to definitions and counts", () => {
+  const { g, a, b, c, d, add } = pod();
+  const def = compile(`Name:Audience
+Types:Enchantment
+ManaCost:1
+T:Mode$ DamageAll | CombatDamage$ True | ValidSource$ Creature.YouCtrl | ValidTarget$ Opponent | Execute$ Gain
+SVar:Gain:DB$ GainLife | Defined$ You | LifeAmount$ X | SubAbility$ Drain
+SVar:X:TriggeredPlayersTargets$Amount
+SVar:Drain:DB$ LoseLife | Defined$ TriggeredTargets | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  add(a, def);
+  add().attacking = b;
+  add().attacking = b;
+  add().attacking = c;
+  damage(g, new Set());
+  assert.deepEqual([a.life, b.life, c.life, d.life], [42, 35, 37, 40]);
+});
+
+test("pods grant a temporary attack trigger once while duels retain their legacy result", () => {
+  const def = compile(`Name:Awakening
+Types:Land
+ManaCost:no cost
+A:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ 2 | Toughness$ 2 | Types$ Creature | Triggers$ Attack
+SVar:Attack:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Gain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+  for (const seats of [2, 4]) {
+    const g = new Game(Array(seats).fill(deck), new Map(), 0);
+    const [a, b] = g.players;
+    const host = g.card(def, a, "Battlefield");
+    g.enter(host);
+    g.effect({ host, me: a }, def.rules[0]);
+    g.state();
+    g.emit("Attacks", { card: host, player: a, victim: b });
+    g.priority();
+    assert.equal(a.life, seats === 2 ? 42 : 41);
+  }
+});

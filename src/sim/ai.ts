@@ -878,14 +878,18 @@ export function main(g: Game, p: Seat, before: boolean) {
       const loyalty = c.is("Planeswalker");
       const abilities = loyalty
         ? c.rules.slice().sort((a, b) => {
+            // ComputerUtilAbility.getSpellAbilityPriority adds loyalty
+            // spent, subtracts loyalty gained and adds nine for ultimates.
             const rank = (r: Rule) =>
-              r.args.Ultimate
-                ? 3
-                : removal(r) && r.filters.ValidTgts
-                  ? 2
-                  : r.price.loyalty >= 0
-                    ? 1
-                    : 0;
+              g.players.length > 2
+                ? (r.args.Ultimate ? 9 : 0) - r.price.loyalty
+                : r.args.Ultimate
+                  ? 3
+                  : removal(r) && r.filters.ValidTgts
+                    ? 2
+                    : r.price.loyalty >= 0
+                      ? 1
+                      : 0;
             return rank(b) - rank(a);
           })
         : c.rules;
@@ -912,6 +916,11 @@ export function main(g: Game, p: Seat, before: boolean) {
           r.op === "Counter"
         )
           continue;
+        const loyaltyPump =
+          g.players.length > 2 &&
+          loyalty &&
+          r.price.isLoyalty &&
+          r.op === "Pump";
         if (
           (r.op === "Attach" && c.attached) ||
           r.op === "Regenerate" ||
@@ -927,8 +936,12 @@ export function main(g: Game, p: Seat, before: boolean) {
             r.op !== "Mana" &&
             !(
               g.players.length > 2 &&
-              r.op === "PutCounter" &&
-              r.args.CounterType === "P1P1" &&
+              ((r.op === "PutCounter" && r.args.CounterType === "P1P1") ||
+                // ComputerUtilCard.shouldPumpCard only gives an automatic
+                // precombat yes to a power increase on a likely attacker.
+                // Leave keyword-only buffs for the second main priority.
+                (loyaltyPump &&
+                  amount(g, { host: c, me: p }, r.nums.NumAtt) > 0)) &&
               r.filters.ValidTgts &&
               g.field.some(
                 (x) =>
@@ -937,8 +950,31 @@ export function main(g: Game, p: Seat, before: boolean) {
                   matches(x, r.filters.ValidTgts, { host: c, me: p }, g),
               )
             )) ||
-          r.op === "Pump" ||
+          // PumpAi permits a lasting pump after combat too. A zero-target
+          // plus ability can still build loyalty (ComputerUtil.activateForCost).
+          (r.op === "Pump" &&
+            (!loyaltyPump ||
+              (!before && r.args.Duration !== "UntilYourNextTurn"))) ||
           r.op === "PumpAll"
+        )
+          continue;
+        // UntapAi requires a useful tapped permanent before spending
+        // loyalty, even when the printed minimum target count is zero.
+        if (
+          g.players.length > 2 &&
+          loyalty &&
+          r.op === "Untap" &&
+          r.price.loyalty < 0 &&
+          r.filters.ValidTgts &&
+          !g
+            .legal({ host: c, me: p }, r)
+            .some(
+              (t) =>
+                t instanceof Card &&
+                t.ctrl === p &&
+                t.tapped &&
+                (t.creature || t.is("Land") || t.is("Artifact")),
+            )
         )
           continue;
         if (

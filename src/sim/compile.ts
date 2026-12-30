@@ -307,13 +307,13 @@ const supported = new Set<string>();
 const words = (s: string) => s.trim().split(/\s+/).filter(Boolean);
 for (const [family, names] of Object.entries({
   fx: "Radiation Vote AlterAttribute Incubate ChooseCard ChoosePlayer ReplaceCounter Fog WinsGame LosesGame Amass Discover Airbend Earthbend RingTemptsYou ChangeTargets RearrangeTopOfLibrary Shuffle Phases RemoveCounter TapOrUntap AnimateAll Connive Manifest Clone Goad GenericChoice MultiplyCounter Play PeekAndReveal Reveal TwoPiles ChooseColor Branch ReplaceToken SetState Fight PreventDamage Animate Investigate Regenerate DigUntil DelayedTrigger ImmediateTrigger RepeatEach CopySpellAbility Explore Effect Mana ManaReflected Draw GainLife LoseLife Token Pump PumpAll Tap TapAll Untap UntapAll PutCounter PutCounterAll Destroy DestroyAll ChangeZone ChangeZoneAll Sacrifice SacrificeAll DealDamage DamageAll Mill Discard Dig Scry Surveil Cleanup Attach Level RollDice CopyPermanent TakeInitiative Venture AddPhase GainControl ChooseType Proliferate BecomeMonarch Counter Charm Repeat StoreSVar ReplaceEffect",
-  on: "MilledAll LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared AttackersDeclaredOneTarget SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
+  on: "Evolved DamageAll MilledAll LastTimeCounterRemoved Explores Scry RingTemptsYou CommitCrime AbilityCast DiscardedAll TapsForMana LifeLost TokenCreated TokenCreatedOnce DamageDealtOnce Transformed SpellCastOrCopy Discarded CounterAddedOnce TurnFaceUp Sacrificed BecomesTarget DamageDoneOnce AttackerBlocked Cycled Blocks Taps LandPlayed ChangesZoneAll ChangesZone Attacks AttackersDeclared AttackersDeclaredOneTarget SpellCast DamageDone Phase LifeGained Drawn RolledDie RolledDieOnce ClassLevelGained RoomEntered DungeonCompleted",
   static:
     "GainLifeRadiation CantTarget CantChangeLife UntapOtherPlayer CantAttackUnless AlternativeCost Panharmonicon CantBlock CantAttack CantAttack,CantBlock CantBlockBy Continuous ReduceCost RaiseCost CastWithFlash CantBeCast CantBeActivated CantPlayLand CombatDamageToughness CanAttackDefender",
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal LowestLifeTotal HasPropertyIsCorrupted YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -360,7 +360,7 @@ CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle U
 );
 const definitions = new Set(
   words(
-    "ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ThisTargetedPlayer ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget AttackingPlayer TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Opponent.IsCorrupted Player.Opponent+IsCorrupted Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
+    "TriggeredTargets ChosenCard ChosenCards ChosenPlayer ChosenCardController ChosenCardOwner Imprinted ImprintedController ImprintedOwner ThisTargetedCard ThisTargetedPlayer ReplacedPlayer Parent Player.IsRemembered TriggeredSourceLKICopy TriggeredTargetLKICopy TargetedAndYou TriggeredActivator DefendingPlayer TriggeredDefender TriggeredAttackedTarget AttackingPlayer TriggeredAttackingPlayer TriggeredDefendingPlayer Player.Other DelayTriggerRemembered RememberedController Sacrificed ExiledWith DelayTriggerRememberedLKI RememberedLKI TriggeredSpellAbility Enchanted Equipped Attached Self You Player Player.Opponent Opponent Opponent.IsCorrupted Player.Opponent+IsCorrupted Targeted ParentTarget TargetedController TargetedOwner TriggeredPlayer TriggeredTarget TriggeredCardController TriggeredSourceController TriggeredCardLKICopy TriggeredAttackerLKICopy TriggeredCard TriggeredNewCardLKICopy Remembered ReplacedCard TopOfLibrary",
   ),
 );
 const fields = (s: string) => {
@@ -458,7 +458,8 @@ export function filter(s: string): Filter {
             tk = 17;
             break;
           default:
-            if (TERM_COLOR_MASK[key]) {
+            if (key.startsWith("ChosenMode")) tk = 0;
+            else if (TERM_COLOR_MASK[key]) {
               tk = 13;
               cm = TERM_COLOR_MASK[key];
             } else if (SPECIAL_FILTER_KEYS.has(key)) {
@@ -786,6 +787,17 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
+    if (
+      kind === "HighestLifeLostThisTurn" &&
+      (prefix === "PlayerCountDefinedRegistered" ||
+        prefix === "PlayerCountRegisteredOpponents")
+    )
+      return {
+        kind,
+        arg: prefix,
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     if (kind === "UrzaLands") {
       block("count UrzaLands");
       const [yes, no] = arg.split(".").map(Number);
@@ -986,6 +998,7 @@ export function compile(text: string): Script {
         "TriggeredCardLKICopy",
         "TriggeredAttackerLKICopy",
         "TriggeredPlayersDefenders",
+        "TriggeredPlayersTargets",
         "TriggeredSpellAbility",
         "TriggeredDamageAmount",
         "TriggeredLifeAmount",
@@ -1166,7 +1179,14 @@ export function compile(text: string): Script {
       r.no = ref(a.VoteTiedAbility, level);
     }
     if (op === "GenericChoice" && a.Choices)
-      allow("Choices", "ChoiceTitle", "AtRandom", "TempRemember");
+      allow(
+        "Choices",
+        "ChoiceTitle",
+        "AtRandom",
+        "TempRemember",
+        "SetChosenMode",
+        "ShowChoice",
+      );
     if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
       allow("MayChooseTarget");
     if (op === "Sacrifice" || op === "SacrificeAll")
@@ -2815,9 +2835,15 @@ export function compile(text: string): Script {
         }
       }
     }
+    if (kind === "on" && op === "DamageAll" && a.CombatDamage !== "True")
+      missing.add("noncombat damage batches");
     if (a.Defined?.startsWith("Valid "))
       r.filters.Defined = filter(a.Defined.slice(6));
-    else if (a.Defined && !definitions.has(a.Defined)) {
+    else if (
+      a.Defined &&
+      a.Defined !== "TriggeredSourcesController & You" &&
+      !definitions.has(a.Defined)
+    ) {
       missing.add("defined " + a.Defined);
       r.blocked = true;
     }
@@ -3835,6 +3861,32 @@ export function compile(text: string): Script {
             rules.push(tr);
           }
         } else missing.add("bushido amount");
+      } else if (kw === "Backup") {
+        // CardFactoryUtil builds a targeted entry trigger and grants the
+        // referenced ability only when the recipient is another creature.
+        if (!/^\d+$/.test(arg) || !vars[value]) {
+          missing.add("backup format");
+          continue;
+        }
+        const tr = rule("on", {
+          Mode: "ChangesZone",
+          Destination: "Battlefield",
+          ValidCard: "Card.Self",
+          TriggerDescription: "Backup " + arg,
+        });
+        tr.run = rule("fx", {
+          DB: "PutCounter",
+          CounterNum: arg,
+          CounterType: "P1P1",
+          ValidTgts: "Creature",
+        });
+        tr.run.next = rule("fx", {
+          ...fields(vars[value]),
+          ConditionDefined: "Targeted",
+          ConditionPresent: "Card.Other",
+          Defined: "Targeted",
+        });
+        rules.push(tr);
       } else if (kw === "Evolve") {
         const tr = rule("on", {
           Mode: "ChangesZone",

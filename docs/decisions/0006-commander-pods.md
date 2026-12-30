@@ -35,6 +35,10 @@ Simulator version 3 changed bot attacks, spell timing and several card rules. It
 
 Version 4 implements rules missing from the worst decks of the second comparison, so that set is now development data and its improvement (9.62 to 7.86 points, log loss 1.348 to 1.299) is not independent evidence. On 450 lineups whose results were not used for these fixes, versions 3 and 4 tie: log loss changes by 0.0001 (95% interval −0.006 to +0.007). The stated error stays at about 9 points until another unseen comparison.
 
+### Version 5, 2026-12-30
+
+Version 5 fixes rules found by comparing how often each card is cast, triggers and deals damage in both simulators (see `docs/research/script-usage.md`). On 450 lineups whose results were not used for these fixes, it met the release limits set before scoring. On 240 lineups of preconstructed decks, log loss moved from 1.317 to 1.301 (95% interval of the change −0.037 to +0.002) and the deck gap from 7.40 to 7.12 points. On the other 210, both were level (1.228 and 5.1 points). This is consistent with a small gain but does not establish one. These lineups have now scored several versions, so the stated error stays at about 9 points.
+
 ## Decision
 
 Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.
