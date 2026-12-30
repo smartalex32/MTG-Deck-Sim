@@ -306,6 +306,14 @@ function makePool(defs, commanders) {
     ]),
   );
 }
+// An unresolved Java announcement could belong to this ability. Even
+// when the simulator exceeds that upper bound twofold, absence is unknown.
+export function usageGroup(x, y, unknown = 0) {
+  if (!x && !y) return null;
+  if (!y) return "never fires";
+  if (!x && !unknown) return "Java never uses";
+  return x >= 2 * y || y >= 2 * (x + unknown) ? "frequency" : null;
+}
 function rows(java, sim, defs) {
   const output = [];
   for (const [name, j] of java) {
@@ -350,15 +358,6 @@ function rows(java, sim, defs) {
         y = eligibleSim.rate;
       row.perGame = [a ? x : null, y];
       if (a && y !== null && (x || y)) {
-        const big = Math.max(x, y),
-          small = Math.min(x, y);
-        const category = !y
-          ? "never fires"
-          : !x
-            ? "Java never uses"
-            : big >= 2 * small
-              ? "frequency"
-              : null;
         // Rank aggregate announcements once. Split into individual abilities
         // when ambiguous Java announcements cannot erase the discrepancy.
         const kind = key.split(" ")[0];
@@ -367,11 +366,9 @@ function rows(java, sim, defs) {
         const unknown = split
           ? sample(j.seen, kind + " ?").events / j.eligible
           : 0;
+        const category = usageGroup(x, y, unknown);
         const rankable =
-          !stack ||
-          (split
-            ? /^\w+ \d+ /.test(key) && (x > y || y >= 2 * (x + unknown))
-            : key === kind);
+          !stack || (split ? /^\w+ \d+ /.test(key) : key === kind);
         if (
           category &&
           rankable &&

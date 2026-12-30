@@ -165,3 +165,10 @@ SVar:X:DB$ Draw | NumCards$ 1`);
   assert.equal(events.get("triggered Ward"), 1);
   assert.equal(events.get("triggered 2 SpellCast Draw"), undefined);
 });
+
+test("unidentified announcements preclude a claim of zero Java uses", () => {
+  assert.equal(audit.usageGroup(0, 4, 1), "frequency");
+  assert.equal(audit.usageGroup(0, 1, 1), null);
+  assert.equal(audit.usageGroup(0, 1), "Java never uses");
+  assert.equal(audit.usageGroup(2, 0), "never fires");
+});
