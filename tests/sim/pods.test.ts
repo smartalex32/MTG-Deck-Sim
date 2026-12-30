@@ -1705,3 +1705,28 @@ SVar:Grow:DB$ GainLife | LifeAmount$ 1`);
   g.priority();
   assert.equal(a.life, 41);
 });
+
+test("backup always adds counters but only another creature gains the ability", () => {
+  const def = compile(`Name:Reinforcement
+Types:Creature
+PT:1/1
+ManaCost:1
+K:Backup:2:Grant
+SVar:Grant:DB$ Animate | Triggers$ Attack
+SVar:Attack:Mode$ Attacks | ValidCard$ Card.Self | Execute$ Gain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  for (const other of [true, false]) {
+    const { g, a, b, add } = pod();
+    const recipient = other ? add() : undefined;
+    const host = add(a, def);
+    const target = recipient ?? host;
+    g.priority();
+    assert.equal(target.counters.P1P1, 2);
+    g.emit("Attacks", { player: a, card: target, victim: b });
+    g.priority();
+    assert.equal(a.life, other ? 41 : 40);
+    g.expire("cleanup");
+    assert.equal(target.rules, target.def.rules);
+  }
+});

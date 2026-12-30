@@ -313,7 +313,7 @@ for (const [family, names] of Object.entries({
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Backup Miracle Vanishing Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal LowestLifeTotal HasPropertyIsCorrupted YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -3845,6 +3845,32 @@ export function compile(text: string): Script {
             rules.push(tr);
           }
         } else missing.add("bushido amount");
+      } else if (kw === "Backup") {
+        // CardFactoryUtil builds a targeted entry trigger and grants the
+        // referenced ability only when the recipient is another creature.
+        if (!/^\d+$/.test(arg) || !vars[value]) {
+          missing.add("backup format");
+          continue;
+        }
+        const tr = rule("on", {
+          Mode: "ChangesZone",
+          Destination: "Battlefield",
+          ValidCard: "Card.Self",
+          TriggerDescription: "Backup " + arg,
+        });
+        tr.run = rule("fx", {
+          DB: "PutCounter",
+          CounterNum: arg,
+          CounterType: "P1P1",
+          ValidTgts: "Creature",
+        });
+        tr.run.next = rule("fx", {
+          ...fields(vars[value]),
+          ConditionDefined: "Targeted",
+          ConditionPresent: "Card.Other",
+          Defined: "Targeted",
+        });
+        rules.push(tr);
       } else if (kw === "Evolve") {
         const tr = rule("on", {
           Mode: "ChangesZone",

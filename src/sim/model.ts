@@ -2480,30 +2480,25 @@ export function layers(b: Board) {
             c.toughness = buff.setToughness ?? c.toughness;
           }
       if (layer === 2 && buffed.length)
-        for (const c of buffed)
+        for (const c of buffed) {
+          // Grants were collected before the layer pass. Reapply them
+          // only after a later effect has reset this object's abilities.
+          let reset = false;
           for (const v of c.buffs) {
             if (v.removeAllAbilities) {
+              reset = true;
               c.rules = v.grants ? v.grants.slice() : [];
               c.keys = [];
               c.changeling = c.allCreatureTypes;
-            } else if (v.grants) {
+            } else if (reset && v.grants) {
               c.rules = c.rules.concat(v.grants);
             }
-            if (v.grants)
-              for (const gr of v.grants)
-                if (
-                  gr.kind === "static" &&
-                  gr.op === "Continuous" &&
-                  !gr.blocked
-                ) {
-                  effects.push({ host: c, r: gr });
-                  layerUsed |= gr.layerMask ?? 0;
-                }
             if (v.keys.length) {
               c.keys = c.keys.concat(v.keys);
               if (v.keys.includes("Changeling")) c.changeling = true;
             }
           }
+        }
     }
   }
   for (let fi = 0; fi < b.field.length; fi++) {
