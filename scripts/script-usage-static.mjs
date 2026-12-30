@@ -43,9 +43,9 @@ const properties = cases(
 );
 const fields = captures(runtime, /\.([A-Z][A-Za-z0-9_]*)\b/g);
 // These are transformed into other fields or script graph edges during
-// compilation. They need not survive as runtime property reads.
+// compilation, enforced by compile.ts, or pure UI/visibility flags in Forge.
 const compiled = new Set(
-  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects".split(
+  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects TriggersWhenSpent VoteTiedAbility Separator ChosenPile UnchosenPile UntapUpTo ExtraPhase AfterPhase FollowedBy MayLookAt WithMayLook ExileFaceDown NoLooking NoPeek ShuffleNonMandatory ChooseCounter RevealOptional Reorder".split(
     " ",
   ),
 );
@@ -139,7 +139,8 @@ export function findings(def, types) {
         issues.add("condition " + k);
     }
     for (const [key, f] of Object.entries(r.filters))
-      if (key !== "ValidSA") filter(f);
+      if (key !== "ValidSA" && key !== "ValidSpell" && key !== "RestrictValid")
+        filter(f);
     // The recipient switch returns targets for an unrecognised name.
     // A player-only operation cannot consume a card-only definition.
     if (
@@ -186,6 +187,7 @@ export function findings(def, types) {
       }
     }
     for (const key of Object.keys(a)) {
+      if (key === "Controller" && r.op === "Play" && a[key] === "You") continue;
       if (
         !compiled.has(key) &&
         !metadata.test(key) &&

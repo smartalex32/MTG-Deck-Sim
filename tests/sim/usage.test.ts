@@ -141,6 +141,14 @@ S:Mode$ Continuous | Affected$ Creature.DefenderCtrl | AddPower$ 1 | CheckSVar$ 
     "Name:Test\nTypes:Creature\nManaCost:1\nPT:1/1\nT:Mode$ NeverEmitted | Execute$ X\nSVar:X:DB$ Draw | NumCards$ 1",
   );
   assert.ok(findings(absent, new Set()).includes("event NeverEmitted"));
+  const compiled = compile(`Name:SearchAndEquip
+Types:Artifact
+ManaCost:2
+S:Mode$ ReduceCost | ValidCard$ Card | ValidSpell$ Activated.Equip | Activator$ You | Amount$ 1
+A:AB$ Mana | Cost$ T | Produced$ C | RestrictValid$ Spell.Artifact,Activated
+A:AB$ ChangeZone | Cost$ T | Origin$ Library | Destination$ Hand | ChangeType$ Land.Basic | ShuffleNonMandatory$ True`);
+  assert.deepEqual(compiled.missing, []);
+  assert.deepEqual(findings(compiled, new Set(["Artifact", "Land", "Basic"])), []);
 });
 
 test("keyword reminders cannot impersonate a printed noncreature trigger", () => {
