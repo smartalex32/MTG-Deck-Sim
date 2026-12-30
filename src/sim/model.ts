@@ -503,6 +503,10 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
       n = event?.amount ?? 0;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersDefenders") {
+        n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
+        break;
+      }
       n =
         a.arg === "TriggerCount"
           ? (event?.changed?.length ?? event?.amount ?? 0)
@@ -1428,6 +1432,10 @@ export function amount(
       n = ctx.x ?? host.x;
       break;
     case "Amount":
+      if (a.arg === "TriggeredPlayersDefenders") {
+        n = event?.defenders?.filter((d) => d instanceof Seat).length ?? 0;
+        break;
+      }
       n =
         a.arg === "DungeonsCompleted"
           ? me.completed

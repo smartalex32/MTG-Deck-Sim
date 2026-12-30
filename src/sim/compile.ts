@@ -306,7 +306,7 @@ for (const [family, names] of Object.entries({
   replace:
     "AddCounter CreateToken Moved RollDice BeginPhase Counter DamageDone Untap GainLife Draw",
   enter: "PutCounter Tap Untap Animate Clone Riot",
-  kw: "Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
+  kw: "Melee Saddle Casualty Modular Fabricate Soulshift Undying Companion Bushido Evolve Delve Dash Rebound MayEffectFromOpeningHand Station Storied Extort Riot Buyback Spectacle Surge Storm Infect Toxic Firebending Offspring Warp Web-slinging Mayhem Madness Echo AlternateAdditionalCost Overload Dredge Hideaway Evoke Kicker Multikicker Wither Persist Decayed Improvise Ascend Horsemanship Disguise Morph Megamorph Ward Protection Exalted Unearth Fear Intimidate Landwalk Cycling TypeCycling Flashback Entwine Chapter Convoke Affinity Crew Cascade Prowess Devoid Flying Vigilance Lifelink Trample Haste Menace Reach Deathtouch Indestructible Defender Hexproof Shroud Flash Equip Enchant Class ETBReplacement etbCounter Myriad Mobilize Partner",
   count:
     "ValidExile HighestValid HighestLifeTotal YouDrewThisTurn HasPropertyLostLifeThisTurn LifeOppsLostThisTurn CardsDiscardedThisTurn LifeLostThisTurn LandsPlayed DamageThisTurn DamageToOppsThisTurn OpponentsAttackedThisCombat OpponentsAttackedThisTurn HasPropertyBeenAttackedThisCombat HasPropertyActive SacrificedThisTurn ScryNum GreatestCardPower GreatestCardManaCost CounterNum CastTotalManaSpent ResolvedThisTurn Party Morbid wasCastFromYourHandByYou CardManaCostLKI ReplaceCount CardsInHand Domain Devotion DevotionDual TimesKicked Kicked IfCastInOwnMainPhase ThisTurnEntered Valid ValidHand ValidGraveyard ThisTurnCast CardNumColors YourCountersExperience TotalCommanderCastFromCommandZone CardManaCost UrzaLands xPaid CardPower CardToughness YourLifeTotal CardCounters DamageAmount LifeAmount LifeYouGainedThisTurn Amount AttackersDeclared YourStartingLife",
 }))
@@ -956,6 +956,7 @@ export function compile(text: string): Script {
         "TriggeredCard",
         "TriggeredCardLKICopy",
         "TriggeredAttackerLKICopy",
+        "TriggeredPlayersDefenders",
         "TriggeredSpellAbility",
         "TriggeredDamageAmount",
         "TriggeredLifeAmount",
@@ -1016,6 +1017,18 @@ export function compile(text: string): Script {
     visiting.delete(key);
     cache.set(key, result);
     return result;
+  }
+  // CardFactoryUtil builds the same attack trigger for each instance of
+  // melee, including ones granted by another permanent.
+  function melee() {
+    const trigger = rule("on", { Mode: "Attacks", ValidCard: "Card.Self" });
+    trigger.run = rule("fx", {
+      DB: "Pump",
+      Defined: "TriggeredAttackerLKICopy",
+      NumAtt: "TriggeredPlayersDefenders$Amount",
+      NumDef: "TriggeredPlayersDefenders$Amount",
+    });
+    return trigger;
   }
   function rule(kind: string, a: Record<string, string>, level = 1): Rule {
     const op = a.AB ?? a.SP ?? a.DB ?? a.Mode ?? a.Event ?? "?";
@@ -2953,6 +2966,8 @@ export function compile(text: string): Script {
       "AddKWs",
     ])
       for (const kw of r.lists[key] ?? []) {
+        if (key === "AddKeyword" && kw === "Melee" && op === "Continuous")
+          (r.grants ??= []).push(melee());
         if (kw.startsWith("Affinity:")) block("kw Affinity");
         else if (kw.startsWith("Ward:")) {
           const wcost = price(kw.split(":")[1]);
@@ -3891,6 +3906,8 @@ export function compile(text: string): Script {
         protection.push(filter(arg ?? "Card"));
         if (!arg || !/^([A-Z][a-zA-Z-]*)(\.[A-Z][a-zA-Z-]*)?$/.test(arg))
           missing.add("protection variant");
+      } else if (kw === "Melee") {
+        rules.push(melee());
       } else if (kw === "Exalted") {
         const t = rule("on", {
           Mode: "Attacks",

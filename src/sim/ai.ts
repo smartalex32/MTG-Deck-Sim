@@ -1050,6 +1050,7 @@ function attackBonuses(g: Game, o: Seat) {
           card: view,
           player: attacker.ctrl,
           defendingPlayer: o,
+          defenders: [o],
           victim: o,
         },
         affected: view,

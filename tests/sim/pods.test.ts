@@ -888,3 +888,22 @@ test("a temporary copy lasts through other seats' turns and expires at the depar
   g.state();
   assert.equal(victim.def, bear);
 });
+
+test("printed and granted melee each count distinct attacked players, excluding walkers", () => {
+  const { g, a, b, c, d, add } = pod();
+  const leader = add(a, compile(
+    "Name:Captain\nManaCost:3\nTypes:Creature\nPT:3/3\nK:Melee\nS:Mode$ Continuous | Affected$ Creature.Other+YouCtrl | AddKeyword$ Melee",
+  ));
+  const scout = add(a, compile("Name:Scout\nManaCost:2\nTypes:Creature\nPT:2/2\nK:Melee"));
+  const bear = add(), guard = add();
+  const walker = add(d, compile("Name:Walker\nTypes:Planeswalker\nLoyalty:4"));
+  g.priority();
+  assert.deepEqual(leader.def.missing, []);
+  guard.walker = walker;
+  declare(g, [leader, scout, bear, guard], b, new Map([[scout, c]]));
+  assert.deepEqual([leader.power, scout.power, bear.power, guard.power], [5, 6, 4, 4]);
+  assert.equal(scout.toughness, 6);
+  endCombat(g);
+  g.expire("cleanup");
+  assert.equal(scout.power, 2);
+});
