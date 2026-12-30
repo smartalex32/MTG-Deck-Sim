@@ -494,11 +494,9 @@ function podLand(g: Game, p: Seat, owned: Card[], choices: Card[]) {
       if (r.op === "Mana" || r.op === "ManaReflected") {
         const n =
           amount(g, ctx, r.nums.Amount, 1) * Math.max(1, r.produce.length);
-        output = Math.max(output, n);
-        net = Math.max(
-          net,
-          n - r.price.mana.generic - r.price.mana.pips.length,
-        );
+        const gained = n - r.price.mana.generic - r.price.mana.pips.length;
+        output = Math.max(output, gained);
+        net = Math.max(net, gained);
         any ||= r.args.Produced === "Any";
       } else
         utility += !r.price.tap
@@ -1052,7 +1050,12 @@ function worth(
       !g.field.some((x) => x.ctrl === p && x.is("Equipment") && !x.attached)
     );
   return (
-    (r?.op === "ChangeZone" && r.args.Origin === "Library") ||
+    (r?.op === "ChangeZone" &&
+      r.args.Origin === "Library" &&
+      (g.players.length === 2 ||
+        r.args.Destination === "Battlefield" ||
+        (r.args.Destination === "Hand" &&
+          (p.Hand.length <= 1 || r.args.AILogic === "AnyMainPhase")))) ||
     (g.players.length > 2 &&
       g.cardUse === "forge" &&
       (r?.op === "Scry" || r?.op === "Surveil") &&

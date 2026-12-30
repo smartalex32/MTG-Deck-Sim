@@ -2012,3 +2012,39 @@ test("pods refuse Fog effects, zero-token instants, and targetless zero-min coun
   tricks(g, a, new Set());
   assert.ok(!a.Hand.some((c) => c.def === fog));
 });
+
+test("pods hold Library-destination ramp for Main2 and score filter lands by net mana", () => {
+  const { g, a, add } = pod();
+  const cultivate = compile(
+    "Name:Cultivate\nManaCost:2 W\nTypes:Sorcery\n" +
+      "A:SP$ ChangeZone | Origin$ Library | Destination$ Library | ChangeType$ Land.Basic | ChangeNum$ 2 | RememberChanged$ True | SubAbility$ DB1\n" +
+      "SVar:DB1:DB$ ChangeZone | Origin$ Library | Destination$ Battlefield | ChangeType$ Land.IsRemembered | ChangeNum$ 1 | Tapped$ True",
+  );
+  const threeDrop = compile(
+    "Name:Knight\nManaCost:2 W\nTypes:Creature Knight\nPT:3/3",
+  );
+  a.Library = [g.card(land, a, "Library"), g.card(land, a, "Library")];
+  a.Hand = [g.card(cultivate, a, "Hand"), g.card(threeDrop, a, "Hand")];
+  for (let i = 0; i < 3; i++) add(a, land);
+  // Cultivate (Destination Library) waits until Main2, where the creature outranks it.
+  main(g, a, true);
+  assert.equal(a.stats.cast.length, 0);
+  main(g, a, false);
+  assert.deepEqual(
+    a.stats.cast.map((x) => x[1]),
+    ["Knight"],
+  );
+  // Filter land nets +1 mana, not +2, so a 2-drop in hand on turn 1 does not force it over a tapland.
+  const { g: g2, a: a2 } = pod();
+  const filterLand = compile(
+    "Name:Prairie\nManaCost:no cost\nTypes:Land\nA:AB$ Mana | Cost$ 1 T | Produced$ W G",
+  );
+  const tapDual = compile(
+    "Name:Citadel\nManaCost:no cost\nTypes:Land\n" +
+      "R:Event$ Moved | ValidCard$ Card.Self | Destination$ Battlefield | ReplaceWith$ ETBTapped\n" +
+      "SVar:ETBTapped:DB$ Tap | Defined$ Self | ETB$ True\n" +
+      "A:AB$ Mana | Cost$ T | Produced$ Combo W U B",
+  );
+  a2.Hand = [filterLand, tapDual, bear].map((d) => g2.card(d, a2, "Hand"));
+  assert.equal(chooseLand(g2, a2)?.def, tapDual);
+});
