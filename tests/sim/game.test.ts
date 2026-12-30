@@ -3941,3 +3941,16 @@ test("cascade and exile-until trigger once per card but an ordinary dig exiles i
     assert.equal(watcher.counters.P1P1, total);
   }
 });
+
+test("attack pumps count other attackers sharing a creature subtype exactly once", () => {
+  const { g, p, o, add } = setup(4);
+  add(
+    "Types:Enchantment\nManaCost:2 R\nT:Mode$ Attacks | ValidCard$ Creature.YouCtrl | Execute$ Boost\nSVar:Boost:DB$ Pump | Defined$ TriggeredAttackerLKICopy | NumAtt$ +X\nSVar:X:Count$Valid Creature.attacking+!TriggeredAttacker+sharesCreatureTypeWith TriggeredAttacker",
+  );
+  const wave = ["Goblin Warrior", "Goblin Warrior", "Human Warrior", "Dragon"]
+    .map((types) => add("Types:Creature " + types + "\nPT:1/1"));
+  add("Types:Creature Goblin\nPT:1/1");
+  for (const c of wave) c.sick = false;
+  declare(g, wave, o);
+  assert.deepEqual(wave.map((c) => c.power), [3, 3, 3, 1]);
+});

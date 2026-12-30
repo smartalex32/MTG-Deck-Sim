@@ -764,6 +764,22 @@ export function matches(
         case "ThisTurnEnteredFrom_Command":
           ok = c.enteredFrom === key.slice(20);
           break;
+        case "TriggeredAttacker":
+          ok = c === ctx.event?.card;
+          break;
+        case "sharesCreatureTypeWith TriggeredAttacker": {
+          // CardProperty resolves the reference against this attack trigger.
+          const attacker = ctx.event?.card;
+          ok = !!attacker && (
+            (attacker.changeling && c.changeling) ||
+            (attacker.changeling ? c : attacker).types.some(
+              (type) =>
+                !NON_CREATURE_SUBTYPES.has(type) &&
+                (attacker.changeling || c.changeling || c.is(type)),
+            )
+          );
+          break;
+        }
         case "sharesCreatureTypeWith Commander":
           ok = me.deck.commanders.some((d) =>
             d.types.some(
