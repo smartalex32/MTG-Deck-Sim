@@ -35,6 +35,7 @@ export class Seat {
   protEverything = false;
   protExpires?: Expiry;
   poison = 0;
+  rad = 0;
   energy = 0;
   id: number;
   deck: Deck;
@@ -1371,6 +1372,13 @@ export function amount(
       );
       break;
     }
+    case "RadCounters":
+      n = a.arg === "PlayerCountPlayers"
+        ? b.players.reduce((sum, p) => sum + (p.lost ? 0 : p.rad), 0)
+        : a.arg === "TriggeredTarget"
+          ? event?.victim instanceof Seat ? event.victim.rad : 0
+          : me.rad;
+      break;
     case "AttackedLife": {
       const threshold = amount(b, ctx, a.base);
       n = event?.defenders?.filter(

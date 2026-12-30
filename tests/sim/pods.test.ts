@@ -1365,3 +1365,51 @@ SVar:Grow:DB$ PutCounter | Choices$ Creature.YouCtrl | CounterType$ P1P1 | Count
   assert.equal(creature.counters.P1P1, 2);
   assert.equal(b.failedDraw, false);
 });
+
+test("radiation mills at precombat main, losing life and counters only for nonlands", () => {
+  const { g, a, b, add } = pod();
+  const host = add();
+  b.Library.push(g.card(land, b, "Library"), g.card(bear, b, "Library"));
+  g.effect({ host, me: a, target: b }, effect("Radiation | Defined$ Targeted | Num$ 2"));
+  assert.equal(b.rad, 2);
+  g.active = b;
+  g.emit("Phase", { player: b, phase: "Main1" });
+  assert.equal(b.Library.length, 2);
+  g.priority();
+  assert.deepEqual([b.rad, b.life, b.Graveyard.length], [1, 39, 2]);
+  add(b, compile("Name:Resilience\nTypes:Enchantment\nS:Mode$ GainLifeRadiation | ValidPlayer$ You"));
+  b.Library.push(g.card(bear, b, "Library"));
+  g.emit("Phase", { player: b, phase: "Main1" });
+  g.priority();
+  assert.deepEqual([b.rad, b.life], [0, 40]);
+});
+
+test("one mill instruction counts nonlands across players and selects distinct recipients", () => {
+  const { g, a, b, c, add } = pod();
+  const host = add(a, compile(`Name:Witness
+ManaCost:0
+Types:Creature
+PT:1/1
+T:Mode$ MilledAll | ValidPlayer$ Player | ValidCard$ Card.nonLand | Execute$ Grow
+SVar:Grow:DB$ PutCounter | CounterNum$ 1 | CounterType$ P1P1 | TargetMin$ 0 | TargetMax$ TriggerCount$Amount | ValidTgts$ Creature`));
+  assert.deepEqual(host.def.missing, []);
+  const other = add(), spare = add();
+  for (const p of [a, b, c])
+    p.Library.push(g.card(p === a ? land : bear, p, "Library"));
+  g.effect({ host, me: a }, effect("Mill | Defined$ Player | NumCards$ 1"));
+  assert.equal(g.pending.length, 1);
+  g.priority();
+  assert.deepEqual([host.power, other.power, spare.power], [2, 3, 2]);
+  a.Library.push(g.card(land, a, "Library"));
+  g.effect({ host, me: a }, effect("Mill | Defined$ You | NumCards$ 1"));
+  assert.equal(g.pending.length, 0);
+});
+
+test("proliferation picks players once and increments all their existing counter types", () => {
+  const { g, a, b, c, add } = pod();
+  a.rad = b.rad = c.rad = 1;
+  b.poison = 3;
+  a.energy = b.energy = 2;
+  g.effect({ host: add(), me: a }, effect("Proliferate"));
+  assert.deepEqual([a.rad, a.energy, b.rad, b.energy, b.poison, c.rad], [2,3,2,3,4,1]);
+});

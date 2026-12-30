@@ -92,6 +92,7 @@ const removal = (r: Rule) =>
     "LoseLife",
     "Discard",
     "Mill",
+    "Radiation",
     "Counter",
     "Sacrifice",
     "SacrificeAll",
