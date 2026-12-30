@@ -379,6 +379,7 @@ export interface Continuous {
 }
 export interface Board {
   scanLayer?(n: number): void;
+  cardUse?: "forge" | "all";
   effects?: Continuous[];
   monarch?: Seat;
   initiative?: Seat;
