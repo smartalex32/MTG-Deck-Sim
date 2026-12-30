@@ -1096,6 +1096,9 @@ export class Game {
     counterPath?: Set<Card>,
     isEffect = true,
   ) {
+    // Replacements and triggers each scan the field for every recipient.
+    // Without a limit, counters on a whole token army take seconds.
+    this.scanLayer(2 * this.field.length);
     n = this.replaceCounter(c, counter, n, sourcePlayer, isEffect);
     if (n <= 0) return;
     c.counters[counter] = (c.counters[counter] ?? 0) + n;
