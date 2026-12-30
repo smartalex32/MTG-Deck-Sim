@@ -458,7 +458,8 @@ export function filter(s: string): Filter {
             tk = 17;
             break;
           default:
-            if (TERM_COLOR_MASK[key]) {
+            if (key.startsWith("ChosenMode")) tk = 0;
+            else if (TERM_COLOR_MASK[key]) {
               tk = 13;
               cm = TERM_COLOR_MASK[key];
             } else if (SPECIAL_FILTER_KEYS.has(key)) {
@@ -1173,7 +1174,7 @@ export function compile(text: string): Script {
       r.no = ref(a.VoteTiedAbility, level);
     }
     if (op === "GenericChoice" && a.Choices)
-      allow("Choices", "ChoiceTitle", "AtRandom", "TempRemember");
+      allow("Choices", "ChoiceTitle", "AtRandom", "TempRemember", "SetChosenMode", "ShowChoice");
     if (op === "CopySpellAbility" && a.MayChooseTarget === "True")
       allow("MayChooseTarget");
     if (op === "Sacrifice" || op === "SacrificeAll")

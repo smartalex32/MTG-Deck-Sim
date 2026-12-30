@@ -4489,9 +4489,13 @@ export class Game {
           const choice =
             a.AtRandom || a.AILogic === "Random"
               ? valid[this.random(valid.length)]
-              : valid.sort(
+              : valid.find((x) => a.AILogic && x.args.SpellDescription === a.AILogic) ??
+                valid.sort(
                   (a, b) => (score(b) - score(a)) * (chooser === me ? 1 : -1),
                 )[0];
+          // ChooseGenericEffect stores the chosen description on the
+          // permanent before the selected ability resolves.
+          if (a.SetChosenMode) host.chosenMode = choice.args.SpellDescription ?? "";
           if (a.ChoiceRestriction === "ThisTurn") host.chosenTurn.add(choice);
           if (a.ChoiceRestriction === "ThisGame") host.chosenGame.add(choice);
           this.branch(

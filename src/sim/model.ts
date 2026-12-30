@@ -221,6 +221,7 @@ export class Card {
   expires?: string;
   upkeepSacrifice?: Seat;
   chosen = "";
+  chosenMode = "";
   chosenColor = 0;
   chosenCards: Card[] = [];
   chosenPlayer?: Seat;
@@ -602,6 +603,9 @@ export function matches(
       const tk = term.tk;
       if (tk !== undefined && tk < 20) {
         switch (tk) {
+          case 0:
+            ok = c.chosenMode === key.slice("ChosenMode".length);
+            break;
           case 1:
             ok = c.creature;
             break;

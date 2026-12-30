@@ -1659,3 +1659,27 @@ SVar:Reward:DB$ Draw | Defined$ TriggeredSourcesController & You`);
   damage(g, new Set());
   assert.deepEqual(g.players.map(p => p.Hand.length), [1, 1, 0, 0]);
 });
+
+test("the AI's named entry choice grants only the corresponding trigger", () => {
+  const { g, a, b, add } = pod();
+  const def = compile(`Name:Modes
+Types:Enchantment
+ManaCost:1
+K:ETBReplacement:Other:Pick
+SVar:Pick:DB$ GenericChoice | Choices$ Left,Right | Defined$ You | SetChosenMode$ True | AILogic$ Right | ShowChoice$ ExceptSelf
+SVar:Left:DB$ Pump | SpellDescription$ Left
+SVar:Right:DB$ Pump | SpellDescription$ Right
+S:Mode$ Continuous | Affected$ Card.Self+ChosenModeLeft | AddTrigger$ One
+S:Mode$ Continuous | Affected$ Card.Self+ChosenModeRight | AddTrigger$ Two
+SVar:One:Mode$ Phase | Phase$ BeginCombat | Execute$ Gain
+SVar:Two:Mode$ Phase | Phase$ BeginCombat | ValidPlayer$ Opponent | Execute$ Drain
+SVar:Gain:DB$ GainLife | LifeAmount$ 1
+SVar:Drain:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 2`);
+  assert.deepEqual(def.missing, []);
+  const card = add(a, def);
+  g.state();
+  assert.equal(card.chosenMode, "Right");
+  g.emit("Phase", { phase: "BeginCombat", player: b });
+  g.priority();
+  assert.deepEqual([a.life, b.life], [40, 38]);
+});
