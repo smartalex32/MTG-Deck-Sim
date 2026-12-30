@@ -3379,7 +3379,7 @@ test("a first-combat trigger adds one combat, not an endless chain", () => {
   const { g, p, o, add } = setup();
   const c = add(
     creature +
-      "\nManaCost:1\nT:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | FirstCombat$ True | Execute$ Up\nSVar:Up:DB$ Untap | Defined$ Self | SubAbility$ More\nSVar:More:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat",
+      "\nManaCost:1\nK:Haste\nT:Mode$ Attacks | ValidCard$ Card.Self | TriggerZones$ Battlefield | FirstCombat$ True | Execute$ Up\nSVar:Up:DB$ Untap | Defined$ Self | SubAbility$ More\nSVar:More:DB$ AddPhase | ExtraPhase$ Combat | AfterPhase$ EndCombat",
   );
   assert.deepEqual(c.def.missing, []);
   for (const [combat, extra, tapped] of [[1, 1, false], [2, 1, true]] as const) {
