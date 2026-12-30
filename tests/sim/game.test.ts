@@ -6,7 +6,7 @@ import { Catalog, coverage } from "../../src/sim/deck.ts";
 import { Game } from "../../src/sim/game.ts";
 import { Card, layers, matches } from "../../src/sim/model.ts";
 import { canBlock, damage, declare, endCombat, goadDefender } from "../../src/sim/combat.ts";
-import { target } from "../../src/sim/ai.ts";
+import { main, target } from "../../src/sim/ai.ts";
 import { quote } from "../../src/sim/mana.ts";
 
 const creature = "Types:Creature Scout\nPT:2/2";
@@ -3953,4 +3953,612 @@ test("attack pumps count other attackers sharing a creature subtype exactly once
   for (const c of wave) c.sick = false;
   declare(g, wave, o);
   assert.deepEqual(wave.map((c) => c.power), [3, 3, 3, 1]);
+});
+
+test("optional animate skips Main2 and optional opponent sacrifice declines non-lethal penalties", () => {
+  const { g, p, o, add } = setup();
+  const land = add(
+    "Name:Barrens\nTypes:Land\nA:AB$ Animate | Cost$ 1 | Defined$ Self | Power$ 4 | Toughness$ 4 | Types$ Creature,Elemental | Optional$ True",
+  );
+  g.phase = "Main2";
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.equal(land.creature, false);
+  g.phase = "Main1";
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.equal(land.creature, true);
+
+  const demon = add(
+    "Name:Demon\nTypes:Creature Demon\nPT:6/6\nA:AB$ Sacrifice | Cost$ 1 | Defined$ Opponent | Amount$ 1 | SacValid$ Creature | Optional$ True | SubAbility$ Lose\nSVar:Lose:DB$ LoseLife | Defined$ Opponent | LifeAmount$ 5",
+  );
+  const bear = add(creature, o);
+  o.life = 20;
+  g.effect({ host: demon, me: p }, demon.rules[0]);
+  assert.ok(g.field.includes(bear));
+  o.life = 4;
+  g.effect({ host: demon, me: p }, demon.rules[0]);
+  assert.equal(g.field.includes(bear), false);
+});
+
+test("characteristic-defining P/T applies in layer 7a before non-CDA base P/T setters", () => {
+  const { g, p, add } = setup();
+  const cda = add(
+    "Name:Avatar\nManaCost:5 W W\nTypes:Creature Avatar\nPT:*/*\nS:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X\nSVar:X:Count$YourLifeTotal",
+  );
+  const aura = add(
+    "Name:Shrink\nTypes:Enchantment\nS:Mode$ Continuous | Affected$ Creature | SetPower$ 1 | SetToughness$ 1",
+  );
+  assert.deepEqual(cda.def.missing, []);
+  layers(g);
+  assert.equal(cda.power, 1);
+  assert.equal(cda.toughness, 1);
+  g.move(aura, "Graveyard");
+  layers(g);
+  assert.equal(cda.power, p.life);
+  assert.equal(cda.toughness, p.life);
+});
+
+test("tap-type costs can activate repeatedly per turn with separate untapped helpers", () => {
+  const { g, p, o, add } = setup();
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  g.phase = "Main2";
+  const colossus = add(
+    "Name:Colossus\nManaCost:5 U U\nTypes:Creature Giant Wizard\nPT:7/4\nA:AB$ ChangeZone | Cost$ tapXType<1/Wizard> | ValidTgts$ Permanent.nonLand+YouDontCtrl | Origin$ Battlefield | Destination$ Hand",
+  );
+  add("Types:Creature Wizard\nPT:1/1");
+  add("Types:Creature Wizard\nPT:1/1");
+  const t1 = add("Types:Creature Bear\nPT:2/2", o);
+  const t2 = add("Types:Creature Bear\nPT:2/2", o);
+  const t3 = add("Types:Creature Bear\nPT:2/2", o);
+  assert.deepEqual(colossus.def.missing, []);
+  main(g, p, false);
+  assert.equal(g.field.includes(t1), false);
+  assert.equal(g.field.includes(t2), false);
+  assert.equal(g.field.includes(t3), false);
+  assert.equal(o.Hand.length, 3);
+});
+
+test("StoreSVar persists dynamic values on the host for static conditions and CountSVar increments", () => {
+  const { g, p, add } = setup();
+  const rick = add(`Name:Rick, Steadfast Leader
+ManaCost:2 W W
+Types:Legendary Creature Human Soldier
+PT:3/4
+K:ETBReplacement:Other:ChooseAbilities
+SVar:ChooseAbilities:DB$ GenericChoice | Choices$ FSVig,VigLif,FSLif
+SVar:FSVig:DB$ StoreSVar | SVar$ VarFSVig | Type$ Number | Expression$ 1 | SpellDescription$ First strike, vigilance
+SVar:VigLif:DB$ StoreSVar | SVar$ VarVigLif | Type$ Number | Expression$ 1 | SpellDescription$ Vigilance, lifelink
+SVar:FSLif:DB$ StoreSVar | SVar$ VarFSLif | Type$ Number | Expression$ 1 | SpellDescription$ First strike, lifelink
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ First Strike & Vigilance | CheckSVar$ VarFSVig | SVarCompare$ EQ1
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ Vigilance & Lifelink | CheckSVar$ VarVigLif | SVarCompare$ EQ1
+S:Mode$ Continuous | Affected$ Human.YouCtrl | AddKeyword$ First Strike & Lifelink | CheckSVar$ VarFSLif | SVarCompare$ EQ1
+SVar:VarFSVig:Number$0
+SVar:VarVigLif:Number$0
+SVar:VarFSLif:Number$0`);
+  assert.deepEqual(rick.def.missing, []);
+  layers(g);
+  const granted = ["First Strike", "Vigilance", "Lifelink"].filter((k) =>
+    rick.has(k),
+  );
+  assert.equal(granted.length, 2);
+
+  const counter = add(`Name:Stepper
+ManaCost:1
+Types:Artifact
+A:AB$ StoreSVar | Cost$ 0 | SVar$ N | Type$ CountSVar | Expression$ N/Plus.1
+S:Mode$ Continuous | Affected$ Creature.YouCtrl | AddPower$ N
+SVar:N:Number$0`);
+  assert.deepEqual(counter.def.missing, []);
+  g.effect({ host: counter, me: p }, counter.rules[0]);
+  g.effect({ host: counter, me: p }, counter.rules[0]);
+  layers(g);
+  assert.equal(rick.power, 5);
+});
+
+test("player Auras attach to seats, choose curses vs boons, and trigger on enchanted player", () => {
+  const { g, p, o, add } = setup(4);
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+  const weak = g.players[2];
+  weak.life = 15;
+  const fraying = add(
+    `Name:Fraying Sanity
+ManaCost:2 U
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ Phase | Phase$ End of Turn | TriggerZones$ Battlefield | Execute$ TrigMill
+SVar:TrigMill:DB$ Mill | Defined$ Player.EnchantedBy | NumCards$ X
+SVar:X:Count$ThisTurnEntered_Graveyard_Card.EnchantedPlayerOwn+!token`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(fraying.def.missing, []);
+  for (let i = 0; i < 6; i++) add("Types:Land", weak, "Library");
+  p.pool.U = 1;
+  p.pool.C = 2;
+  assert.ok(g.play(fraying));
+  g.priority();
+  const aura = g.field.find((c) => c.def.name === "Fraying Sanity")!;
+  assert.equal(aura.attachedPlayer, weak);
+  g.move(weak.Library.at(-1)!, "Graveyard");
+  g.move(weak.Library.at(-1)!, "Graveyard");
+  assert.equal(weak.Graveyard.length, 2);
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  assert.equal(weak.Graveyard.length, 4);
+
+  const curse = add(
+    `Name:Trespasser's Curse
+ManaCost:1 B
+Types:Enchantment Aura Curse
+K:Enchant:Player
+SVar:AttachAILogic:Curse
+T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Creature.EnchantedPlayerCtrl | TriggerZones$ Battlefield | Execute$ TrigDrain
+SVar:TrigDrain:DB$ LoseLife | Defined$ TriggeredCardController | LifeAmount$ 1 | SubAbility$ DBGainLife
+SVar:DBGainLife:DB$ GainLife | Defined$ You | LifeAmount$ 1`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(curse.def.missing, []);
+  p.pool.B = 1;
+  p.pool.C = 1;
+  assert.ok(g.play(curse));
+  g.priority();
+  add(creature, weak);
+  g.priority();
+  assert.equal(weak.life, 14);
+  assert.equal(p.life, 41);
+
+  const boon = add(
+    "Name:Boon\nManaCost:W\nTypes:Enchantment Aura\nK:Enchant:Player",
+    p,
+    "Hand",
+  );
+  assert.deepEqual(boon.def.missing, []);
+  p.pool.W = 1;
+  assert.ok(g.play(boon));
+  g.priority();
+  assert.equal(g.field.find((c) => c.def.name === "Boon")!.attachedPlayer, p);
+  void o;
+});
+
+test("Monstrosity adds +1/+1 counters once, emits BecomeMonstrous, and is skipped by AI once monstrous", () => {
+  const { g, p, add } = setup();
+  g.phase = "Main2";
+  const dragon = add(`Name:Monstrous Dragon
+ManaCost:4 W W
+Types:Creature Dragon
+PT:5/5
+T:Mode$ BecomeMonstrous | ValidCard$ Card.Self | TriggerZones$ Battlefield | Execute$ Draw
+SVar:Draw:DB$ Draw | NumCards$ 1
+A:AB$ PutCounter | Cost$ 2 | Monstrosity$ 3`);
+  assert.deepEqual(dragon.def.missing, []);
+  add("Types:Land", p, "Library");
+  p.pool.C = 4;
+  main(g, p, false);
+  assert.equal(dragon.monstrous, true);
+  assert.equal(dragon.counters.P1P1, 3);
+  assert.equal(p.Hand.length, 1);
+  assert.equal(p.pool.C, 2);
+  // Resolving a second monstrosity does nothing once monstrous.
+  g.effect({ host: dragon, me: p }, dragon.rules.find((r) => r.args.AB)!);
+  assert.equal(dragon.counters.P1P1, 3);
+  assert.ok(matches(dragon, filter("Creature.IsMonstrous"), { host: dragon, me: p }, g));
+});
+
+test("DefenderCtrl matches only the defending player's permanents during combat", () => {
+  const { g, p, o, add } = setup(4);
+  const third = g.players[2];
+  const hellkite = add(
+    "Name:Hellkite\nManaCost:4 R R\nTypes:Creature Dragon\nPT:6/6\nA:AB$ DealDamage | Cost$ R | ValidTgts$ Creature.DefenderCtrl | NumDmg$ 1",
+  );
+  const oBear = add(creature, o);
+  const thirdBear = add(creature, third);
+  const f = filter("Creature.DefenderCtrl");
+  // Outside combat, DefenderCtrl matches nothing.
+  assert.equal(matches(oBear, f, { host: hellkite, me: p }, g), false);
+  hellkite.sick = false;
+  declare(g, [hellkite], o);
+  assert.equal(matches(oBear, f, { host: hellkite, me: p }, g), true);
+  assert.equal(matches(thirdBear, f, { host: hellkite, me: p }, g), false);
+  // DefenderCtrlForRemembered checks the remembered attacker's defender.
+  const rf = filter("Creature.DefenderCtrlForRemembered");
+  assert.equal(
+    matches(oBear, rf, { host: thirdBear, me: p, remembered: [hellkite] }, g),
+    true,
+  );
+  assert.equal(
+    matches(thirdBear, rf, { host: thirdBear, me: p, remembered: [hellkite] }, g),
+    false,
+  );
+});
+
+test("EffectSource matches the card that created a command-zone effect", () => {
+  const { g, p, o, add } = setup();
+  const crawler = add(`Name:Crawler
+ManaCost:R
+Types:Creature Insect
+PT:1/1
+A:AB$ Effect | Cost$ 1 R | ValidTgts$ Creature | RememberObjects$ Targeted | StaticAbilities$ CantBlock
+SVar:CantBlock:Mode$ CantBlockBy | ValidAttacker$ Creature.EffectSource | ValidBlocker$ Creature.IsRemembered`);
+  const blocker = add("Types:Creature Bear\nPT:2/2", o);
+  const other = add("Types:Creature Scout\nPT:2/2", p);
+  assert.deepEqual(crawler.def.missing, []);
+  g.effect({ host: crawler, me: p, target: blocker, targets: [blocker] }, crawler.rules[0]);
+  layers(g);
+  assert.equal(canBlock(blocker, crawler, g.field), false);
+  assert.equal(canBlock(blocker, other, g.field), true);
+});
+
+test("Encore exiles from graveyard in Main1 and creates hasty attacking copies for each opponent", () => {
+  const { g, p, o, add } = setup(4);
+  const soul = add(
+    `Name:Soul of Eternity
+ManaCost:5 W W
+Types:Creature Avatar
+PT:*/*
+K:Encore:7 W W
+S:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ X
+SVar:X:Count$YourLifeTotal`,
+    p,
+    "Hand",
+  );
+  assert.deepEqual(soul.def.missing, []);
+  const gy = g.move(soul, "Graveyard")!;
+  // CopyPermanentAi skips Encore in Main2.
+  g.phase = "Main2";
+  p.pool.W = 2;
+  p.pool.C = 7;
+  main(g, p, false);
+  assert.ok(p.Graveyard.includes(gy));
+  // Activates in Main1.
+  g.phase = "Main1";
+  main(g, p, true);
+  assert.equal(p.Graveyard.includes(gy), false);
+  assert.equal(p.Exile.length, 1);
+  const tokens = g.field.filter((c) => c.token && c.ctrl === p);
+  assert.equal(tokens.length, 3);
+  layers(g);
+  assert.ok(tokens.every((t) => t.has("Haste") && t.expires === "Sacrifice"));
+  assert.equal(new Set(tokens.map((t) => t.mustAttack)).size, 3);
+  declare(g, tokens, o);
+  assert.equal(new Set(tokens.map((t) => t.attacking)).size, 3);
+});
+
+test("Graft enters with +1/+1 counters and follows Forge CountersMoveAi on transfers", () => {
+  const { g, p, o, add } = setup();
+  const spider = add(`Name:Aquastrand Spider
+ManaCost:1 G
+Types:Creature Spider Mutant
+PT:0/0
+K:Graft:2
+SVar:AIGraftPreference:DontMoveCounterIfLethal`);
+  assert.deepEqual(spider.def.missing, []);
+  assert.equal(spider.counters.P1P1, 2);
+  // Opponent's creature triggers Graft, AI declines moving counter to opponent.
+  const oppBear = add(creature, o);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 2);
+  assert.equal(oppBear.counters.P1P1 ?? 0, 0);
+  // Controller's creature receives one counter (leaving spider alive at 1/1).
+  const bear1 = add(creature, p);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 1);
+  assert.equal(bear1.counters.P1P1, 1);
+  // Second creature would kill spider (DontMoveCounterIfLethal declines).
+  const bear2 = add(creature, p);
+  g.priority();
+  assert.equal(spider.counters.P1P1, 1);
+  assert.equal(bear2.counters.P1P1 ?? 0, 0);
+
+  // Llanowar Reborn lacks AIGraftPreference: in Forge 2.0.14 CountersMoveAi
+  // declines the transfer so the counter remains on the land.
+  const land = add("Name:Llanowar Reborn\nManaCost:no cost\nTypes:Land\nK:Graft:1");
+  assert.deepEqual(land.def.missing, []);
+  assert.equal(land.counters.P1P1, 1);
+  const bear3 = add(creature, p);
+  g.priority();
+  assert.equal(land.counters.P1P1, 1);
+  assert.equal(bear3.counters.P1P1 ?? 0, 0);
+});
+
+test("The Mimeoplasm respects NeedsToPlayVar preflight and clones chosen exiled creature with counters", () => {
+  const { g, p, o, add } = setup();
+  g.phase = "Main2";
+  const mimeoScript = `Name:The Mimeoplasm
+ManaCost:2 B G U
+Types:Legendary Creature Ooze
+PT:0/0
+K:ETBReplacement:Copy:MimeoChooseTwo:Optional
+SVar:MimeoChooseTwo:DB$ ChooseCard | ConditionCheckSVar$ MimeoInYard | ConditionSVarCompare$ GE2 | Defined$ You | Amount$ 2 | AILogic$ Clone | Choices$ Creature | ChoiceZone$ Graveyard | RememberChosen$ True | SubAbility$ MimeoExile
+SVar:MimeoExile:DB$ ChangeZoneAll | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Origin$ Graveyard | Destination$ Exile | ChangeType$ Card.IsRemembered | RememberChanged$ True | ForgetOtherRemembered$ True | SubAbility$ MimeoChooseCopy
+SVar:MimeoChooseCopy:DB$ ChooseCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ2 | Defined$ You | Amount$ 1 | Mandatory$ True | AILogic$ Clone | Choices$ Creature.IsRemembered | ChoiceZone$ Exile | ForgetChosen$ True | SubAbility$ MimeoAddCounters
+SVar:MimeoAddCounters:DB$ PutCounter | ETB$ True | Defined$ Self | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | CounterType$ P1P1 | CounterNum$ MimeoX | SubAbility$ MimeoCopyChosen
+SVar:MimeoCopyChosen:DB$ Clone | Defined$ ChosenCard | ConditionCheckSVar$ MimeoNumRemembered | ConditionSVarCompare$ EQ1 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True | ClearChosenCard$ True
+SVar:MimeoInYard:Count$ValidGraveyard Creature
+SVar:MimeoNumRemembered:Remembered$Amount
+SVar:MimeoX:Remembered$CardPower
+SVar:NeedsToPlayVar:MimeoInYard GE2`;
+  const mimeo = add(mimeoScript, p, "Hand");
+  assert.deepEqual(mimeo.def.missing, []);
+  p.pool.B = 1;
+  p.pool.G = 1;
+  p.pool.U = 1;
+  p.pool.C = 2;
+  // With fewer than 2 creatures in graveyards, Forge AI does not cast The Mimeoplasm.
+  main(g, p, false);
+  assert.ok(p.Hand.includes(mimeo));
+  // Put two creatures into opponent's graveyard (a 6/6 Dragon and a 4/4 Beast).
+  g.move(add("Name:Dragon\nManaCost:5 R\nTypes:Creature Dragon\nPT:6/6", o), "Graveyard");
+  g.move(add("Name:Beast\nManaCost:3 G\nTypes:Creature Beast\nPT:4/4", o), "Graveyard");
+  // Under Forge AI (cardUse === "forge"), AiController.checkETBEffectsPreparedCard walks
+  // MimeoChooseCopy (ChoiceZone$ Exile | Choices$ Creature.IsRemembered | AILogic$ Clone),
+  // which has no remembered cards in exile at cast time and declines casting.
+  main(g, p, false);
+  assert.ok(p.Hand.includes(mimeo));
+  // Under non-Forge mode ("all"), the AI casts it and resolves the full clone + counters chain.
+  g.cardUse = "all";
+  main(g, p, false);
+  assert.equal(p.Hand.includes(mimeo), false);
+  const entered = g.field.find((c) => c.ctrl === p)!;
+  layers(g);
+  assert.equal(entered.def.name, "Dragon");
+  assert.equal(entered.counters.P1P1, 4);
+  assert.equal(entered.power, 10);
+  assert.equal(entered.toughness, 10);
+  assert.equal(o.Graveyard.length, 0);
+  assert.equal(o.Exile.length, 2);
+});
+
+test("IsMonstrous matches capitalized script filters, NoShuffle preserves library order, and Untap expires Exhaustion", () => {
+  const { g, p, o, add } = setup();
+  const lion = add("Name:Lion\nManaCost:G W\nTypes:Creature Cat\nPT:3/3\nA:AB$ PutCounter | Cost$ 3 G W | Monstrosity$ 1");
+  lion.monstrous = true;
+  assert.ok(matches(lion, filter("Card.Self+IsMonstrous"), { host: lion, me: p }, g));
+
+  const a = add("Name:CardA\nTypes:Land", p, "Library");
+  const b = add("Name:CardB\nTypes:Land", p, "Library");
+  const c = add("Name:CardC\nTypes:Land", p, "Library");
+  const d = add("Name:CardD\nTypes:Land", p, "Library");
+  const top = add("Name:CardTop\nTypes:Creature Bear\nPT:2/2", p, "Library");
+  const search = compile(
+    "Name:Pick\nTypes:Sorcery\nA:SP$ ChangeZone | Origin$ Library | Destination$ Hand | ChangeType$ Creature | NoShuffle$ True",
+  ).rules[0];
+  g.effect({ host: lion, me: p }, search);
+  assert.ok(p.Hand.some((x) => x.def.name === "CardTop"));
+  assert.deepEqual(
+    p.Library.map((x) => x.def.name),
+    [a, b, c, d].map((x) => x.def.name),
+  );
+  void top;
+
+  const exhaust = compile(`Name:Exhaustion
+ManaCost:2 U
+Types:Sorcery
+A:SP$ Effect | ValidTgts$ Opponent | IsCurse$ True | StaticAbilities$ DontUntap | Triggers$ RemoveEffect | RememberObjects$ Targeted | Duration$ Permanent
+SVar:DontUntap:Mode$ Continuous | AffectedZone$ Battlefield | Affected$ Creature.RememberedPlayerCtrl,Land.RememberedPlayerCtrl | AddHiddenKeyword$ This card doesn't untap during your next untap step.
+SVar:RemoveEffect:Mode$ Phase | Phase$ Untap | ValidPlayer$ Player.IsRemembered | TriggerZones$ Command | Static$ True | Execute$ ExileEffect
+SVar:ExileEffect:DB$ ChangeZone | Defined$ Self | Origin$ Command | Destination$ Exile`).rules[0];
+  g.effect({ host: lion, me: p, target: o, targets: [o] }, exhaust);
+  assert.ok(g.effects.length >= 2);
+  g.emit("Phase", { phase: "Untap", player: o });
+  g.priority();
+  assert.equal(g.effects.length, 0);
+});
+
+test("combat, targeting, and attachment filters match Forge CardProperty rules", () => {
+  const { g, p, o, add } = setup();
+  const attacker = add("Types:Creature Bear\nPT:3/3", p);
+  const blocker = add("Types:Creature Wall\nPT:2/4", o);
+  const bystander = add("Types:Creature Elf\nPT:1/1", o);
+  attacker.sick = false;
+  declare(g, [attacker], o);
+  blocker.blocking = attacker;
+  assert.equal(
+    matches(blocker, filter("Creature.blockingTriggeredAttacker"), { host: attacker, me: p, event: { card: attacker } }, g),
+    true,
+  );
+  assert.equal(
+    matches(bystander, filter("Creature.blockingTriggeredAttacker"), { host: attacker, me: p, event: { card: attacker } }, g),
+    false,
+  );
+  assert.equal(matches(attacker, filter("Creature.attackingYou"), { host: blocker, me: o }, g), true);
+  assert.equal(matches(attacker, filter("Creature.attackingYou"), { host: attacker, me: p }, g), false);
+
+  // NotDefinedTargeted (Chandra's Ignition) excludes the target creature.
+  assert.equal(
+    matches(attacker, filter("Creature.NotDefinedTargeted"), { host: attacker, me: p, parent: [attacker] }, g),
+    false,
+  );
+  assert.equal(
+    matches(blocker, filter("Creature.NotDefinedTargeted"), { host: attacker, me: p, parent: [attacker] }, g),
+    true,
+  );
+
+  // Targeted.Equipment+Attached (Blastfire Bolt) matches equipment attached to the target.
+  const sword = add("Types:Artifact Equipment", p);
+  sword.attached = attacker;
+  const loose = add("Types:Artifact Equipment", p);
+  assert.equal(
+    matches(sword, filter("Targeted.Equipment+Attached"), { host: loose, me: o, parent: [attacker] }, g),
+    true,
+  );
+  assert.equal(
+    matches(loose, filter("Targeted.Equipment+Attached"), { host: loose, me: o, parent: [attacker] }, g),
+    false,
+  );
+
+  // AttachedTo Creature.EquippedBy counts equipment attached to the same creature.
+  assert.equal(
+    matches(sword, filter("Equipment.AttachedTo Creature.EquippedBy"), { host: sword, me: p }, g),
+    true,
+  );
+  assert.equal(
+    matches(loose, filter("Equipment.AttachedTo Creature.EquippedBy"), { host: sword, me: p }, g),
+    false,
+  );
+
+  // withMostLife checks highest life among living seats.
+  o.life = 45;
+  assert.equal(matches(o, filter("Player.withMostLife"), { host: attacker, me: p }, g), true);
+  assert.equal(matches(p, filter("Player.withMostLife"), { host: attacker, me: p }, g), false);
+});
+
+test("card property, name, subtype, and zone-state filters match Forge CardProperty rules", () => {
+  const { g, p, add } = setup();
+  const mono = add("Name:Bear\nManaCost:1 G\nTypes:Creature Bear\nPT:2/2", p);
+  const multi = add("Name:Gold\nManaCost:G W\nTypes:Creature Bear Warrior\nPT:3/3", p);
+  assert.equal(matches(mono, filter("Creature.MonoColor"), { host: mono, me: p }, g), true);
+  assert.equal(matches(multi, filter("Creature.MonoColor"), { host: mono, me: p }, g), false);
+  assert.equal(matches(mono, filter("Card.namedBear"), { host: multi, me: p }, g), true);
+  assert.equal(matches(multi, filter("Card.namedBear"), { host: multi, me: p }, g), false);
+  assert.equal(matches(multi, filter("Creature.sharesCreatureTypeWith+Other"), { host: mono, me: p }, g), true);
+  assert.equal(matches(mono, filter("Creature.NoAbilities"), { host: mono, me: p }, g), true);
+  const gy1 = g.move(add("Name:First\nManaCost:1\nTypes:Creature Goblin\nPT:1/1", p), "Graveyard")!;
+  const gy2 = g.move(add("Name:Second\nManaCost:1\nTypes:Artifact", p), "Graveyard")!;
+  assert.equal(matches(gy1, filter("Creature.TopGraveyardCreature"), { host: mono, me: p }, g), true);
+  assert.equal(matches(gy2, filter("Card.TopGraveyard"), { host: mono, me: p }, g), true);
+  assert.equal(matches(gy1, filter("Card.BottomGraveyard"), { host: mono, me: p }, g), true);
+  mono.token = true;
+  assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), true);
+  mono.castFrom = "Hand";
+  assert.equal(matches(mono, filter("Card.tokenCreated"), { host: multi, me: p }, g), false);
+});
+
+test("CrewedThisTurn, CrewedBySourceThisTurn, SaddledThisTurn, Damaged, and audited CardProperty filters match Forge", () => {
+  const { g, p, o, add } = setup();
+  const pilot = add("Name:Pilot\nManaCost:1\nTypes:Creature Pilot\nPT:3/3", p);
+  const bystander = add("Name:Bystander\nManaCost:1\nTypes:Creature Human\nPT:3/3", p);
+  const carA = add("Name:CarA\nManaCost:2\nTypes:Artifact Vehicle\nPT:4/4\nK:Crew:2", p);
+  const carB = add("Name:CarB\nManaCost:2\nTypes:Artifact Vehicle\nPT:4/4\nK:Crew:2", p);
+  const mount = add("Name:Mount\nManaCost:2\nTypes:Creature Horse Mount\nPT:3/3\nK:Saddle:2", p);
+  // Pilot crews CarA only.
+  bystander.tapped = true;
+  assert.ok(g.play(carA, carA.rules[0]));
+  g.priority();
+  bystander.tapped = false;
+  assert.equal(matches(pilot, filter("Creature.CrewedThisTurn"), { host: carA, me: p }, g), true);
+  assert.equal(matches(pilot, filter("Creature.CrewedThisTurn"), { host: carB, me: p }, g), false);
+  assert.equal(matches(bystander, filter("Creature.CrewedThisTurn"), { host: carA, me: p }, g), false);
+  assert.equal(matches(carA, filter("Vehicle.CrewedBySourceThisTurn"), { host: pilot, me: p }, g), true);
+  assert.equal(matches(carB, filter("Vehicle.CrewedBySourceThisTurn"), { host: pilot, me: p }, g), false);
+  // Bystander saddles Mount; Mount itself is IsSaddled, Bystander is SaddledThisTurn for Mount.
+  assert.ok(g.play(mount, mount.rules[0]));
+  g.priority();
+  assert.equal(matches(mount, filter("Creature.IsSaddled"), { host: mount, me: p }, g), true);
+  assert.equal(matches(mount, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), false);
+  assert.equal(matches(bystander, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), true);
+  assert.equal(matches(pilot, filter("Creature.SaddledThisTurn"), { host: mount, me: p }, g), false);
+
+  // Damaged checks whether the candidate dealt damage to host this turn (including LKI on dies).
+  const attacker = add("Name:Attacker\nManaCost:2\nTypes:Creature Bear\nPT:2/2", o);
+  const hag = add(
+    "Name:Hag\nManaCost:2\nTypes:Creature Hag\nPT:2/2\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ TrigDestroy\nSVar:TrigDestroy:DB$ DestroyAll | ValidCards$ Creature.Damaged",
+    p,
+  );
+  const injured = add("Name:Injured\nManaCost:2\nTypes:Creature Elk\nPT:3/3", o);
+  injured.damage = 1;
+  assert.equal(matches(injured, filter("Creature.Damaged"), { host: hag, me: p }, g), false);
+  g.hit(attacker, hag, 2);
+  assert.equal(matches(attacker, filter("Creature.Damaged"), { host: hag, me: p }, g), true);
+  g.priority();
+  // Hag dies from lethal damage; its trigger destroys Attacker (which damaged Hag) but not Injured.
+  assert.equal(g.field.includes(attacker), false);
+  assert.equal(g.field.includes(injured), true);
+
+  // withCycling vs withTypeCycling, basePower after layer 7b vs buffs, bare Targeted, and ThisTurnCast.
+  const cycler = add("Name:Cycler\nManaCost:2\nTypes:Creature\nPT:1/1\nK:Cycling:2", p);
+  const typeCycler = add("Name:TypeCycler\nManaCost:2\nTypes:Creature\nPT:1/1\nK:TypeCycling:Plains:2", p);
+  assert.equal(matches(cycler, filter("Card.withCycling"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(cycler, filter("Card.withTypeCycling"), { host: cycler, me: p }, g), false);
+  assert.equal(matches(typeCycler, filter("Card.withTypeCycling"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(typeCycler, filter("Card.withCycling"), { host: cycler, me: p }, g), false);
+
+  cycler.counters.P1P1 = 2;
+  layers(g);
+  assert.equal(cycler.power, 3);
+  assert.equal(cycler.basePower, 1);
+  assert.equal(matches(cycler, filter("Creature.basePowerEQ1"), { host: cycler, me: p }, g), true);
+  assert.equal(matches(cycler, filter("Creature.basePowerEQ3"), { host: cycler, me: p }, g), false);
+  assert.equal(matches(cycler, filter("Targeted"), { host: cycler, me: p, target: typeCycler }, g), false);
+  assert.equal(matches(typeCycler, filter("Targeted"), { host: cycler, me: p, target: typeCycler }, g), true);
+
+  // ThisTurnCast matches permanents that moved Stack -> Battlefield this turn.
+  const castBear = add("Name:CastBear\nManaCost:0\nTypes:Creature Bear\nPT:2/2", p, "Hand");
+  assert.ok(g.play(castBear));
+  g.priority();
+  const onField = g.field.find((c) => c.def.name === "CastBear")!;
+  assert.equal(matches(onField, filter("Creature.ThisTurnCast"), { host: cycler, me: p }, g), true);
+});
+
+test("OppNonRememberedController applies life loss to opponents who declined an optional sacrifice", () => {
+  const { g, p, o, add } = setup(4);
+  const fandaniel = add(`Name:Fandaniel
+ManaCost:4 B
+Types:Legendary Creature Elder Wizard
+PT:4/5
+T:Mode$ Phase | Phase$ End of Turn | ValidPlayer$ You | Execute$ TrigSac | TriggerZones$ Battlefield
+SVar:TrigSac:DB$ Sacrifice | Defined$ Opponent | SacValid$ Creature.!token | RememberSacrificed$ True | Optional$ True | SubAbility$ DBLoseLife
+SVar:DBLoseLife:DB$ LoseLife | Defined$ OppNonRememberedController | LifeAmount$ 6 | SubAbility$ DBCleanup
+SVar:DBCleanup:DB$ Cleanup | ClearRemembered$ True`);
+  assert.deepEqual(fandaniel.def.missing, []);
+  const oppBear = add(creature, o);
+  const third = g.players[2];
+  const fourth = g.players[3];
+  third.life = 5;
+  const thirdBear = add(creature, third);
+  g.emit("Phase", { phase: "End of Turn", player: p });
+  g.priority();
+  // o (40 life) declines sacrifice and takes 6; third (5 life, lethal) sacrifices and stays at 5; fourth (40 life) takes 6.
+  assert.ok(g.field.includes(oppBear));
+  assert.equal(o.life, 34);
+  assert.equal(g.field.includes(thirdBear), false);
+  assert.equal(third.life, 5);
+  assert.equal(fourth.life, 34);
+});
+
+test("Optional Discard follows Forge DiscardEffect and DiscardAi per mode", () => {
+  const { g, p, o, add } = setup();
+  const host = add("Name:Source\nTypes:Artifact", p);
+
+  // Mode$ Random with Optional$ True: DiscardAi.confirmAction returns true for opponents too.
+  add(creature, o, "Hand");
+  add(creature, o, "Hand");
+  const optRandom = compile(
+    "Name:OptRand\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ Random | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optRandom);
+  assert.equal(o.Hand.length, 1);
+
+  // Mode$ Hand with Optional$ True: DiscardAi.confirmAction returns true for opponents too.
+  const optHand = compile(
+    "Name:OptHand\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ Hand | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optHand);
+  assert.equal(o.Hand.length, 0);
+
+  // Mode$ TgtChoose with Optional$ True: min=0 -> AI declines for both self and opponent unless AILogic$ Always.
+  add(creature, p, "Hand");
+  add(creature, o, "Hand");
+  const optTgt = compile(
+    "Name:OptTgt\nTypes:Sorcery\nA:SP$ Discard | Defined$ Player | Mode$ TgtChoose | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optTgt);
+  assert.equal(p.Hand.length, 1);
+  assert.equal(o.Hand.length, 1);
+
+  const optTgtAlways = compile(
+    "Name:OptAlways\nTypes:Sorcery\nA:SP$ Discard | Defined$ You | Mode$ TgtChoose | NumCards$ 1 | Optional$ True | AILogic$ Always",
+  ).rules[0];
+  g.effect({ host, me: p }, optTgtAlways);
+  assert.equal(p.Hand.length, 0);
+
+  // Mode$ RevealYouChoose with Optional$ True targeting opponent: chooser != discarder -> opponent discards.
+  const optYouChoose = compile(
+    "Name:OptYou\nTypes:Sorcery\nA:SP$ Discard | Defined$ Opponent | Mode$ RevealYouChoose | NumCards$ 1 | Optional$ True",
+  ).rules[0];
+  g.effect({ host, me: p }, optYouChoose);
+  assert.equal(o.Hand.length, 0);
 });

@@ -273,6 +273,8 @@ export class Game {
         c.regenerate = 0;
         c.shield = 0;
         c.saddled = false;
+        c.crewedByThisTurn.clear();
+        c.saddledByThisTurn.clear();
         c.enteredThisTurn = false;
         c.damagedBy.clear();
       }
@@ -362,7 +364,7 @@ export class Game {
   initiative?: Seat;
   monarch?: Seat;
   extra = 0;
-  activated = new Map<Rule, Set<number>>();
+  activated = new Map<Rule, Map<number, number>>();
   serial = 0;
   check?: () => void;
   // A new rules object still represents the same physical card. The only
@@ -1229,8 +1231,14 @@ export class Game {
         if (
           (!item.notBefore || this.turn >= item.notBefore) &&
           a.lists.Phase?.includes(event.phase!) &&
-          (a.args.ValidPlayer !== "You" || event.player === item.me) &&
-          (a.args.ValidPlayer !== "Opponent" || event.player !== item.me)
+          (!a.args.ValidPlayer ||
+            (event.player &&
+              matchesPlayer(
+                event.player,
+                a.args.ValidPlayer,
+                { host: item.host, me: item.me },
+                this,
+              )))
         ) {
           this.pending.push({ ...item, event });
           this.delayed.splice(this.delayed.indexOf(item), 1);
@@ -1256,8 +1264,9 @@ export class Game {
       used: Set<Rule>,
       remembered?: Card[],
       rememberedPlayer?: Seat,
-      fromEffect = false,
+      effectEntry?: Continuous,
     ) => {
+      const fromEffect = !!effectEntry;
       if (
         r.kind !== "on" ||
         (r.op !== mode &&
@@ -1292,6 +1301,7 @@ export class Game {
         event,
         remembered,
         rememberedPlayer,
+        effectEntry,
       };
       const a = r.args,
         l = r.lists,
@@ -1757,7 +1767,7 @@ export class Game {
           (e.used ??= new Set()),
           e.remembered,
           e.rememberedPlayer,
-          true,
+          e,
         );
   }
   cantBeCountered(target: Item, cause?: Card): boolean {
@@ -2130,7 +2140,7 @@ export class Game {
     ctrl = c.owner,
     tapped = false,
     observers?: Card[],
-    attach?: Card,
+    attach?: Card | Seat,
     asLand = false,
     blink = false,
     entry?: {
@@ -2284,7 +2294,8 @@ export class Game {
     if (to === "Battlefield") {
       after.base = after.ctrl = ctrl;
       after.tapped = tapped;
-      after.attached = attach;
+      if (attach instanceof Seat) after.attachedPlayer = attach;
+      else after.attached = attach;
       if ((entry?.transformed || after.converted) && after.def.transform) {
         after.front = after.def;
         after.def = after.def.transform;
@@ -2385,7 +2396,7 @@ export class Game {
   }
   enter(c: Card, from: Zone = "Stack") {
     this.budget();
-    const ctx = { host: c, me: c.ctrl };
+    const ctx: Context = { host: c, me: c.ctrl, entering: true };
     // Copy-as-entering happens before ordinary entry counters and triggers.
     const copy = c.def.rules.find(
       (r) => r.kind === "enter" && r.op === "Clone" && condition(this, ctx, r),
@@ -2695,6 +2706,7 @@ export class Game {
           )
         )
           c.attached = undefined;
+        if (c.attachedPlayer?.lost) c.attachedPlayer = undefined;
         if (
           (c.creature &&
             (c.toughness <= 0 ||
@@ -2703,7 +2715,7 @@ export class Game {
             c.counters.LORE >= c.def.chapters.length &&
             !this.stack.some((i) => i.host === c && i.chapter) &&
             !this.pending.some((i) => i.host === c && i.chapter)) ||
-          (c.is("Aura") && !c.attached) ||
+          (c.is("Aura") && !c.attached && !c.attachedPlayer) ||
           (c.is("Planeswalker") && !(c.counters.LOYALTY > 0))
         ) {
           dead.push(c);
@@ -3553,8 +3565,9 @@ export class Game {
     } else {
       c.used.add(r!);
       if (r!.args.Exhaust === "True") c.exhausted.add(r!);
-      if (!this.activated.has(r!)) this.activated.set(r!, new Set());
-      this.activated.get(r!)!.add(c.physical);
+      if (!this.activated.has(r!)) this.activated.set(r!, new Map());
+      const counts = this.activated.get(r!)!;
+      counts.set(c.physical, (counts.get(c.physical) ?? 0) + 1);
       this.emit("AbilityCast", {
         card: c,
         player: p,
@@ -3679,6 +3692,10 @@ export class Game {
     }
     for (const helper of q.helpers) {
       helper.tapped = true;
+      if (price.crew) {
+        if (price.isSaddle) c.saddledByThisTurn.add(helper);
+        else c.crewedByThisTurn.add(helper);
+      }
       this.emit("Taps", { card: helper, player: p });
     }
     if (price.discardSelf) this.discard(c);
@@ -3958,7 +3975,9 @@ export class Game {
           item.me,
           false,
           undefined,
-          target instanceof Card ? target : undefined,
+          target instanceof Card || (target instanceof Seat && host.is("Aura"))
+            ? target
+            : undefined,
         );
       } else {
         if (
@@ -4064,7 +4083,16 @@ export class Game {
       case "Equipped":
       case "Enchanted":
       case "Attached":
-        return host.attached ? [host.attached] : [];
+        return host.attached
+          ? [host.attached]
+          : host.attachedPlayer && !host.attachedPlayer.lost
+            ? [host.attachedPlayer]
+            : [];
+      case "Player.EnchantedBy":
+      case "EnchantedPlayer":
+        return host.attachedPlayer && !host.attachedPlayer.lost
+          ? [host.attachedPlayer]
+          : [];
       case "ChosenPlayer":
         return host.chosenPlayer && !host.chosenPlayer.lost
           ? [host.chosenPlayer]
@@ -4086,6 +4114,14 @@ export class Game {
         return ctx.sacrificed ? [ctx.sacrificed] : [];
       case "RememberedController":
         return [...new Set(ctx.remembered?.map((c) => c.ctrl))];
+      case "OppNonRememberedController": {
+        const excl = new Set(ctx.remembered?.map((c) => c.ctrl));
+        return (
+          this.players.length > 2
+            ? this.order().filter((p) => p !== me)
+            : this.opponents(me)
+        ).filter((p) => !excl.has(p));
+      }
       case "DelayTriggerRemembered":
         return ctx.rememberedPlayer
           ? [ctx.rememberedPlayer]
@@ -4574,7 +4610,9 @@ export class Game {
           f.Choices && (f.ValidTgts || a.Defined) ? cards[0] : host;
         if (
           !cloneTarget ||
-          (!this.field.includes(cloneTarget) && r.kind !== "enter")
+          (!this.field.includes(cloneTarget) &&
+            r.kind !== "enter" &&
+            !ctx.entering)
         )
           break;
         const source = f.Choices
@@ -4925,6 +4963,12 @@ export class Game {
         break;
       case "Animate":
       case "AnimateAll": {
+        // AnimateAi.confirmAction only confirms before Main2.
+        if (
+          a.Optional &&
+          (this.phase === "Main2" || this.phase === "End of Turn")
+        )
+          break;
         const colorSpec = a.SetColor ?? a.Colors;
         const colorMask = colorSpec
           ? (() => {
@@ -5210,13 +5254,33 @@ export class Game {
         }
         const sacrificed: Card[] = [];
         if (a.SacValid) {
-          for (const p of players)
+          for (const p of players) {
+            // ComputerUtil.choosePermanentsToSacrifice declines optional
+            // opponent sacrifices unless declining would cause lethal life loss.
+            if (a.Optional && op === "Sacrifice" && p !== me) {
+              let lethal = false;
+              for (let sub = r.next; sub; sub = sub.next) {
+                if (sub.op !== "LoseLife") continue;
+                const def = sub.args.Defined ?? "";
+                if (
+                  def.includes("OppNon") ||
+                  def.includes("Opponent") ||
+                  def.includes("TriggeredPlayer")
+                ) {
+                  if (amount(this, ctx, sub.nums.LifeAmount, 1) >= p.life)
+                    lethal = true;
+                }
+                break;
+              }
+              if (!lethal) continue;
+            }
             sacrificed.push(
               ...this.field
                 .filter((c) => c.ctrl === p && matches(c, f.SacValid, ctx))
                 .sort((x, y) => sacrificeCost(x, host) - sacrificeCost(y, host))
                 .slice(0, op === "SacrificeAll" ? Infinity : num("Amount")),
             );
+          }
         } else sacrificed.push(...chosen.filter((c) => this.field.includes(c)));
         if (a.RememberSacrificed) ctx.remembered = sacrificed;
         this.sacrifice(sacrificed);
@@ -5353,6 +5417,16 @@ export class Game {
           let picked: Card[];
           if (a.Random === "True") {
             this.shuffle(pPool);
+            picked = pPool.slice(0, validAmount);
+          } else if (a.AILogic === "Clone") {
+            // ChooseCardAi prefers non-legendary or opponent cards, then best creature/card.
+            const pref = pPool.filter(
+              (c) => c.ctrl !== p || !c.is("Legendary"),
+            );
+            if (pref.length >= validAmount) pPool = pref;
+            const cloneScore = (c: Card) =>
+              (c.creature ? c.power + c.toughness : c.def.mv + 1) + c.def.mv;
+            pPool.sort((x, y) => cloneScore(y) - cloneScore(x));
             picked = pPool.slice(0, validAmount);
           } else {
             const score = (c: Card) => {
@@ -5752,6 +5826,41 @@ export class Game {
         for (const m of entry.modes ?? []) retarget(m.ctx, m.rule);
         break;
       }
+      case "MoveCounter": {
+        const src = (
+          a.Source ? this.recipients(ctx, a.Source) : [host]
+        ).find((x): x is Card => x instanceof Card && this.field.includes(x));
+        const dest = chosen.find((c) => this.field.includes(c));
+        const ctype = a.CounterType;
+        if (!src || !dest || !ctype || ctype === "Any" || ctype === "All")
+          break;
+        const have = src.counters[ctype] ?? 0;
+        const amt = Math.min(have, num("CounterNum", 1));
+        if (amt <= 0) break;
+        if (
+          (ctx as Item).trigger?.args.OptionalDecider === "You" ||
+          a.Optional
+        ) {
+          // CountersMoveAi.doTriggerNoCost declines moving to opponents or
+          // expiring bodies, and in Forge 2.0.14 only confirms untargeted
+          // moves with AILogic DontMoveCounterIfLethal when non-lethal.
+          if (dest.ctrl !== me || dest.expires) break;
+          if (this.cardUse === "forge") {
+            if (a.AILogic !== "DontMoveCounterIfLethal") break;
+            if (ctype === "P1P1" && src.creature && src.toughness - amt <= 0)
+              break;
+          } else if (
+            ctype === "P1P1" &&
+            src.creature &&
+            src.toughness - amt <= 0
+          )
+            break;
+        }
+        this.removeCounters(src, ctype, amt);
+        this.addCounter(dest, ctype, amt, me);
+        if (r.next) layers(this);
+        break;
+      }
       case "PutCounter":
       case "PutCounterAll":
         if (a.CounterType === "Experience")
@@ -5773,6 +5882,7 @@ export class Game {
         } else
           for (const c of chosen) {
             if (a.Adapt === "True" && (c.counters.P1P1 ?? 0) > 0) continue;
+            if (a.Monstrosity && c.monstrous) continue;
             // CountersPutEffect evaluates this SVar with the recipient
             // as the reference card, once for each defined permanent.
             const addAmt = a.CounterNumPerDefined
@@ -5791,6 +5901,14 @@ export class Game {
                   ? new Set(event.counterPath).add(host)
                   : undefined,
               );
+            if (a.Monstrosity) {
+              c.monstrous = true;
+              this.emit("BecomeMonstrous", {
+                card: c,
+                player: me,
+                amount: addAmt,
+              });
+            }
           }
         if (r.next) layers(this);
         break;
@@ -5816,10 +5934,17 @@ export class Game {
             }
         break;
       case "Attach":
-        if (cards[0])
+        if (cards[0] || ctx.target instanceof Seat)
           for (const obj of a.Object ? this.recipients(ctx, a.Object) : [host])
-            if (obj instanceof Card && this.field.includes(obj))
-              obj.attached = cards[0];
+            if (obj instanceof Card && this.field.includes(obj)) {
+              if (ctx.target instanceof Seat) {
+                obj.attached = undefined;
+                obj.attachedPlayer = ctx.target;
+              } else {
+                obj.attached = cards[0];
+                obj.attachedPlayer = undefined;
+              }
+            }
         break;
       case "Level":
         if (this.field.includes(host)) {
@@ -5977,6 +6102,13 @@ export class Game {
               applyTokRep(source, rep, source.ctrl);
           for (const e of this.effects)
             applyTokRep(e.host, e.r, e.me ?? e.host.ctrl, e.remembered);
+          const perOpp: (Seat | undefined)[] =
+            a.ForEach === "Opponent"
+              ? this.players.length > 2
+                ? this.order(owner).filter((o) => o !== owner)
+                : this.opponents(owner)
+              : [undefined];
+          for (const forceOpp of perOpp)
           for (const { d, count: total } of groups)
             for (let i = 0; i < total; i++) {
               const modify =
@@ -6048,6 +6180,7 @@ export class Game {
               const c = this.card(def, owner, "Battlefield");
               c.token = true;
               c.tapped = a.TokenTapped === "True";
+              if (forceOpp) c.mustAttack = forceOpp;
               if (attachTarget) c.attached = attachTarget;
               if (a.TokenAttacking && a.TokenAttacking !== "False")
                 this.joinAttack(c, ctx, a.TokenAttacking);
@@ -6101,7 +6234,17 @@ export class Game {
           a.Destination === "Exile" &&
           ctx.effectEntry
         ) {
-          this.effects = this.effects.filter((e) => e !== ctx.effectEntry);
+          const entry = ctx.effectEntry;
+          this.effects = this.effects.filter(
+            (e) =>
+              e !== entry &&
+              !(
+                entry.name &&
+                e.name === entry.name &&
+                e.host === entry.host &&
+                e.rememberedPlayer === entry.rememberedPlayer
+              ),
+          );
           break;
         }
         const dest = a.Destination as Zone;
@@ -6118,6 +6261,14 @@ export class Game {
             : [me];
         for (const searcher of searchers) {
           if (!(searcher instanceof Seat) || searcher.lost) continue;
+          if (
+            a.Optional &&
+            op === "ChangeZone" &&
+            searcher !== me &&
+            dest !== "Battlefield" &&
+            dest !== "Hand"
+          )
+            continue;
           let list = chosen;
           if (
             f.ChangeType ||
@@ -6231,7 +6382,8 @@ export class Game {
           if (
             a.Origin === "Library" &&
             dest === "Library" &&
-            a.Shuffle !== "False"
+            a.Shuffle !== "False" &&
+            a.NoShuffle !== "True"
           )
             this.shuffle(searcher.Library);
           if (a.RandomOrder === "True" && dest === "Library")
@@ -6330,7 +6482,8 @@ export class Game {
           if (
             a.Origin === "Library" &&
             dest !== "Library" &&
-            a.Shuffle !== "False"
+            a.Shuffle !== "False" &&
+            a.NoShuffle !== "True"
           )
             this.shuffle(searcher.Library);
           // A linked effect follows only the new objects produced by this
@@ -6482,17 +6635,57 @@ export class Game {
         for (const p of players) {
           if (op === "Discard") {
             let pick: Card[];
-            if (a.Mode === "Hand") pick = p.Hand.slice();
-            else if (a.Mode === "Random") {
+            if (a.Mode === "Defined") {
+              // DiscardEffect:147 uses PlayerActionConfirmMode.Random, which
+              // DiscardAi.confirmAction always accepts for both self and opponents.
+              pick = a.DefinedCards
+                ? this.recipients(ctx, a.DefinedCards).filter(
+                    (x): x is Card => x instanceof Card && x.zone === "Hand",
+                  )
+                : [];
+            } else if (a.Mode === "Hand") {
+              // DiscardEffect:164 uses PlayerActionConfirmMode.Random -> always confirms.
+              pick = p.Hand.slice();
+            } else if (a.Mode === "Random") {
+              // DiscardEffect:189 uses PlayerActionConfirmMode.Random -> always confirms.
               const pool = p.Hand.slice();
               const k = Math.min(pool.length, Math.max(0, num("NumCards")));
               pick = [];
               for (let i = 0; i < k; i++)
                 pick.push(pool.splice(this.random(pool.length), 1)[0]);
-            } else
-              pick = p.Hand.slice()
-                .sort((x, y) => y.def.mv - x.def.mv)
-                .slice(0, num("NumCards"));
+            } else {
+              // Chosen-card path (DiscardEffect:258): Optional sets min = 0.
+              // When the chooser is the discarder (TgtChoose, or YouChoose on self),
+              // AiController.getCardsToDiscard(0, max) returns empty unless
+              // AILogic is Always or UnlessAtLife.<N> triggers.
+              // When chooser != discarder (YouChoose on opponent),
+              // ComputerUtil.getCardsToDiscardFromOpponent picks up to max.
+              const chooser = a.Mode?.endsWith("YouChoose")
+                ? me
+                : a.Mode === "RevealTgtChoose" && ctx.target instanceof Seat
+                  ? ctx.target
+                  : p;
+              const max = a.AnyNumber
+                ? p.Hand.length
+                : Math.min(p.Hand.length, Math.max(0, num("NumCards")));
+              let want = max;
+              if (a.Optional && p === chooser) {
+                const logic = a.AILogic ?? "";
+                if (logic === "Always" && max > 0) want = 1;
+                else if (
+                  logic.startsWith("UnlessAtLife.") &&
+                  max > 0 &&
+                  p.life <= Number(logic.slice("UnlessAtLife.".length))
+                )
+                  want = 1;
+                else want = 0;
+              }
+              pick = want
+                ? p.Hand.slice()
+                    .sort((x, y) => y.def.mv - x.def.mv)
+                    .slice(0, want)
+                : [];
+            }
             for (const c of pick) {
               const moved = this.discard(c);
               if (moved && a.RememberDiscarded)
@@ -6609,8 +6802,11 @@ export class Game {
         break;
       }
       case "StoreSVar":
-        if (a.Type === "Number")
-          (ctx.vars ??= {})[a.SVar] = num("Expression", 0);
+        if (["Number", "Calculate", "CountSVar"].includes(a.Type)) {
+          const val = num("Expression", 0);
+          (ctx.vars ??= {})[a.SVar] = val;
+          (host.vars ??= {})[a.SVar] = val;
+        }
         break;
       case "Repeat": {
         let iterations = 0;

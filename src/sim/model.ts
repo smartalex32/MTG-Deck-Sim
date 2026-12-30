@@ -151,6 +151,7 @@ export class Card {
   equipped = false;
   enchanted = false;
   modified = false;
+  monstrous = false;
   casts = 0;
   playUntil = -1;
   front?: Script;
@@ -208,12 +209,16 @@ export class Card {
   skipUntap = false;
   sick = true;
   enteredThisTurn = false;
+  crewedByThisTurn = new Set<Card>();
+  saddledByThisTurn = new Set<Card>();
   damage = 0;
   deadly = false;
   counters: Record<string, number> = {};
   level = 1;
   x = 0;
   attached?: Card;
+  attachedPlayer?: Seat;
+  mustAttack?: Seat;
   attacking?: Seat;
   walker?: Card;
   blocking?: Card;
@@ -225,6 +230,7 @@ export class Card {
   chosenColor = 0;
   chosenCards: Card[] = [];
   chosenPlayer?: Seat;
+  vars?: Record<string, number>;
   remembered: Card[] = [];
   damagedBy = new Set<Card>();
   used = new Set<Rule>();
@@ -234,6 +240,8 @@ export class Card {
   chosenGame = new Set<Rule>();
   power: number;
   toughness: number;
+  basePower: number;
+  baseToughness: number;
   colors: number;
   types: string[];
   keys: string[];
@@ -270,6 +278,8 @@ export class Card {
     this.colors = def.colors;
     this.power = def.power;
     this.toughness = def.toughness;
+    this.basePower = def.power;
+    this.baseToughness = def.toughness;
   }
   is(type: string) {
     if (this.types === this.def.types) {
@@ -334,6 +344,7 @@ export interface Context {
   tappedHelper?: Card;
   replaced?: Card;
   replaceAmount?: number;
+  entering?: boolean;
   replacedDraw?: Set<Rule>;
   host: Card;
   me: Seat;
@@ -531,7 +542,7 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
           : (ctx.remembered?.length ?? 0);
       break;
     case "variable":
-      n = ctx.vars?.[a.arg] ?? 0;
+      n = ctx.vars?.[a.arg] ?? host.vars?.[a.arg] ?? a.value ?? 0;
       break;
   }
   const y = a.by === undefined ? 0 : evalLocalAmount(a.by, ctx);
@@ -574,9 +585,25 @@ export function matches(
   const isSeat = c instanceof Seat;
   groups: for (let gi = 0; gi < f.length; gi++) {
     const group = f[gi];
+    let localHost = host;
     for (let ti = 0; ti < group.length; ti++) {
       const term = group[ti];
       const { key, not } = term;
+      if (
+        !isSeat &&
+        ti === 0 &&
+        group.length > 1 &&
+        (key === "Targeted" || key === "TargetedCard") &&
+        !not
+      ) {
+        const tgt =
+          ctx.target instanceof Card
+            ? ctx.target
+            : ctx.parent?.find((x): x is Card => x instanceof Card);
+        if (!tgt) continue groups;
+        localHost = tgt;
+        continue;
+      }
       if (isSeat) {
         if (
           not ||
@@ -593,7 +620,13 @@ export function matches(
             (key === "DefendingPlayer" &&
               c === (ctx.event?.defendingPlayer ?? host.attacking)) ||
             (key === "ChosenPlayer" && c === host.chosenPlayer) ||
+            (key === "EnchantedBy" && c === host.attachedPlayer) ||
+            (key === "withMostLife" &&
+              (!board ||
+                board.players.every((pl) => pl.lost || pl.life <= c.life))) ||
+            (key === "isMonarch" && c === board?.monarch) ||
             (key === "ActivePlayer" && c.active) ||
+            (key === "LostLifeThisTurn" && c.lifeLostThisTurn > 0) ||
             (key === "You" && c === me)
           )
         )
@@ -617,10 +650,10 @@ export function matches(
             ok = c.ctrl !== me;
             break;
           case 4:
-            ok = c !== host;
+            ok = c !== localHost;
             break;
           case 5:
-            ok = c === host;
+            ok = c === localHost;
             break;
           case 6:
             ok = true;
@@ -674,14 +707,19 @@ export function matches(
             else
               ok =
                 !!op &&
-                compare(key === "cmc" ? c.def.mv : c[key as "power" | "toughness"], [
-                  op,
-                  threshold === undefined
-                    ? value!
-                    : board
-                      ? amount(board, ctx, threshold)
-                      : evalLocalAmount(threshold, ctx),
-                ]);
+                compare(
+                  key === "cmc"
+                    ? c.def.mv
+                    : c[key as "power" | "toughness" | "basePower" | "baseToughness"],
+                  [
+                    op,
+                    threshold === undefined
+                      ? value!
+                      : board
+                        ? amount(board, ctx, threshold)
+                        : evalLocalAmount(threshold, ctx),
+                  ],
+                );
             break;
           }
         }
@@ -689,11 +727,239 @@ export function matches(
         continue;
       }
       switch (key) {
+        case "DefenderCtrl": {
+          const def =
+            host.attacking ??
+            host.attached?.attacking ??
+            ctx.event?.defendingPlayer ??
+            ctx.event?.card?.attacking;
+          ok = !!def && c.ctrl === def;
+          break;
+        }
+        case "DefenderCtrlForRemembered": {
+          const rem = ctx.remembered?.[0] ?? host.remembered?.[0];
+          const def = rem?.attacking;
+          ok = !!def && c.ctrl === def;
+          break;
+        }
         case "DefendingPlayerCtrl":
           ok = c.ctrl === (ctx.event?.defendingPlayer ?? host.attacking);
           break;
+        case "EffectSource":
+          ok = c === host;
+          break;
         case "ChosenPlayerCtrl":
           ok = c.ctrl === host.chosenPlayer;
+          break;
+        case "EnchantedPlayerCtrl":
+          ok = !!host.attachedPlayer && c.ctrl === host.attachedPlayer;
+          break;
+        case "EnchantedPlayerOwn":
+          ok = !!host.attachedPlayer && c.owner === host.attachedPlayer;
+          break;
+        case "EnchantedControllerCtrl":
+          ok = !!host.attached && c.ctrl === host.attached.ctrl;
+          break;
+        case "OwnedBy EnchantedController":
+          ok = !!host.attached && c.owner === host.attached.ctrl;
+          break;
+        case "blockingTriggeredAttacker":
+          ok = !!ctx.event?.card && c.blocking === ctx.event.card;
+          break;
+        case "attackingYou":
+          ok = c.attacking === me;
+          break;
+        case "Targeted":
+        case "TargetedCard":
+          ok =
+            c === ctx.target ||
+            !!ctx.targets?.includes(c) ||
+            !!ctx.parent?.includes(c);
+          break;
+        case "NotDefinedTargeted":
+          ok =
+            c !== ctx.target &&
+            !ctx.targets?.includes(c) &&
+            !ctx.parent?.includes(c);
+          break;
+        case "NotDefinedTriggeredCard":
+          ok = c !== ctx.event?.card;
+          break;
+        case "NotDefinedTriggeredTarget":
+          ok = c !== ctx.event?.victim;
+          break;
+        case "ControlledBy TargetedController": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.ctrl === refCard.ctrl;
+          break;
+        }
+        case "OwnedBy TargetedController": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.owner === refCard.ctrl;
+          break;
+        }
+        case "OwnedBy TargetedPlayer":
+        case "TargetedPlayerOwn": {
+          const refSeat =
+            ctx.target instanceof Seat
+              ? ctx.target
+              : ctx.parent?.find((x): x is Seat => x instanceof Seat);
+          ok = !!refSeat && c.owner === refSeat;
+          break;
+        }
+        case "OwnedBy TriggeredAttackingPlayer":
+          ok = !!ctx.event?.player && c.owner === ctx.event.player;
+          break;
+        case "AttachedTo Creature":
+          ok = !!c.attached?.creature;
+          break;
+        case "AttachedTo Creature.EnchantedBy":
+        case "AttachedTo Creature.EquippedBy":
+          ok =
+            !!host.attached &&
+            host.attached.creature &&
+            c.attached === host.attached;
+          break;
+        case "AttachedTo Player":
+          ok = !!c.attachedPlayer;
+          break;
+        case "AttachedTo Player.EnchantedBy":
+          ok = !!host.attachedPlayer && c.attachedPlayer === host.attachedPlayer;
+          break;
+        case "MonoColor": {
+          const m = c.colors & 31;
+          ok = m !== 0 && (m & (m - 1)) === 0;
+          break;
+        }
+        case "AllColors":
+          ok = (c.colors & 31) === 31;
+          break;
+        case "ColorlessSource":
+          ok = (c.colors & 31) === 0;
+          break;
+        case "sharesNameWith TriggeredCard":
+          ok = !!ctx.event?.card && c.def.name === ctx.event.card.def.name;
+          break;
+        case "sharesNameWith Imprinted":
+          ok = host.imprinted.some((x) => x.def.name === c.def.name);
+          break;
+        case "sharesNameWith Targeted": {
+          const refCard =
+            ctx.target instanceof Card
+              ? ctx.target
+              : ctx.parent?.find((x): x is Card => x instanceof Card);
+          ok = !!refCard && c.def.name === refCard.def.name;
+          break;
+        }
+        case "sharesNameWith NonToken":
+          ok = (board?.field ?? []).some(
+            (x) => !x.token && x.def.name === c.def.name,
+          );
+          break;
+        case "sharesNameWith Graveyard":
+          ok = (board?.players ?? []).some((pl) =>
+            pl.Graveyard.some((x) => x.def.name === c.def.name),
+          );
+          break;
+        case "CanEnchantSource": {
+          const att = c.is("Aura")
+            ? c.rules.find((x) => x.op === "Attach" && x.filters.ValidTgts)
+            : undefined;
+          ok =
+            !!att && matches(host, att.filters.ValidTgts, { host: c, me }, board);
+          break;
+        }
+        case "CrewedThisTurn":
+          ok = localHost.crewedByThisTurn.has(c);
+          break;
+        case "CrewedBySourceThisTurn":
+          ok = c.crewedByThisTurn.has(localHost);
+          break;
+        case "SaddledThisTurn":
+          ok = localHost.saddledByThisTurn.has(c);
+          break;
+        case "tokenCreated":
+          ok = c.token && !c.castFrom;
+          break;
+        case "sharesCreatureTypeWith":
+        case "sharesCreatureTypeWith TriggeredCard": {
+          const refCard =
+            key === "sharesCreatureTypeWith TriggeredCard"
+              ? ctx.event?.card
+              : localHost;
+          ok =
+            !!refCard &&
+            ((refCard.changeling && c.changeling) ||
+              (refCard.changeling ? c : refCard).types.some(
+                (type) =>
+                  !NON_CREATURE_SUBTYPES.has(type) &&
+                  (refCard.changeling ? refCard : c).is(type),
+              ));
+          break;
+        }
+        case "ChosenCardStrict":
+          ok = host.chosenCards.includes(c);
+          break;
+        case "NoAbilities":
+          ok = !c.rules.length && !c.keys.length;
+          break;
+        case "TopGraveyard":
+          ok = c.zone === "Graveyard" && c.owner.Graveyard.at(-1) === c;
+          break;
+        case "BottomGraveyard":
+          ok = c.zone === "Graveyard" && c.owner.Graveyard[0] === c;
+          break;
+        case "TopGraveyardCreature": {
+          const gy = c.owner.Graveyard;
+          let topCreature: Card | undefined;
+          for (let i = gy.length - 1; i >= 0; i--)
+            if (gy[i].creature) {
+              topCreature = gy[i];
+              break;
+            }
+          ok = c.zone === "Graveyard" && topCreature === c;
+          break;
+        }
+        case "IsNotChosenType":
+          ok = !c.is(host.chosen);
+          break;
+        case "IsRingbearer":
+          ok = c.ctrl.ringBearer === c;
+          break;
+        case "withCycling":
+          ok = c.has("Cycling");
+          break;
+        case "withTypeCycling":
+          ok = c.has("TypeCycling");
+          break;
+        case "Transformed":
+          ok = !!c.front?.transform && c.def === c.front.transform;
+          break;
+        case "DoubleFaced":
+          ok = !!(c.front ?? c.def).transform || !!(c.front ?? c.def).landFace;
+          break;
+        case "DiscardedThisTurn":
+          ok = c.discardedThisTurn;
+          break;
+        case "powerLTtoughness":
+          ok = c.power < c.toughness;
+          break;
+        case "Damaged":
+          ok = localHost.damagedBy.has(c);
+          break;
+        case "ThisTurnCast":
+          ok = (board?.players ?? []).some((pl) =>
+            pl.castThisTurn.some((x) => x === c || x.physical === c.physical),
+          );
+          break;
+        case "withVigilance":
+          ok = c.has("Vigilance");
           break;
         case "ActivePlayerCtrl":
           ok = c.ctrl.active;
@@ -870,6 +1136,9 @@ export function matches(
         case "modified":
           ok = c.modified || Object.values(c.counters).some((n) => n > 0);
           break;
+        case "IsMonstrous":
+          ok = c.monstrous;
+          break;
         case "faceDown":
           ok = c.manifested || !!c.front?.morph;
           break;
@@ -1013,7 +1282,7 @@ export function matches(
           ok = host.attached === c;
           break;
         case "Attached":
-          ok = c.attached === host;
+          ok = c.attached === localHost;
           break;
         case "ChosenColor":
           ok = !!(host.chosenColor & c.colors);
@@ -1080,7 +1349,13 @@ export function matches(
           ok = !!(c.colors & (c.colors - 1));
           break;
         default:
-          ok = c.is(key);
+          if (key.startsWith("named") && key.length > 5) {
+            const targetName = key
+              .slice(5)
+              .replaceAll(";", ",")
+              .replaceAll("_", " ");
+            ok = c.def.name === targetName;
+          } else ok = c.is(key);
       }
       if (ok === not) continue groups;
     }
@@ -1557,7 +1832,7 @@ export function amount(
       n = ctx.replaceAmount ?? 0;
       break;
     case "variable":
-      n = ctx.vars?.[a.arg] ?? 0;
+      n = ctx.vars?.[a.arg] ?? host.vars?.[a.arg] ?? a.value ?? 0;
   }
   const y = a.by === undefined ? 0 : amount(b, ctx, a.by);
   switch (a.op) {
@@ -1862,6 +2137,8 @@ export function matchesPlayer(
     return ctx.rememberedPlayers?.includes(p) ?? p === ctx.rememberedPlayer;
   if (spec === "Player.Chosen") return p === ctx.host.chosenPlayer;
   if (spec === "Player.NotChosen") return p !== ctx.host.chosenPlayer;
+  if (spec === "Player.EnchantedBy" || spec === "EnchantedPlayer")
+    return p === ctx.host.attachedPlayer;
   if (spec === "Player.ActivePlayer") return p === b.active;
   if (spec === "Player.NonActive") return p !== b.active;
   if (spec === "CardOwner") return p === ctx.host.owner;
@@ -2151,6 +2428,8 @@ export function layers(b: Board) {
     c.changeling = c.keys.length > 0 && c.keys.includes("Changeling");
     c.power = c.def.power;
     c.toughness = c.def.toughness;
+    c.basePower = c.def.power;
+    c.baseToughness = c.def.toughness;
     const ls = c.def.layerStatics;
     if (ls)
       for (let ri = 0; ri < ls.length; ri++) {
@@ -2231,9 +2510,27 @@ export function layers(b: Board) {
     let grantedStatics: Set<string> | undefined;
     for (let layer = 0; layer < 5; layer++) {
       const bit = 1 << layer;
+      if (layer === 3 && setters.length)
+        for (const c of setters)
+          if (c.setBy) {
+            const ctx = { host: c, me: c.ctrl };
+            c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
+            c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
+          }
       if (layerUsed & bit || (layer === 1 && hasGraveyardAff)) {
+        const passes =
+          layer === 3 &&
+          effects.some((e) => e.r.args.CharacteristicDefining === "True")
+            ? [true, false]
+            : [undefined];
+        for (const cdaPass of passes)
         for (let ei = 0; ei < effects.length; ei++) {
           const { host, r, me, remembered } = effects[ei];
+          if (
+            cdaPass !== undefined &&
+            (r.args.CharacteristicDefining === "True") !== cdaPass
+          )
+            continue;
           if (
             r.kind !== "static" ||
             r.op !== "Continuous" ||
@@ -2447,13 +2744,6 @@ export function layers(b: Board) {
         for (const c of buffed)
           for (const buff of c.buffs)
             if (buff.controller) c.ctrl = buff.controller;
-      if (layer === 3 && setters.length)
-        for (const c of setters)
-          if (c.setBy) {
-            const ctx = { host: c, me: c.ctrl };
-            c.power = amount(b, ctx, c.setBy.nums.SetPower, c.power);
-            c.toughness = amount(b, ctx, c.setBy.nums.SetToughness, c.toughness);
-          }
       if (layer === 1 && (buffed.length || hasLivingMetal))
         for (const c of hasLivingMetal ? b.field : buffed) {
           if (
@@ -2477,12 +2767,19 @@ export function layers(b: Board) {
             }
           }
         }
-      if (layer === 3 && buffed.length)
-        for (const c of buffed)
-          for (const buff of c.buffs) {
-            c.power = buff.setPower ?? c.power;
-            c.toughness = buff.setToughness ?? c.toughness;
-          }
+      if (layer === 3) {
+        if (buffed.length)
+          for (const c of buffed)
+            for (const buff of c.buffs) {
+              c.power = buff.setPower ?? c.power;
+              c.toughness = buff.setToughness ?? c.toughness;
+            }
+        for (let fi = 0; fi < b.field.length; fi++) {
+          const c = b.field[fi];
+          c.basePower = c.power;
+          c.baseToughness = c.toughness;
+        }
+      }
       if (layer === 2 && buffed.length)
         for (const c of buffed) {
           // Grants were collected before the layer pass. Pods only need

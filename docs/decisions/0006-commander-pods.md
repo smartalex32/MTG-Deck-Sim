@@ -39,6 +39,10 @@ Version 4 implements rules missing from the worst decks of the second comparison
 
 Version 5 fixes rules found by comparing how often each card is cast, triggers and deals damage in both simulators (see `docs/research/script-usage.md`). On 450 lineups whose results were not used for these fixes, it met the release limits set before scoring. On 240 lineups of preconstructed decks, log loss moved from 1.317 to 1.301 (95% interval of the change −0.037 to +0.002) and the deck gap from 7.40 to 7.12 points. On the other 210, both were level (1.228 and 5.1 points). This is consistent with a small gain but does not establish one. These lineups have now scored several versions, so the stated error stays at about 9 points.
 
+### Version 6, 2026-12-30
+
+Version 6 finds cards that counted as fully supported while part of their script was ignored (see `docs/research/script-silent.md`). It implements the most common causes, including Encore, Graft, monstrosity and Auras that enchant players, and reports the rest as partly understood. It met the release limits set before scoring on the 450 lineups not used for these fixes. On 240 lineups of preconstructed decks, log loss moved from 1.301 to 1.292 (95% interval of the change −0.030 to +0.012) and the deck gap from 7.12 to 6.82 points. The other 210 were level. Accuracy did not demonstrably change, so the stated error stays at about 9 points.
+
 ## Decision
 
 Start Commander Matchups with four players when the browser has no saved choice. Earlier versions saved the one-on-one default whenever another option changed, so ignore the mode in those saved preferences once and keep the opponents and game count. Respect any mode saved after this release. Use the same verified script pack for exactly two or four Commander decks. Leave other formats, mixed tables, opening hands and playable games on their existing paths. The separate Forge tool remains independent.

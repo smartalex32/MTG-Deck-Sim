@@ -43,9 +43,9 @@ const properties = cases(
 );
 const fields = captures(runtime, /\.([A-Z][A-Za-z0-9_]*)\b/g);
 // These are transformed into other fields or script graph edges during
-// compilation. They need not survive as runtime property reads.
+// compilation, enforced by compile.ts, or pure UI/visibility flags in Forge.
 const compiled = new Set(
-  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects".split(
+  "ETB ReplacementResult StaticAbilities staticAbilities StaticEffect AddAbility AddTrigger AddStaticAbility ReplacementEffects Triggers Abilities TrueSubAbility FalseSubAbility ResultSubAbilities RepeatSubAbility AddSVar AddSVars AddTriggers AddAbilities AddStaticAbilities AddReplacementEffects TriggersWhenSpent VoteSubAbility VoteTiedAbility VoteMessage Separator ChosenPile UnchosenPile UntapUpTo ExtraPhase AfterPhase FollowedBy MayLookAt WithMayLook ExileFaceDown NoLooking NoPeek ShuffleNonMandatory ChooseCounter RevealOptional Reorder".split(
     " ",
   ),
 );
@@ -58,7 +58,11 @@ const players = new Set([
   "Other",
   "DefendingPlayer",
   "ChosenPlayer",
+  "EnchantedBy",
+  "withMostLife",
+  "isMonarch",
   "ActivePlayer",
+  "LostLifeThisTurn",
   "IsPoisoned",
   "IsCorrupted",
   "life",
@@ -98,7 +102,12 @@ export function findings(def, types) {
           !t.cm
         )
           issues.add("filter " + t.key);
-        if (t.tk === 20 && !properties.has(t.key) && !players.has(t.key))
+        if (
+          t.tk === 20 &&
+          !properties.has(t.key) &&
+          !players.has(t.key) &&
+          !(t.key.startsWith("named") && t.key.length > 5)
+        )
           issues.add("filter " + t.key);
         if (group.some((x) => x.key === t.key && x.not !== t.not))
           issues.add("contradiction " + t.key);
@@ -139,7 +148,8 @@ export function findings(def, types) {
         issues.add("condition " + k);
     }
     for (const [key, f] of Object.entries(r.filters))
-      if (key !== "ValidSA") filter(f);
+      if (key !== "ValidSA" && key !== "ValidSpell" && key !== "RestrictValid")
+        filter(f);
     // The recipient switch returns targets for an unrecognised name.
     // A player-only operation cannot consume a card-only definition.
     if (
@@ -186,6 +196,17 @@ export function findings(def, types) {
       }
     }
     for (const key of Object.keys(a)) {
+      if (key === "Controller" && r.op === "Play" && a[key] === "You") continue;
+      if (key === "Skip" && r.op === "BeginPhase" && a[key] === "True")
+        continue;
+      if (key === "AnyNumber" && r.op === "ChangeZone" && a.WithTotalCMC)
+        continue;
+      if (
+        key === "RemoveKeywords" &&
+        r.op === "Animate" &&
+        a[key]?.startsWith("Enchant:Creature.inZoneGraveyard")
+      )
+        continue;
       if (
         !compiled.has(key) &&
         !metadata.test(key) &&
@@ -203,7 +224,7 @@ export function findings(def, types) {
 function run() {
   const root = process.env.FORGE_TOOLS ?? ".tools";
   const files = [...scriptFiles(join(root, "forge-scripts"))];
-  const types = new Set(["Emblem", "Effect"]);
+  const types = new Set(["Emblem", "Effect", "Nautilid"]);
   for (const line of readFileSync(
     join(root, "forge-2.0.14/res/lists/TypeLists.txt"),
     "utf8",

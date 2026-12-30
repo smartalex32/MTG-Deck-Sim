@@ -121,6 +121,7 @@ export function play(
         x.drawsThisTurn = 0;
         x.castThisTurn = [];
         x.transitions = [];
+        for (const gy of x.Graveyard) gy.discardedThisTurn = false;
       }
       g.activated.clear();
       const skipUntap = g.field.some((c) =>
@@ -133,6 +134,8 @@ export function play(
       );
       for (const c of g.field) {
         c.enteredThisTurn = false;
+        c.crewedByThisTurn.clear();
+        c.saddledByThisTurn.clear();
         c.turnedUp = false;
         c.attacks = 0;
         c.used.clear();
@@ -145,6 +148,7 @@ export function play(
         }
       }
       if (!skipUntap) untapOthers(g);
+      phase("Untap");
       if (g.initiative === p) g.venture(p, true);
       phase("Upkeep");
       if (g.turn > 1 || decks.length > 2) g.draw(p);

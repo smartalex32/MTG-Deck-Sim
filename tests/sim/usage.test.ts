@@ -124,23 +124,33 @@ test("the static audit catches silent misses on accepted rules and rejects unobs
 Types:Creature
 ManaCost:1
 PT:1/1
-T:Mode$ Phase | Phase$ Untap | Execute$ X
-SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1 | Optional$ True
-S:Mode$ Continuous | Affected$ Creature.DefenderCtrl | AddPower$ 1 | CheckSVar$ 0 | SVarCompare$ GE1`);
+T:Mode$ Phase | Phase$ Upkeep | Execute$ X
+SVar:X:DB$ Draw | Defined$ Self | NumCards$ 1
+S:Mode$ Continuous | Affected$ Creature.BogusFilter | AddPower$ 1 | CheckSVar$ 0 | SVarCompare$ GE1`);
   assert.deepEqual(def.missing, []);
   const issues = findings(def, new Set(["Creature"]));
   for (const issue of [
-    "phase Untap",
     "defined player Self",
-    "review parameter Optional",
-    "filter DefenderCtrl",
+    "filter BogusFilter",
     "condition CheckSVar",
   ])
     assert.ok(issues.includes(issue), issue);
+  const badPhase = compile(
+    "Name:Test\nTypes:Creature\nManaCost:1\nPT:1/1\nT:Mode$ Phase | Phase$ Cleanup | Execute$ X\nSVar:X:DB$ Draw | NumCards$ 1",
+  );
+  assert.ok(findings(badPhase, new Set()).includes("phase Cleanup"));
   const absent = compile(
     "Name:Test\nTypes:Creature\nManaCost:1\nPT:1/1\nT:Mode$ NeverEmitted | Execute$ X\nSVar:X:DB$ Draw | NumCards$ 1",
   );
   assert.ok(findings(absent, new Set()).includes("event NeverEmitted"));
+  const compiled = compile(`Name:SearchAndEquip
+Types:Artifact
+ManaCost:2
+S:Mode$ ReduceCost | ValidCard$ Card | ValidSpell$ Activated.Equip | Activator$ You | Amount$ 1
+A:AB$ Mana | Cost$ T | Produced$ C | RestrictValid$ Spell.Artifact,Activated
+A:AB$ ChangeZone | Cost$ T | Origin$ Library | Destination$ Hand | ChangeType$ Land.Basic | ShuffleNonMandatory$ True`);
+  assert.deepEqual(compiled.missing, []);
+  assert.deepEqual(findings(compiled, new Set(["Artifact", "Land", "Basic"])), []);
 });
 
 test("keyword reminders cannot impersonate a printed noncreature trigger", () => {
