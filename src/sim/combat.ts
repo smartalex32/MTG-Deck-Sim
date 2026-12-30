@@ -176,17 +176,18 @@ export function declare(
     return;
   }
   const defenders = [...new Set(declared.map((c) => c.walker ?? c.attacking!))];
-  // PhaseHandler declares each attacked player or walker separately
-  // before the single event for the entire combat.
-  for (const victim of defenders)
-    g.emit("AttackersDeclaredOneTarget", {
-      player: g.active,
-      victim,
-      changed: defenders.length === 1
-        ? declared
-        : declared.filter((c) => (c.walker ?? c.attacking) === victim),
-      defenders: [victim],
-    });
+  // Keep the legacy duel declaration policy. In pods, PhaseHandler
+  // reports each attacked player or walker before the whole combat.
+  if (g.players.length > 2)
+    for (const victim of defenders)
+      g.emit("AttackersDeclaredOneTarget", {
+        player: g.active,
+        victim,
+        changed: defenders.length === 1
+          ? declared
+          : declared.filter((c) => (c.walker ?? c.attacking) === victim),
+        defenders: [victim],
+      });
   g.emit("AttackersDeclared", {
     player: g.active,
     victim: defenders[0],

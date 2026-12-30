@@ -1426,7 +1426,10 @@ export class Game {
         const valid = f.ValidAttackers
           ? declared.filter((c) => matches(c, f.ValidAttackers, ctx, this))
           : declared;
-        if (!compare(valid.length, r.comparisons.ValidAttackersAmount)) return;
+        const required = this.players.length > 2
+          ? r.comparisons.ValidAttackersAmount
+          : undefined;
+        if (!compare(valid.length, required)) return;
         const defenders = [
           ...new Set(valid.map((c) => c.walker ?? c.attacking!)),
         ];

@@ -1485,3 +1485,22 @@ S:Mode$ Continuous | Affected$ Card.Enchantment+YouOwn | AffectedZone$ Hand | Ad
   assert.ok(plains.tapped);
   assert.ok(g.field.some(c => c.def === charm));
 });
+
+test("duel declarations preserve the legacy trigger set while pods check each attack group", () => {
+  for (const seats of [2, 4]) {
+    const g = new Game(Array(seats).fill(deck), new Map(), 0);
+    const [a, b] = g.players;
+    const source = g.card(compile(`Name:Herald
+Types:Creature
+ManaCost:0
+PT:1/1
+T:Mode$ AttackersDeclared | ValidAttackers$ Creature | ValidAttackersAmount$ GE2 | Execute$ Group
+SVar:Group:DB$ GainLife | LifeAmount$ 1
+T:Mode$ AttackersDeclaredOneTarget | AttackedTarget$ Player | Execute$ Individual
+SVar:Individual:DB$ GainLife | LifeAmount$ 2`), a, "Battlefield");
+    g.enter(source);
+    source.sick = false;
+    declare(g, [source], b);
+    assert.equal(a.life, seats === 2 ? 41 : 42);
+  }
+});
