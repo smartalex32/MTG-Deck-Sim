@@ -412,6 +412,9 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
               : host;
   let n = 0;
   switch (a.kind) {
+    case "GreatestCommanderManaCost":
+      n = Math.max(0, ...me.deck.commanders.map((d) => d.mv));
+      break;
     case "SVar":
       n = evalLocalAmount(a.base!, ctx);
       break;
@@ -1064,6 +1067,9 @@ export function amount(
     case "CardsInHand":
       n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
         .Hand.length;
+      break;
+    case "GreatestCommanderManaCost":
+      n = Math.max(0, ...me.deck.commanders.map((d) => d.mv));
       break;
     case "SVar":
       n = amount(b, ctx, a.base);

@@ -833,6 +833,15 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
+    // AbilityUtils.xCount searches all zones for owned commanders.
+    // This specific query needs only the public commander definitions.
+    if (base === "Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost")
+      return {
+        kind: "GreatestCommanderManaCost",
+        arg: "",
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     const valid = kind.match(/^Valid(Graveyard|Hand|Exile)? (.+)$/);
     if (valid) {
       if (

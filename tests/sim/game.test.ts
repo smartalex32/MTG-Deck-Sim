@@ -3850,3 +3850,18 @@ test("each exploration triggers pumps and tests the revealed card separately", (
   assert.equal(canBlock(blocker, diver), true);
   assert.equal(diver.power, 2);
 });
+
+test("an animated land uses the highest owned commander mana value across zones", () => {
+  const commanders = [3, 8].map((mv) => compile("Name:Leader" + mv + "\n" + creature + "\nManaCost:" + mv));
+  const g = new Game([{ ...deck, commanders }, deck, deck, deck], new Map(), 0);
+  const [p] = g.players;
+  const land = g.card(compile(
+    "Name:Preserve\nTypes:Land Desert\nManaCost:no cost\nA:AB$ Animate | Cost$ 0 | Defined$ Self | Power$ X | Toughness$ X | Types$ Creature,Plant\nSVar:X:Count$ValidAll Card.IsCommander+YouOwn$GreatestCardManaCost",
+  ), p, "Battlefield");
+  g.enter(land);
+  g.move(p.Command[1], "Battlefield");
+  assert.deepEqual(land.def.missing, []);
+  g.effect({ host: land, me: p }, land.rules[0]);
+  layers(g);
+  assert.deepEqual([land.power, land.toughness], [8, 8]);
+});
