@@ -476,6 +476,13 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
     case "YourLifeTotal":
       n = me.life;
       break;
+    case "HighestLifeLostThisTurn":
+      // AbilityUtils.playerXCount takes the maximum per registered
+      // player, including a seat eliminated by this turn's damage.
+      for (const p of ctx.board?.players ?? [])
+        if (p !== me || a.arg === "PlayerCountDefinedRegistered")
+          n = Math.max(n, p.lifeLostThisTurn);
+      break;
     case "YouDrewThisTurn":
       n = me.drawsThisTurn;
       break;
@@ -1424,6 +1431,13 @@ export function amount(
           : Math.max(0, ...totals);
       break;
     }
+    case "HighestLifeLostThisTurn":
+      // AbilityUtils.playerXCount takes the maximum per registered
+      // player, including a seat eliminated by this turn's damage.
+      for (const p of b.players)
+        if (p !== me || a.arg === "PlayerCountDefinedRegistered")
+          n = Math.max(n, p.lifeLostThisTurn);
+      break;
     case "YouDrewThisTurn":
       n = me.drawsThisTurn;
       break;

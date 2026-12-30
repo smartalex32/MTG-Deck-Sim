@@ -1612,3 +1612,31 @@ SVar:Raise:DB$ ChangeZone | ValidTgts$ Creature.OppOwn+ThisTurnEnteredFrom_Libra
   assert.ok(g.field.some((c) => c.owner === b && c.ctrl === a));
   assert.equal(b.Graveyard.length, 2);
 });
+
+test("highest registered life lost looks at one player, even after elimination", () => {
+  const { g, a, b, c, add } = pod();
+  for (const prefix of ["DefinedRegistered", "RegisteredOpponents"]) {
+    const def = compile(`Name:Watcher
+Types:Enchantment
+ManaCost:2
+T:Mode$ Phase | Phase$ End of Turn | CheckSVar$ X | SVarCompare$ GE4 | Execute$ Gain
+SVar:X:PlayerCount${prefix}$HighestLifeLostThisTurn
+SVar:Gain:DB$ GainLife | LifeAmount$ 1`);
+    assert.deepEqual(def.missing, []);
+    add(a, def);
+  }
+  const end = () => g.emit("Phase", { phase: "End of Turn", player: c });
+  b.lifeLostThisTurn = c.lifeLostThisTurn = 2;
+  end();
+  assert.equal(g.pending.length, 0);
+  a.lifeLostThisTurn = 4;
+  end();
+  assert.equal(g.pending.length, 1);
+  b.lifeLostThisTurn = 5;
+  b.lost = true;
+  end();
+  assert.equal(g.pending.length, 3);
+  g.expire("start");
+  end();
+  assert.equal(g.pending.length, 3);
+});

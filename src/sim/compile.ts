@@ -786,6 +786,12 @@ export function compile(text: string): Script {
         by: by ? amount(by, depth + 1) : undefined,
       };
     }
+    if (
+      kind === "HighestLifeLostThisTurn" &&
+      (prefix === "PlayerCountDefinedRegistered" ||
+        prefix === "PlayerCountRegisteredOpponents")
+    )
+      return { kind, arg: prefix, op, by: by ? amount(by, depth + 1) : undefined };
     if (kind === "UrzaLands") {
       block("count UrzaLands");
       const [yes, no] = arg.split(".").map(Number);
