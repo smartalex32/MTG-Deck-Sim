@@ -249,6 +249,16 @@ function run() {
       "loyalty untap": /^A:AB\$ Untap .*Planeswalker\$ True/m,
       "chosen modes": /SetChosenMode\$ True/,
       "loyalty pump": /^A:AB\$ Pump .*Planeswalker\$ True/m,
+      "player aura": /^K:Enchant:Player/m,
+      graft: /^K:Graft:/m,
+      monstrosity: /Monstrosity\$/,
+      encore: /^K:Encore:/m,
+      "tap other permanents": /^A:AB\$ .*Cost\$ [^|]*tapXType</im,
+      "choose clone": /AILogic\$ Clone\b/,
+      "attack animation": /DB\$ Animate\b[^\r\n]*Defined\$ TriggeredAttacker/,
+      "target restrictions": /Mode\$ CantTarget\b/,
+      "triggered damage recipients":
+        /TriggeredPlayersTargets\$Amount|Defined\$ TriggeredTargets\b/,
     }))
       if (re.test(raw)) add("scope " + key);
   }
