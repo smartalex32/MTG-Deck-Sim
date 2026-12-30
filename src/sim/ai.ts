@@ -161,6 +161,13 @@ export function target(
     )
       return -1;
     if (r.op === "Regenerate" && t.regenerate) return -1;
+    if (
+      r.op === "PutCounter" &&
+      !bad &&
+      r.args.CounterType &&
+      t.has(r.args.CounterType)
+    )
+      return 0;
     if (r.op === "Pump" && !bad && (t.attacking || t.blocking))
       return value(t) + Math.max(0, t.power);
     if (r.op === "Attach" && ctx.host.is("Equipment"))
@@ -196,10 +203,19 @@ export function modeValue(g: Game, r: Rule, ctx: Context) {
     return Infinity;
   if (t instanceof Card && removal(r)) return value(t);
   if (
+    r.op === "ChangeZone" &&
+    !r.filters.ValidTgts &&
+    r.args.Origin === "Battlefield" &&
+    (!r.args.Defined || r.args.Defined === "Self")
+  )
+    return 0;
+  if (
     r.op === "Draw" ||
     r.op === "Token" ||
     r.op === "ChangeZone" ||
     r.op === "CopyPermanent" ||
+    r.op === "CopySpellAbility" ||
+    (r.op === "DealDamage" && r.args.Defined === "Opponent") ||
     r.args.AILogic === "Good"
   )
     return 2;

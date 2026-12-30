@@ -1845,6 +1845,8 @@ export class Game {
       after.kicked = c.kicked;
       after.mainCast = c.mainCast;
       after.manaSpent = c.manaSpent;
+      for (const b of c.buffs)
+        if (b.expires?.duration === "Permanent") after.buffs.push(b);
     }
     if (from === "Stack") after.x = c.x;
     if (to === "Stack") after.castFrom = from;
@@ -2036,6 +2038,7 @@ export class Game {
     // Granted triggers can observe the very event that puts their host on
     // the battlefield. Recompute before taking the observer snapshot.
     if (
+      c.buffs.some((b) => b.grants?.length) ||
       this.field.some((x) => x.def.rules.some((r) => r.grants)) ||
       this.effects.some((e) => e.r.grants)
     )
@@ -4074,6 +4077,7 @@ export class Game {
             expires: this.expiry(ctx, a.Duration),
           });
         }
+        if (r.next) layers(this);
         break;
       }
       case "Draw":

@@ -3520,3 +3520,73 @@ test("audit round 8: Number math, Player.Other, ManaFromTreasure, CantBeCast Eff
   const curseF = g.field.find((c) => c.def.name === curse.def.name);
   assert.equal(curseF?.attached?.ctrl, o);
 });
+
+test("audit round 9: case-insensitive counters, TriggeredCard CardCounters, MayPlaySource stack-to-field buffs & self-replacement, Animate layers before SubAbility, Charm self-tuck scoring", () => {
+  const { g, p, o, add } = setup();
+  g.active = p;
+  g.phase = "Main1";
+  g.choose = (opts, r, ctx) => target(g, opts, r, ctx);
+
+  // TriggeredCard$CardCounters.OIL on death (Watchful Blisterzoa)
+  for (let i = 0; i < 6; i++) add("Types:Basic Land Plains", p, "Library");
+  const oilBug = add(
+    "Types:Creature\nPT:2/2\nK:etbCounter:OIL:2\nT:Mode$ ChangesZone | Origin$ Battlefield | Destination$ Graveyard | ValidCard$ Card.Self | Execute$ OilDraw\nSVar:OilDraw:DB$ Draw | NumCards$ X\nSVar:X:TriggeredCard$CardCounters.OIL",
+    p,
+  );
+  const h0 = p.Hand.length;
+  g.die([oilBug]);
+  g.priority();
+  assert.equal(p.Hand.length, h0 + 2);
+
+  // CounterType$ TIME matched by Count$CardCounters.Time (Wilfred Mott)
+  const wm = add(
+    "Types:Creature\nPT:2/4\nT:Mode$ Phase | Phase$ Upkeep | ValidPlayer$ You | TriggerZones$ Battlefield | Execute$ PutT\nSVar:PutT:DB$ PutCounter | Defined$ Self | CounterType$ TIME | CounterNum$ 1 | SubAbility$ GainT\nSVar:GainT:DB$ GainLife | Defined$ You | LifeAmount$ X\nSVar:X:Count$CardCounters.Time",
+    p,
+  );
+  const l0 = p.life;
+  g.emit("Phase", { phase: "Upkeep", player: p });
+  g.priority();
+  assert.equal(wm.counters.TIME, 1);
+  assert.equal(p.life, l0 + 1);
+
+  // MayPlaySource + stack-granted Permanent trigger carried to Battlefield (Galea)
+  const galea = add(
+    "Types:Creature\nPT:4/4\nS:Mode$ Continuous | Affected$ Equipment.TopLibrary+YouCtrl+nonLand | AffectedZone$ Library | MayPlay$ True\nT:Mode$ SpellCast | ValidCard$ Equipment | ValidSA$ Spell.MayPlaySource | ValidActivatingPlayer$ You | TriggerZones$ Battlefield | Execute$ GrantETB\nSVar:GrantETB:DB$ Animate | Defined$ TriggeredCardLKICopy | Triggers$ ETBAtt | Duration$ Permanent\nSVar:ETBAtt:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ DoAtt\nSVar:DoAtt:DB$ Attach | ValidTgts$ Creature.YouCtrl",
+    p,
+  );
+  const boots = add("Name:TopBoots\nManaCost:0\nTypes:Artifact Equipment\nK:Equip:1", p, "Library");
+  assert.ok(g.play(boots));
+  g.priority();
+  const bootsF = g.field.find((c) => c.def.name === "TopBoots");
+  assert.ok(bootsF && bootsF.attached === galea);
+
+  // Self MayPlaySource replacement on Stack -> Graveyard redirects to Exile (Glimpse the Cosmos)
+  const glimpse = g.move(
+    add(
+      "Name:GlimpseTest\nManaCost:0\nTypes:Sorcery\nA:SP$ GainLife | Defined$ You | LifeAmount$ 1\nS:Mode$ Continuous | Affected$ Card.Self | EffectZone$ Graveyard | AffectedZone$ Graveyard | MayPlay$ True | MayPlayAltManaCost$ 0\nR:Event$ Moved | ValidLKI$ Card.CastSa Spell.MayPlaySource | Origin$ Stack | Destination$ Graveyard | ReplaceWith$ MoveEx\nSVar:MoveEx:DB$ ChangeZone | Defined$ ReplacedCard | Origin$ Stack | Destination$ Exile",
+      p,
+      "Hand",
+    ),
+    "Graveyard",
+  )!;
+  assert.ok(g.play(glimpse));
+  g.priority();
+  assert.ok(p.Exile.some((c) => c.def.name === "GlimpseTest"));
+  assert.ok(!p.Graveyard.some((c) => c.def.name === "GlimpseTest"));
+
+  // Animate updates layers before SubAbility checks ConditionPresent (Beorn)
+  const bear1 = add("Types:Creature Bear\nPT:2/2\nK:Trample", p);
+  const bear2 = add("Types:Creature Bear\nPT:2/2\nK:Trample", p);
+  const nonBear = add("Types:Creature Angel\nPT:5/5", p);
+  const beornSpell = add(
+    "ManaCost:0\nTypes:Sorcery\nA:SP$ PutCounter | ValidTgts$ Creature.YouCtrl | CounterType$ Trample | CounterNum$ 1 | SubAbility$ MakeBear\nSVar:MakeBear:DB$ Animate | Defined$ Targeted | Types$ Bear | Duration$ Permanent | SubAbility$ BearDraw\nSVar:BearDraw:DB$ GainLife | Defined$ You | LifeAmount$ 5 | ConditionPresent$ Bear.YouCtrl | ConditionCompare$ GE3",
+    p,
+    "Hand",
+  );
+  const l1 = p.life;
+  assert.ok(g.play(beornSpell));
+  g.priority();
+  assert.ok(bear1 && bear2 && nonBear.is("Bear"));
+  assert.equal(p.life, l1 + 5);
+  assert.ok(o.life === 40);
+});

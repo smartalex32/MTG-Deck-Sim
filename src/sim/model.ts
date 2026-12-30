@@ -415,12 +415,23 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
             )
           : ref.toughness;
       break;
-    case "CardCounters":
+    case "CardCounters": {
+      const holder =
+        a.zone === "TriggeredCard" || a.zone === "TriggeredCardLKICopy"
+          ? event?.card
+          : a.zone === "Targeted" || a.zone === "ParentTargeted"
+            ? target instanceof Card
+              ? target
+              : host
+            : a.zone === "Remembered" || a.zone === "RememberedLKI"
+              ? ctx.remembered?.[0]
+              : host;
       n =
         a.arg === "ALL"
-          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
-          : (host.counters[a.arg] ?? 0);
+          ? Object.values(holder?.counters ?? {}).reduce((x, y) => x + y, 0)
+          : (holder?.counters[a.arg] ?? 0);
       break;
+    }
     case "YourLifeTotal":
       n = me.life;
       break;
@@ -580,8 +591,12 @@ export function matches(
         case "wasCastFromYourGraveyard":
           ok = c.castFrom === "Graveyard" && c.owner === me;
           break;
+        case "MayPlaySource":
         case "CastSa Spell.MayPlaySource":
-          ok = !!c.mayPlayHost && c.mayPlayHost === host;
+          ok =
+            !!c.mayPlayHost &&
+            (c.mayPlayHost === host ||
+              c.mayPlayHost.physical === host.physical);
           break;
         case "ThisTurnEnteredFrom_Battlefield":
         case "ThisTurnEnteredFrom_Graveyard":
@@ -1078,12 +1093,23 @@ export function amount(
             )
           : ref.toughness;
       break;
-    case "CardCounters":
+    case "CardCounters": {
+      const holder =
+        a.zone === "TriggeredCard" || a.zone === "TriggeredCardLKICopy"
+          ? event?.card
+          : a.zone === "Targeted" || a.zone === "ParentTargeted"
+            ? target instanceof Card
+              ? target
+              : host
+            : a.zone === "Remembered" || a.zone === "RememberedLKI"
+              ? ctx.remembered?.[0]
+              : host;
       n =
         a.arg === "ALL"
-          ? Object.values(host.counters).reduce((x, y) => x + y, 0)
-          : (host.counters[a.arg] ?? 0);
+          ? Object.values(holder?.counters ?? {}).reduce((x, y) => x + y, 0)
+          : (holder?.counters[a.arg] ?? 0);
       break;
+    }
     case "YourLifeTotal":
       n = me.life;
       break;

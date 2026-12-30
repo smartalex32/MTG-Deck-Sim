@@ -199,14 +199,6 @@ for (const kw of [
   "Protection from blue",
 ])
   supported.add("kw " + kw);
-export function normalizeCounter(name: string): string {
-  if (name === "Stun") return "STUN";
-  if (name === "Shield") return "SHIELD";
-  if (name === "Finality") return "FINALITY";
-  if (name === "Energy") return "ENERGY";
-  if (name === "Poison") return "POISON";
-  return name;
-}
 const supportedCounters = new Set(
   words(
     "P1P1 M1M1 P1P0 P0P1 P1P2 P2P2 M1M0 M0M1 M2M2 Experience LOYALTY LORE BURDEN CHARGE STUN SHIELD FINALITY ENERGY POISON AGE TIME OIL QUEST SPORE STORAGE DEPLETION VERSE KI BRICK BLOOD STUDY DIVINITY DOOM GOLD FEATHER PAGE SOUL WISH SLIME LUCK NET BLAZE HOPE BOUNTY FATE GEM ICE LEVEL OMEN PLOT PREY SILVER SLEEP SOOT SPARK STRIFE TASK TIDE TOWER TRAINING TREASURE VALOR VELOCITY VOID VOW VOYAGE WAGE WIND Flying Vigilance Deathtouch Haste Lifelink Trample Reach Indestructible Menace Hexproof Shadow Decayed Defender",
@@ -214,6 +206,12 @@ const supportedCounters = new Set(
 );
 supportedCounters.add("First Strike");
 supportedCounters.add("Double Strike");
+export function normalizeCounter(name: string): string {
+  if (supportedCounters.has(name)) return name;
+  const upper = name.toUpperCase();
+  if (supportedCounters.has(upper)) return upper;
+  return name;
+}
 const knownFields = new Set(
   words(`
 CostDesc PrecostDesc ValidDescription ValidTgtsDesc ValidCardsDesc ChoiceTitle Ultimate NoRegen AB DB SP Cost Mode Event Planeswalker Populate NumCopies ValidActivatingPlayer ResolvedLimit ActivationLimit Attacked Attacking DefinedPlayer IsCurse TargetType ValidPlayers RememberMilled ShareLandType DamageSource ConditionDefined Execute ReplaceWith SubAbility TriggerZones ActiveZones EffectZone TriggerDescription Description SpellDescription StackDescription AILogic TgtPrompt ChangeTypeDesc Secondary Optional OptionalDecider Mandatory Hidden Reveal Shuffle ShuffleNonMandatory NoLooking SelectPrompt CombatDamage ValidPlayer ValidActivatingPlayer Origin Destination ValidCard ValidCards ValidAttacker ValidBlocker SacValid ValidSource ValidTarget ValidTgts Affected ChangeType ChangeValid IsPresent ConditionPresent Valid Type Activator Defined Produced ReflectProperty ColorOrType ReplacementResult ETB Tapped TokenTapped TokenAttacking TokenOwner TokenScript AtEOT AddKeyword RemoveKeyword AddType RemoveType KW Phase ValidResult Natural ClassLevel CounterType CharacteristicDefining SetMaxHandSize FirstAttack Alone ExtraPhase AfterPhase FollowedBy ResultSVar ResultSubAbilities IgnoreLower Choices ConditionCompare ConditionSVarCompare SVarCompare PresentCompare SorcerySpeed RememberChanged RememberLKI ClearRemembered DestinationZone DestinationZone2 RestRandomOrder NonLegendary RepeatCheckSVar RepeatSVarCompare RepeatSubAbility RepeatOptional SVar Expression VarName VarValue UnlessCost UnlessPayer`),
@@ -743,12 +741,16 @@ export function compile(text: string): Script {
     return {
       kind: body ? kind : "variable",
       arg: body
-        ? prefix === "Count"
-          ? kind === "CardCounters"
-            ? normalizeCounter(arg)
-            : arg
-          : prefix
+        ? kind === "CardCounters"
+          ? normalizeCounter(arg)
+          : prefix === "Count"
+            ? arg
+            : prefix
         : v,
+      zone:
+        body && kind === "CardCounters" && prefix !== "Count"
+          ? prefix
+          : undefined,
       op,
       by: by ? amount(by, depth + 1) : undefined,
     };
@@ -2215,7 +2217,7 @@ export function compile(text: string): Script {
           .filter(Boolean)
           .flatMap((x) => x.split(/,| & /))) {
           const child = ref(id.trim(), level);
-          if (child) (r.grants ??= []).push(child);
+          if (child && !(r.grants ??= []).includes(child)) r.grants.push(child);
         }
       }
       for (const k of ["Types", "Keywords"])
