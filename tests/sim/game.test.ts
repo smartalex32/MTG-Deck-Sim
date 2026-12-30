@@ -3801,3 +3801,24 @@ test("merge: unified multi-seat static Goad, DefendingPlayerCtrl filter, elimina
   assert.equal(g.move(exSorc, "Battlefield"), undefined);
   assert.ok(p.Exile.includes(exSorc) && !g.field.includes(exSorc));
 });
+
+test("graveyard strength counts distinct card types and evaluates nested SVar math", () => {
+  const { g, p, o, add } = setup(4);
+  g.move(add("Types:Legendary Artifact Creature Golem\nPT:1/1"), "Graveyard");
+  g.move(add(creature, o), "Graveyard");
+  g.move(add("Types:Kindred Instant Goblin", o), "Graveyard");
+  const body = add(
+    "Types:Creature\nManaCost:2 B\nPT:*/1+*\nS:Mode$ Continuous | CharacteristicDefining$ True | SetPower$ X | SetToughness$ Y\nSVar:X:Count$ValidGraveyard Card$CardTypes\nSVar:Y:SVar$X/Plus.1",
+  );
+  const permanent = add(
+    "Types:Creature\nPT:0/1\nS:Mode$ Continuous | SetPower$ X | SetToughness$ Y\nSVar:X:Count$ValidGraveyard Card.YouOwn$CardTypesPermanent/Plus.1\nSVar:Y:SVar$X/Twice",
+  );
+  layers(g);
+  assert.deepEqual(body.def.missing, []);
+  assert.deepEqual([body.power, body.toughness], [4, 5]);
+  assert.deepEqual([permanent.power, permanent.toughness], [3, 6]);
+  g.move(p.Graveyard[0], "Exile");
+  layers(g);
+  assert.deepEqual([body.power, body.toughness], [3, 4]);
+  assert.deepEqual([permanent.power, permanent.toughness], [1, 2]);
+});

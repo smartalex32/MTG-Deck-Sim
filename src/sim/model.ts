@@ -411,6 +411,9 @@ function evalLocalAmount(a: Amount, ctx: Context): number {
               : host;
   let n = 0;
   switch (a.kind) {
+    case "SVar":
+      n = evalLocalAmount(a.base!, ctx);
+      break;
     case "negate":
       return -evalLocalAmount(a.by ?? 0, ctx);
     case "xPaid":
@@ -1061,6 +1064,9 @@ export function amount(
       n = (a.arg === "TargetedPlayer" && target instanceof Seat ? target : me)
         .Hand.length;
       break;
+    case "SVar":
+      n = amount(b, ctx, a.base);
+      break;
     case "negate":
       return -amount(b, ctx, a.by);
     case "CardNumColors":
@@ -1211,6 +1217,20 @@ export function amount(
         break;
       }
       const valid = cards.filter((c) => matches(c, a.filter, ctx, b));
+      // AbilityUtils.countCardTypesFromList takes the union of core types.
+      if (a.arg === "CardTypes" || a.arg === "CardTypesPermanent") {
+        const types = new Set<string>();
+        for (const c of valid)
+          for (const t of c.types)
+            if (
+              CARD_TYPES.has(t) &&
+              (a.arg === "CardTypes" ||
+                !["Instant", "Sorcery", "Kindred", "Tribal"].includes(t))
+            )
+              types.add(t === "Tribal" ? "Kindred" : t);
+        n = types.size;
+        break;
+      }
       n =
         a.arg === "DifferentCardNames"
           ? new Set(valid.map((c) => c.def.name)).size

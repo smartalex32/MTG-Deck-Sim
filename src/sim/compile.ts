@@ -150,6 +150,7 @@ export type Amount =
       mask?: number;
       op?: string;
       by?: Amount;
+      base?: Amount;
       value?: number;
       yes?: number;
       otherwise?: number;
@@ -785,6 +786,8 @@ export function compile(text: string): Script {
       extra.length ||
       (aggregate &&
         ![
+          "CardTypes",
+          "CardTypesPermanent",
           "DifferentCardNames",
           "DifferentCardPower",
           "CardPower",
@@ -796,6 +799,16 @@ export function compile(text: string): Script {
           (!Number.isFinite(+by) && !vars[by])))
     )
       missing.add("math " + raw);
+    // AbilityUtils.calculateAmount evaluates the referenced SVar before
+    // the outer operator. The referenced amount can have its own math.
+    if (prefix === "SVar" && body && vars[body])
+      return {
+        kind: "SVar",
+        arg: "",
+        base: amount(body, depth + 1),
+        op,
+        by: by ? amount(by, depth + 1) : undefined,
+      };
     if (body?.startsWith("ThisTurnCast_")) {
       block("count ThisTurnCast");
       return {
