@@ -1216,3 +1216,38 @@ test("pod land scoring prefers a new basic type and values utility lands", () =>
   a.Hand.push(g.card(passage, a, "Hand"));
   assert.equal(chooseLand(g, a)?.def, passage);
 });
+
+test("a last-card dig and a flash creature with an enter trigger can be cast now", () => {
+  const { g, a, add } = pod();
+  const dig = compile(
+    "Name:Search\nTypes:Instant\nManaCost:W\nA:SP$ Dig | DigNum$ 1 | ChangeNum$ 1 | DestinationZone$ Hand",
+  );
+  const body = compile(
+    "Name:Healer\nTypes:Creature Spirit\nPT:1/1\nManaCost:W\nK:Flash\n" +
+      "T:Mode$ ChangesZone | Origin$ Any | Destination$ Battlefield | ValidCard$ Card.Self | Execute$ Heal\n" +
+      "SVar:Heal:DB$ GainLife | Defined$ You | LifeAmount$ 1",
+  );
+  g.active = a;
+  a.Hand = [body, dig].map((def) => g.card(def, a, "Hand"));
+  a.Library = Array.from({ length: 6 }, () => g.card(land, a, "Library"));
+  add(a, land);
+  add(a, land);
+  main(g, a, false);
+  assert.deepEqual(
+    a.stats.cast.map((x) => x[1]),
+    ["Healer", "Search"],
+  );
+});
+
+test("defensive guards can still attack with vigilance or when another guard suffices", () => {
+  const { g, a, b, c, add } = pod();
+  a.deck = { ...deck, name: "Control" };
+  a.Library = Array.from({ length: 8 }, () => g.card(land, a, "Library"));
+  const vigilant = add(
+    a,
+    compile("Name:Keeper\nTypes:Creature Scout\nPT:2/2\nK:Vigilance"),
+  );
+  const regular = add();
+  add(c, compile("Name:Threat\nTypes:Creature Giant\nPT:6/6"));
+  assert.deepEqual(attack(g, a, b), [vigilant, regular]);
+});
