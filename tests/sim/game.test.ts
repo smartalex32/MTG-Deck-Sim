@@ -3919,3 +3919,25 @@ test("unnumbered vanishing waits for removal of the last time counter as a cost"
   assert.equal(p.life, 41);
   assert.equal(g.field.includes(card), false);
 });
+
+test("cascade and exile-until trigger once per card but an ordinary dig exiles in one batch", () => {
+  const { g, p, add } = setup(4);
+  const watcher = add(
+    creature +
+      "\nT:Mode$ ChangesZoneAll | Origin$ Library,Graveyard | Destination$ Exile | ValidCards$ Card.YouOwn | Execute$ Grow\nSVar:Grow:DB$ PutCounter | Defined$ Self | CounterType$ P1P1",
+  );
+  for (const [effect, total] of [
+    ["K:Cascade", 3],
+    ["A:SP$ DigUntil | Valid$ Creature | FoundDestination$ Exile | RevealedDestination$ Exile", 6],
+    ["A:SP$ Dig | DigNum$ 3 | ChangeNum$ All | DestinationZone$ Exile", 7],
+  ] as const) {
+    add(creature + "\nManaCost:1", p, "Library");
+    add("Types:Land", p, "Library");
+    add("Types:Land", p, "Library");
+    const c = add("Types:Sorcery\nManaCost:2\n" + effect, p, "Hand");
+    p.pool.C = 2;
+    assert.ok(g.play(c));
+    g.priority();
+    assert.equal(watcher.counters.P1P1, total);
+  }
+});

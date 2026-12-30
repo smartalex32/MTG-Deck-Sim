@@ -3758,6 +3758,9 @@ export class Game {
         const p = item.me,
           exiled: Card[] = [];
         while (p.Library.length) {
+          // CardFactoryUtil implements cascade as sequential DigUntil.
+          // Each exile has its own ChangesZoneAll event, even on a miss.
+          this.batch++;
           const c = this.move(p.Library.at(-1)!, "Exile")!;
           if (!c.is("Land") && c.def.mv < host.def.mv) {
             c.playUntil = p.stats.t;
@@ -6154,6 +6157,23 @@ export class Game {
               found.push(c);
               left--;
             } else rest.push(c);
+          }
+          // DigUntilEffect uses one zone table per revealed card when
+          // both destinations are the same. Keep the actual reveal order.
+          if (a.FoundDestination === "Exile" && a.RevealedDestination === "Exile") {
+            const hits = new Set(found);
+            const count = found.length + rest.length;
+            if (!count) continue;
+            for (const c of p.Library.slice(-count).reverse()) {
+              this.batch++;
+              const x = this.move(c, "Exile", p);
+              if (!x) continue;
+              const hit = hits.has(c);
+              if (a.RememberChanged || (hit ? a.RememberFound : a.RememberRevealed))
+                (ctx.remembered ??= []).push(x);
+              if (hit && a.ImprintFound === "True") host.imprinted.push(x);
+            }
+            continue;
           }
           if (a.RevealRandomOrder === "True") this.shuffle(rest);
           for (const [list, zone, pos, isFound] of [
