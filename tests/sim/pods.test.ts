@@ -1683,3 +1683,25 @@ SVar:Drain:DB$ LoseLife | Defined$ TriggeredPlayer | LifeAmount$ 2`);
   g.priority();
   assert.deepEqual([a.life, b.life], [40, 38]);
 });
+
+test("evolve rechecks on resolution and only its own successful counters emit Evolved", () => {
+  const { g, a, add } = pod();
+  const def = compile(`Name:Seedling
+Types:Creature
+PT:1/1
+ManaCost:G
+K:Evolve
+T:Mode$ Evolved | ValidCard$ Card.Self | Execute$ Grow
+SVar:Grow:DB$ GainLife | LifeAmount$ 1`);
+  assert.deepEqual(def.missing, []);
+  const host = add(a, def);
+  add();
+  add();
+  assert.equal(g.pending.length, 2);
+  g.priority();
+  assert.equal(host.counters.P1P1, 1);
+  assert.equal(a.life, 41);
+  g.addCounter(host, "P1P1", 1, a);
+  g.priority();
+  assert.equal(a.life, 41);
+});

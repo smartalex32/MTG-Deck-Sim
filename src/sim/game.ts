@@ -3921,7 +3921,13 @@ export class Game {
         for (const c of exiled) this.bottom(c);
         continue;
       }
+      // Trigger checks evolve again on resolution. A previous trigger
+      // might already have made the host as large as the entrant.
+      const evolve = item.trigger?.args.EvolveCheck === "True";
+      const entrant = item.event?.card;
       const ok =
+        (!evolve || (entrant && this.field.includes(host) &&
+          (entrant.power > host.power || entrant.toughness > host.toughness))) &&
         this.recheck(item) &&
         (!item.trigger ||
           item.trigger.args.NoResolvingCheck === "True" ||
@@ -3963,7 +3969,11 @@ export class Game {
             item.x = q.x;
             this.pay(item.me, host, q);
           }
+          const before = host.counters.P1P1 ?? 0;
           this.effect(item, rule);
+          // Card.addCounter fires Evolved only for counters actually placed.
+          if (evolve && host.counters.P1P1 > before)
+            this.emit("Evolved", { card: host, player: item.me });
         }
         if (spell) {
           const movedAlready =
