@@ -3781,4 +3781,23 @@ test("merge: unified multi-seat static Goad, DefendingPlayerCtrl filter, elimina
   );
   const hugRule = hug.rules.find((r) => r.op === "Draw")!;
   assert.equal(target(g, [o1, o2, o3], hugRule, { host: hug, me: p }), o3);
+
+  // Cost$ AddCounter<1/M0M1> (Wall of Roots) updates extra P/T counters in layers().
+  const wall = add(
+    "Types:Creature Plant Wall\nPT:0/5\nK:Defender\nA:AB$ Mana | Cost$ AddCounter<1/M0M1> | Produced$ G | ActivationLimit$ 1",
+    p,
+  );
+  const manaRule = wall.rules.find((r) => r.op === "Mana")!;
+  const q = quote(g, p, wall, manaRule);
+  assert.ok(q);
+  g.pay(p, wall, q);
+  layers(g);
+  assert.equal(wall.counters.M0M1, 1);
+  assert.equal(wall.toughness, 4);
+
+  // CR 304.4 / 307.4: moving an Instant or Sorcery to Battlefield leaves it in Exile.
+  const sorc = add("ManaCost:1 R\nTypes:Sorcery", p, "Hand");
+  const exSorc = g.move(sorc, "Exile")!;
+  assert.equal(g.move(exSorc, "Battlefield"), undefined);
+  assert.ok(p.Exile.includes(exSorc) && !g.field.includes(exSorc));
 });

@@ -2020,6 +2020,16 @@ export class Game {
       transformed?: boolean;
     },
   ) {
+    // CR 304.4 / 307.4: an instant or sorcery card cannot enter the battlefield
+    // unless entering as a land face, face-down via manifest, or transformed.
+    if (
+      to === "Battlefield" &&
+      !asLand &&
+      !entry?.manifest &&
+      !((entry?.transformed || c.converted) && c.def.transform) &&
+      (c.def.types.includes("Instant") || c.def.types.includes("Sorcery"))
+    )
+      return;
     if (c.unearth && c.zone === "Battlefield") to = "Exile";
     if (c.flashback && c.zone === "Stack") to = "Exile";
     if (c.finality && to === "Graveyard") to = "Exile";
@@ -3479,9 +3489,15 @@ export class Game {
     if (price.exileSelf && this.field.includes(c)) this.move(c, "Exile");
 
     if (price.loyalty) c.counters.LOYALTY += price.loyalty;
-    if (price.counter)
+    if (price.counter) {
       c.counters[price.counter.name] =
         (c.counters[price.counter.name] ?? 0) + price.counter.delta;
+      if (price.counter.delta > 0) {
+        if (KEYWORD_COUNTERS.has(price.counter.name)) c.hasKwCounter = true;
+        else if (EXTRA_PT_COUNTERS.has(price.counter.name))
+          c.hasExtraPtCounter = true;
+      }
+    }
     if (price.removeAnyCounter) {
       let left = price.removeAnyCounter.count;
       const { name: cname, filter: cfilter, self } = price.removeAnyCounter;
