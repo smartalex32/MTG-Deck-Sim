@@ -938,3 +938,19 @@ test("the pod plays creatures before combat with haste support or a smaller evol
     else assert.equal(attack(g, a, b)[0]?.def.name, "Ally");
   }
 });
+
+test("a lone pod attacker forecasts only group blocks the defender would make", () => {
+  const { g, a, b, add } = pod();
+  const attacker = add(a, compile("Name:Scout\nManaCost:3\nTypes:Creature\nPT:3/3"));
+  const left = add(b), right = add(b);
+  assert.deepEqual(attack(g, a, b), [attacker]);
+  assert.equal(left.blocking, undefined);
+  assert.equal(right.blocking, undefined);
+  attacker.attacking = b;
+  assert.equal(block(g, b).size, 0);
+  attacker.attacking = undefined;
+  b.life = 5;
+  assert.deepEqual(attack(g, a, b), []);
+  attacker.attacking = b;
+  assert.ok(block(g, b).has(attacker));
+});

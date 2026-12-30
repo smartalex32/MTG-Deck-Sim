@@ -1276,21 +1276,41 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
       )
     )
       return false;
-    // With one attacker or a losing race Forge also anticipates a group block.
-    const gang = blocks.filter(
-      (b) =>
-        !c.protectsFrom(b) &&
-        !(first(c) && !first(b) && kills(projectedAttacker, b)),
-    );
     if (
       !race &&
       !c.has("Indestructible") &&
-      gang.length > 1 &&
-      (attackers.length === 1 || lead < 0) &&
-      gang.reduce((sum, b) => sum + power(b), 0) >=
-        lethal(gang[0], projectedAttacker)
-    )
-      return false;
+      blocks.length > 1 &&
+      (attackers.length === 1 || lead < 0)
+    ) {
+      if (g.players.length > 2) {
+        // ComputerUtilCard.canBeBlockedProfitably asks the block AI about
+        // this attacker alone. Merely having enough combined power does
+        // not mean the defender would spend those creatures.
+        if (
+          !first(c) &&
+          gangBlock(
+            projectedAttacker,
+            blocks.sort((x, y) => value(x) - value(y)),
+            dangerLife(o, power(projectedAttacker)),
+            2 * o.life - 5,
+            blockThreat(projectedAttacker, o),
+          )
+        )
+          return false;
+      } else {
+        const gang = blocks.filter(
+          (b) =>
+            !c.protectsFrom(b) &&
+            !(first(c) && !first(b) && kills(projectedAttacker, b)),
+        );
+        if (
+          gang.length > 1 &&
+          gang.reduce((sum, b) => sum + power(b), 0) >=
+            lethal(gang[0], projectedAttacker)
+        )
+          return false;
+      }
+    }
     if (
       trigger ||
       c.has("Trample") ||
@@ -1320,6 +1340,57 @@ function attackPlan(g: Game, p: Seat, o: Seat, forecast: boolean) {
   }
   return send;
 }
+function blockThreat(a: Card, defender: Seat) {
+  return (
+    combatValue(a) +
+    (a.rules.some(
+      (r) =>
+        r.op === "DamageDone" &&
+        r.args.CombatDamage !== "False" &&
+        matches(a, r.filters.ValidSource, { me: a.ctrl, host: a }) &&
+        matches(defender, r.filters.ValidTarget, { me: a.ctrl, host: a }),
+    )
+      ? 50
+      : 0)
+  );
+}
+
+// AiBlockController.makeGangBlocks, shared by the forecast and declaration.
+function gangBlock(
+  a: Card,
+  candidates: Card[],
+  danger: boolean,
+  margin: number,
+  threat: number,
+) {
+  const gang = candidates
+    .filter(
+      (b) =>
+        b.strength > 0 &&
+        (danger || !kills(a, b) || combatValue(b) + margin < threat),
+    )
+    .sort((x, y) => y.strength - x.strength);
+  // Forge considers double and triple blocks, charging only for
+  // blockers the attacker can actually kill with its remaining damage.
+  const group: Card[] = [];
+  let dealt = 0,
+    left = power(a),
+    loss = 0;
+  for (const b of gang.slice(0, 3)) {
+    group.push(b);
+    if (!a.protectsFrom(b))
+      dealt += b.has("Deathtouch") ? a.toughness : power(b);
+    const n = lethal(a, b);
+    if (left >= n && !b.has("Indestructible") && !b.protectsFrom(a))
+      loss += value(b);
+    left = Math.max(0, left - n);
+    if (group.length >= 2 && dealt >= a.toughness - a.damage) {
+      if (danger || loss <= value(a)) return { group, left };
+      break;
+    }
+  }
+}
+
 export function block(g: Game, defender: Seat) {
   const attackers = g.field
     .filter((c) => c.attacking === defender)
@@ -1339,17 +1410,7 @@ export function block(g: Game, defender: Seat) {
       candidates.find((b) => !kills(a, b) && kills(b, a)) ??
       candidates.find((b) => !kills(a, b));
     const margin = 2 * defender.life - 5;
-    const threat =
-      combatValue(a) +
-      (a.rules.some(
-        (r) =>
-          r.op === "DamageDone" &&
-          r.args.CombatDamage !== "False" &&
-          matches(a, r.filters.ValidSource, { me: a.ctrl, host: a }) &&
-          matches(defender, r.filters.ValidTarget, { me: a.ctrl, host: a }),
-      )
-        ? 50
-        : 0);
+    const threat = blockThreat(a, defender);
     const trade = candidates.find(
       (b) => kills(b, a) && combatValue(b) + margin < threat,
     );
@@ -1368,37 +1429,13 @@ export function block(g: Game, defender: Seat) {
       !a.has("Indestructible") &&
       candidates.length > 1
     ) {
-      const gang = candidates
-        .filter(
-          (b) =>
-            b.strength > 0 &&
-            (danger || !kills(a, b) || combatValue(b) + margin < threat),
-        )
-        .sort((x, y) => y.strength - x.strength);
-      // Forge considers double and triple blocks, charging only for
-      // blockers the attacker can actually kill with its remaining damage.
-      const group: Card[] = [];
-      let dealt = 0,
-        left = power(a),
-        loss = 0;
-      for (const b of gang.slice(0, 3)) {
-        group.push(b);
-        if (!a.protectsFrom(b))
-          dealt += b.has("Deathtouch") ? a.toughness : power(b);
-        const n = lethal(a, b);
-        if (left >= n && !b.has("Indestructible") && !b.protectsFrom(a))
-          loss += value(b);
-        left = Math.max(0, left - n);
-        if (group.length >= 2 && dealt >= a.toughness - a.damage) {
-          if (danger || loss <= value(a)) {
-            for (const x of group) x.blocking = a;
-            blocked.add(a);
-            if (!a.walker) incoming -= power(a) - (a.has("Trample") ? left : 0);
-          }
-          break;
-        }
+      const plan = gangBlock(a, candidates, danger, margin, threat);
+      if (plan) {
+        for (const x of plan.group) x.blocking = a;
+        blocked.add(a);
+        if (!a.walker) incoming -= power(a) - (a.has("Trample") ? plan.left : 0);
+        continue;
       }
-      if (blocked.has(a)) continue;
     }
     const best = safe ?? trade ?? (danger ? candidates[0] : undefined);
     if (!best) continue;
