@@ -255,7 +255,12 @@ export function play(
         !g.field.some(
           (c) =>
             c.ctrl === p &&
-            c.def.rules.some((r) => r.args.SetMaxHandSize === "Unlimited"),
+            c.rules.some(
+              (r) =>
+                !r.blocked &&
+                r.level <= c.level &&
+                r.args.SetMaxHandSize === "Unlimited",
+            ),
         )
       ) {
         while (p.Hand.length > 7) {

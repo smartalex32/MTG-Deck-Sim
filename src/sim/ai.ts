@@ -359,6 +359,56 @@ export function exploreDiscard(g: Game, p: Seat, top: Card) {
   return (!held && lands <= 2) || top.def.mv - 2 >= sources;
 }
 
+// DrawAi.targetAI checks unlimited hand size before capping draws at 7.
+function maxHandSize(g: Game, p: Seat) {
+  return g.field.some(
+    (c) =>
+      c.ctrl === p &&
+      c.rules.some(
+        (r) =>
+          !r.blocked &&
+          r.level <= c.level &&
+          r.args.SetMaxHandSize === "Unlimited",
+      ),
+  )
+    ? Infinity
+    : 7;
+}
+function drawBlocked(g: Game, p: Seat, c: Card, r: Rule) {
+  if (
+    r.op !== "Draw" ||
+    r.args.IsCurse === "True" ||
+    (r.args.Defined && r.args.Defined !== "You" && r.args.Defined !== "Player")
+  )
+    return false;
+  const handAfter = p.Hand.length - (!r.args.AB && c.zone === "Hand" ? 1 : 0);
+  const max = maxHandSize(g, p);
+  const xPaid =
+    r.args.NumCards === "X" && (r.args.AB ? r.price.x > 0 : c.def.cost.x > 0);
+  let numCards: number;
+  if (
+    typeof r.nums.NumCards === "object" &&
+    r.nums.NumCards.kind === "Converge"
+  ) {
+    let colorMask = 0;
+    for (const s of sources(g, p))
+      for (const o of s.options)
+        for (const u of o.units) colorMask |= u & 31;
+    let bits = 0;
+    for (let b = 0; b < 5; b++) if (colorMask & (1 << b)) bits++;
+    numCards = Math.min(c.def.mv, bits);
+  } else if (xPaid) {
+    return g.active === p ? handAfter >= max : handAfter > max;
+  } else {
+    numCards = amount(g, { host: c, me: p }, r.nums.NumCards, 1);
+  }
+  if (numCards <= 0) return true;
+  if (handAfter + numCards > max) {
+    if (g.active === p) return true;
+    if (handAfter > max) return true;
+  }
+  return false;
+}
 // DrawAi.targetAI reserves three cards for voluntary draws. This never
 // suppresses mandatory triggers or a spell making an opponent draw.
 export function declineDraw(g: Game, ctx: Context, r: Rule) {
@@ -836,7 +886,12 @@ function worth(
     endStepSpell(c, r)
   )
     return false;
-  if (g.players.length > 2 && r && declineDraw(g, { me: p, host: c }, r))
+  if (
+    g.players.length > 2 &&
+    r &&
+    (declineDraw(g, { me: p, host: c }, r) ||
+      (g.cardUse === "forge" && drawBlocked(g, p, c, r)))
+  )
     return false;
   // PumpAllAi.checkApiLogic and ComputerUtilCard.shouldPumpCard:
   // a sorcery needs a likely attacker now. Only instants can wait for blocks.
@@ -1149,6 +1204,22 @@ export function main(g: Game, p: Seat, before: boolean) {
         )
           continue;
         if (
+          g.players.length > 2 &&
+          g.cardUse === "forge" &&
+          r.op === "Draw" &&
+          r.price.sac
+        ) {
+          // DrawAi.checkApiLogic only sacrifices self to draw with an empty
+          // hand, or for a land when five or more lands are in play.
+          if (
+            p.Hand.length > 0 &&
+            !(
+              c.is("Land") &&
+              g.field.filter((x) => x.ctrl === p && x.is("Land")).length >= 5
+            )
+          )
+            continue;
+        } else if (
           c.is("Land") &&
           r.price.sac &&
           r.args.Origin !== "Library" &&
@@ -1173,7 +1244,11 @@ export function main(g: Game, p: Seat, before: boolean) {
           )
         )
           continue;
-        if (g.players.length > 2 && declineDraw(g, { me: p, host: c }, r))
+        if (
+          g.players.length > 2 &&
+          (declineDraw(g, { me: p, host: c }, r) ||
+            (g.cardUse === "forge" && drawBlocked(g, p, c, r)))
+        )
           continue;
         if (g.play(c, r)) {
           used = true;

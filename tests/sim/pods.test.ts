@@ -1911,3 +1911,38 @@ SVar:Trig:DB$ ChangeZone | Origin$ Graveyard | Destination$ Exile | ValidTgts$ I
   assert.ok(g.field.some((c) => c.def === witness));
   assert.ok(g.field.some((c) => c.def === daredevil));
 });
+
+test("pods avoid overdrawing past max hand size and keep self-sac draw rocks until empty", () => {
+  const { g, a, add } = pod();
+  const whisper = compile(
+    "Name:Whisper\nManaCost:1 W\nTypes:Sorcery\nA:SP$ Draw | NumCards$ 2",
+  );
+  const sphere = compile(
+    "Name:Sphere\nManaCost:3\nTypes:Artifact\nA:AB$ Mana | Cost$ T | Produced$ C\nA:AB$ Draw | Cost$ Sac<1/CARDNAME> | NumCards$ 1",
+  );
+  const tower = compile(
+    "Name:Tower\nManaCost:no cost\nTypes:Land\nS:Mode$ Continuous | Affected$ You | SetMaxHandSize$ Unlimited",
+  );
+  a.Library = Array.from({ length: 12 }, () => g.card(land, a, "Library"));
+  a.Hand = [
+    g.card(whisper, a, "Hand"),
+    ...Array.from({ length: 6 }, () => g.card(bear, a, "Hand")),
+  ];
+  for (let i = 0; i < 2; i++) add(a, land);
+  const rock = add(a, sphere);
+  g.active = a;
+  main(g, a, false);
+  // 7 cards in hand: Whisper would leave 8 > 7 and Sphere waits for an empty hand.
+  assert.ok(a.Hand.some((c) => c.def === whisper));
+  assert.ok(g.field.includes(rock));
+  // Unlimited max hand size unlocks Whisper; Sphere still waits while hand is non-empty.
+  add(a, tower);
+  main(g, a, false);
+  assert.ok(!a.Hand.some((c) => c.def === whisper));
+  assert.ok(g.field.includes(rock));
+  // With an empty hand, Sphere sacrifices to draw.
+  a.Hand.length = 0;
+  main(g, a, false);
+  assert.ok(!g.field.includes(rock));
+  assert.equal(a.Hand.length, 1);
+});
